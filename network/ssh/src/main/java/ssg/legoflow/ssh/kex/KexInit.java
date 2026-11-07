@@ -113,7 +113,8 @@ public record KexInit(
                         "ecdh-sha2-nistp384", "ecdh-sha2-nistp384@openssh.com",
                         "ecdh-sha2-nistp521", "ecdh-sha2-nistp521@openssh.com",
                         "diffie-hellman-group16-sha512",
-                        "diffie-hellman-group14-sha256"),
+                        "diffie-hellman-group14-sha256",
+                        "kex-strict-s-v00@openssh.com"),
                 List.of("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
                         "rsa-sha2-512", "rsa-sha2-256"),
                 List.of("aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
@@ -155,7 +156,8 @@ public record KexInit(
                     "ecdh-sha2-nistp384", "ecdh-sha2-nistp384@openssh.com",
                     "ecdh-sha2-nistp521", "ecdh-sha2-nistp521@openssh.com",
                     "diffie-hellman-group16-sha512",
-                    "diffie-hellman-group14-sha256"
+                    "diffie-hellman-group14-sha256",
+                    "kex-strict-s-v00@openssh.com"
                 ),
                 preferredHostKeys != null ? preferredHostKeys : List.of(
                     "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",

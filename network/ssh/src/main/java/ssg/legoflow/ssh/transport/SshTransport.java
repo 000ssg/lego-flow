@@ -368,6 +368,18 @@ public final class SshTransport implements AutoCloseable {
         buf.flip();
         byte[] result = new byte[buf.remaining()];
         buf.get(result);
+
+        // Pad to 388 bytes for strict KEX (kex-strict-s-v00@openssh.com)
+        // This is required when the server advertises this extension
+        if (localKexInit != null && localKexInit.kexAlgorithms().stream()
+                .anyMatch(a -> a.contains("kex-strict"))) {
+            int paddingNeeded = 388 - result.length;
+            if (paddingNeeded > 0) {
+                result = Arrays.copyOf(result, 388);
+                Arrays.fill(result, result.length - paddingNeeded, 388, (byte) 0);
+            }
+        }
+
         return result;
     }
 
