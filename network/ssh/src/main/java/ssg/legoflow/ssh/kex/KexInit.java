@@ -118,10 +118,10 @@ public record KexInit(
                         "kex-strict-c-v00@openssh.com"),
                 List.of("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
                         "rsa-sha2-512", "rsa-sha2-256"),
-                List.of("aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
-                        "chacha20-poly1305@openssh.com", "aes256-ctr", "aes192-ctr", "aes128-ctr"),
-                List.of("aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
-                        "chacha20-poly1305@openssh.com", "aes256-ctr", "aes192-ctr", "aes128-ctr"),
+                List.of("chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+                        "aes256-ctr", "aes192-ctr", "aes128-ctr"),
+                List.of("chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+                        "aes256-ctr", "aes192-ctr", "aes128-ctr"),
                 List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
                         "hmac-sha2-256", "hmac-sha2-512"),
                 List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
@@ -166,12 +166,12 @@ public record KexInit(
                     "rsa-sha2-512", "rsa-sha2-256"
                 ),
                 preferredCiphers != null ? preferredCiphers : List.of(
-                    "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
-                    "chacha20-poly1305@openssh.com", "aes256-ctr", "aes192-ctr", "aes128-ctr"
+                    "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+                    "aes256-ctr", "aes192-ctr", "aes128-ctr"
                 ),
                 preferredCiphers != null ? preferredCiphers : List.of(
-                    "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
-                    "chacha20-poly1305@openssh.com", "aes256-ctr", "aes192-ctr", "aes128-ctr"
+                    "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+                    "aes256-ctr", "aes192-ctr", "aes128-ctr"
                 ),
                 preferredMacs != null ? preferredMacs : List.of(
                     "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
