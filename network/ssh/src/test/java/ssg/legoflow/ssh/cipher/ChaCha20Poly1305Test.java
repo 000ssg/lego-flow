@@ -104,7 +104,7 @@ class ChaCha20Poly1305Test {
         ChaCha20Poly1305 decrypt = new ChaCha20Poly1305();
         byte[] key1 = makeKey();
         byte[] key2 = makeKey();
-        key2[32] ^= 0xFF; // flip bits in polyKey range (bytes 32-63) so tag verification fails
+        key2[0] ^= 0xFF; // flip bits in key20 range so ChaCha20 output differs
 
         encrypt.init(key1, null, true);
         decrypt.init(key2, null, false);

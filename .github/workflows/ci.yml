@@ -309,3 +309,61 @@ jobs:
       - name: Stop Docker services
         if: always()
         run: cd interop-tests && docker compose -f ${{ matrix.file }} down --remove-orphans
+
+  # ──────────────────────────────────────────────
+  # 5. SSH Interoperability tests (Gradle + Docker)
+  #    Tests lego-flow SSH client against OpenSSH and MINA servers.
+  #    Enabled on PR only with 'run-interop' label (disabled by default).
+  # ──────────────────────────────────────────────
+  ssh-interop:
+    name: "SSH Interop"
+    runs-on: ubuntu-24.04
+    needs: build
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: "temurin"
+          cache: gradle
+
+      - name: Cache Gradle user home
+        uses: actions/cache@v5
+        with:
+          path: ~/.gradle/caches
+          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-caches-
+
+      - name: Start OpenSSH server
+        run: |
+          cd interop-tests/docker/sshd
+          docker build -t lego-flow-sshd:latest .
+          docker run -d --name lego-flow-sshd -p 2222:22 lego-flow-sshd:latest
+          echo "Waiting for OpenSSH server..."
+          timeout=60
+          elapsed=0
+          while [ $elapsed -lt $timeout ]; do
+            if docker exec lego-flow-sshd ssh -V 2>&1 | grep -q "OpenSSH"; then
+              echo "OpenSSH server is ready!"
+              break
+            fi
+            elapsed=$((elapsed + 5))
+            echo "Waiting... (${elapsed}s / ${timeout}s)"
+            sleep 5
+          done
+
+      - name: Run SSH interop tests (Gradle)
+        run: ./gradlew :network:ssh:test -PskipInteropTests=false --no-daemon
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Stop OpenSSH server
+        if: always()
+        run: docker stop lego-flow-sshd && docker rm lego-flow-sshd

@@ -79,6 +79,7 @@ public record KexInit(
             result = Arrays.copyOf(result, 388);
             Arrays.fill(result, result.length - (388 - result.length), 388, (byte) 0);
         }
+        System.err.println("[KEXINIT] encoded size=" + result.length + " padToStrictKex=" + padToStrictKex);
 
         return result;
     }

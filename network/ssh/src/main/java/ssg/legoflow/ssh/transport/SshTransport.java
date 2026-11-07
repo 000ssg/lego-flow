@@ -452,6 +452,9 @@ public final class SshTransport implements AutoCloseable {
 
         LOG.info("Applied new keys: cipher_c2s={}, cipher_s2c={}, mac_c2s={}, mac_s2c={}",
                 cipherClientToServer, cipherServerToClient, macClientToServer, macServerToClient);
+        LOG.info("[KEX] Negotiated: kex={}, hostkey={}, cipher_c2s={}, cipher_s2c={}, mac_c2s={}, mac_s2c={}",
+                kexAlgorithm, hostKeyAlgorithm, cipherClientToServer, cipherServerToClient, macClientToServer, macServerToClient);
+        System.err.println("[KEX] Negotiated: kex=" + kexAlgorithm + " cipher_c2s=" + cipherClientToServer + " cipher_s2c=" + cipherServerToClient);
 
         // Create cipher instances first so we know their key/iv sizes per RFC 4253 \u00a77.2
         if (cipherClientToServer != null && !cipherClientToServer.equals("none")) {
@@ -489,6 +492,10 @@ public final class SshTransport implements AutoCloseable {
                 LOG.debug("Key derivation: keyC2S={}B keyS2C={}B ivC2S={}B ivS2C={}B macC2S={}B macS2C={}B",
                     keyC2S.length, keyS2C.length, c2sIv.length, s2cIv.length,
                     macC2S.length, macS2C.length);
+                System.err.println("[KEX] C2S key=" + bytesToHex(keyC2S) + " IV=" + bytesToHex(c2sIv));
+                System.err.println("[KEX] S2C key=" + bytesToHex(keyS2C) + " IV=" + bytesToHex(s2cIv));
+                LOG.info("[KEX] C2S key={} IV={} S2C key={} IV={}",
+                    bytesToHex(keyC2S), bytesToHex(c2sIv), bytesToHex(keyS2C), bytesToHex(s2cIv));
 
                 c2sCipher.init(keyC2S, c2sIv, true);
                 s2cCipher.init(keyS2C, s2cIv, false);

@@ -378,16 +378,14 @@ public final class SshTransportCodec {
         // 2. Decrypt — cipher dispatch
         byte[] packetBytes;
         if (decodeCipher != null) {
-            LOG.debug("[CODEC-DEC] Before setSequenceNumber: seq=" + inputSequenceNumber);
-            decodeCipher.setSequenceNumber(inputSequenceNumber);
-            LOG.debug("[CODEC-DEC] After setSequenceNumber: seq=" + inputSequenceNumber);
-
+            LOG.debug("[CODEC-DEC] seq=" + inputSequenceNumber + " encryptedLen=" + encrypted.length);
             if (decodeCipher.isAead() && decodeCipher.isPayloadOnly()) {
                 // ChaCha20-Poly1305: payload-only mode
                 // Wire: [unenc_pktLen:4][encPayloadWithTag]
                 // Cipher receives only the encrypted payload (pktLen NOT encrypted)
                 byte[] encPayloadWithTag = encrypted;
-                LOG.debug("[CODEC-DEC] ChaCha20 encPayloadWithTag=" + encPayloadWithTag.length);
+                LOG.debug("[CODEC-DEC] ChaCha20 encPayloadWithTag=" + encPayloadWithTag.length
+                    + " hex=" + bytesToHex(encPayloadWithTag, Math.min(64, encPayloadWithTag.length)));
                 packetBytes = decodeCipher.decryptPayload(encPayloadWithTag);
                 LOG.debug("[CODEC-DEC] ChaCha20 decrypted (payload-only)=" + packetBytes.length);
                 // packetBytes = [padLen:1][payload][padding] — NO pktLen prefix
