@@ -3,6 +3,7 @@ package ssg.legoflow.ssh.kex;
 import ssg.legoflow.ssh.transport.SshTransportCodec;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.List;
 /**
  * SSH_MSG_KEXINIT message (type 20) for algorithm negotiation per RFC 4253 section 7.1.
@@ -43,6 +44,16 @@ public record KexInit(
      * @return the encoded payload bytes
      */
     public byte[] encode() {
+        return encode(false);
+    }
+
+    /**
+     * Encodes this KEXINIT message to SSH binary format.
+     *
+     * @param padToStrictKex if true, pads to 388 bytes for strict KEX
+     * @return the encoded payload bytes
+     */
+    public byte[] encode(boolean padToStrictKex) {
         ByteBuffer buf = ByteBuffer.allocate(8192);
         buf.put((byte) 20); // SSH_MSG_KEXINIT
         buf.put(cookie);
@@ -61,6 +72,14 @@ public record KexInit(
         buf.flip();
         byte[] result = new byte[buf.remaining()];
         buf.get(result);
+
+        // Pad to 388 bytes for strict KEX (kex-strict-c-v00@openssh.com)
+        // Per OpenSSH spec, KEXINIT and KEXDH_INIT must be exactly 388 bytes
+        if (padToStrictKex && result.length < 388) {
+            result = Arrays.copyOf(result, 388);
+            Arrays.fill(result, result.length - (388 - result.length), 388, (byte) 0);
+        }
+
         return result;
     }
 
@@ -114,14 +133,14 @@ public record KexInit(
                         "ecdh-sha2-nistp521", "ecdh-sha2-nistp521@openssh.com",
                         "diffie-hellman-group16-sha512",
                         "diffie-hellman-group14-sha256",
-                        "kex-strict-s-v00@openssh.com",
+                        "ext-info-c",
                         "kex-strict-c-v00@openssh.com"),
                 List.of("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
                         "rsa-sha2-512", "rsa-sha2-256"),
-                List.of("chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
-                        "aes256-ctr", "aes192-ctr", "aes128-ctr"),
-                List.of("chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
-                        "aes256-ctr", "aes192-ctr", "aes128-ctr"),
+                List.of("chacha20-poly1305@openssh.com", "aes128-ctr", "aes192-ctr", "aes256-ctr",
+                        "aes128-gcm@openssh.com", "aes256-gcm@openssh.com"),
+                List.of("chacha20-poly1305@openssh.com", "aes128-ctr", "aes192-ctr", "aes256-ctr",
+                        "aes128-gcm@openssh.com", "aes256-gcm@openssh.com"),
                 List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
                         "hmac-sha2-256", "hmac-sha2-512"),
                 List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
