@@ -49,8 +49,9 @@ public final class Aes128Gcm implements SshCipher {
     private byte[] makeSeqNonce(long seq) {
         byte[] n = new byte[NONCE_LEN];
         System.arraycopy(baseNonce, 0, n, 0, NONCE_LEN);
+        // XOR first 4 bytes of IV with sequence number (big-endian)
         for (int i = 0; i < 4; i++) {
-            n[i] = (byte) (GCM_PREFIX[i] ^ ((seq >> (24 - 8 * i)) & 0xFF));
+            n[i] = (byte) (n[i] ^ ((seq >> (24 - 8 * i)) & 0xFF));
         }
         return n;
     }
