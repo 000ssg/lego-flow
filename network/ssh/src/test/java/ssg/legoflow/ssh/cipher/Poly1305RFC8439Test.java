@@ -110,9 +110,9 @@ public class Poly1305RFC8439Test {
         byte[] fBytes = f.toByteArray();
         byte[] result = new byte[16];
         // Convert from big-endian (BigInteger) to little-endian
-        int start = Math.max(0, fBytes.length - 16);
-        for (int i = 0; i < 16; i++) {
-            result[i] = fBytes[fBytes.length - 1 - i];
+        // fBytes is big-endian, we need to reverse to get little-endian
+        for (int i = 0; i < fBytes.length && i < 16; i++) {
+            result[15 - i] = fBytes[i];
         }
         return result;
     }
