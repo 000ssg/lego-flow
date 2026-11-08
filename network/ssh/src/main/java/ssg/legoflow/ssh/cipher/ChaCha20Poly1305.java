@@ -58,8 +58,10 @@ public final class ChaCha20Poly1305 implements SshCipher {
         System.arraycopy(key, 0, this.key20, 0, 32);
         this.polyKey = new byte[32];
         System.arraycopy(key, 32, this.polyKey, 0, 32);
-        this.iv = new byte[8];
-        System.arraycopy(iv, 0, this.iv, 0, Math.min(8, iv.length));
+        this.iv = (iv != null) ? new byte[Math.min(8, iv.length)] : new byte[8];
+        if (iv != null) {
+            System.arraycopy(iv, 0, this.iv, 0, this.iv.length);
+        }
         this.sequenceNumber = 0;
     }
 
