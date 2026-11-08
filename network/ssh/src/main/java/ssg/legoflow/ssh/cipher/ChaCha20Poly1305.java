@@ -80,7 +80,7 @@ public final class ChaCha20Poly1305 implements SshCipher {
 
     /**
      * Generate a single 64-byte ChaCha20 keystream block for the given counter.
-     * Verified against RFC 8439 Section 2.3.2 test vector.
+     * Uses original ChaCha20 (64-bit counter, 64-bit nonce) per SSH spec.
      */
     private int[] chacha20Block(int counter) {
         int[] state = new int[16];
@@ -88,11 +88,15 @@ public final class ChaCha20Poly1305 implements SshCipher {
             state[i] = ByteBuffer.wrap(key20, i * 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
         }
         System.arraycopy(CONSTANTS, 0, state, 8, 4);
+        // SSH ChaCha20: 64-bit counter split across state[12] and state[13]
         state[12] = counter;
+        state[13] = 0; // high 32 bits of counter (always 0 for SSH)
+        // SSH nonce: 64-bit sequence number in big-endian
         int seq32 = (int) (sequenceNumber & 0xFFFFFFFFL);
-        state[13] = seq32;
-        state[14] = 0;
-        state[15] = 0;
+        state[14] = seq32;
+        state[15] = 0; // high 32 bits of sequence number (always 0 for SSH)
+
+        System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=" + seq32);
 
         int[] orig = state.clone();
         for (int r = 0; r < 20; r++) {
@@ -215,6 +219,7 @@ public final class ChaCha20Poly1305 implements SshCipher {
 
         // Compute enc_pktLen (counter=1) for tag verification
         byte[] encLen = keystreamBlock(1, 4);
+        System.err.println("[CHACHA-DEC] seq=" + sequenceNumber + " encLen=" + bytesToHex(encLen));
 
         // Verify tag
         byte[] tagComputed = poly1305(polyKey, encLen, encPayload);
