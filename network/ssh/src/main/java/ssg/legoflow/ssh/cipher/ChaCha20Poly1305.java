@@ -226,6 +226,9 @@ public final class ChaCha20Poly1305 implements SshCipher {
         // Compute enc_pktLen (counter=1) for tag verification
         byte[] encLen = keystreamBlock(1, 4);
         System.err.println("[CHACHA-DEC] seq=" + sequenceNumber + " encLen=" + bytesToHex(encLen));
+        System.err.println("[CHACHA-DEC] key20=" + bytesToHex(key20));
+        System.err.println("[CHACHA-DEC] polyKey=" + bytesToHex(polyKey));
+        System.err.println("[CHACHA-DEC] iv=" + bytesToHex(iv));
 
         // Verify tag
         byte[] tagComputed = poly1305(polyKey, encLen, encPayload);
