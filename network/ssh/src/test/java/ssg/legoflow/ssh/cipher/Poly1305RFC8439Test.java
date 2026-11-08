@@ -26,6 +26,17 @@ public class Poly1305RFC8439Test {
         assertArrayEquals(expected, result);
     }
 
+    @Test
+    void testInterOpPoly1305Debug() {
+        // Debug test using the actual interop key
+        byte[] polyKey = hexDecode("319fcb2da9650e3da96c9d785900aa2637a1f3396d94b08723187cd02c40d096bb");
+        byte[] encLen = hexDecode("00000000"); // 4 zero bytes
+        byte[] encPayload = hexDecode("0c000000000000000a7373682d636f6e6e656374"); // sample payload
+
+        byte[] tag = poly1305(polyKey, encLen, encPayload);
+        System.out.println("InterOp Tag: " + bytesToHex(tag));
+    }
+
     private byte[] poly1305(byte[] rKey, byte[] msg) {
         long r0 = ByteBuffer.wrap(rKey, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
         long r1 = ByteBuffer.wrap(rKey, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
