@@ -242,24 +242,25 @@ public final class ChaCha20Poly1305 implements SshCipher {
         long s2 = ByteBuffer.wrap(rKey, 24, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
         long s3 = ByteBuffer.wrap(rKey, 28, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
 
-        r0 &= 0x3FFFFFFC;
-        r1 &= 0xFFFFFC00;
-        r2 &= 0xFFFFF000;
-        r3 &= 0xFFFFC000;
-
-        byte[] rBytes = new byte[]{
-            (byte)(r3 & 0xFF), (byte)(r3 >>> 8 & 0xFF), (byte)(r3 >>> 16 & 0xFF), (byte)(r3 >>> 24 & 0xFF),
+        // Clamp r per RFC 8439 Section 2.5.1
+        // The RFC specifies: clamp(r): r &= 0x0ffffffc0ffffffc0ffffffc0fffffff
+        // r is stored in little-endian order in the key
+        // Construct the full 128-bit r value as a BigInteger
+        BigInteger bigR = new BigInteger(1, new byte[]{
+            (byte)(r0 & 0xFF), (byte)(r0 >>> 8 & 0xFF), (byte)(r0 >>> 16 & 0xFF), (byte)(r0 >>> 24 & 0xFF),
+            (byte)(r1 & 0xFF), (byte)(r1 >>> 8 & 0xFF), (byte)(r1 >>> 16 & 0xFF), (byte)(r1 >>> 24 & 0xFF),
             (byte)(r2 & 0xFF), (byte)(r2 >>> 8 & 0xFF), (byte)(r2 >>> 16 & 0xFF), (byte)(r2 >>> 24 & 0xFF),
-            (byte)(r1 & 0xFF), (byte)(r1 >>> 8 & 0xFF), (byte)(r1 >>> 16 & 0xFF), (byte)(r1 >>> 24 & 0xFF),
-            (byte)(r0 & 0xFF), (byte)(r0 >>> 8 & 0xFF), (byte)(r0 >>> 16 & 0xFF), (byte)(r0 >>> 24 & 0xFF)
-        };
-        BigInteger bigR = new BigInteger(1, rBytes);
+            (byte)(r3 & 0xFF), (byte)(r3 >>> 8 & 0xFF), (byte)(r3 >>> 16 & 0xFF), (byte)(r3 >>> 24 & 0xFF)
+        });
+        // Clamp using the RFC mask
+        bigR = bigR.and(new BigInteger("0ffffffc0ffffffc0ffffffc0fffffff", 16));
 
+        // Serialize s in little-endian per RFC 8439 Section 2.5
         byte[] sBytes = new byte[]{
-            (byte)(s3 & 0xFF), (byte)(s3 >>> 8 & 0xFF), (byte)(s3 >>> 16 & 0xFF), (byte)(s3 >>> 24 & 0xFF),
+            (byte)(s0 & 0xFF), (byte)(s0 >>> 8 & 0xFF), (byte)(s0 >>> 16 & 0xFF), (byte)(s0 >>> 24 & 0xFF),
+            (byte)(s1 & 0xFF), (byte)(s1 >>> 8 & 0xFF), (byte)(s1 >>> 16 & 0xFF), (byte)(s1 >>> 24 & 0xFF),
             (byte)(s2 & 0xFF), (byte)(s2 >>> 8 & 0xFF), (byte)(s2 >>> 16 & 0xFF), (byte)(s2 >>> 24 & 0xFF),
-            (byte)(r1 & 0xFF), (byte)(r1 >>> 8 & 0xFF), (byte)(r1 >>> 16 & 0xFF), (byte)(r1 >>> 24 & 0xFF),
-            (byte)(r0 & 0xFF), (byte)(r0 >>> 8 & 0xFF), (byte)(r0 >>> 16 & 0xFF), (byte)(r0 >>> 24 & 0xFF)
+            (byte)(s3 & 0xFF), (byte)(s3 >>> 8 & 0xFF), (byte)(s3 >>> 16 & 0xFF), (byte)(s3 >>> 24 & 0xFF)
         };
         BigInteger bigS = new BigInteger(1, sBytes);
 
@@ -274,7 +275,12 @@ public final class ChaCha20Poly1305 implements SshCipher {
             System.arraycopy(msg, i, blockBytes, 0, blockLen);
             blockBytes[blockLen] = 0x01;
 
-            BigInteger block = new BigInteger(1, blockBytes);
+            // Reverse bytes to interpret as little-endian per RFC 8439
+            byte[] reversedBytes = new byte[blockBytes.length];
+            for (int j = 0; j < blockBytes.length; j++) {
+                reversedBytes[j] = blockBytes[blockBytes.length - 1 - j];
+            }
+            BigInteger block = new BigInteger(1, reversedBytes);
             acc = acc.add(block).multiply(bigR).mod(PRIME);
         }
 

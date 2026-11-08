@@ -111,14 +111,10 @@ public final class SshTransport implements AutoCloseable {
 
     public void sendKexInit(KexInit kexInit) throws IOException {
         this.localKexInit = kexInit;
-        byte[] payload = kexInit.encode();
         // Pad to 388 bytes for strict KEX if needed
         boolean hasStrict = kexInit.kexAlgorithms().stream()
                 .anyMatch(a -> a.contains("kex-strict"));
-        if (hasStrict && payload.length < 388) {
-            payload = Arrays.copyOf(payload, 388);
-            Arrays.fill(payload, payload.length - (388 - payload.length), 388, (byte) 0);
-        }
+        byte[] payload = kexInit.encode(hasStrict);
         this.localKexInitBytes = payload;
         sendPacket(payload);
         LOG.debug("Sent KEXINIT");

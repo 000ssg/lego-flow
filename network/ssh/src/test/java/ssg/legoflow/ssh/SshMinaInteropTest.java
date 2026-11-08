@@ -46,7 +46,7 @@ class SshMinaInteropTest {
     }
 
     @Test @Order(1)
-    @Disabled("ChaCha20-Poly1305 tag verification fails - interop blocked")
+    @Disabled("Key exchange still failing - interop blocked")
     void testVersionExchangeWithMina() throws Exception {
         System.out.println("[TEST] testVersionExchangeWithMina port=" + minaPort);
         try (SshClient client = new SshClient()) {
@@ -57,7 +57,7 @@ class SshMinaInteropTest {
     }
 
     @Test @Order(2)
-    @Disabled("ChaCha20-Poly1305 tag verification fails - interop blocked")
+    @Disabled("Key exchange still failing - interop blocked")
     void testAuthWithMina() throws Exception {
         System.out.println("[TEST] testAuthWithMina");
         try (SshClient client = new SshClient()) {
@@ -69,7 +69,7 @@ class SshMinaInteropTest {
     }
 
     @Test @Order(3)
-    @Disabled("ChaCha20-Poly1305 tag verification fails - interop blocked")
+    @Disabled("Key exchange still failing - interop blocked")
     void testSessionWithMina() throws Exception {
         System.out.println("[TEST] testSessionWithMina");
         try (SshClient client = new SshClient()) {
