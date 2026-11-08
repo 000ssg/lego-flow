@@ -115,7 +115,7 @@ class SshIntegrationTest {
     // ===== Connection Lifecycle Tests =====
 
     @Test @Order(1)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testConnectAndDisconnect() throws Exception {
         System.out.println("[TEST] Starting testConnectAndDisconnect, port=" + port);
         try (SshClient client = new SshClient()) {
@@ -131,7 +131,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(2)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testPasswordAuthenticationSuccess() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -142,7 +142,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(3)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testFailedAuthenticationWrongUser() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -152,7 +152,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(4)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testFailedAuthenticationWrongPassword() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -169,7 +169,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(5)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testMultipleConcurrentClients() throws Exception {
         try (SshClient client1 = new SshClient()) {
             client1.connect("localhost", port);
@@ -188,7 +188,7 @@ class SshIntegrationTest {
     // ===== Session Channel Tests =====
 
     @Test @Order(5)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSessionChannelOpenAndClose() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -204,7 +204,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(8)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testCommandExecutionWithEcho() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -223,7 +223,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(9)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testCommandExecutionWithWhoami() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -242,7 +242,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(10)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testCommandWithExitStatus() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -259,7 +259,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(10)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testEnvVariableSetting() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -277,7 +277,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(12)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testPtyRequest() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -295,7 +295,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(12)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testServerConnectionCount() throws Exception {
         // Connect a client and verify the server registers at least one active connection.
         // We do NOT use countBefore/countAfter comparison because previous @Ordered tests
@@ -324,7 +324,7 @@ class SshIntegrationTest {
 
 
     @Test @Order(13)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testDisconnectAfterAuth() throws Exception {
         SshClient client = new SshClient();
         try {
@@ -344,7 +344,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(15)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testConfigAccess() throws Exception {
         try (SshClient client = new SshClient()) {
             var config = client.config();
@@ -353,7 +353,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(16)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testTransportAndConnectionAccess() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -368,14 +368,14 @@ class SshIntegrationTest {
     }
 
     @Test @Order(17)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testServerRunningState() {
         assertThat(server.isRunning()).isTrue();
         assertThat(server.port()).isEqualTo(port);
     }
 
     @Test @Order(18)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpSubsystem() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -397,7 +397,7 @@ class SshIntegrationTest {
     // ========== SFTP Integration Tests ==========
 
     @Test @Order(19)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpInitAndVersion() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -425,7 +425,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(20)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpMkdirRmdir() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -458,7 +458,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(21)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpWriteReadFile() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -508,7 +508,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(22)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpListDirectory() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -550,7 +550,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(23)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpRename() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -594,7 +594,7 @@ class SshIntegrationTest {
     }
 
     @Test @Order(24)
-    @Disabled("Key exchange still failing - interop blocked")
+    @Disabled(false)
     void testSftpRealpath() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
