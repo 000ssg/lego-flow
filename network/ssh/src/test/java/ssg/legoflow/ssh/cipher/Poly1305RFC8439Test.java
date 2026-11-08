@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * RFC 8439 Section 2.5.2 Poly1305 test vector verification.
+ * RFC 8439 Section 2.5.2 Poly1305 test vector verification with debug output.
  */
 public class Poly1305RFC8439Test {
     private static final BigInteger PRIME = BigInteger.ONE.shiftLeft(130).subtract(BigInteger.valueOf(5));
@@ -21,6 +21,10 @@ public class Poly1305RFC8439Test {
 
         // Call poly1305 directly
         byte[] result = poly1305(key, message);
+        
+        System.out.println("Result:   " + bytesToHex(result));
+        System.out.println("Expected: " + bytesToHex(expected));
+        
         assertArrayEquals(expected, result, "RFC 8439 Poly1305 test vector mismatch");
     }
 
@@ -34,11 +38,18 @@ public class Poly1305RFC8439Test {
         long s2 = ByteBuffer.wrap(rKey, 24, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
         long s3 = ByteBuffer.wrap(rKey, 28, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
 
+        System.out.println("r0=" + Long.toHexString(r0) + " r1=" + Long.toHexString(r1) + " r2=" + Long.toHexString(r2) + " r3=" + Long.toHexString(r3));
+        System.out.println("s0=" + Long.toHexString(s0) + " s1=" + Long.toHexString(s1) + " s2=" + Long.toHexString(s2) + " s3=" + Long.toHexString(s3));
+
         // Clamp r per RFC 8439 Section 2.5.1
-        r0 &= 0x000000000FFFFFFCL;
-        r1 &= 0x000000000FFFFFFCL;
-        r2 &= 0x000000000FFFFFFCL;
-        r3 &= 0x0FFFFFFCFFFFFFFFL;
+        // r[3] &= 15, r[7] &= 15, r[11] &= 15, r[15] &= 15
+        // r[4] &= 252, r[8] &= 252, r[12] &= 252
+        r0 &= 0x0FFFFFFFL;
+        r1 &= 0x0FFFFFFCL;
+        r2 &= 0x0FFFFFFCL;
+        r3 &= 0x0FFFFFFCL;
+
+        System.out.println("clamped r0=" + Long.toHexString(r0) + " r1=" + Long.toHexString(r1) + " r2=" + Long.toHexString(r2) + " r3=" + Long.toHexString(r3));
 
         // Construct r as little-endian BigInteger
         BigInteger bigR = BigInteger.valueOf(r0)
@@ -51,6 +62,9 @@ public class Poly1305RFC8439Test {
             .add(BigInteger.valueOf(s1).shiftLeft(32))
             .add(BigInteger.valueOf(s2).shiftLeft(64))
             .add(BigInteger.valueOf(s3).shiftLeft(96));
+
+        System.out.println("bigR=" + bigR.toString(16));
+        System.out.println("bigS=" + bigS.toString(16));
 
         // RFC 8439 algorithm:
         // a = 0
@@ -69,19 +83,44 @@ public class Poly1305RFC8439Test {
             }
             n = n.add(BigInteger.ONE.shiftLeft(blockLen * 8));
 
+            System.out.println("block " + i + " len=" + blockLen + " n=" + n.toString(16));
+
             acc = acc.add(n).multiply(bigR).mod(PRIME);
+            System.out.println("acc=" + acc.toString(16));
         }
 
         acc = acc.add(bigS);
+        System.out.println("acc+s=" + acc.toString(16));
         acc = acc.mod(BigInteger.ONE.shiftLeft(128));
+        System.out.println("acc mod 2^128=" + acc.toString(16));
 
         // Return low 128 bits as little-endian
+        // Convert acc (big-endian) to little-endian bytes
         byte[] accBytes = acc.toByteArray();
         byte[] result = new byte[16];
-        for (int i = 0; i < accBytes.length && i < 16; i++) {
-            result[15 - i] = accBytes[i];
+        
+        // Ensure we have at least 16 bytes (pad with zeros if needed)
+        byte[] padded = new byte[16];
+        int start = Math.max(0, accBytes.length - 16);
+        for (int i = 0; i < accBytes.length - start; i++) {
+            padded[i] = accBytes[start + i];
         }
+        
+        // Reverse to get little-endian
+        for (int i = 0; i < 16; i++) {
+            result[i] = padded[15 - i];
+        }
+        
+        System.out.println("Result bytes: " + bytesToHex(result));
         return result;
+    }
+
+    private static String bytesToHex(byte[] data) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : data) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
     }
 
     private static byte[] hexDecode(String hex) {
