@@ -219,6 +219,12 @@ public final class ChaCha20Poly1305 implements SshCipher {
         // Verify tag
         byte[] tagComputed = poly1305(polyKey, encLen, encPayload);
         if (!constantTimeEquals(tagFromWire, tagComputed)) {
+            System.err.println("[CHACHA-DEC] TAG MISMATCH seq=" + sequenceNumber);
+            System.err.println("[CHACHA-DEC] polyKey=" + bytesToHex(polyKey));
+            System.err.println("[CHACHA-DEC] encLen=" + bytesToHex(encLen));
+            System.err.println("[CHACHA-DEC] encPayload len=" + encPayload.length + " first=" + bytesToHex(encPayload, Math.min(16, encPayload.length)));
+            System.err.println("[CHACHA-DEC] tagComputed=" + bytesToHex(tagComputed));
+            System.err.println("[CHACHA-DEC] tagFromWire=" + bytesToHex(tagFromWire));
             throw new SecurityException("ChaCha20-Poly1305 tag verification failed");
         }
 
@@ -308,5 +314,22 @@ public final class ChaCha20Poly1305 implements SshCipher {
         int r = 0;
         for (int i = 0; i < a.length; i++) r |= a[i] ^ b[i];
         return r == 0;
+    }
+
+    // Helper methods for debug output
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b & 0xFF));
+        }
+        return sb.toString();
+    }
+
+    private static String bytesToHex(byte[] bytes, int len) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(len, bytes.length); i++) {
+            sb.append(String.format("%02x", bytes[i] & 0xFF));
+        }
+        return sb.toString();
     }
 }
