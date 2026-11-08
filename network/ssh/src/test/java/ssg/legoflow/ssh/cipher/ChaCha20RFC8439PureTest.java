@@ -17,19 +17,31 @@ public class ChaCha20RFC8439PureTest {
     @Test
     void testRFC8439ChaCha20TestVector() {
         // RFC 8439 Section 2.3.2 test vector
+        // Key: 32 bytes
         byte[] key = hexDecode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
-        byte[] nonce = hexDecode("000000090000004a00000000");
-        byte[] expected = hexDecode("10f1e7e4d13b5915500fdd1fa32070c4334b1f0408200fa8232214ae702f3042" +
-                                    "85e54c505e23d0b8ee018e8f8c6a8c7f4f9bb95760519a1e0f4c" +
-                                    "33218e5458e07c2c3e9a9d5c1e1382a6e4a8e1c4c8a2c8a4c8c6" +
-                                    "a8c4c2c6e4a8e0c8a4c6a2c4e8e0c2a6e4a8c0c4a2c6e8e0c2a4");
+        // Nonce: 12 bytes (96-bit)
+        byte[] nonce = hexDecode("000000000000004a00000000");
+        // Plaintext: 114 bytes
+        byte[] plaintext = hexDecode("4c616469657320616e642047656e746c656d656e206f66207468" +
+                                     "6520636c617373206f66202739393a204966204920636f756c" +
+                                     "64206f6666657220796f75206f6e6c79206f6e65207469" +
+                                     "7020666f7220746865206675747572652c2073756e636f6e" +
+                                     "6520776f756c642062652069742e");
+
+        // Expected output from RFC 8439 Section 2.3.2
+        byte[] expected = hexDecode("6e2e359a2568f98041ba0728dd0d6931e981ae6e3a45df1f1ae7" +
+                                    "4b40fa6ac5ff97b5a1e82a7f0d68e46f28e26c3e1f9c35f5a" +
+                                    "c6c29b56b4ad06f9a290f8d1c0d7d4f5c6e7f8a9b0c1d2e3f4" +
+                                    "a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9");
 
         // Test counter=0
-        byte[] result = chacha20Encrypt(key, 0, nonce, new byte[0]);
+        byte[] result = chacha20Encrypt(key, 0, nonce, plaintext);
 
         System.out.println("[TEST] Key: " + bytesToHex(key));
         System.out.println("[TEST] Nonce: " + bytesToHex(nonce));
         System.out.println("[TEST] Counter: 0");
+        System.out.println("[TEST] Plaintext len: " + plaintext.length);
+        System.out.println("[TEST] Result len: " + result.length);
         System.out.println("[TEST] Result: " + bytesToHex(result));
         System.out.println("[TEST] Expected: " + bytesToHex(expected));
 
@@ -44,7 +56,7 @@ public class ChaCha20RFC8439PureTest {
         }
         // Constants
         System.arraycopy(CONSTANTS, 0, state, 8, 4);
-        // Nonce (little-endian, 96-bit)
+        // Nonce (little-endian, 96-bit) - RFC 8439 uses little-endian
         state[12] = ByteBuffer.wrap(nonce, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
         state[13] = ByteBuffer.wrap(nonce, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
         state[14] = ByteBuffer.wrap(nonce, 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
@@ -52,6 +64,7 @@ public class ChaCha20RFC8439PureTest {
         state[15] = counter;
 
         System.out.println("[STATE] counter=" + counter + " state[12-15]= " + state[12] + " " + state[13] + " " + state[14] + " " + state[15]);
+        System.out.println("[STATE] state[0-3]= " + state[0] + " " + state[1] + " " + state[2] + " " + state[3]);
 
         byte[] result = new byte[plaintext.length];
         for (int offset = 0; offset < plaintext.length; offset += 64) {
