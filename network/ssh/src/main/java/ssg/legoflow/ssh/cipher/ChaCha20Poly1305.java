@@ -27,7 +27,6 @@ import java.util.Arrays;
 public final class ChaCha20Poly1305 implements SshCipher {
 
     private static final int TAG_LEN = 16;
-    private static final int TAG_LEN = 16;
     private static final BigInteger PRIME = BigInteger.ONE.shiftLeft(130).subtract(BigInteger.valueOf(5));
     private static final BigInteger TWO_POW_128 = BigInteger.ONE.shiftLeft(128);
 
@@ -46,7 +45,7 @@ public final class ChaCha20Poly1305 implements SshCipher {
     @Override public int ivSize() { return 0; }
     @Override public boolean isAead() { return true; }
     @Override public int authTagLength() { return TAG_LEN; }
-    @Override public int nonceLen() { return NONCE_LEN; }
+    @Override public int nonceLen() { return 12; }
     @Override public boolean isPayloadOnly() { return true; }
 
     @Override
