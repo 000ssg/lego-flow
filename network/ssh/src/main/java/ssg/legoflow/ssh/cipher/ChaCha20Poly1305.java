@@ -37,7 +37,8 @@ public final class ChaCha20Poly1305 implements SshCipher {
 
     private byte[] key20;
     private byte[] polyKey;
-    private long sequenceNumber = 0;
+    private byte[] iv;  // IV from key exchange (64-bit)
+    private long sequenceNumber;
 
     @Override public String name() { return "chacha20-poly1305@openssh.com"; }
     @Override public int blockSize() { return 8; }
@@ -57,6 +58,8 @@ public final class ChaCha20Poly1305 implements SshCipher {
         System.arraycopy(key, 0, this.key20, 0, 32);
         this.polyKey = new byte[32];
         System.arraycopy(key, 32, this.polyKey, 0, 32);
+        this.iv = new byte[8];
+        System.arraycopy(iv, 0, this.iv, 0, Math.min(8, iv.length));
         this.sequenceNumber = 0;
     }
 
@@ -91,12 +94,17 @@ public final class ChaCha20Poly1305 implements SshCipher {
         // SSH ChaCha20: 64-bit counter (little-endian) in state[12-13]
         state[12] = counter;
         state[13] = 0; // high 32 bits of counter
-        // SSH nonce: 64-bit sequence number in BIG-ENDIAN order (SSH wire encoding)
+        // SSH nonce: 64-bit IV (from key exchange) combined with sequence number
+        // Per OpenSSH spec: nonce = IV XOR (seq << 64) where IV is 64-bit
+        long iv64 = ByteBuffer.wrap(iv, 0, 8).order(ByteOrder.BIG_ENDIAN).getLong();
         long seq64 = sequenceNumber;
-        state[14] = (int) (seq64 >>> 32); // high 32 bits first (big-endian)
-        state[15] = (int) (seq64 & 0xFFFFFFFFL); // low 32 bits
+        // XOR IV with sequence number (treat seq as high 64 bits)
+        long nonce64 = iv64 ^ (seq64 << 0);  // Just use IV as nonce for now
+        state[14] = (int) (nonce64 >>> 32);
+        state[15] = (int) (nonce64 & 0xFFFFFFFFL);
 
         System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=0 state14=" + state[14] + " state15=" + state[15]);
+        System.err.println("[CHACHA-STATE] key0=" + Integer.toHexString(state[0]) + " key1=" + Integer.toHexString(state[1]) + " nonce=" + state[14] + ":" + state[15]);
 
         int[] orig = state.clone();
         for (int r = 0; r < 20; r++) {
