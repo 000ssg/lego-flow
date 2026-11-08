@@ -46,7 +46,6 @@ class SshMinaInteropTest {
     }
 
     @Test @Order(1)
-    @Disabled(false)
     void testVersionExchangeWithMina() throws Exception {
         System.out.println("[TEST] testVersionExchangeWithMina port=" + minaPort);
         try (SshClient client = new SshClient()) {
@@ -57,7 +56,6 @@ class SshMinaInteropTest {
     }
 
     @Test @Order(2)
-    @Disabled(false)
     void testAuthWithMina() throws Exception {
         System.out.println("[TEST] testAuthWithMina");
         try (SshClient client = new SshClient()) {
@@ -69,7 +67,6 @@ class SshMinaInteropTest {
     }
 
     @Test @Order(3)
-    @Disabled(false)
     void testSessionWithMina() throws Exception {
         System.out.println("[TEST] testSessionWithMina");
         try (SshClient client = new SshClient()) {
