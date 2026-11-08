@@ -88,13 +88,13 @@ public final class ChaCha20Poly1305 implements SshCipher {
             state[i] = ByteBuffer.wrap(key20, i * 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
         }
         System.arraycopy(CONSTANTS, 0, state, 8, 4);
-        // SSH ChaCha20: 64-bit counter split across state[12] and state[13]
+        // SSH ChaCha20: 64-bit counter (little-endian) in state[12-13]
         state[12] = counter;
-        state[13] = 0; // high 32 bits of counter (always 0 for SSH)
-        // SSH nonce: 64-bit sequence number in big-endian
+        state[13] = 0; // high 32 bits of counter
+        // SSH nonce: 64-bit sequence number (little-endian) in state[14-15]
         int seq32 = (int) (sequenceNumber & 0xFFFFFFFFL);
         state[14] = seq32;
-        state[15] = 0; // high 32 bits of sequence number (always 0 for SSH)
+        state[15] = 0; // high 32 bits of sequence number
 
         System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=" + seq32);
 
