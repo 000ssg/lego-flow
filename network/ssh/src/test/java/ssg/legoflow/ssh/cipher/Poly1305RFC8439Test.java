@@ -33,7 +33,12 @@ public class Poly1305RFC8439Test {
         byte[] encLen = hexDecode("00000000"); // 4 zero bytes
         byte[] encPayload = hexDecode("0c000000000000000a7373682d636f6e6e656374"); // sample payload
 
-        byte[] tag = poly1305(polyKey, encLen, encPayload);
+        // Combine encLen and encPayload as the cipher does
+        byte[] msg = new byte[encLen.length + encPayload.length];
+        System.arraycopy(encLen, 0, msg, 0, encLen.length);
+        System.arraycopy(encPayload, 0, msg, encLen.length, encPayload.length);
+
+        byte[] tag = poly1305(polyKey, msg);
         System.out.println("InterOp Tag: " + bytesToHex(tag));
     }
 
