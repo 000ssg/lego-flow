@@ -96,7 +96,7 @@ public final class ChaCha20Poly1305 implements SshCipher {
         state[14] = (int) (seq64 >>> 32); // high 32 bits first (big-endian)
         state[15] = (int) (seq64 & 0xFFFFFFFFL); // low 32 bits
 
-        System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=" + seq32);
+        System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=0 state14=" + state[14] + " state15=" + state[15]);
 
         int[] orig = state.clone();
         for (int r = 0; r < 20; r++) {
