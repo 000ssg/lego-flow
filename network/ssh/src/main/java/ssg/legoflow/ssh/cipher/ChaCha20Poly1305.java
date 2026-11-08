@@ -27,8 +27,9 @@ import java.util.Arrays;
 public final class ChaCha20Poly1305 implements SshCipher {
 
     private static final int TAG_LEN = 16;
-    private static final int NONCE_LEN = 12;
-    private static final BigInteger PRIME = BigInteger.valueOf(2).pow(130).subtract(BigInteger.valueOf(5));
+    private static final int TAG_LEN = 16;
+    private static final BigInteger PRIME = BigInteger.ONE.shiftLeft(130).subtract(BigInteger.valueOf(5));
+    private static final BigInteger TWO_POW_128 = BigInteger.ONE.shiftLeft(128);
 
     // RFC 8439 constants: "expand 32-byte k" as 32-bit LE words
     private static final int[] CONSTANTS = {
@@ -233,6 +234,7 @@ public final class ChaCha20Poly1305 implements SshCipher {
     // === Poly1305 ===
 
     private byte[] poly1305(byte[] rKey, byte[] encLen, byte[] encPayload) {
+        // Extract r and s as little-endian numbers
         long r0 = ByteBuffer.wrap(rKey, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
         long r1 = ByteBuffer.wrap(rKey, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
         long r2 = ByteBuffer.wrap(rKey, 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
@@ -243,64 +245,61 @@ public final class ChaCha20Poly1305 implements SshCipher {
         long s3 = ByteBuffer.wrap(rKey, 28, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
 
         // Clamp r per RFC 8439 Section 2.5.1
-        // The RFC specifies byte-level clamping:
-        // r[3] &= 15, r[7] &= 15, r[11] &= 15, r[15] &= 15
-        // r[4] &= 252, r[8] &= 252, r[12] &= 252
-        // r is stored in little-endian order in the key
-        // First, construct the 16-byte r value in little-endian order
-        byte[] rBytes = new byte[]{
-            (byte)(r0 & 0xFF), (byte)(r0 >>> 8 & 0xFF), (byte)(r0 >>> 16 & 0xFF), (byte)(r0 >>> 24 & 0xFF),
-            (byte)(r1 & 0xFF), (byte)(r1 >>> 8 & 0xFF), (byte)(r1 >>> 16 & 0xFF), (byte)(r1 >>> 24 & 0xFF),
-            (byte)(r2 & 0xFF), (byte)(r2 >>> 8 & 0xFF), (byte)(r2 >>> 16 & 0xFF), (byte)(r2 >>> 24 & 0xFF),
-            (byte)(r3 & 0xFF), (byte)(r3 >>> 8 & 0xFF), (byte)(r3 >>> 16 & 0xFF), (byte)(r3 >>> 24 & 0xFF)
-        };
-        // Apply byte-level clamping
-        rBytes[3] &= 0x0F;
-        rBytes[7] &= 0x0F;
-        rBytes[11] &= 0x0F;
-        rBytes[15] &= 0x0F;
-        rBytes[4] &= 0xFC;
-        rBytes[8] &= 0xFC;
-        rBytes[12] &= 0xFC;
-        // Convert clamped r to BigInteger (little-endian)
-        BigInteger bigR = new BigInteger(1, rBytes);
+        // r &= 0x0ffffffc0ffffffc0ffffffc0fffffff
+        r0 &= 0x000000000FFFFFFCL;
+        r1 &= 0x000000000FFFFFFCL;
+        r2 &= 0x000000000FFFFFFCL;
+        r3 &= 0x0FFFFFFCFFFFFFFFL;
 
-        // Serialize s in little-endian per RFC 8439 Section 2.5
-        byte[] sBytes = new byte[]{
-            (byte)(s0 & 0xFF), (byte)(s0 >>> 8 & 0xFF), (byte)(s0 >>> 16 & 0xFF), (byte)(s0 >>> 24 & 0xFF),
-            (byte)(s1 & 0xFF), (byte)(s1 >>> 8 & 0xFF), (byte)(s1 >>> 16 & 0xFF), (byte)(s1 >>> 24 & 0xFF),
-            (byte)(s2 & 0xFF), (byte)(s2 >>> 8 & 0xFF), (byte)(s2 >>> 16 & 0xFF), (byte)(s2 >>> 24 & 0xFF),
-            (byte)(s3 & 0xFF), (byte)(s3 >>> 8 & 0xFF), (byte)(s3 >>> 16 & 0xFF), (byte)(s3 >>> 24 & 0xFF)
-        };
-        BigInteger bigS = new BigInteger(1, sBytes);
+        // Construct r as little-endian BigInteger
+        BigInteger bigR = BigInteger.valueOf(r0)
+            .add(BigInteger.valueOf(r1).shiftLeft(32))
+            .add(BigInteger.valueOf(r2).shiftLeft(64))
+            .add(BigInteger.valueOf(r3).shiftLeft(96));
 
+        // Construct s as little-endian BigInteger
+        BigInteger bigS = BigInteger.valueOf(s0)
+            .add(BigInteger.valueOf(s1).shiftLeft(32))
+            .add(BigInteger.valueOf(s2).shiftLeft(64))
+            .add(BigInteger.valueOf(s3).shiftLeft(96));
+
+        // Combine encLen and encPayload
         byte[] msg = new byte[encLen.length + encPayload.length];
         System.arraycopy(encLen, 0, msg, 0, encLen.length);
         System.arraycopy(encPayload, 0, msg, encLen.length, encPayload.length);
 
+        // RFC 8439 algorithm:
+        // a = 0
+        // for each 16-byte block:
+        //   n = littleendian(block || 0x01)
+        //   a = ((a + n) * r) % p
+        // a = a + s
+        // return low 128 bits of a as little-endian
+
         BigInteger acc = BigInteger.ZERO;
         for (int i = 0; i < msg.length; i += 16) {
             int blockLen = Math.min(16, msg.length - i);
-            byte[] blockBytes = new byte[17];
-            System.arraycopy(msg, i, blockBytes, 0, blockLen);
-            blockBytes[blockLen] = 0x01;
-            // Pad remaining bytes to 16 with zeros
-            for (int j = blockLen + 1; j < 17; j++) {
-                blockBytes[j] = 0;
+            // Create block with 0x01 appended (little-endian)
+            // Block bytes: [msg[i], msg[i+1], ..., msg[i+blockLen-1], 0x01]
+            // Interpret as little-endian number
+            BigInteger n = BigInteger.ZERO;
+            for (int j = 0; j < blockLen; j++) {
+                n = n.add(BigInteger.valueOf(msg[i + j] & 0xFF).shiftLeft(j * 8));
             }
+            n = n.add(BigInteger.ONE.shiftLeft(blockLen * 8));
 
-            // Interpret as little-endian per RFC 8439
-            // blockBytes[0] is LSB, blockBytes[16] is MSB
-            BigInteger block = new BigInteger(1, blockBytes);
-            acc = acc.add(block).multiply(bigR).mod(PRIME);
+            acc = acc.add(n).multiply(bigR).mod(PRIME);
         }
 
-        acc = acc.add(bigS).mod(PRIME);
+        acc = acc.add(bigS);
 
+        // Return low 128 bits as little-endian
+        acc = acc.mod(TWO_POW_128);
         byte[] accBytes = acc.toByteArray();
         byte[] result = new byte[16];
+        // accBytes is big-endian, reverse to get little-endian
         for (int i = 0; i < Math.min(16, accBytes.length); i++) {
-            result[15 - i] = accBytes[i];
+            result[i] = accBytes[accBytes.length - 1 - i];
         }
         return result;
     }
