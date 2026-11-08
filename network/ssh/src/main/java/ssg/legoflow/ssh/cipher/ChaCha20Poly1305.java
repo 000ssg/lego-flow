@@ -243,17 +243,27 @@ public final class ChaCha20Poly1305 implements SshCipher {
         long s3 = ByteBuffer.wrap(rKey, 28, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
 
         // Clamp r per RFC 8439 Section 2.5.1
-        // The RFC specifies: clamp(r): r &= 0x0ffffffc0ffffffc0ffffffc0fffffff
+        // The RFC specifies byte-level clamping:
+        // r[3] &= 15, r[7] &= 15, r[11] &= 15, r[15] &= 15
+        // r[4] &= 252, r[8] &= 252, r[12] &= 252
         // r is stored in little-endian order in the key
-        // Construct the full 128-bit r value as a BigInteger
-        BigInteger bigR = new BigInteger(1, new byte[]{
+        // First, construct the 16-byte r value in little-endian order
+        byte[] rBytes = new byte[]{
             (byte)(r0 & 0xFF), (byte)(r0 >>> 8 & 0xFF), (byte)(r0 >>> 16 & 0xFF), (byte)(r0 >>> 24 & 0xFF),
             (byte)(r1 & 0xFF), (byte)(r1 >>> 8 & 0xFF), (byte)(r1 >>> 16 & 0xFF), (byte)(r1 >>> 24 & 0xFF),
             (byte)(r2 & 0xFF), (byte)(r2 >>> 8 & 0xFF), (byte)(r2 >>> 16 & 0xFF), (byte)(r2 >>> 24 & 0xFF),
             (byte)(r3 & 0xFF), (byte)(r3 >>> 8 & 0xFF), (byte)(r3 >>> 16 & 0xFF), (byte)(r3 >>> 24 & 0xFF)
-        });
-        // Clamp using the RFC mask
-        bigR = bigR.and(new BigInteger("0ffffffc0ffffffc0ffffffc0fffffff", 16));
+        };
+        // Apply byte-level clamping
+        rBytes[3] &= 0x0F;
+        rBytes[7] &= 0x0F;
+        rBytes[11] &= 0x0F;
+        rBytes[15] &= 0x0F;
+        rBytes[4] &= 0xFC;
+        rBytes[8] &= 0xFC;
+        rBytes[12] &= 0xFC;
+        // Convert clamped r to BigInteger (little-endian)
+        BigInteger bigR = new BigInteger(1, rBytes);
 
         // Serialize s in little-endian per RFC 8439 Section 2.5
         byte[] sBytes = new byte[]{
@@ -274,13 +284,14 @@ public final class ChaCha20Poly1305 implements SshCipher {
             byte[] blockBytes = new byte[17];
             System.arraycopy(msg, i, blockBytes, 0, blockLen);
             blockBytes[blockLen] = 0x01;
-
-            // Reverse bytes to interpret as little-endian per RFC 8439
-            byte[] reversedBytes = new byte[blockBytes.length];
-            for (int j = 0; j < blockBytes.length; j++) {
-                reversedBytes[j] = blockBytes[blockBytes.length - 1 - j];
+            // Pad remaining bytes to 16 with zeros
+            for (int j = blockLen + 1; j < 17; j++) {
+                blockBytes[j] = 0;
             }
-            BigInteger block = new BigInteger(1, reversedBytes);
+
+            // Interpret as little-endian per RFC 8439
+            // blockBytes[0] is LSB, blockBytes[16] is MSB
+            BigInteger block = new BigInteger(1, blockBytes);
             acc = acc.add(block).multiply(bigR).mod(PRIME);
         }
 
