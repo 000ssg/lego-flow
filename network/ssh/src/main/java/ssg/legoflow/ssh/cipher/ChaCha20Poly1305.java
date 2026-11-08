@@ -94,12 +94,17 @@ public final class ChaCha20Poly1305 implements SshCipher {
         // SSH ChaCha20: 64-bit counter (little-endian) in state[12-13]
         state[12] = counter;
         state[13] = 0; // high 32 bits of counter
-        // SSH nonce: 64-bit sequence number (as per OpenSSH spec)
-        // The IV from key exchange is used for AES-GCM, but ChaCha20 uses seq as nonce
+        // SSH nonce: 96-bit = IV (64-bit) XOR (seq << 32) (32-bit)
+        // Per OpenSSH PROTOCOL.chacha20poly1305:
+        // "The nonce is 96 bits, encoded as a big-endian integer"
+        // "nonce = IV XOR (seq << 64)" where IV is 64 bits and seq is 32 bits
+        long iv64 = ByteBuffer.wrap(iv, 0, 8).order(ByteOrder.BIG_ENDIAN).getLong();
         long seq64 = sequenceNumber;
-        state[14] = (int) (seq64 >>> 32);
-        state[15] = (int) (seq64 & 0xFFFFFFFFL);
-        System.err.println("[CHACHA-STATE] using seq=" + seq64 + " as nonce");
+        // XOR IV with sequence number shifted left by 32 bits
+        long nonce64 = iv64 ^ (seq64 << 32);
+        state[14] = (int) (nonce64 >>> 32);
+        state[15] = (int) (nonce64 & 0xFFFFFFFFL);
+        System.err.println("[CHACHA-STATE] using nonce=" + Long.toHexString(nonce64) + " (iv=" + Long.toHexString(iv64) + " seq=" + seq64 + ")");
 
         System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=0 state14=" + state[14] + " state15=" + state[15]);
         System.err.println("[CHACHA-STATE] key0=" + Integer.toHexString(state[0]) + " key1=" + Integer.toHexString(state[1]) + " nonce=" + state[14] + ":" + state[15]);
