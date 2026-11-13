@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * OpenSSH interoperability tests for Lego Flow SSH client.
@@ -72,8 +73,9 @@ class SshOpenSshClientInteropTest {
 
     // Helper to skip tests if server not available
     private void skipIfSshdNotAvailable() {
+        assumeTrue(sshdAvailable, "OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT);
         if (!sshdAvailable) {
-            throw new AssumptionViolatedException("OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT);
+            // skip if not available("OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT);
         }
     }
 
