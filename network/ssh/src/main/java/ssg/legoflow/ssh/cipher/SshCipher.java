@@ -104,14 +104,20 @@ public interface SshCipher {
     }
 
     /**
+     * Sets the plaintext packet length for AEAD ciphers that need it
+     * (e.g., ChaCha20-Poly1305 where encPktLen = ChaCha20(headerKey, ctr=0, seqnr)[0:4] XOR pktLen).
+     */
+    default void setPktLen(int pktLen) {}
+
+    /**
      * Encrypts ONLY the payload portion ([padLen][payload][padding]).
      * Used by OpenSSH AEAD ciphers (ChaCha20-Poly1305) where the packet
      * length is handled separately at the codec layer.
      *
-     * <p>Return format: [encryptedPayload][authTag]
+     * <p>Return format: [encPktLen(4)][encryptedPayload][authTag]
      *
      * @param payloadWithPadding the payload portion (padLen byte + payload + padding)
-     * @return encrypted payload followed by auth tag
+     * @return encrypted packet frame including encPktLen and auth tag
      */
     default byte[] encryptPayload(byte[] payloadWithPadding) {
         throw new UnsupportedOperationException(

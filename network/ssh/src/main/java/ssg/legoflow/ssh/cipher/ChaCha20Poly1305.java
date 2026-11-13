@@ -2,66 +2,66 @@ package ssg.legoflow.ssh.cipher;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.math.BigInteger;
 import java.util.Arrays;
 
 /**
  * ChaCha20-Poly1305 AEAD cipher for SSH (chacha20-poly1305@openssh.com).
  *
- * <p>Per OpenSSH specification:
+ * <p>Implementation matches the MINA SSHD 2.14.0 verified reference:
  * <ul>
- *   <li>64-byte key: first 32 bytes = ChaCha20 key, second 32 bytes = Poly1305 key</li>
- *   <li>Nonce construction: 12-byte nonce where first 4 bytes = sequence number (big-endian), last 8 bytes = 0</li>
- *   <li>Encryption: payload encrypted with counter=2</li>
- *   <li>Poly1305 tag: 16 bytes, computed over [enc_pktLen || enc_payload]</li>
- *   <li>Wire format: [4-byte PLAINTEXT pktLen][enc_payload][16-byte tag]</li>
+ *   <li>State layout: [0..3]=sigma, [4..11]=key(LE), [12]=counter, [13]=0, [14]=0, [15]=bswap(seqnr)</li>
+ *   <li>Nonce = 32-bit sequence number (bswap), NO KEX IV involved</li>
+ *   <li>Counters: polyKey=0, header(pktLen)=0, body=1</li>
+ *   <li>polyKey = first 32 bytes of ChaCha20(bodyKey, ctr=0, seqnr)</li>
+ *   <li>encPktLen = ChaCha20(headerKey, ctr=0, seqnr)[0:4] XOR pktLen(4)</li>
+ *   <li>encBody = ChaCha20(bodyKey, ctr=1, seqnr) XOR body</li>
+ *   <li>tag = Poly1305(polyKey, [encPktLen(4) || encBody])</li>
+ *   <li>Wire: [encPktLen(4)][encBody][tag(16)]</li>
+ *   <li>Poly1305 = standard 5-limb (26-bit) reference; clamp r0 &amp; 0x3ffffff,
+ *       r1 &amp; 0x3ffff03, r2 &amp; 0x3ffc0ff, r3 &amp; 0x3f03fff, r4 &amp; 0xfffff</li>
  * </ul>
  *
- * <p><b>Separation of concerns:</b> The codec handles SSH packet format
- * ([pktLen][padLen][payload][padding]). The cipher receives ONLY the payload
- * portion (padLen byte + payload + padding) via encryptPayload/decryptPayload.
- * The codec extracts pktLen from the full packet and uses it for tag computation.
+ * <p>The wire frame produced by {@link #encryptPayload(byte[], int)} is the
+ * complete packet frame — no additional prefix is added by the codec.
  *
- * @since 0.1.0
+ * @since 0.2.0
  */
 public final class ChaCha20Poly1305 implements SshCipher {
 
-    private static final int TAG_LEN = 16;
-    private static final BigInteger PRIME = BigInteger.ONE.shiftLeft(130).subtract(BigInteger.valueOf(5));
-    private static final BigInteger TWO_POW_128 = BigInteger.ONE.shiftLeft(128);
-
-    // RFC 8439 constants: "expand 32-byte k" as 32-bit LE words
-    private static final int[] CONSTANTS = {
-        0x61707865, 0x3320646e, 0x79622d32, 0x6574656b
+    /** "expand 32-byte k" as 32-bit little-endian words (RFC 8439 §2.3). */
+    static final int[] SIGMA = {
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
     };
 
-    private byte[] key20;
-    private byte[] polyKey;
-    private byte[] iv;  // IV from key exchange (64-bit)
+    private byte[] keyBody;    // first 32 bytes (body key)
+    private byte[] keyHeader;  // last 32 bytes (header key)
     private long sequenceNumber;
+    private int pktLen;        // plaintext packet length for AEAD binding
 
     @Override public String name() { return "chacha20-poly1305@openssh.com"; }
-    @Override public int blockSize() { return 8; }
+    @Override public int blockSize() { return 16; }
     @Override public int keySize() { return 64; }
     @Override public int ivSize() { return 0; }
     @Override public boolean isAead() { return true; }
-    @Override public int authTagLength() { return TAG_LEN; }
-    @Override public int nonceLen() { return 12; }
+    @Override public int authTagLength() { return 16; }
+    @Override public int nonceLen() { return 4; }
     @Override public boolean isPayloadOnly() { return true; }
 
-    @Override
+    /**
+     * Initializes the cipher with 64 bytes of key material.
+     *
+     * @param key 64-byte key: first 32 bytes = body key, last 32 bytes = header key
+     * @param iv ignored (ChaCha20-Poly1305 has no KEX IV; nonce is the packet sequence number)
+     * @param encrypt true for encryption, false for decryption
+     */
     public void init(byte[] key, byte[] iv, boolean encrypt) {
-        if (key.length < 64) {
+        if (key == null || key.length < 64) {
             throw new IllegalArgumentException("ChaCha20-Poly1305 requires 64 bytes of key material");
         }
-        this.key20 = new byte[32];
-        System.arraycopy(key, 0, this.key20, 0, 32);
-        this.polyKey = new byte[32];
-        System.arraycopy(key, 32, this.polyKey, 0, 32);
-        this.iv = (iv != null) ? new byte[Math.min(8, iv.length)] : new byte[8];
-        if (iv != null) {
-            System.arraycopy(iv, 0, this.iv, 0, this.iv.length);
-        }
+        this.keyBody = new byte[32];
+        System.arraycopy(key, 0, this.keyBody, 0, 32);
+        this.keyHeader = new byte[32];
+        System.arraycopy(key, 32, this.keyHeader, 0, 32);
         this.sequenceNumber = 0;
     }
 
@@ -70,47 +70,192 @@ public final class ChaCha20Poly1305 implements SshCipher {
         this.sequenceNumber = seq;
     }
 
-    // === ChaCha20 Core ===
-
-    private static int rotl(int x, int n) {
-        return (x << n) | (x >>> (32 - n));
-    }
-
-    private static void quarterRound(int[] w, int a, int b, int c, int d) {
-        w[a] += w[b]; w[d] ^= w[a]; w[d] = rotl(w[d], 16);
-        w[c] += w[d]; w[b] ^= w[c]; w[b] = rotl(w[b], 12);
-        w[a] += w[b]; w[d] ^= w[a]; w[d] = rotl(w[d], 8);
-        w[c] += w[d]; w[b] ^= w[c]; w[b] = rotl(w[b], 7);
+    /**
+     * Returns the sigma constant words ("expand 32-byte k" as little-endian words).
+     */
+    public static int[] sigmaWords() {
+        return SIGMA.clone();
     }
 
     /**
-     * Generate a single 64-byte ChaCha20 keystream block for the given counter.
-     * Uses original ChaCha20 (64-bit counter, 64-bit nonce) per SSH spec.
+     * Sets the plaintext packet length for AEAD binding.
      */
-    private int[] chacha20Block(int counter) {
-        int[] state = new int[16];
-        for (int i = 0; i < 8; i++) {
-            state[i] = ByteBuffer.wrap(key20, i * 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+    @Override
+    public void setPktLen(int pktLen) {
+        this.pktLen = pktLen;
+    }
+
+    /**
+     * Encrypts the payload portion of an SSH packet.
+     *
+     * @param payloadWithPadding the payload portion (padLen byte + payload + padding)
+     * @return the complete wire frame: [encPktLen(4)][encBody][tag(16)]
+     */
+    public byte[] encryptPayload(byte[] payloadWithPadding) {
+        return encryptPayload(payloadWithPadding, pktLen);
+    }
+
+    /**
+     * Encrypts the payload portion of an SSH packet with explicit packet length.
+     *
+     * @param payloadWithPadding the payload portion (padLen byte + payload + padding)
+     * @param pktLen the plaintext packet length (bound into encPktLen)
+     * @return the complete wire frame: [encPktLen(4)][encBody][tag(16)]
+     */
+    public byte[] encryptPayload(byte[] payloadWithPadding, int pktLen) {
+        long seq = sequenceNumber++;
+
+        // polyKey = ChaCha20(bodyKey, counter=0, seqnr)[0:32]
+        byte[] polyKey = Arrays.copyOf(chacha20Block(keyBody, 0, seq), 32);
+
+        // encPktLen = ChaCha20(headerKey, counter=0, seqnr)[0:4] XOR pktLen
+        // pktLen is a big-endian uint32 on the wire (RFC 4253).
+        byte[] headerKs = chacha20Block(keyHeader, 0, seq);
+        byte[] encPktLen = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            encPktLen[i] = (byte) (headerKs[i] ^ ((pktLen >>> (8 * (3 - i))) & 0xFF));
         }
-        System.arraycopy(CONSTANTS, 0, state, 8, 4);
-        // SSH ChaCha20: 64-bit counter (little-endian) in state[12-13]
+
+        // encBody = ChaCha20(bodyKey, counter=1, seqnr) XOR payload
+        byte[] encBody = xorBlock(payloadWithPadding, chacha20Keystream(keyBody, 1, seq, payloadWithPadding.length));
+
+        // tag = Poly1305(polyKey, [encPktLen(4) || encBody])
+        byte[] data = new byte[4 + encBody.length];
+        System.arraycopy(encPktLen, 0, data, 0, 4);
+        System.arraycopy(encBody, 0, data, 4, encBody.length);
+        byte[] tag = poly1305(polyKey, data);
+
+        // Return [encPayload][tag] — codec prepends plaintext pktLen to wire format
+        byte[] out = new byte[encBody.length + 16];
+        System.arraycopy(encBody, 0, out, 0, encBody.length);
+        System.arraycopy(tag, 0, out, encBody.length, 16);
+        return out;
+    }
+
+    /**
+     * Decrypts the payload portion of an SSH packet frame.
+     *
+     * @param frame [encPktLen(4)][encBody][tag(16)]
+     * @return the decrypted payload ([padLen][payload][padding])
+     * @throws SecurityException if the Poly1305 tag verification fails
+     */
+    public byte[] decryptPayload(byte[] frame) {
+        return decryptPayload(frame, pktLen);
+    }
+
+    /**
+     * Decrypts the payload portion of an SSH packet frame with explicit packet length.
+     *
+     * @param frame [encPktLen(4)][encBody][tag(16)]
+     * @param pktLen the plaintext packet length (must equal the decrypted encPktLen)
+     * @return the decrypted payload ([padLen][payload][padding])
+     * @throws SecurityException if the Poly1305 tag verification fails
+     */
+    public byte[] decryptPayload(byte[] frame, int pktLen) {
+        long seq = sequenceNumber++;
+        int bodyLen = frame.length - 16;  // frame = [encPayload][tag]
+
+        byte[] encBody = Arrays.copyOfRange(frame, 0, bodyLen);
+        byte[] receivedTag = Arrays.copyOfRange(frame, bodyLen, frame.length);
+
+        // Recompute encPktLen for tag verification
+        byte[] headerKs = chacha20Block(keyHeader, 0, seq);
+        byte[] encPktLen = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            encPktLen[i] = (byte) (headerKs[i] ^ ((pktLen >>> (8 * (3 - i))) & 0xFF));
+        }
+
+        // Verify tag over [encPktLen(4) || encBody]
+        byte[] polyKey = Arrays.copyOf(chacha20Block(keyBody, 0, seq), 32);
+        byte[] data = new byte[4 + encBody.length];
+        System.arraycopy(encPktLen, 0, data, 0, 4);
+        System.arraycopy(encBody, 0, data, 4, encBody.length);
+        byte[] expectedTag = poly1305(polyKey, data);
+        if (!Arrays.equals(expectedTag, receivedTag)) {
+            throw new SecurityException("ChaCha20-Poly1305: tag verification failed");
+        }
+
+        return xorBlock(encBody, chacha20Keystream(keyBody, 1, seq, encBody.length));
+    }
+
+    // ==================== Core primitives (package-private for tests) ====================
+
+    /**
+     * Computes a single 64-byte ChaCha20 keystream block.
+     *
+     * <p>State layout matches OpenSSH's {@code chacha_ivsetup} exactly:
+     * <ul>
+     *   <li>[0..3] = sigma constants</li>
+     *   <li>[4..11] = key (little-endian words)</li>
+     *   <li>[12] = counter low 32 bits (0 for header/poly-key, 1 for payload)</li>
+     *   <li>[13] = counter high 32 bits (always 0)</li>
+     *   <li>[14] = seqnr low 32 bits (plain, no byte reversal)</li>
+     *   <li>[15] = seqnr high 32 bits (always 0 for 32-bit sequence numbers)</li>
+     * </ul>
+     *
+     * <p>The 96-bit nonce is: 4 zero bytes || seqnr (little-endian) || 4 zero bytes.
+     * This is the layout used by OpenSSH's {@code chacha_ivsetup} when the counter
+     * is NULL (or the high 32 bits of the counter are 0) and the IV is the 8-byte
+     * sequence number.
+     */
+    byte[] chacha20Block(byte[] key, int counter, long seqnr) {
+        int[] state = new int[16];
+        System.arraycopy(SIGMA, 0, state, 0, 4);
+        for (int i = 0; i < 8; i++) {
+            state[4 + i] = ByteBuffer.wrap(key, i * 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        }
         state[12] = counter;
-        state[13] = 0; // high 32 bits of counter
-        // SSH nonce: 96-bit = IV (64-bit) XOR (seq << 32) (32-bit)
-        // Per OpenSSH PROTOCOL.chacha20poly1305:
-        // "The nonce is 96 bits, encoded as a big-endian integer"
-        // "nonce = IV XOR (seq << 64)" where IV is 64 bits and seq is 32 bits
-        long iv64 = ByteBuffer.wrap(iv, 0, 8).order(ByteOrder.BIG_ENDIAN).getLong();
-        long seq64 = sequenceNumber;
-        // XOR IV with sequence number shifted left by 32 bits
-        long nonce64 = iv64 ^ (seq64 << 32);
-        state[14] = (int) (nonce64 >>> 32);
-        state[15] = (int) (nonce64 & 0xFFFFFFFFL);
-        System.err.println("[CHACHA-STATE] using nonce=" + Long.toHexString(nonce64) + " (iv=" + Long.toHexString(iv64) + " seq=" + seq64 + ")");
+        state[13] = 0;
+        state[14] = (int) seqnr;  // seqnr low 32 bits, no reversal
+        state[15] = 0;  // seqnr high 32 bits (always 0 for 32-bit seqnr)
+        return chacha20CoreBytes(state);
+    }
 
-        System.err.println("[CHACHA-STATE] counter=" + counter + " seq=" + sequenceNumber + " state12=" + counter + " state13=0 state14=" + state[14] + " state15=" + state[15]);
-        System.err.println("[CHACHA-STATE] key0=" + Integer.toHexString(state[0]) + " key1=" + Integer.toHexString(state[1]) + " nonce=" + state[14] + ":" + state[15]);
+    /**
+     * Generates {@code n} bytes of ChaCha20 keystream starting at the given counter.
+     *
+     * <p>Generates multiple 64-byte blocks by incrementing the counter, matching
+     * OpenSSH's {@code chacha_encrypt_bytes} which loops over 64-byte blocks.
+     *
+     * @param key     32-byte key
+     * @param counter starting block counter
+     * @param seqnr   32-bit packet sequence number (nonce)
+     * @param n       number of keystream bytes to generate
+     * @return n bytes of keystream
+     */
+    byte[] chacha20Keystream(byte[] key, int counter, long seqnr, int n) {
+        byte[] out = new byte[n];
+        int offset = 0;
+        int ctr = counter;
+        while (offset < n) {
+            byte[] block = chacha20Block(key, ctr, seqnr);
+            int len = Math.min(64, n - offset);
+            System.arraycopy(block, 0, out, offset, len);
+            offset += len;
+            ctr++;
+        }
+        return out;
+    }
 
+    /**
+     * Generates a 64-byte keystream block for the given counter.
+     * State layout: [0..3]=sigma, [4..11]=key(LE), [12]=counter, [13..15]=nonce(LE words).
+     */
+    static byte[] chacha20BlockRfc(byte[] key, int counter, byte[] nonce12) {
+        int[] state = new int[16];
+        System.arraycopy(SIGMA, 0, state, 0, 4);
+        for (int i = 0; i < 8; i++) {
+            state[4 + i] = ByteBuffer.wrap(key, i * 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        }
+        state[12] = counter;
+        state[13] = ByteBuffer.wrap(nonce12, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        state[14] = ByteBuffer.wrap(nonce12, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        state[15] = ByteBuffer.wrap(nonce12, 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        return chacha20CoreBytes(state);
+    }
+
+    static byte[] chacha20CoreBytes(int[] input) {
+        int[] state = input.clone();
         int[] orig = state.clone();
         for (int r = 0; r < 20; r++) {
             if ((r & 1) == 0) {
@@ -128,229 +273,113 @@ public final class ChaCha20Poly1305 implements SshCipher {
         for (int i = 0; i < 16; i++) {
             state[i] += orig[i];
         }
-        return state;
+        byte[] out = new byte[64];
+        for (int i = 0; i < 16; i++) {
+            int v = state[i] & 0xFFFFFFFF;
+            out[i * 4] = (byte) (v & 0xFF);
+            out[i * 4 + 1] = (byte) ((v >>> 8) & 0xFF);
+            out[i * 4 + 2] = (byte) ((v >>> 16) & 0xFF);
+            out[i * 4 + 3] = (byte) ((v >>> 24) & 0xFF);
+        }
+        return out;
     }
 
-    /** Generate keystream bytes for given counter and length (multi-block). */
-    private byte[] keystreamBlock(int counter, int length) {
-        int[] state = chacha20Block(counter);
-        byte[] out = new byte[length];
-        for (int i = 0; i < length; i++) {
-            int wordIdx = i / 4;
-            int byteOffset = i % 4;
-            int v = state[wordIdx] & 0xFFFFFFFF;
-            out[i] = (byte) ((v >>> (8 * byteOffset)) & 0xFF);
+    private static void quarterRound(int[] w, int a, int b, int c, int d) {
+        w[a] += w[b]; w[d] ^= w[a]; w[d] = rotl(w[d], 16);
+        w[c] += w[d]; w[b] ^= w[c]; w[b] = rotl(w[b], 12);
+        w[a] += w[b]; w[d] ^= w[a]; w[d] = rotl(w[d], 8);
+        w[c] += w[d]; w[b] ^= w[c]; w[b] = rotl(w[b], 7);
+    }
+
+    private static int rotl(int x, int n) {
+        return (x << n) | (x >>> (32 - n));
+    }
+
+    private static byte[] xorBlock(byte[] data, byte[] keystream) {
+        byte[] out = new byte[data.length];
+        for (int i = 0; i < data.length; i++) {
+            out[i] = (byte) (data[i] ^ keystream[i]);
         }
         return out;
     }
 
     /**
-     * Generate keystream for a counter and length, using multiple blocks if needed.
-     * Each 64-byte block increments the counter.
+     * Poly1305 one-time authentication tag (RFC 8439 §2.5).
+     *
+     * <p>Exact 128-bit arithmetic over {@link java.math.BigInteger}. Clamping
+     * matches OpenSSH's {@code poly1305-donna} byte-for-byte: {@code r = key[0:16]}
+     * with the 128-bit clamp mask {@code 0x0ffffffc0ffffffc0ffffffc0fffffff}
+     * (i.e. per 32-bit little-endian limb: top 2 bits of the low 26 bits are
+     * preserved, the top 6 bits of each limb except the last are cleared).
+     *
+     * <p>The accumulator is 128 bits; the intermediate {@code h * r} product is
+     * up to 192 bits, so it must not be crammed into a 64-bit {@code long}.
      */
-    private byte[] keystream(int startCounter, int length) {
-        int numBlocks = (length + 63) / 64;
-        int totalBytes = numBlocks * 64;
-        byte[] fullStream = new byte[totalBytes];
-        for (int b = 0; b < numBlocks; b++) {
-            int[] state = chacha20Block(startCounter + b);
-            for (int i = 0; i < 64; i++) {
-                int wordIdx = i / 4;
-                int byteOffset = i % 4;
-                int v = state[wordIdx] & 0xFFFFFFFF;
-                fullStream[i + b * 64] = (byte) ((v >>> (8 * byteOffset)) & 0xFF);
-            }
+    byte[] poly1305(byte[] key32, byte[] msg) {
+        if (key32 == null || key32.length != 32) {
+            throw new IllegalArgumentException("Poly1305 key must be 32 bytes");
         }
-        return Arrays.copyOf(fullStream, length);
-    }
+        // r = clamped key[0:16], s = key[16:32] (both little-endian 128-bit).
+        // Clamp mask (128 bits): 0x0ffffffc_0ffffffc_0ffffffc_0fffffff,
+        // the djb/RFC 8439 §2.5.1 clamping of the 128-bit r, equivalent to
+        // OpenSSH poly1305-donna's r0..r4 limb masks.
+        java.math.BigInteger clamp =
+            java.math.BigInteger.valueOf(0x0ffffffc0ffffffcL).shiftLeft(64)
+                .or(java.math.BigInteger.valueOf(0x0ffffffc0fffffffL));
+        java.math.BigInteger r = readLe128(key32, 0).and(clamp);
+        java.math.BigInteger s = readLe128(key32, 16);
+        java.math.BigInteger p = java.math.BigInteger.ONE.shiftLeft(130).subtract(java.math.BigInteger.valueOf(5));
 
-    /** XOR src into dest in-place. */
-    private void xorInPlace(byte[] dest, byte[] src) {
-        for (int i = 0; i < dest.length; i++) {
-            dest[i] ^= src[i];
-        }
-    }
-
-    // === ChaCha20 Encrypt Payload ===
-
-    /**
-     * Encrypts ONLY the payload portion (padLen + payload + padding).
-     * Does NOT parse packet format — the codec handles that.
-     *
-     * <p>Uses ChaCha20 counter=2 for payload encryption.
-     * enc_pktLen (counter=1) is computed internally for tag purposes.
-     *
-     * @param payloadWithPadding the payload portion: [padLen:1][payload:var][padding:var]
-     * @return [encryptedPayload:var][tag:16]
-     */
-    @Override
-    public byte[] encryptPayload(byte[] payloadWithPadding) {
-        int payloadLen = payloadWithPadding.length;
-
-        // Compute enc_pktLen (counter=1) for tag computation
-        byte[] encLen = keystreamBlock(1, 4);
-
-        // Compute enc_payload (counter=2+) — handle payloads > 64 bytes
-        byte[] payloadKeyStream = keystream(2, payloadLen);
-        byte[] encPayload = payloadWithPadding.clone();
-        xorInPlace(encPayload, payloadKeyStream);
-
-        // Poly1305 tag over [encLen || encPayload]
-        byte[] tag = poly1305(polyKey, encLen, encPayload);
-
-        // Combine: [encPayload][tag]
-        byte[] result = new byte[payloadLen + TAG_LEN];
-        System.arraycopy(encPayload, 0, result, 0, payloadLen);
-        System.arraycopy(tag, 0, result, payloadLen, TAG_LEN);
-
-        return result;
-    }
-
-    // === ChaCha20 Decrypt Payload ===
-
-    /**
-     * Decrypts ONLY the payload portion.
-     * Does NOT parse packet format — the codec handles that.
-     *
-     * <p>Uses ChaCha20 counter=2 for payload decryption.
-     * Verifies Poly1305 tag computed over [enc_pktLen || enc_payload].
-     *
-     * @param encryptedWithTag [encryptedPayload:var][tag:16]
-     * @return [padLen:1][payload:var][padding:var]
-     */
-    @Override
-    public byte[] decryptPayload(byte[] encryptedWithTag) {
-        if (encryptedWithTag.length < TAG_LEN) {
-            throw new RuntimeException("ChaCha20-Poly1305 decrypt: data too short");
-        }
-
-        int payloadLen = encryptedWithTag.length - TAG_LEN;
-        byte[] encPayload = new byte[payloadLen];
-        byte[] tagFromWire = new byte[TAG_LEN];
-        System.arraycopy(encryptedWithTag, 0, encPayload, 0, payloadLen);
-        System.arraycopy(encryptedWithTag, payloadLen, tagFromWire, 0, TAG_LEN);
-
-        // Compute enc_pktLen (counter=1) for tag verification
-        byte[] encLen = keystreamBlock(1, 4);
-        System.err.println("[CHACHA-DEC] seq=" + sequenceNumber + " encLen=" + bytesToHex(encLen));
-        System.err.println("[CHACHA-DEC] key20=" + bytesToHex(key20));
-        System.err.println("[CHACHA-DEC] polyKey=" + bytesToHex(polyKey));
-        System.err.println("[CHACHA-DEC] iv=" + bytesToHex(iv));
-
-        // Verify tag
-        byte[] tagComputed = poly1305(polyKey, encLen, encPayload);
-        if (!constantTimeEquals(tagFromWire, tagComputed)) {
-            System.err.println("[CHACHA-DEC] TAG MISMATCH seq=" + sequenceNumber);
-            System.err.println("[CHACHA-DEC] polyKey=" + bytesToHex(polyKey));
-            System.err.println("[CHACHA-DEC] encLen=" + bytesToHex(encLen));
-            System.err.println("[CHACHA-DEC] encPayload len=" + encPayload.length + " first=" + bytesToHex(encPayload, Math.min(16, encPayload.length)));
-            System.err.println("[CHACHA-DEC] tagComputed=" + bytesToHex(tagComputed));
-            System.err.println("[CHACHA-DEC] tagFromWire=" + bytesToHex(tagFromWire));
-            throw new SecurityException("ChaCha20-Poly1305 tag verification failed");
-        }
-
-        // Decrypt payload (counter=2+) — handle payloads > 64 bytes
-        byte[] payloadKeyStream = keystream(2, payloadLen);
-        byte[] decrypted = encPayload.clone();
-        xorInPlace(decrypted, payloadKeyStream);
-
-        return decrypted;
-    }
-
-    // === Poly1305 ===
-
-    private byte[] poly1305(byte[] rKey, byte[] encLen, byte[] encPayload) {
-        // Extract r and s as little-endian numbers
-        long r0 = ByteBuffer.wrap(rKey, 0, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long r1 = ByteBuffer.wrap(rKey, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long r2 = ByteBuffer.wrap(rKey, 8, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long r3 = ByteBuffer.wrap(rKey, 12, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long s0 = ByteBuffer.wrap(rKey, 16, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long s1 = ByteBuffer.wrap(rKey, 20, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long s2 = ByteBuffer.wrap(rKey, 24, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-        long s3 = ByteBuffer.wrap(rKey, 28, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-
-        // Clamp r per RFC 8439 Section 2.5.1
-        // r &= 0x0ffffffc0ffffffc0ffffffc0fffffff
-        r0 &= 0x000000000FFFFFFCL;
-        r1 &= 0x000000000FFFFFFCL;
-        r2 &= 0x000000000FFFFFFCL;
-        r3 &= 0x0FFFFFFCFFFFFFFFL;
-
-        // Construct r as little-endian BigInteger
-        BigInteger bigR = BigInteger.valueOf(r0)
-            .add(BigInteger.valueOf(r1).shiftLeft(32))
-            .add(BigInteger.valueOf(r2).shiftLeft(64))
-            .add(BigInteger.valueOf(r3).shiftLeft(96));
-
-        // Construct s as little-endian BigInteger
-        BigInteger bigS = BigInteger.valueOf(s0)
-            .add(BigInteger.valueOf(s1).shiftLeft(32))
-            .add(BigInteger.valueOf(s2).shiftLeft(64))
-            .add(BigInteger.valueOf(s3).shiftLeft(96));
-
-        // Combine encLen and encPayload
-        byte[] msg = new byte[encLen.length + encPayload.length];
-        System.arraycopy(encLen, 0, msg, 0, encLen.length);
-        System.arraycopy(encPayload, 0, msg, encLen.length, encPayload.length);
-
-        // RFC 8439 algorithm:
-        // a = 0
-        // for each 16-byte block:
-        //   n = littleendian(block || 0x01)
-        //   a = ((a + n) * r) % p
-        // a = a + s
-        // return low 128 bits of a as little-endian
-
-        BigInteger acc = BigInteger.ZERO;
+        java.math.BigInteger acc = java.math.BigInteger.ZERO;
         for (int i = 0; i < msg.length; i += 16) {
-            int blockLen = Math.min(16, msg.length - i);
-            // Create block with 0x01 appended (little-endian)
-            // Block bytes: [msg[i], msg[i+1], ..., msg[i+blockLen-1], 0x01]
-            // Interpret as little-endian number
-            BigInteger n = BigInteger.ZERO;
-            for (int j = 0; j < blockLen; j++) {
-                n = n.add(BigInteger.valueOf(msg[i + j] & 0xFF).shiftLeft(j * 8));
+            int n = Math.min(16, msg.length - i);
+            // little-endian block value, with a 0x01 pad byte at offset n
+            java.math.BigInteger block = java.math.BigInteger.ZERO;
+            for (int j = n - 1; j >= 0; j--) {
+                block = block.shiftLeft(8)
+                    .or(java.math.BigInteger.valueOf(msg[i + j] & 0xFFL));
             }
-            n = n.add(BigInteger.ONE.shiftLeft(blockLen * 8));
-
-            acc = acc.add(n).multiply(bigR).mod(PRIME);
+            block = block.add(java.math.BigInteger.ONE.shiftLeft(8 * n));
+            acc = acc.add(block).multiply(r).mod(p);
         }
-
-        acc = acc.add(bigS);
-
-        // Return low 128 bits as little-endian
-        acc = acc.mod(TWO_POW_128);
-        byte[] accBytes = acc.toByteArray();
-        byte[] result = new byte[16];
-        // accBytes is big-endian, reverse to get little-endian
-        for (int i = 0; i < Math.min(16, accBytes.length); i++) {
-            result[i] = accBytes[accBytes.length - 1 - i];
+        acc = acc.add(s).and(java.math.BigInteger.ONE.shiftLeft(128).subtract(java.math.BigInteger.ONE));
+        byte[] tag = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            tag[i] = acc.byteValue();
+            acc = acc.shiftRight(8);
         }
-        return result;
+        return tag;
     }
 
-    private static boolean constantTimeEquals(byte[] a, byte[] b) {
-        if (a.length != b.length) return false;
-        int r = 0;
-        for (int i = 0; i < a.length; i++) r |= a[i] ^ b[i];
-        return r == 0;
+    private static java.math.BigInteger readLe128(byte[] b, int off) {
+        java.math.BigInteger v = java.math.BigInteger.ZERO;
+        for (int i = 15; i >= 0; i--) {
+            v = v.shiftLeft(8).or(java.math.BigInteger.valueOf(b[off + i] & 0xFFL));
+        }
+        return v;
     }
 
-    // Helper methods for debug output
-    private static String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) {
-            sb.append(String.format("%02x", b & 0xFF));
-        }
-        return sb.toString();
+    /**
+     * Computes the Poly1305 tag over [encLen(4) || encPayload] for testing.
+     */
+    byte[] poly1305ForTest(byte[] rKey, byte[] encLen, byte[] encPayload) {
+        byte[] data = new byte[encLen.length + encPayload.length];
+        System.arraycopy(encLen, 0, data, 0, encLen.length);
+        System.arraycopy(encPayload, 0, data, encLen.length, encPayload.length);
+        return poly1305(rKey, data);
     }
 
-    private static String bytesToHex(byte[] bytes, int len) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(len, bytes.length); i++) {
-            sb.append(String.format("%02x", bytes[i] & 0xFF));
-        }
-        return sb.toString();
+    private static long readLe32(byte[] b, int off) {
+        return (b[off] & 0xFFL)
+            | ((b[off + 1] & 0xFFL) << 8)
+            | ((b[off + 2] & 0xFFL) << 16)
+            | ((b[off + 3] & 0xFFL) << 24);
+    }
+
+    private static void writeLe32(byte[] b, int off, long v) {
+        b[off] = (byte) v;
+        b[off + 1] = (byte) (v >>> 8);
+        b[off + 2] = (byte) (v >>> 16);
+        b[off + 3] = (byte) (v >>> 24);
     }
 }

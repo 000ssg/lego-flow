@@ -234,6 +234,7 @@ public final class SshTransportCodec {
                 // Cipher receives: [padLen:1][payload][padding] (pktLen sent in clear)
                 byte[] payloadOnly = Arrays.copyOfRange(packetBytes, 4, packetBytes.length);
                 LOG.debug("[CODEC-ENC] ChaCha20 payloadOnly=" + payloadOnly.length + " pktLen=" + packetLen);
+                encodeCipher.setPktLen(packetLen);
                 encrypted = encodeCipher.encryptPayload(payloadOnly);
                 LOG.debug("[CODEC-ENC] ChaCha20 encrypted payload+tag=" + encrypted.length);
             } else if (encodeCipher.isAead()) {
@@ -387,6 +388,7 @@ public final class SshTransportCodec {
                 byte[] encPayloadWithTag = encrypted;
                 LOG.debug("[CODEC-DEC] ChaCha20 encPayloadWithTag=" + encPayloadWithTag.length
                     + " hex=" + bytesToHex(encPayloadWithTag, Math.min(64, encPayloadWithTag.length)));
+                decodeCipher.setPktLen(pktLen);
                 packetBytes = decodeCipher.decryptPayload(encPayloadWithTag);
                 LOG.debug("[CODEC-DEC] ChaCha20 decrypted (payload-only)=" + packetBytes.length);
                 // packetBytes = [padLen:1][payload][padding] — NO pktLen prefix

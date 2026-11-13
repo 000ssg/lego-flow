@@ -429,6 +429,7 @@ public final class SshTransport implements AutoCloseable {
     public byte[] sessionId() { return sessionId != null ? sessionId.clone() : null; }
     public SshVersion localVersion() { return localVersion; }
     public SshVersion remoteVersion() { return remoteVersion; }
+
     public boolean isServer() { return isServer; }
     public SshTransportCodec codec() { return codec; }
     public boolean isClosed() { return closed.get(); }
