@@ -9,6 +9,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Live OpenSSH interoperability test.
@@ -18,8 +19,18 @@ public class SshOpenSshLiveTest {
     private static final String HOST = "127.0.0.1";
     private static final int PORT = 2222;
 
+    private static boolean isSshdAvailable() {
+        try (Socket socket = new Socket(HOST, PORT)) {
+            socket.setSoTimeout(2000);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     @Test
     void testClientVersionExchange() throws Exception {
+        assumeTrue(isSshdAvailable(), "OpenSSH server not available at " + HOST + ":" + PORT);
         try (Socket socket = new Socket(HOST, PORT)) {
             socket.setSoTimeout(5000);
             InputStream in = socket.getInputStream();
@@ -43,6 +54,7 @@ public class SshOpenSshLiveTest {
 
     @Test
     void testClientKexdhInitToOpenSsh() throws Exception {
+        assumeTrue(isSshdAvailable(), "OpenSSH server not available at " + HOST + ":" + PORT);
         try (Socket socket = new Socket(HOST, PORT)) {
             socket.setSoTimeout(10000);
             InputStream in = socket.getInputStream();
