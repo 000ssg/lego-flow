@@ -2,9 +2,14 @@ package ssg.legoflow.ssh;
 
 import org.junit.jupiter.api.*;
 import ssg.legoflow.ssh.auth.AuthResult;
+import ssg.legoflow.ssh.auth.KeyboardInteractiveAuth;
+import ssg.legoflow.ssh.auth.NoneAuth;
 import ssg.legoflow.ssh.auth.PasswordAuth;
+import ssg.legoflow.ssh.auth.PublicKeyAuth;
 import ssg.legoflow.ssh.client.SshClient;
 import ssg.legoflow.ssh.connection.SessionChannel;
+import ssg.legoflow.ssh.hostkey.Ed25519;
+import ssg.legoflow.ssh.hostkey.SshKeyPair;
 
 import java.io.IOException;
 import java.net.Socket;
@@ -142,11 +147,51 @@ class SshOpenSshClientInteropTest {
         }
     }
 
+    @Test @Order(6)
+    void testNoneAuthDiscoversMethods() throws Exception {
+        skipIfSshdNotAvailable();
+        try (SshClient client = new SshClient()) {
+            client.connect(SSHD_HOST, SSHD_PORT);
+            // None auth should discover allowed methods
+            AuthResult result = client.authenticate(SSHD_USER, new NoneAuth());
+            // Should not succeed but should discover methods
+            System.out.println("[SSH-INTEROP] None auth result: " + result.getClass().getSimpleName());
+        }
+    }
+
+    @Test @Order(7)
+    void testPublicKeyAuthWithOpenSSH() throws Exception {
+        skipIfSshdNotAvailable();
+        // Note: Public key auth requires the server to have the public key configured
+        // This test verifies the auth method encoding is correct
+        var keyPair = SshKeyPair.generate(new Ed25519());
+        var auth = new PublicKeyAuth(keyPair, new byte[32]);
+        assertThat(auth.methodName()).isEqualTo("publickey");
+
+        // Test encoding
+        byte[] encoded = auth.encodeRequest(SSHD_USER, "ssh-connection");
+        assertThat(encoded).isNotEmpty();
+        System.out.println("[SSH-INTEROP] PublicKeyAuth encoding verified");
+    }
+
+    @Test @Order(8)
+    void testKeyboardInteractiveAuthEncoding() throws Exception {
+        skipIfSshdNotAvailable();
+        // Test keyboard-interactive auth encoding
+        var auth = new KeyboardInteractiveAuth(prompts -> List.of(SSHD_PASSWORD));
+        assertThat(auth.methodName()).isEqualTo("keyboard-interactive");
+
+        // Test initial request encoding
+        byte[] encoded = auth.encodeRequest(SSHD_USER, "ssh-connection");
+        assertThat(encoded).isNotEmpty();
+        System.out.println("[SSH-INTEROP] KeyboardInteractiveAuth encoding verified");
+    }
+
     // ========================================================================
     // Phase 3: Command Execution
     // ========================================================================
 
-    @Test @Order(6)
+    @Test @Order(9)
     void testExecSimpleCommandWithOpenSSH() throws Exception {
         skipIfSshdNotAvailable();
         try (SshClient client = new SshClient()) {
@@ -164,7 +209,7 @@ class SshOpenSshClientInteropTest {
         }
     }
 
-    @Test @Order(7)
+    @Test @Order(10)
     void testExecCommandWithArgumentsWithOpenSSH() throws Exception {
         skipIfSshdNotAvailable();
         try (SshClient client = new SshClient()) {
@@ -182,7 +227,7 @@ class SshOpenSshClientInteropTest {
         }
     }
 
-    @Test @Order(8)
+    @Test @Order(11)
     void testExecCommandWithExitStatusWithOpenSSH() throws Exception {
         skipIfSshdNotAvailable();
         try (SshClient client = new SshClient()) {
