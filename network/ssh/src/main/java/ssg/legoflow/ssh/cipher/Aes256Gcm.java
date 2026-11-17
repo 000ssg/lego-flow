@@ -17,6 +17,13 @@ import java.util.Arrays;
  *   <li>Decrypt: uses pktLen (from wire format) as AAD, returns [plaintext]</li>
  * </ul>
  *
+ * <p><b>Nonce construction (OpenSSH convention):</b>
+ * <pre>
+ * nonce = "GCM " || seq(4 bytes BE) || iv[0..3]
+ * </pre>
+ * where "GCM " is the 4-byte prefix, seq is the packet sequence number,
+ * and iv[0..3] is the first 4 bytes of the initial IV.
+ *
  * @since 0.1.0
  */
 public final class Aes256Gcm implements SshCipher {
@@ -41,7 +48,7 @@ public final class Aes256Gcm implements SshCipher {
     @Override public String name() { return "aes256-gcm@openssh.com"; }
     @Override public int blockSize() { return 16; }
     @Override public int keySize() { return 32; }
-    @Override public int ivSize() { return 12; }
+    @Override public int ivSize() { return 12; }  // OpenSSH derives 12-byte IVs for AES-GCM
     @Override public boolean isAead() { return true; }
     @Override public int authTagLength() { return TAG_LENGTH_BYTES; }
     @Override public int nonceLen() { return NONCE_LEN; }
@@ -58,13 +65,23 @@ public final class Aes256Gcm implements SshCipher {
         LOG.debug("[AES256GCM-INIT] encrypt=" + encrypt + " keyLen=" + key.length + " ivLen=" + iv.length + " baseNonce=" + bytesToHex(this.baseNonce) + " storedSeq=" + this.storedSeq);
     }
 
+    /**
+     * Constructs the GCM nonce per OpenSSH convention:
+     * nonce = IV[0..7] || seq(4 bytes BE)
+     *
+     * OpenSSH cipher-aes-gcm.c:
+     *   memcpy(nonce, iv, ivlen - 4);
+     *   store_u32(nonce + ivlen - 4, seq);
+     */
     private byte[] makeSeqNonce(long seq) {
         byte[] n = new byte[NONCE_LEN];
-        System.arraycopy(baseNonce, 0, n, 0, NONCE_LEN);
-        // XOR first 4 bytes of IV with sequence number (big-endian)
-        for (int i = 0; i < 4; i++) {
-            n[i] = (byte) (n[i] ^ ((seq >> (24 - 8 * i)) & 0xFF));
-        }
+        // First 8 bytes from IV
+        System.arraycopy(baseNonce, 0, n, 0, 8);
+        // Last 4 bytes are the sequence number in big-endian
+        n[8] = (byte) ((seq >> 24) & 0xFF);
+        n[9] = (byte) ((seq >> 16) & 0xFF);
+        n[10] = (byte) ((seq >> 8) & 0xFF);
+        n[11] = (byte) (seq & 0xFF);
         return n;
     }
 
@@ -93,7 +110,7 @@ public final class Aes256Gcm implements SshCipher {
             LOG.debug("[AES256GCM-ENC] pktBytes=" + bytesToHex(packet) + " pktLen=" + packet.length);
             cipher.init(Cipher.ENCRYPT_MODE, keySpec,
                     new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
-            storedSeq = seq + 1;
+            // seq is managed by the codec via setSequenceNumber()
             cipher.updateAAD(aad);
             return cipher.doFinal(packet);
         } catch (GeneralSecurityException e) {
@@ -116,7 +133,7 @@ public final class Aes256Gcm implements SshCipher {
             }
             cipher.init(Cipher.DECRYPT_MODE, keySpec,
                     new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
-            storedSeq = seq + 1;
+            // seq is managed by the codec via setSequenceNumber()
             cipher.updateAAD(aad);
             return cipher.doFinal(ctWithTag);
         } catch (GeneralSecurityException e) {

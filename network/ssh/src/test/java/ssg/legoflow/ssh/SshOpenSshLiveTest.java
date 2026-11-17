@@ -43,12 +43,14 @@ public class SshOpenSshLiveTest {
             out.write(("SSH-2.0-Legoflow_1.0\r\n").getBytes("UTF-8"));
             out.flush();
 
+            // Add a small delay to let server process
+            Thread.sleep(100);
+
             byte[] kexInit = readPacket(in);
             assertNotNull(kexInit);
             int padLen = kexInit[4] & 0xFF;
             int msgType = kexInit[5] & 0xFF;
-            System.out.println("Server KEXINIT: padLen=" + padLen + ", msgType=" + msgType);
-            assertEquals(20, msgType);
+            assertEquals(20, msgType, "Expected KEXINIT (type 20)");
         }
     }
 
@@ -66,10 +68,13 @@ public class SshOpenSshLiveTest {
             out.write(("SSH-2.0-Legoflow_1.0\r\n").getBytes("UTF-8"));
             out.flush();
 
+            // Add a small delay to let server process
+            Thread.sleep(100);
+
             byte[] serverKexInit = readPacket(in);
             assertNotNull(serverKexInit);
-            
-            // Parse server's KEXINIT
+
+            // Parse server's KEXINIT (skip 4-byte length + 1-byte padLen)
             int padLen = serverKexInit[4] & 0xFF;
             byte[] payload = Arrays.copyOfRange(serverKexInit, 5, serverKexInit.length);
             KexInit serverKex = KexInit.decode(payload);
@@ -77,7 +82,7 @@ public class SshOpenSshLiveTest {
 
             // Create client KEXINIT
             KexInit clientKexInit = KexInit.defaultKexInit();
-            byte[] clientKexBytes = clientKexInit.encode();
+            byte[] clientKexBytes = clientKexInit.encode(true); // strict KEX padding
             System.out.println("Client KEXINIT payload size: " + clientKexBytes.length);
             
             // SSH packet format:
@@ -89,8 +94,13 @@ public class SshOpenSshLiveTest {
             // We need to prepend padLen and add padding
             
             int payloadLen = clientKexBytes.length;
-            int padding = Math.max(4, 8 - ((payloadLen + 1) % 8)); // +1 for padLen byte
-            int totalPacketLen = 1 + payloadLen + padding; // padLen + payload + padding
+            // SSH padding: total (padLen + payload + padding) must be multiple of 8, min padding = 4
+            int totalBeforePadding = 1 + payloadLen;
+            int padding = 8 - (totalBeforePadding % 8);
+            if (padding < 4) {
+                padding += 8;
+            }
+            int totalPacketLen = totalBeforePadding + padding;
             
             byte[] paddedPayload = new byte[totalPacketLen];
             paddedPayload[0] = (byte) padding; // padLen

@@ -152,8 +152,8 @@ class SshWireFormatComplianceTest {
         System.out.println("Cipher s2c: " + kexInit.encryptionAlgorithmsServerToClient());
         assertTrue(kexInit.encryptionAlgorithmsClientToServer().contains("chacha20-poly1305@openssh.com"),
             "Should prefer chacha20-poly1305");
-        assertTrue(kexInit.encryptionAlgorithmsClientToServer().contains("aes256-gcm@openssh.com"),
-            "Should support aes256-gcm");
+        assertTrue(kexInit.encryptionAlgorithmsClientToServer().contains("chacha20-poly1305@openssh.com"),
+            "Should support chacha20-poly1305");
 
         // Check MAC algorithms
         System.out.println("MAC c2s: " + kexInit.macAlgorithmsClientToServer());

@@ -1,8 +1,11 @@
 package ssg.legoflow.ssh.cipher;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import java.util.Arrays;
 import java.security.GeneralSecurityException;
 
 /**
@@ -14,6 +17,13 @@ import java.security.GeneralSecurityException;
  *   <li>Decrypt: uses pktLen (from wire format) as AAD, returns [plaintext]</li>
  * </ul>
  *
+ * <p><b>Nonce construction (OpenSSH convention):</b>
+ * <pre>
+ * nonce = fixed_iv(8 bytes) || (initial_counter + seq)(4 bytes BE)
+ * </pre>
+ * where fixed_iv comes from the first 8 bytes of the derived IV,
+ * and initial_counter comes from the last 4 bytes of the derived IV.
+ *
  * @since 0.1.0
  */
 public final class Aes128Gcm implements SshCipher {
@@ -21,44 +31,56 @@ public final class Aes128Gcm implements SshCipher {
     private static final int TAG_LENGTH_BITS = 128;
     private static final int TAG_LENGTH_BYTES = 16;
     private static final int NONCE_LEN = 12;
-    private static final byte[] GCM_PREFIX = {'G', 'C', 'M', ' '};
 
+    private static final Logger LOG = LoggerFactory.getLogger(Aes128Gcm.class);
     private SecretKeySpec keySpec;
-    private byte[] baseNonce;
-    private long autoSeq = 0;
+    private byte[] baseNonce = new byte[NONCE_LEN];
+    private long seq = 0;
     private byte[] aad = new byte[4];
 
     @Override public String name() { return "aes128-gcm@openssh.com"; }
     @Override public int blockSize() { return 16; }
     @Override public int keySize() { return 16; }
-    @Override public int ivSize() { return 12; }
+    @Override public int ivSize() { return 12; }  // OpenSSH derives 12-byte IVs for AES-GCM
     @Override public boolean isAead() { return true; }
     @Override public int authTagLength() { return TAG_LENGTH_BYTES; }
     @Override public int nonceLen() { return NONCE_LEN; }
 
     @Override
     public void init(byte[] key, byte[] iv, boolean encrypt) {
+        System.err.println("[AES128GCM-INIT] key=" + (key == null ? "null" : Arrays.toString(key)) + " iv=" + (iv == null ? "null" : Arrays.toString(iv)) + " encrypt=" + encrypt);
+        LOG.debug("[AES128GCM-INIT] keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
-        this.baseNonce = new byte[NONCE_LEN];
-        System.arraycopy(GCM_PREFIX, 0, this.baseNonce, 0, 4);
-        int ivCopyLen = Math.min(iv.length, NONCE_LEN - 4);
-        System.arraycopy(iv, 0, this.baseNonce, 4, ivCopyLen);
-        this.autoSeq = 0;
+        // OpenSSH AES-GCM: full 12-byte IV (8 bytes fixed + 4 bytes initial counter)
+        System.arraycopy(iv, 0, this.baseNonce, 0, Math.min(iv.length, NONCE_LEN));
+        System.err.println("[AES128GCM-INIT] baseNonce after copy=" + Arrays.toString(this.baseNonce));
+        this.seq = 0;
     }
 
+    /**
+     * Constructs the GCM nonce per OpenSSH convention:
+     * nonce = IV[0..7] || seq(4 bytes BE)
+     *
+     * OpenSSH cipher-aes-gcm.c:
+     *   memcpy(nonce, iv, ivlen - 4);
+     *   store_u32(nonce + ivlen - 4, seq);
+     */
     private byte[] makeSeqNonce(long seq) {
         byte[] n = new byte[NONCE_LEN];
-        System.arraycopy(baseNonce, 0, n, 0, NONCE_LEN);
-        // XOR first 4 bytes of IV with sequence number (big-endian)
-        for (int i = 0; i < 4; i++) {
-            n[i] = (byte) (n[i] ^ ((seq >> (24 - 8 * i)) & 0xFF));
-        }
+        // First 8 bytes from IV
+        System.arraycopy(baseNonce, 0, n, 0, 8);
+        // Last 4 bytes are the sequence number in big-endian
+        n[8] = (byte) ((seq >> 24) & 0xFF);
+        n[9] = (byte) ((seq >> 16) & 0xFF);
+        n[10] = (byte) ((seq >> 8) & 0xFF);
+        n[11] = (byte) (seq & 0xFF);
+        System.err.println("[AES128GCM-NONCE] baseNonce=" + Arrays.toString(baseNonce) + " seq=" + seq + " nonce=" + Arrays.toString(n));
         return n;
     }
 
     @Override
     public void setSequenceNumber(long seq) {
-        this.autoSeq = seq;
+        this.seq = seq;
     }
 
     @Override
@@ -67,18 +89,18 @@ public final class Aes128Gcm implements SshCipher {
     }
 
     @Override
-    public void clearAad() {
-        java.util.Arrays.fill(this.aad, (byte) 0);
-    }
-
-    @Override
     public byte[] encryptWithAad(byte[] packet, byte[] aad) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            byte[] nonce = makeSeqNonce(seq);
+            System.err.println("[AES128GCM-ENC] seq=" + seq + " nonce=" + java.util.Arrays.toString(nonce) + " aad=" + java.util.Arrays.toString(aad));
+            LOG.debug("[AES128GCM-ENC] seq=" + seq + " nonce=" + java.util.Arrays.toString(nonce) + " aad=" + java.util.Arrays.toString(aad));
             cipher.init(Cipher.ENCRYPT_MODE, keySpec,
-                    new GCMParameterSpec(TAG_LENGTH_BITS, makeSeqNonce(autoSeq++)));
+                    new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             cipher.updateAAD(aad);
-            return cipher.doFinal(packet);
+            byte[] result = cipher.doFinal(packet);
+            LOG.debug("[AES128GCM-ENC] encryptedLen=" + result.length);
+            return result;
         } catch (GeneralSecurityException e) {
             throw new RuntimeException("AES-128-GCM encryption failed: " + e.getMessage(), e);
         }
@@ -91,23 +113,39 @@ public final class Aes128Gcm implements SshCipher {
             if (ctWithTag.length < TAG_LENGTH_BYTES) {
                 throw new RuntimeException("AES-128-GCM decrypt: data too short");
             }
+            byte[] nonce = makeSeqNonce(seq);
+            System.err.println("[AES128GCM-DEC] seq=" + seq + " nonce=" + java.util.Arrays.toString(nonce) + " aad=" + java.util.Arrays.toString(aad) + " ctLen=" + ctWithTag.length);
+            LOG.debug("[AES128GCM-DEC] seq=" + seq + " nonce=" + java.util.Arrays.toString(nonce) + " aad=" + java.util.Arrays.toString(aad) + " ctLen=" + ctWithTag.length);
             cipher.init(Cipher.DECRYPT_MODE, keySpec,
-                    new GCMParameterSpec(TAG_LENGTH_BITS, makeSeqNonce(autoSeq++)));
+                    new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             cipher.updateAAD(aad);
-            return cipher.doFinal(ctWithTag);
+            byte[] result = cipher.doFinal(ctWithTag);
+            LOG.debug("[AES128GCM-DEC] decryptedLen=" + result.length);
+            return result;
         } catch (GeneralSecurityException e) {
             throw new RuntimeException("AES-128-GCM decryption failed: " + e.getMessage(), e);
         }
     }
 
-    // Delegate encrypt/decrypt to encryptedWithAad/decryptWithAad for AEAD mode
     @Override
-    public byte[] encrypt(byte[] data) {
-        return encryptWithAad(data, aad);
+    public byte[] encrypt(byte[] packet) {
+        return encryptWithAad(packet, aad);
     }
 
     @Override
-    public byte[] decrypt(byte[] data) {
-        return decryptWithAad(data, aad);
+    public byte[] decrypt(byte[] ctWithTag) {
+        return decryptWithAad(ctWithTag, aad);
+    }
+
+    @Override
+    public boolean isPayloadOnly() { return false; }
+
+    /** Convert bytes to hex string for debugging. */
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) {
+            sb.append(String.format("%02x ", b));
+        }
+        return sb.toString().trim();
     }
 }

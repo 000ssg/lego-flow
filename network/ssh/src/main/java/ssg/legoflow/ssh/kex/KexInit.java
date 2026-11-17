@@ -76,11 +76,10 @@ public record KexInit(
         // Pad to 388 bytes for strict KEX (kex-strict-c-v00@openssh.com)
         // Per OpenSSH spec, KEXINIT and KEXDH_INIT must be exactly 388 bytes
         if (padToStrictKex && result.length < 388) {
-            result = Arrays.copyOf(result, 388);
-            Arrays.fill(result, result.length - (388 - result.length), 388, (byte) 0);
+            byte[] padded = Arrays.copyOf(result, 388);
+            new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 388));
+            result = padded;
         }
-        System.err.println("[KEXINIT] encoded size=" + result.length + " padToStrictKex=" + padToStrictKex);
-
         return result;
     }
 
@@ -126,32 +125,25 @@ public record KexInit(
         byte[] cookie = new byte[16];
         new SecureRandom().nextBytes(cookie);
 
+        // Algorithm lists tuned to match OpenSSH 8.9p1 server preferences
+        //
+        // CRITICAL: kex-strict-c-v00@openssh.com MUST be included for OpenSSH 8.9+ strict KEX
+        // CRITICAL: ext-info-c MUST be included for proper key exchange info negotiation
+        // Server also has firstKexPacketFollows=0, so client waits for NEWKEYS
         return new KexInit(
                 cookie,
-                List.of("curve25519-sha256", "curve25519-sha256@libssh.org", "curve25519-sha256@openssh.com",
-                        "ecdh-sha2-nistp256", "ecdh-sha2-nistp256@openssh.com",
-                        "ecdh-sha2-nistp384", "ecdh-sha2-nistp384@openssh.com",
-                        "ecdh-sha2-nistp521", "ecdh-sha2-nistp521@openssh.com",
-                        "diffie-hellman-group16-sha512",
-                        "diffie-hellman-group14-sha256",
-                        "ext-info-c",
-                        "kex-strict-c-v00@openssh.com"),
-                List.of("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
-                        "rsa-sha2-512", "rsa-sha2-256"),
-                List.of("chacha20-poly1305@openssh.com", "aes128-ctr", "aes192-ctr", "aes256-ctr",
-                        "aes128-gcm@openssh.com", "aes256-gcm@openssh.com"),
-                List.of("chacha20-poly1305@openssh.com", "aes128-ctr", "aes192-ctr", "aes256-ctr",
-                        "aes128-gcm@openssh.com", "aes256-gcm@openssh.com"),
-                List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
-                        "hmac-sha2-256", "hmac-sha2-512"),
-                List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
-                        "hmac-sha2-256", "hmac-sha2-512"),
-                List.of("none", "zlib@openssh.com", "zlib"),
-                List.of("none", "zlib@openssh.com", "zlib"),
+                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "diffie-hellman-group14-sha256",
+                        "kex-strict-c-v00@openssh.com", "ext-info-c"),
+                List.of("ssh-ed25519"),
+                List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
+                List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
+                List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-256"),
+                List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-256"),
+                List.of("none"),
+                List.of("none"),
                 List.of(),
                 List.of(),
-                false
-        );
+                false);  // firstKexPacketFollows = false
     }
 
     /**

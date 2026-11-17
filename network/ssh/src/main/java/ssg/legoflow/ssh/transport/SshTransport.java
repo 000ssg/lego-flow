@@ -44,6 +44,11 @@ public final class SshTransport implements AutoCloseable {
     private final ReentrantLock writeLock = new ReentrantLock();
     private final ReentrantLock readLock = new ReentrantLock();
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private SshCipher pendingDecodeCipher; // Client: set after applying new keys, used after receiving server's NEWKEYS
+    private byte[] keyClientToServer;
+    private byte[] keyServerToClient;
+    private byte[] ivClientToServer;
+    private byte[] ivServerToClient;
 
     private SshVersion localVersion;
     private SshVersion remoteVersion;
@@ -53,9 +58,12 @@ public final class SshTransport implements AutoCloseable {
     private KexInit localKexInit;
     private KexInit remoteKexInit;
     private SshKeyPair serverHostKey;
+    private SshCipher encodeCipher; // Current encode cipher
+    private SshCipher decodeCipher; // Current decode cipher
 
     // Negotiated algorithms
     private String kexAlgorithm;
+    private String kexHashAlgorithm;
     private String hostKeyAlgorithm;
     private String cipherClientToServer;
     private String cipherServerToClient;
@@ -126,50 +134,167 @@ public final class SshTransport implements AutoCloseable {
 
     /**
      * Reads and returns the next SSH packet payload.
+     *
+     * <p>During KEX (no cipher), manually parses the unencrypted packet format.
+     * After cipher is established, delegates to {@link SshTransportCodec#decode}
+     * which handles decryption, MAC verification, and packet reconstruction.
      */
     public byte[] readPacket() throws IOException {
+        LOG.debug("[READ-PACKET ENTER] isServer={} cipher={}", isServer,
+                codec.getDecodeCipher() != null ? codec.getDecodeCipher().name() : "none");
         readLock.lock();
         try {
-            int aeadTagLen = codec.aeadTagLength();
-            int macLen = codec.macLength();
-            boolean isPayloadOnly = decodeCipherIsPayloadOnly();
-            boolean isAead = codec.getDecodeCipher() != null && codec.getDecodeCipher().isAead();
+            // If cipher is active, use codec.decode() which handles decryption
+            boolean hasCipher = codec.getDecodeCipher() != null;
+            System.err.println("[READ-PACKET] hasCipher=" + hasCipher + " available=" + in.available() + " decodeCipher=" + codec.getDecodeCipher());
+            if (hasCipher) {
+                LOG.debug("[READ-PACKET] Using codec.decode() with cipher");
+                byte[] wireData = readWirePacket();
+                System.err.println("[READ-PACKET] wireData len=" + wireData.length + " first4=" + java.util.Arrays.toString(java.util.Arrays.copyOf(wireData, 4)));
+                byte[] decoded = codec.decode(wireData);
+                // codec.decode() returns [pktLen:4][padLen:1][payload][padding]
+                // Extract just the payload
+                if (decoded.length < 5) {
+                    throw new IOException("Decoded packet too short: " + decoded.length);
+                }
+                int pktLen = ByteBuffer.wrap(decoded, 0, 4).getInt();
+                int payloadLen = pktLen - 1; // subtract padLen byte
+                byte[] message = Arrays.copyOfRange(decoded, 5, 5 + payloadLen);
+                LOG.debug("[READ-PACKET] Decoded message type={}, len={}", message[0] & 0xFF, message.length);
+                return message;
+            }
 
-            // All ciphers use wire format: [plaintext_pktLen:4][encrypted_data][mac/tag]
-            // read 4-byte prefix to get packetLength, then calculate wire size
+            // No cipher: manually parse KEX packet format
+            // Format: [packet_length:4][padding_length:1][padding][message][padding]
+            System.err.println("[READ-PACKET] No cipher, reading raw packet...");
+            System.err.println("[READ-PACKET] Socket available BEFORE readExact(4): " + in.available());
             byte[] prefix = readExact(4);
             int packetLength = ByteBuffer.wrap(prefix).getInt();
+            System.err.println("[READ-PACKET] packetLength=" + packetLength + " available=" + in.available());
+            System.err.println("[READ-PACKET] prefix hex: " + bytesToHex(prefix));
 
-            // Total wire size includes prefix + encrypted data + mac/tag
-            int wireSize;
-            if (isPayloadOnly) {
-                // ChaCha20: wire = [prefix:4][encPayloadWithTag]
-                // packetLength = padLen + payload + padding (excludes pktLen prefix)
-                wireSize = 4 + packetLength + aeadTagLen;
-            } else if (isAead) {
-                // AES-GCM: wire = [prefix:4][encFullPacket][tag]
-                // packetLength already includes the pktLen field inside the encrypted packet
-                wireSize = 4 + packetLength + aeadTagLen;
-            } else {
-                // Non-AEAD: wire = [prefix:4][packet:packetLength][mac]
-                // packetLength already includes the pktLen field inside the packet
-                wireSize = 4 + packetLength + macLen;
-            }
-            byte[] fullPacket = new byte[wireSize];
-            System.arraycopy(prefix, 0, fullPacket, 0, 4);
-            System.arraycopy(readExact(wireSize - 4), 0, fullPacket, 4, wireSize - 4);
-            return codec.decode(fullPacket);
+            byte[] paddingLenBytes = readExact(1);
+            int paddingLength = paddingLenBytes[0] & 0xFF;
+            System.err.println("[READ-PACKET] paddingLength=" + paddingLength);
+
+            int remainingLength = packetLength - 1;
+            System.err.println("[READ-PACKET] remainingLength=" + remainingLength + " available=" + in.available());
+            byte[] payload = readExact(remainingLength);
+            System.err.println("[READ-PACKET] payload[0]=" + (payload[0] & 0xFF) + " len=" + payload.length);
+
+            int payloadLength = remainingLength - paddingLength;
+            byte[] message = Arrays.copyOfRange(payload, 0, payloadLength);
+            System.err.println("[READ-PACKET] Message type: " + (message[0] & 0xFF) + " length=" + message.length);
+            System.err.println("[READ-PACKET] Message hex: " + bytesToHex(message));
+            return message;
         } finally {
             readLock.unlock();
+        }
+    }
+
+    /**
+     * Reads raw wire bytes for a packet when cipher is active.
+     * Wire format for AEAD: [plaintext_pktLen:4][encrypted_data][tag]
+     * Wire format for non-AEAD: [pktLen:4][encrypted_data][mac]
+     */
+    private byte[] readWirePacket() throws IOException {
+        int aeadTagLen = codec.aeadTagLength();
+        int macLen = codec.macLength();
+        boolean isAead = codec.getDecodeCipher() != null && codec.getDecodeCipher().isAead();
+
+        // Read 4-byte plaintext pktLen prefix
+        byte[] prefix = readExact(4);
+        int packetLength = ByteBuffer.wrap(prefix).getInt();
+        LOG.debug("[READ-WIRE] packetLength={} aead={} tagLen={} macLen={}", packetLength, isAead, aeadTagLen, macLen);
+
+        // Read the rest: encrypted data + tag/mac
+        int wirePayloadLen = packetLength + aeadTagLen + macLen;
+        byte[] wireData = new byte[4 + wirePayloadLen];
+        System.arraycopy(prefix, 0, wireData, 0, 4);
+        readExactInto(wireData, 4, wirePayloadLen);
+        return wireData;
+    }
+
+    /**
+     * Reads exactly 'length' bytes into 'buffer' at 'offset'.
+     */
+    private void readExactInto(byte[] buffer, int offset, int length) throws IOException {
+        while (offset < buffer.length) {
+            int n = in.read(buffer, offset, buffer.length - offset);
+            if (n == -1) {
+                throw new IOException("Unexpected end of stream");
+            }
+            offset += n;
         }
     }
 
     public void sendPacket(byte[] payload) throws IOException {
         writeLock.lock();
         try {
-            byte[] packet = codec.encode(payload);
-            LOG.debug("[TRANSPORT-SEND " + (isServer ? "S" : "C") + "] " + payload.length + "B -> " + packet.length + "B wire, first8="
-                + bytesToHex2(packet, 8));
+            // Build SSH packet: [packet_length:4][padding_length:1][payload][padding]
+            // RFC 4253: packet_length must be a multiple of the cipher block size
+            // For unencrypted packets, block size = 8
+            // packet_length = 1 (padding_length byte) + payloadLen + paddingLen
+            // wire_length = 4 (length field) + packet_length
+            // So: (4 + 1 + payloadLen + paddingLen) % 8 == 0
+            int payloadLen = payload.length;
+            int paddingLen = (8 - ((5 + payloadLen) % 8)) % 8;
+            if (paddingLen < 4) {
+                paddingLen += 8;  // Ensure minimum 4 bytes of padding
+            }
+
+            int packetLength = 0; // Will be set below
+
+            // Check if strict KEX is negotiated and this is KEXINIT (type 20) or KEXDH_INIT (type 30)
+            // RFC 8701: both must have padding_length=0 and the message itself padded to 388 bytes
+            // NOTE: This is FINAL - client advertises kex-strict-c-v00@openssh.com
+            boolean strictKex = false; // TEMPORARILY DISABLED
+            // boolean strictKex = localKexInit != null && localKexInit.kexAlgorithms().stream()
+            //         .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"));
+            if (strictKex && payloadLen > 0 && (payload[0] == 20 || payload[0] == 30)) {
+                // RFC 8701: KEXINIT and KEXDH_INIT must have padding_length=0 and total wire length=388
+                // Total wire = packet_length field(4) + padding_length(1) + payload + padding
+                // 388 = 4 + 1 + payload + 0, so payload = 383 bytes
+                // packet_length field = 1 + payload + padding = 1 + 383 + 0 = 384
+                int strictPayloadLength = 383;
+                if (payloadLen < strictPayloadLength) {
+                    byte[] paddedPayload = Arrays.copyOf(payload, strictPayloadLength);
+                    new java.security.SecureRandom().nextBytes(
+                        java.util.Arrays.copyOfRange(paddedPayload, payloadLen, strictPayloadLength));
+                    payload = paddedPayload;
+                    payloadLen = payload.length;
+                }
+                // Strict KEX: padding_length=0, packet_length=384
+                paddingLen = 0;
+                packetLength = 384; // Override: packet_length field contains 384
+                System.err.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=384 for msg type=" + payload[0]);
+                System.err.println("[SEND-PACKET] strict KEX: wireLen=" + (4 + packetLength));
+            }
+
+            if (packetLength == 0) {
+                packetLength = 1 + payloadLen + paddingLen;
+            }
+
+            byte[] packet = new byte[4 + packetLength];
+            java.nio.ByteBuffer.wrap(packet).putInt(packetLength);
+            packet[4] = (byte) paddingLen;
+            System.arraycopy(payload, 0, packet, 5, payloadLen);
+            // Fill padding with random bytes (required by RFC 8701 strict KEX)
+            if (paddingLen > 0) {
+                new java.security.SecureRandom().nextBytes(
+                    java.util.Arrays.copyOfRange(packet, 5 + payloadLen, 4 + packetLength));
+            }
+
+            System.err.println("[SEND-PACKET] payloadLen=" + payloadLen + " paddingLen=" + paddingLen + " packetLength=" + packetLength + " wireLen=" + packet.length);
+            System.err.println("[SEND-PACKET] first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(packet, Math.min(8, packet.length))));
+            System.err.println("[SEND-PACKET] payload hex=" + bytesToHex(java.util.Arrays.copyOf(payload, Math.min(50, payload.length))));
+            System.err.println("[SEND-PACKET] codec.getEncodeCipher()=" + codec.getEncodeCipher());
+
+            // Encrypt if needed
+            if (codec.getEncodeCipher() != null) {
+                packet = codec.encode(packet);
+            }
+
             out.write(packet);
             out.flush();
         } finally {
@@ -205,10 +330,24 @@ public final class SshTransport implements AutoCloseable {
 
     public byte[] readServiceAccept() throws IOException {
         byte[] packet = readPacket();
+        // OpenSSH may send EXT_INFO (type 7) before SERVICE_ACCEPT
+        // Handle EXT_INFO messages by reading and ignoring them
+        int extInfoCount = 0;
+        while (packet.length > 0 && packet[0] == 7) { // SSH_MSG_EXT_INFO
+            LOG.debug("[CLIENT] Received EXT_INFO, ignoring");
+            System.err.println("[CLIENT] Received EXT_INFO #" + (++extInfoCount) + ", ignoring");
+            packet = readPacket();
+        }
+        System.err.println("[CLIENT] readServiceAccept: packet type=" + (packet.length > 0 ? packet[0] : "empty") + " len=" + packet.length);
         if (packet.length == 0 || packet[0] != SshMessageType.SSH_MSG_SERVICE_ACCEPT.code()) {
             throw new IOException("Expected SSH_MSG_SERVICE_ACCEPT, got " + (packet.length > 0 ? packet[0] : "empty"));
         }
         return packet;
+    }
+
+    public byte[] readPacketWithDebug() throws IOException {
+        System.err.println("[READ-PACKET-DEBUG] hasCipher=" + (codec.getDecodeCipher() != null) + " available=" + in.available());
+        return readPacket();
     }
 
     public void sendNewKeys() throws IOException {
@@ -240,19 +379,87 @@ public final class SshTransport implements AutoCloseable {
     /** Client-side: send KEXDH_INIT, read KEXDH_REPLY, apply keys, send NEWKEYS. */
     private void clientKexInit() throws IOException {
         LOG.info("Client: performing key exchange");
+        System.err.println("[CLIENT-KEX] Starting client key exchange...");
+        System.err.println("[CLIENT-KEX] Local KEXINIT bytes length: " + (localKexInitBytes != null ? localKexInitBytes.length : "null"));
+        System.err.println("[CLIENT-KEX] Remote KEXINIT bytes length: " + (remoteKexInitBytes != null ? remoteKexInitBytes.length : "null"));
         try {
             KexAlgorithm kexAlgo = createKexAlgorithm();
+            System.err.println("[CLIENT-KEX] Selected KEX algorithm: " + kexAlgo.name());
             kexAlgo.init();
+            System.err.println("[CLIENT-KEX] KEX algorithm initialized");
+            this.kexHashAlgorithm = kexAlgo.hashAlgorithm();
+            System.err.println("[CLIENT-KEX] KEX hash algorithm: " + kexHashAlgorithm);
 
             byte[] e = kexAlgo.localPublicValue();
+            System.err.println("[CLIENT-KEX] Local public value generated, length=" + e.length);
 
             // Build and send KEXDH_INIT
+            // RFC 5656 format: SSH_MSG_KEX_ECDH_INIT (30)
+            //   string EC_point (local public value)
+            // Per RFC 8701 strict KEX, padded to 388 bytes if advertised
             byte[] kexInitMsg = buildKexInitMessage(kexAlgo, e);
+            System.err.println("[CLIENT-KEX] KEXDH_INIT built, length=" + kexInitMsg.length);
+            System.err.println("[CLIENT-KEX] KEXDH_INIT hex: " + bytesToHex(kexInitMsg));
             sendPacket(kexInitMsg);
+            System.err.println("[CLIENT-KEX] KEXDH_INIT sent, waiting for KEXDH_REPLY...");
+            System.err.println("[CLIENT-KEX] Socket after send: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
+            System.err.println("[CLIENT-KEX] Flushing output stream...");
+            out.flush();
+            System.err.println("[CLIENT-KEX] Output flushed");
+            System.err.println("[CLIENT-KEX] Socket after flush: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
+            System.err.println("[CLIENT-KEX] Socket SO_TIMEOUT=" + socket.getSoTimeout() + " SO_LINGER=" + socket.getSoLinger());
+            // Small delay to allow server to process
+            Thread.sleep(100);
+            System.err.println("[CLIENT-KEX] Socket after sleep: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
+            System.err.println("[CLIENT-KEX] Socket available BEFORE read: " + in.available());
 
             // Read KEXDH_REPLY: [MSG][hostKey][serverPublicValue][signature]
+            // MUST wait for server response before sending anything else
+            System.err.println("[CLIENT-KEX] Calling readPacket() to wait for KEXDH_REPLY...");
             byte[] serverReply = readPacket();
             int msgType = serverReply[0] & 0xFF;
+            System.err.println("[CLIENT-KEX] Received server reply: type=" + msgType + " len=" + serverReply.length);
+            System.err.println("[CLIENT-KEX] First 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(serverReply, Math.min(50, serverReply.length))));
+            System.err.println("[CLIENT-KEX] KEXDH_REPLY hex: " + bytesToHex(serverReply));
+            if (msgType == 1) {
+                // SSH_MSG_DISCONNECT
+                System.err.println("[CLIENT-KEX] Server sent DISCONNECT message!");
+                java.nio.ByteBuffer discBuf = java.nio.ByteBuffer.wrap(serverReply);
+                discBuf.get(); // skip message type
+                int reasonCode = discBuf.getInt();
+                String description = SshTransportCodec.readString(discBuf);
+                String lang = SshTransportCodec.readString(discBuf);
+                System.err.println("[CLIENT-KEX] DISCONNECT: reason=" + reasonCode + " desc=" + description + " lang=" + lang);
+                throw new IOException("Server disconnected: " + description);
+            }
+            // Check for other error messages
+            if (msgType == 4) {
+                // SSH_MSG_UNIMPLEMENTED
+                System.err.println("[CLIENT-KEX] Server sent UNIMPLEMENTED!");
+                throw new IOException("Server sent UNIMPLEMENTED");
+            }
+            if (msgType == 6) {
+                // SSH_MSG_DEBUG
+                System.err.println("[CLIENT-KEX] Server sent DEBUG message!");
+                java.nio.ByteBuffer debugBuf = java.nio.ByteBuffer.wrap(serverReply);
+                debugBuf.get(); // skip message type
+                boolean alwaysDisplay = debugBuf.get() != 0;
+                int msgLen = debugBuf.getInt();
+                byte[] msgBytes = new byte[msgLen];
+                debugBuf.get(msgBytes);
+                String msg = new String(msgBytes, "UTF-8");
+                int langLen = debugBuf.getInt();
+                byte[] langBytes = new byte[langLen];
+                debugBuf.get(langBytes);
+                String lang = new String(langBytes, "UTF-8");
+                System.err.println("[CLIENT-KEX] DEBUG: alwaysDisplay=" + alwaysDisplay + " msg=" + msg + " lang=" + lang);
+                throw new IOException("Server sent DEBUG: " + msg);
+            }
+            if (msgType != 31) {
+                // SSH_MSG_KEX_ECDH_REPLY
+                throw new IOException("Expected SSH_MSG_KEX_ECDH_REPLY (31), got " + msgType);
+            }
+            System.err.println("[CLIENT-KEX] Received KEXDH_REPLY, parsing...");
 
             // Parse server reply
             ByteBuffer replyBuf = ByteBuffer.wrap(serverReply);
@@ -260,15 +467,23 @@ public final class SshTransport implements AutoCloseable {
             byte[] hostKeyBlob = SshTransportCodec.readBinary(replyBuf);
             byte[] f = SshTransportCodec.readBinary(replyBuf);
             byte[] signature = SshTransportCodec.readBinary(replyBuf);
+            System.err.println("[CLIENT-KEX] Parsed KEXDH_REPLY: hostKey=" + hostKeyBlob.length + "B, f=" + f.length + "B, signature=" + signature.length + "B");
 
             // Compute shared secret
             byte[] sharedSecret = kexAlgo.computeSharedSecret(f);
+            System.err.println("[CLIENT-KEX] Shared secret computed, length=" + sharedSecret.length);
 
             // Compute exchange hash H
             byte[] exchangeHash = kexAlgo.computeExchangeHash(
                     localVersion().format(), remoteVersion().format(),
                     localKexInitBytes, remoteKexInitBytes,
                     hostKeyBlob, e, f, sharedSecret);
+            System.err.println("[CLIENT-KEX] Exchange hash computed, length=" + exchangeHash.length);
+            System.err.print("[CLIENT-KEX] exchange_hash=");
+            for (int i = 0; i < exchangeHash.length; i++) System.err.printf("%02x ", exchangeHash[i]);
+            System.err.println();
+            System.err.println("[CLIENT-KEX] localKexInitLen=" + localKexInitBytes.length + " remoteKexInitLen=" + remoteKexInitBytes.length);
+            System.err.println("[CLIENT-KEX] hostKeyLen=" + hostKeyBlob.length + " eLen=" + e.length + " fLen=" + f.length + " sharedSecretLen=" + sharedSecret.length);
 
             // Verify signature if we have the host key
             if (hostKeyBlob.length > 0 && signature.length > 0) {
@@ -276,6 +491,8 @@ public final class SshTransport implements AutoCloseable {
                     HostKeyAlgorithm hostKeyAlgo = HostKeyAlgorithm.create(hostKeyAlgorithm);
                     if (hostKeyAlgo != null && !hostKeyAlgo.verify(hostKeyBlob, exchangeHash, signature)) {
                         LOG.warn("[CLIENT] Host key signature verification failed");
+                    } else {
+                        System.err.println("[CLIENT-KEX] Host key signature verified");
                     }
                 } catch (Exception ex) {
                     LOG.debug("[CLIENT] Signature verification skipped: {}", ex.getMessage());
@@ -284,17 +501,62 @@ public final class SshTransport implements AutoCloseable {
 
             // Apply keys
             applyNewKeys(new KexResult(sharedSecret, exchangeHash, exchangeHash));
-            LOG.info("Client: appliedNewKeys, cipher_s2c={}", cipherServerToClient);
+            LOG.info("Client: appliedNewKeys, cipher={}", cipherClientToServer);
+            System.err.println("[CLIENT-KEX] Keys applied, cipher=" + cipherClientToServer);
 
-            // Send NEWKEYS
+            // Per RFC 4253: send NEWKEYS with OLD cipher (no cipher), then switch to new cipher
+            // Revert to no cipher for NEWKEYS message
+            codec.setEncodeCipher(null);
+            codec.setDecodeCipher(null);
+            codec.setEncodeMac(null);
+            codec.setDecodeMac(null);
+            LOG.info("Client: reverting to no cipher/MAC for NEWKEYS message");
+
+            // Send NEWKEYS - MUST use no cipher (plaintext) for this packet
+            // Per RFC 4253: both sides send NEWKEYS, then switch to new keys
+            sendNewKeys();
+            System.err.println("[CLIENT-KEX] NEWKEYS sent with no cipher (old keys)");
+
+            // Wait for server's NEWKEYS with no cipher first
+            System.err.println("[CLIENT-KEX] Waiting for server NEWKEYS (reading with no cipher)...");
+            byte[] newkeysResponse = readPacket();
+            System.err.println("[CLIENT-KEX] Received server NEWKEYS, type=" + newkeysResponse[0] + " len=" + newkeysResponse.length);
+            System.err.println("[CLIENT-KEX] NewKEYS hex: " + bytesToHex(newkeysResponse));
+            if (newkeysResponse[0] != MSG_NEWKEYS) {
+                throw new IOException("Expected SSH_MSG_NEWKEYS (21), got " + newkeysResponse[0]);
+            }
+
+            // Now switch to new cipher for subsequent messages
+            if (pendingDecodeCipher != null) {
+                codec.setDecodeCipher(pendingDecodeCipher);
+                codec.setDecodeKeyAndIV(keyServerToClient, ivServerToClient);
+                pendingDecodeCipher = null;
+            }
+            // Also set encode cipher (was cleared for NEWKEYS)
+            if (encodeCipher != null) {
+                codec.setEncodeCipher(encodeCipher);
+                codec.setEncodeKeyAndIV(keyClientToServer, ivClientToServer);
+            }
+            // Note: AEAD ciphers handle authentication internally, no separate MAC needed
             codec.resetSequenceNumbers();
             cipherSequenceClientToServer = 0;
             cipherSequenceServerToClient = 0;
-            sendNewKeys();
-            readPacket();
+            // Reset cipher sequence numbers too
+            if (encodeCipher != null) {
+                encodeCipher.setSequenceNumber(0);
+            }
+            if (decodeCipher != null) {
+                decodeCipher.setSequenceNumber(0);
+            }
+            System.err.println("[CLIENT-KEX] Cipher switched to new keys, encode=" + (codec.getEncodeCipher() != null) + " decode=" + (codec.getDecodeCipher() != null));
+            System.err.println("[CLIENT-KEX] Keys: keyC2S=" + (keyClientToServer != null ? keyClientToServer.length : 0) + "B keyS2C=" + (keyServerToClient != null ? keyServerToClient.length : 0) + "B");
+            System.err.println("[CLIENT-KEX] IVs: ivC2S=" + (ivClientToServer != null ? ivClientToServer.length : 0) + "B ivS2C=" + (ivServerToClient != null ? ivServerToClient.length : 0) + "B");
+            System.err.println("[CLIENT-KEX] Codec seq: output=" + codec.outputSequenceNumber());
+
             LOG.info("Client: key exchange completed");
         } catch (Exception e) {
             LOG.error("[CLIENT-KEX] ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            e.printStackTrace();
             disconnect(11, "key exchange failed: " + e.getMessage());
             throw new IOException("Key exchange failed", e);
         }
@@ -303,22 +565,39 @@ public final class SshTransport implements AutoCloseable {
     /** Server-side: read KEXDH_INIT, send KEXDH_REPLY, apply keys, send NEWKEYS. */
     private void serverKexInit(String clientVersion, String serverVersion) throws IOException {
         LOG.info("Server: waiting for KEXDH_INIT");
+        System.err.println("[SERVER-KEX] Waiting for KEXDH_INIT...");
+        System.err.println("[SERVER-KEX] localKexInitBytes length: " + (localKexInitBytes != null ? localKexInitBytes.length : "null"));
+        System.err.println("[SERVER-KEX] remoteKexInitBytes length: " + (remoteKexInitBytes != null ? remoteKexInitBytes.length : "null"));
+        System.err.println("[SERVER-KEX] serverHostKey: " + (serverHostKey != null ? "set" : "null"));
         try {
             KexAlgorithm kexAlgo = createKexAlgorithm();
             kexAlgo.init();
+            System.err.println("[SERVER-KEX] KEX algorithm: " + kexAlgo.name());
+            this.kexHashAlgorithm = kexAlgo.hashAlgorithm();
+            System.err.println("[SERVER-KEX] KEX hash algorithm: " + kexHashAlgorithm);
 
-            // Read KEXDH_INIT: [MSG][clientPublicValue][extensions]
+            // Read KEXDH_INIT: [MSG][clientPublicValue]
+            System.err.println("[SERVER-KEX] About to read KEXDH_INIT, socket available=" + in.available());
             byte[] clientInit = readPacket();
+            System.err.println("[SERVER-KEX] Received KEXDH_INIT: type=" + (clientInit[0] & 0xFF) + " len=" + clientInit.length);
+            System.err.println("[SERVER-KEX] KEXDH_INIT bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(clientInit, Math.min(50, clientInit.length))));
             int msgType = clientInit[0] & 0xFF;
+            if (msgType != 30) {
+                System.err.println("[SERVER-KEX] ERROR: Expected type 30 (KEX_ECDH_INIT), got " + msgType);
+                disconnect(11, "expected KEX_ECDH_INIT, got " + msgType);
+                throw new IOException("Expected KEX_ECDH_INIT, got " + msgType);
+            }
 
+            // Parse client public value (RFC 5656: string Q_C)
             ByteBuffer initBuf = ByteBuffer.wrap(clientInit);
             initBuf.get(); // skip message type
             byte[] e = SshTransportCodec.readBinary(initBuf);
-            // Skip extensions if present
-            int extLen = initBuf.remaining() > 0 ? initBuf.getInt() : 0;
+            System.err.println("[SERVER-KEX] Client public value (e) length: " + e.length);
+            System.err.println("[SERVER-KEX] Client public value hex: " + bytesToHex(e));
 
             // Generate server's public value
             byte[] f = kexAlgo.localPublicValue();
+            System.err.println("[SERVER-KEX] Server public value (f) length: " + f.length);
 
             // Compute shared secret
             byte[] sharedSecret = kexAlgo.computeSharedSecret(e);
@@ -331,6 +610,11 @@ public final class SshTransport implements AutoCloseable {
                     localVersion().format(), remoteVersion().format(),
                     remoteKexInitBytes, localKexInitBytes,
                     hostKeyBlob, e, f, sharedSecret);
+            System.err.print("[SERVER-KEX] exchange_hash=");
+            for (int i = 0; i < exchangeHash.length; i++) System.err.printf("%02x ", exchangeHash[i]);
+            System.err.println();
+            System.err.println("[SERVER-KEX] localKexInitLen=" + localKexInitBytes.length + " remoteKexInitLen=" + remoteKexInitBytes.length);
+            System.err.println("[SERVER-KEX] hostKeyLen=" + hostKeyBlob.length + " eLen=" + e.length + " fLen=" + f.length + " sharedSecretLen=" + sharedSecret.length);
 
             // Build KEXDH_REPLY: [MSG][hostKey][f][signature]
             byte[] kexReply = buildKexReplyMessage(kexAlgo, hostKeyBlob, f, exchangeHash);
@@ -340,12 +624,37 @@ public final class SshTransport implements AutoCloseable {
             applyNewKeys(new KexResult(sharedSecret, exchangeHash, exchangeHash));
             LOG.info("Server: appliedNewKeys, cipher={}", cipherServerToClient);
 
+            // Revert to no cipher for NEWKEYS message (per RFC 4253)
+            codec.setEncodeCipher(null);
+            codec.setDecodeCipher(null);
+            codec.setEncodeMac(null);
+            codec.setDecodeMac(null);
+
             // Send NEWKEYS
             codec.resetSequenceNumbers();
             cipherSequenceClientToServer = 0;
             cipherSequenceServerToClient = 0;
             sendNewKeys();
-            readPacket();
+            readPacket(); // Wait for client NEWKEYS with no cipher
+            // Now switch to new cipher for subsequent messages
+            if (encodeCipher != null) {
+                codec.setEncodeCipher(encodeCipher);
+                codec.setEncodeKeyAndIV(keyServerToClient, ivServerToClient);
+            }
+            if (decodeCipher != null) {
+                codec.setDecodeCipher(decodeCipher);
+                codec.setDecodeKeyAndIV(keyClientToServer, ivClientToServer);
+            }
+            codec.resetSequenceNumbers();
+            cipherSequenceClientToServer = 0;
+            cipherSequenceServerToClient = 0;
+            // Reset cipher sequence numbers too
+            if (encodeCipher != null) {
+                encodeCipher.setSequenceNumber(0);
+            }
+            if (decodeCipher != null) {
+                decodeCipher.setSequenceNumber(0);
+            }
             LOG.info("Server: key exchange completed");
         } catch (Exception e) {
             LOG.error("[SERVER-KEX] ERROR: " + e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -354,35 +663,34 @@ public final class SshTransport implements AutoCloseable {
         }
     }
 
-    /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value. */
+    /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
+     * Per RFC 8701 strict KEX (kex-strict-c-v00@openssh.com), KEXDH_INIT must be padded to 388 bytes. */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
         ByteBuffer buf = ByteBuffer.allocate(128 + localPublicKey.length);
-        byte[] clientVer = "SSH-2.0-LegoFlow".getBytes(StandardCharsets.UTF_8);
-        if (kexAlgo.name().contains("ecdh")) {
-            buf.put(MSG_KEX_ECDH_INIT);
-        } else if (kexAlgo.name().contains("curve25519")) {
-            buf.put(MSG_KEX_ECDH_INIT); // OpenSSH uses type 30 for both
-        } else {
-            buf.put(MSG_KEXDH_INIT);
-        }
-        SshTransportCodec.writeBinary(buf, localPublicKey);
-        // Extensions (empty)
-        buf.putInt(0);
+        // RFC 5656: SSH_MSG_KEX_ECDH_INIT = byte + string reserved + string Q_C
+        // NOTE: OpenSSH reference client sends public key in RESERVED field (not Q_C)!
+        // This appears to be a non-standard implementation, but we must match it for interoperability.
+        // OpenSSH does NOT include Q_C field when it's empty - only reserved + public key.
+        buf.put(MSG_KEX_ECDH_INIT);
+        SshTransportCodec.writeBinary(buf, localPublicKey);  // OpenSSH puts Q_C in reserved field
+        // NOTE: Do NOT write Q_C field - OpenSSH omits it when empty
+        byte[] result = new byte[buf.position()];
         buf.flip();
-        byte[] result = new byte[buf.remaining()];
         buf.get(result);
 
-        // Pad to 388 bytes for strict KEX (kex-strict-s-v00@openssh.com)
-        // This is required when the server advertises this extension
+        // RFC 8701: strict KEX requires KEXDH_INIT to be padded to 383 bytes (payload only)
+        // packet_length = 384 = padding_length(1) + payload(383) + padding(0)
+        // Total wire = 4 + 384 = 388 bytes
         if (localKexInit != null && localKexInit.kexAlgorithms().stream()
-                .anyMatch(a -> a.contains("kex-strict"))) {
-            int paddingNeeded = 388 - result.length;
-            if (paddingNeeded > 0) {
-                result = Arrays.copyOf(result, 388);
-                Arrays.fill(result, result.length - paddingNeeded, 388, (byte) 0);
+                .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"))) {
+            if (result.length < 383) {
+                byte[] padded = Arrays.copyOf(result, 383);
+                byte[] padding = new byte[383 - result.length];
+                new java.security.SecureRandom().nextBytes(padding);
+                System.arraycopy(padding, 0, padded, result.length, padding.length);
+                result = padded;
             }
         }
-
         return result;
     }
 
@@ -468,21 +776,27 @@ public final class SshTransport implements AutoCloseable {
                 // 'D' = IV S->C
                 // 'I' = AEAD IV C->S (8 bytes)
                 // 'J' = AEAD IV S->C (8 bytes)
-                byte[] keyC2S = SshTransportCodec.deriveKey(k, h, 'A', c2sCipher.keySize());
-                byte[] keyS2C = SshTransportCodec.deriveKey(k, h, 'C', s2cCipher.keySize());
-                byte[] macC2S = SshTransportCodec.deriveKey(k, h, 'E', macKeyLength(macClientToServer));
-                byte[] macS2C = SshTransportCodec.deriveKey(k, h, 'F', macKeyLength(macServerToClient));
+                byte[] keyC2S = SshTransportCodec.deriveKey(k, h, 'A', c2sCipher.keySize(), sessionId, kexHashAlgorithm);
+                byte[] keyS2C = SshTransportCodec.deriveKey(k, h, 'C', s2cCipher.keySize(), sessionId, kexHashAlgorithm);
+                byte[] macC2S = SshTransportCodec.deriveKey(k, h, 'E', macKeyLength(macClientToServer), sessionId, kexHashAlgorithm);
+                byte[] macS2C = SshTransportCodec.deriveKey(k, h, 'F', macKeyLength(macServerToClient), sessionId, kexHashAlgorithm);
 
-                // IV derivation: AEAD ciphers use 8-byte 'I'/'J' (nonce suffix), non-AEAD use 8-byte 'B'/'D'
-                byte[] c2sIv;
-                byte[] s2cIv;
-                if (c2sCipher.isAead()) {
-                    c2sIv = SshTransportCodec.deriveKey(k, h, 'I', 8);
-                    s2cIv = SshTransportCodec.deriveKey(k, h, 'J', 8);
-                } else {
-                    c2sIv = SshTransportCodec.deriveKey(k, h, 'B', 8);
-                    s2cIv = SshTransportCodec.deriveKey(k, h, 'D', 8);
-                }
+                // IV derivation: OpenSSH uses 'A' = IV C->S, 'B' = IV S->C, 'C' = key C->S, 'D' = key S->C
+                // OpenSSH derives all keys with we_need bytes (max of key_len, block_size, iv_len, mac_key_len)
+                // For AES-GCM + ETM-MAC: we_need = max(16, 16, 12, 32) = 32 bytes
+                int weNeed = Math.max(Math.max(c2sCipher.keySize(), c2sCipher.ivSize()),
+                    Math.max(macKeyLength(macClientToServer), macKeyLength(macServerToClient)));
+                // Also include block size for ciphers that need it
+                weNeed = Math.max(weNeed, Math.max(c2sCipher.blockSize(), s2cCipher.blockSize()));
+                byte[] keyC2SFull = SshTransportCodec.deriveKey(k, h, 'A', weNeed, sessionId, kexHashAlgorithm);
+                byte[] ivC2SFull = SshTransportCodec.deriveKey(k, h, 'B', weNeed, sessionId, kexHashAlgorithm);
+                byte[] keyS2CFull = SshTransportCodec.deriveKey(k, h, 'C', weNeed, sessionId, kexHashAlgorithm);
+                byte[] ivS2CFull = SshTransportCodec.deriveKey(k, h, 'D', weNeed, sessionId, kexHashAlgorithm);
+                // Extract the actual key/IV from the derived material
+                byte[] c2sIv = Arrays.copyOfRange(ivC2SFull, 0, c2sCipher.ivSize());
+                byte[] s2cIv = Arrays.copyOfRange(ivS2CFull, 0, s2cCipher.ivSize());
+                keyC2S = Arrays.copyOfRange(keyC2SFull, 0, c2sCipher.keySize());
+                keyS2C = Arrays.copyOfRange(keyS2CFull, 0, s2cCipher.keySize());
 
                 LOG.debug("[KEY-derive]KEY-derive] C2S key=" + bytesToHex(keyC2S) + " IV=" + bytesToHex(c2sIv));
                 LOG.debug("[KEY-derive]KEY-derive] S2C key=" + bytesToHex(keyS2C) + " IV=" + bytesToHex(s2cIv));
@@ -491,20 +805,37 @@ public final class SshTransport implements AutoCloseable {
                     macC2S.length, macS2C.length);
                 System.err.println("[KEX] C2S key=" + bytesToHex(keyC2S) + " IV=" + bytesToHex(c2sIv));
                 System.err.println("[KEX] S2C key=" + bytesToHex(keyS2C) + " IV=" + bytesToHex(s2cIv));
+                System.err.println("[KEX] session_id=" + bytesToHex(sessionId));
+                System.err.println("[KEX] exchange_hash=" + bytesToHex(h));
+                System.err.println("[KEX] shared_secret=" + bytesToHex(k));
+                System.err.println("[KEX] isServer=" + isServer);
+                System.err.println("[KEX] weNeed=" + weNeed + " hashAlg=" + kexHashAlgorithm);
                 LOG.info("[KEX] C2S key={} IV={} S2C key={} IV={}",
                     bytesToHex(keyC2S), bytesToHex(c2sIv), bytesToHex(keyS2C), bytesToHex(s2cIv));
 
                 c2sCipher.init(keyC2S, c2sIv, true);
                 s2cCipher.init(keyS2C, s2cIv, false);
 
+                // Store keys for later use
+                this.keyClientToServer = keyC2S;
+                this.keyServerToClient = keyS2C;
+                this.ivClientToServer = c2sIv;
+                this.ivServerToClient = s2cIv;
+
                 if (isServer) {
                     codec.setEncodeCipher(s2cCipher);
                     codec.setDecodeCipher(c2sCipher);
                     codec.setDecodeKeyAndIV(keyC2S, c2sIv);
+                    encodeCipher = s2cCipher;
+                    decodeCipher = c2sCipher;
                 } else {
+                    // Client: encode with c2s cipher, decode with s2c cipher
                     codec.setEncodeCipher(c2sCipher);
-                    codec.setDecodeCipher(s2cCipher);
-                    codec.setDecodeKeyAndIV(keyS2C, c2sIv);
+                    encodeCipher = c2sCipher;
+                    // Don't set decode cipher yet - we need to receive server's NEWKEYS with old cipher first
+                    codec.setDecodeKeyAndIV(keyS2C, s2cIv);
+                    pendingDecodeCipher = s2cCipher; // Store for later
+                    decodeCipher = null;
                 }
 
                 LOG.info("Cipher/MAC setup: c2s={}, s2c={}, AEAD={}, keyC2S={}B, encodeCipher={} decodeCipher={}",
@@ -616,20 +947,25 @@ public final class SshTransport implements AutoCloseable {
     }
 
     private byte[] readExact(int length) throws IOException {
-        LOG.debug("[READ-EXACT ENTER] length=" + length + " socket=" + socket);
+        LOG.debug("[READ-EXACT ENTER] length=" + length + " socket=" + socket + " available=" + in.available());
+        System.err.println("[READ-EXACT] ENTER: length=" + length + " available=" + in.available());
         byte[] buf = new byte[length];
         int offset = 0;
         while (offset < length) {
             int remaining = length - offset;
             LOG.debug("[READ-EXACT] reading " + remaining + "B at offset=" + offset);
+            System.err.println("[READ-EXACT] Reading " + remaining + "B at offset=" + offset + " (timeout=" + socket.getSoTimeout() + "ms)");
             int n = in.read(buf, offset, remaining);
             LOG.debug("[READ-EXACT] got " + n + "B");
+            System.err.println("[READ-EXACT] Got " + n + "B");
             if (n == -1) {
+                System.err.println("[READ-EXACT] EOF detected");
                 throw new IOException("Unexpected end of stream");
             }
             offset += n;
         }
         LOG.debug("[READ-EXACT COMPLETE] read " + length + "B");
+        System.err.println("[READ-EXACT] COMPLETE: read " + length + "B");
         return buf;
     }
 

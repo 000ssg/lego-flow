@@ -52,6 +52,8 @@ public final class SshTransportCodec {
     private byte[] exchangeHash;
     private byte[] decodeKey;
     private byte[] decodeIV;
+    private byte[] encodeKey;
+    private byte[] encodeIv;
     private int wirePktLen = 0;  // pktLen from wire prefix (for no-cipher path)
 
     public SshTransportCodec() {
@@ -84,12 +86,46 @@ public final class SshTransportCodec {
     public SshCipher getDecodeCipher() { return decodeCipher; }
     public SshMac getDecodeMac() { return decodeMac; }
 
-    /** Derives key material per RFC 4253 §7.2, defaulting to 20 bytes. */
-    public static byte[] deriveKey(byte[] km, byte[] h, char c) {
-        return deriveKey(km, h, c, 20);
+    /** Derives key material per OpenSSH key derivation (not RFC 4253).
+     * OpenSSH uses: K1 = HASH(K || H || "A" || session_id), then chained.
+     * This is different from RFC 4253 which uses: K1 = HASH(K || H || "A" || K || count).
+     * Uses the KEX hash algorithm (e.g., SHA-256 for ecdh-sha2-nistp256).
+     */
+    public static byte[] deriveKey(byte[] km, byte[] h, char c, int length, byte[] sessionId, String hashAlg) {
+        try {
+            MessageDigest md = MessageDigest.getInstance(hashAlg != null ? hashAlg : "SHA-1");
+            int mdsz = md.getDigestLength();
+            int total = (length + mdsz - 1) / mdsz; // number of hashes needed
+            byte[] result = new byte[total * mdsz];
+            byte[] chain = new byte[total * mdsz];
+
+            // First hash: K1 = HASH(K || H || "A" || session_id)
+            md.reset();
+            md.update(km);
+            md.update(h);
+            md.update((byte) c);
+            md.update(sessionId != null ? sessionId : new byte[0]);
+            md.digest(result, 0, mdsz);
+            System.arraycopy(result, 0, chain, 0, mdsz);
+
+            // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
+            for (int i = 1; i < total; i++) {
+                md.reset();
+                md.update(km);
+                md.update(h);
+                md.update(chain, 0, i * mdsz);
+                md.digest(result, i * mdsz, mdsz);
+            }
+
+            byte[] key = new byte[length];
+            System.arraycopy(chain, 0, key, 0, length);
+            return key;
+        } catch (Exception e) {
+            throw new RuntimeException("Key derivation failed", e);
+        }
     }
 
-    /** Derives key material per RFC 4253 §7.2. */
+    /** Derives key material per RFC 4253 §7.2 (legacy). */
     public static byte[] deriveKey(byte[] km, byte[] h, char c, int length) {
         int offset = 0;
         int count = 1;
@@ -128,6 +164,11 @@ public final class SshTransportCodec {
     public void setDecodeKeyAndIV(byte[] key, byte[] iv) {
         this.decodeKey = key;
         this.decodeIV = iv;
+    }
+
+    public void setEncodeKeyAndIV(byte[] key, byte[] iv) {
+        this.encodeKey = key;
+        this.encodeIv = iv;
     }
 
     public String getDecodeCipherName() {
@@ -180,14 +221,17 @@ public final class SshTransportCodec {
         if (compression != null) cp = compression.compress(payload);
 
         // 2. Calculate padding
+        // Per RFC 4253 section 6:
+        // packet_length = 1 + payload_length + padding_length
+        // padding_length = block_size - ((5 + payload_length) % block_size)
+        // if padding_length < 4, padding_length += block_size
         int bs = encodeCipher != null ? encodeCipher.blockSize() : 8;
         if (bs < 8) bs = 8;
 
-        int plen = 4 + 1 + cp.length;
-        int padLen = bs - (plen % bs);
-        if (padLen < MIN_PADDING) padLen += bs;
+        int padLen = bs - ((1 + cp.length) % bs);
+        if (padLen < 4) padLen += bs;
 
-        int packetLen = 1 + padLen + cp.length;
+        int packetLen = 1 + cp.length + padLen;
         if (packetLen > MAX_PACKET_SIZE) {
             throw new IllegalArgumentException("Packet too large: " + packetLen);
         }
@@ -203,6 +247,7 @@ public final class SshTransportCodec {
 
         byte[] packetBytes = buf.array();
         byte[] encPktLenBytes = ByteBuffer.allocate(4).putInt(packetLen).array();
+        System.err.println("[CODEC-ENC] packetLen=" + packetLen + " encPktLenBytes=" + java.util.Arrays.toString(encPktLenBytes));
 
         LOG.debug("[CODEC-ENC] seq=" + outputSequenceNumber + " cipher="
             + (encodeCipher != null ? encodeCipher.name() : "none")
@@ -212,6 +257,7 @@ public final class SshTransportCodec {
             + " ETM=" + (encodeMac != null && encodeMac.isEncryptThenMac())
             + " pktBytes=" + packetBytes.length
             + " pktLen=" + packetLen);
+        System.err.println("[CODEC-ENC-DEBUG] outputSeq=" + outputSequenceNumber + " cipher=" + (encodeCipher != null ? encodeCipher.name() : "none"));
 
         // 4. Compute non-AEAD MAC (before encryption, over plaintext packet)
         byte[] macBytes = new byte[0];
@@ -260,7 +306,8 @@ public final class SshTransportCodec {
         }
 
         // 6. Compute ETM MAC (over encrypted data)
-        if (encodeMac != null && encodeMac.isEncryptThenMac()) {
+        // NOTE: AEAD ciphers handle authentication internally, skip ETM MAC
+        if (encodeMac != null && encodeMac.isEncryptThenMac() && encodeCipher == null) {
             LOG.debug("[CODEC-MAC] ETM-ENC seq=" + outputSequenceNumber);
             macBytes = encodeMac.compute(outputSequenceNumber, encrypted);
             LOG.debug("[CODEC-MAC] ETM computed=" + bytesToHex(macBytes, 16));
@@ -397,6 +444,8 @@ public final class SshTransportCodec {
                 // Wire: [unenc_pktLen:4][encrypted_payload_with_tag]
                 // Decrypted = [padLen:1][payload][padding] (no pktLen prefix)
                 // pktLen was already computed in the AEAD branch — use it for AAD.
+                decodeCipher.setSequenceNumber(inputSequenceNumber);
+                System.err.println("[CODEC-DEC] inputSeq=" + inputSequenceNumber + " pktLen=" + pktLen + " encryptedLen=" + encrypted.length);
                 LOG.debug("[CODEC-DEC-PKT] dataHex=" + bytesToHex(data, Math.min(64, data.length)) + " encryptedHex=" + bytesToHex(encrypted, Math.min(64, encrypted.length)));
                 byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(pktLen).array();
                 LOG.debug("[CODEC-DEC] AES-GCM using pktLenFromAEAD=" + pktLen 

@@ -53,8 +53,20 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
             ka.init(keyPair.getPrivate());
             ka.doPhase(remotePub, true);
             byte[] secret = ka.generateSecret();
+            // For P-256, the shared secret is a 32-byte point on the curve.
+            // Convert to fixed-length 32-byte representation (drop leading zeros if present).
             BigInteger K = new BigInteger(1, secret);
-            return DiffieHellmanGroup14.toMpint(K);
+            byte[] bytes = K.toByteArray();
+            if (bytes.length == 33 && bytes[0] == 0) {
+                // Leading zero byte - strip it
+                byte[] result = new byte[32];
+                System.arraycopy(bytes, 1, result, 0, 32);
+                return result;
+            }
+            if (bytes.length == 32) {
+                return bytes;
+            }
+            throw new RuntimeException("Unexpected shared secret length: " + bytes.length);
         } catch (GeneralSecurityException e) {
             throw new RuntimeException("ECDH computation failed", e);
         }
@@ -102,6 +114,23 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
         encoded[0] = 0x04;
         System.arraycopy(x, 0, encoded, 1, fieldSize);
         System.arraycopy(y, 0, encoded, 1 + fieldSize, fieldSize);
+        return encoded;
+    }
+
+    /**
+     * Encodes an EC point in compressed format (0x02 || x) for even Y, (0x03 || x) for odd Y.
+     *
+     * @param point     the EC point
+     * @param fieldSize the field size in bytes (32 for P-256)
+     * @return the encoded point
+     */
+    public static byte[] encodeEcPointCompressed(ECPoint point, int fieldSize) {
+        byte[] x = toFixedLength(point.getAffineX().toByteArray(), fieldSize);
+        // Determine compression prefix based on Y coordinate parity
+        byte prefix = (point.getAffineY().testBit(0)) ? (byte) 0x03 : (byte) 0x02;
+        byte[] encoded = new byte[1 + fieldSize];
+        encoded[0] = prefix;
+        System.arraycopy(x, 0, encoded, 1, fieldSize);
         return encoded;
     }
 

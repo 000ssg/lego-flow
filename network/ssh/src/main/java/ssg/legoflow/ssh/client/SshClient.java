@@ -78,15 +78,22 @@ public final class SshClient implements AutoCloseable {
 
         // Send KEXINIT
         KexInit localKexInit = KexInit.defaultKexInit();
+        byte[] localKexBytes = localKexInit.encode(true);
+        System.err.println("[CLIENT] Local KEXINIT bytes: " + java.util.Arrays.toString(localKexBytes));
         transport.sendKexInit(localKexInit);
 
         // Read remote KEXINIT
         byte[] remoteKexPayload = transport.readPacket();
+        System.err.println("[CLIENT] Received KEXINIT: len=" + remoteKexPayload.length);
+        System.err.println("[CLIENT] KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(remoteKexPayload, Math.min(50, remoteKexPayload.length))));
         KexInit remoteKexInit = KexInit.decode(remoteKexPayload);
         transport.setRemoteKexInitBytes(remoteKexPayload);
 
         // Negotiate algorithms
         transport.negotiateAlgorithms(localKexInit, remoteKexInit);
+        System.err.println("[CLIENT] Negotiated: kex=" + transport.kexAlgorithm());
+        System.err.println("[CLIENT] Local KEXINIT len=" + localKexInit.encode(true).length);
+        System.err.println("[CLIENT] Local KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(localKexInit.encode(true), Math.min(50, localKexInit.encode(true).length))));
 
         // Perform key exchange (DH exchange + applyNewKeys + NEWKEYS)
         transport.performKeyExchange(
@@ -95,7 +102,10 @@ public final class SshClient implements AutoCloseable {
         LOG.debug("Key exchange completed");
         // Request ssh-userauth service
         transport.sendServiceRequest("ssh-userauth");
-        byte[] serviceAccept = transport.readPacket();
+        System.err.println("[CLIENT] Sent SERVICE_REQUEST for ssh-userauth");
+        System.err.println("[CLIENT] Reading SERVICE_ACCEPT with cipher=" + (transport.codec().getDecodeCipher() != null ? transport.codec().getDecodeCipher().name() : "none"));
+        byte[] serviceAccept = transport.readServiceAccept();
+        System.err.println("[CLIENT] Received SERVICE_ACCEPT, type=" + serviceAccept[0] + " len=" + serviceAccept.length);
 
         connection = new SshConnection(transport);
     }

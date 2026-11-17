@@ -56,6 +56,7 @@ class Aes128GcmTest {
 
         cipher.init(key, iv, true);
         byte[] first = cipher.encrypt(data);
+        cipher.setSequenceNumber(1);  // increment sequence number
         byte[] second = cipher.encrypt(data);
 
         assertThat(first).isNotEqualTo(second);

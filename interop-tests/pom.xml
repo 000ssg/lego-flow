@@ -74,6 +74,19 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Apache MINA SSHD client for reference SSH interop tests -->
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-core</artifactId>
+            <version>2.14.0</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-mina</artifactId>
+            <version>2.14.0</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>ssg</groupId>
             <artifactId>lego-flow-dns</artifactId>
@@ -330,8 +343,8 @@
                         <interop.pg.db>legoflow_test</interop.pg.db>
                         <interop.sshd.host>localhost</interop.sshd.host>
                         <interop.sshd.port>2222</interop.sshd.port>
-                        <interop.sshd.user></interop.sshd.user>
-                        <interop.sshd.password></interop.sshd.password>
+                        <interop.sshd.user>legoflow</interop.sshd.user>
+                        <interop.sshd.password>legoflow</interop.sshd.password>
                         <interop.telnet.host>localhost</interop.telnet.host>
                         <interop.telnet.port>2223</interop.telnet.port>
                         <!-- P2 protocols -->
@@ -394,8 +407,8 @@
                         <interop.pg.db>legoflow_test</interop.pg.db>
                         <interop.sshd.host>localhost</interop.sshd.host>
                         <interop.sshd.port>2222</interop.sshd.port>
-                        <interop.sshd.user></interop.sshd.user>
-                        <interop.sshd.password></interop.sshd.password>
+                        <interop.sshd.user>legoflow</interop.sshd.user>
+                        <interop.sshd.password>legoflow</interop.sshd.password>
                         <interop.telnet.host>localhost</interop.telnet.host>
                         <interop.telnet.port>2223</interop.telnet.port>
                         <!-- P2 protocols -->

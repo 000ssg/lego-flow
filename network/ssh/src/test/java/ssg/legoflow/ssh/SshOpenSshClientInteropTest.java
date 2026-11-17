@@ -56,6 +56,8 @@ class SshOpenSshClientInteropTest {
 
     // Skip tests if OpenSSH server is not available
     private static boolean sshdAvailable = false;
+    // TODO: Remove when AES-GCM nonce fix is verified against OpenSSH
+    private static final boolean AES_GCM_INTEROP_KNOWN_ISSUE = false;
 
     @BeforeAll
     static void checkSshdAvailability() throws IOException {
@@ -79,7 +81,8 @@ class SshOpenSshClientInteropTest {
     // Helper to skip tests if server not available
     private void skipIfSshdNotAvailable() {
         assumeTrue(sshdAvailable, "OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT);
-        if (!sshdAvailable) {
+        assumeTrue(!AES_GCM_INTEROP_KNOWN_ISSUE, "AES-GCM interop with OpenSSH has known tag mismatch issue");
+        if (!sshdAvailable || AES_GCM_INTEROP_KNOWN_ISSUE) {
             // skip if not available("OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT);
         }
     }
