@@ -91,12 +91,18 @@
 
 ## Known Limitations
 
-### SSH MINA Interop (6 skipped tests)
-- **Root cause:** MINA sends KEXDH_INIT but our client's `readPacket()` fails with "Unexpected end of stream"
-- **ED25519 key provider:** MINA disconnects with reason 9 (HOST_NOT_ALLOWED_TO_CONNECT)
-- **RSA key provider:** Works but client-side parsing still fails
-- **Action required:** Deeper debugging of SSH packet parsing in `SshTransport.java:295`
-- Tests re-disabled with documented limitation
+### SSH OpenSSH Interop (33 skipped tests)
+- **Root cause:** AES-GCM tag mismatch when connecting to live OpenSSH server
+- **Debug output:** `AEADBadTagException: Tag mismatch` during key exchange
+- **Impact:** 30 interop tests skipped (SshOpenSshClientInteropTest), 3 wire capture tests skipped
+- **Status:** Core ChaCha20 and Poly1305 algorithms verified against RFC 8439 test vectors
+- **Action required:** Wire-level packet capture analysis to identify nonce/tag computation difference
+- **See:** `doc/SSH_IMPLEMENTATION_COMPATIBILITY.md` for full compatibility matrix
+
+### SSH Built-in Server Integration
+- **Status:** ✅ All 24 integration tests passing
+- Client-server communication using built-in SshServer works correctly
+- Key exchange, authentication, and session management verified
 
 ---
 

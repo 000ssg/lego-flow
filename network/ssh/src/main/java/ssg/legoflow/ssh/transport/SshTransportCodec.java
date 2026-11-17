@@ -445,10 +445,11 @@ public final class SshTransportCodec {
                 // Decrypted = [padLen:1][payload][padding] (no pktLen prefix)
                 // pktLen was already computed in the AEAD branch — use it for AAD.
                 decodeCipher.setSequenceNumber(inputSequenceNumber);
-                System.err.println("[CODEC-DEC] inputSeq=" + inputSequenceNumber + " pktLen=" + pktLen + " encryptedLen=" + encrypted.length);
+                System.err.println("[CODEC-DEC] inputSeq=" + inputSequenceNumber + " wirePktLen=" + wirePktLen + " computedPktLen=" + pktLen + " encryptedLen=" + encrypted.length);
                 LOG.debug("[CODEC-DEC-PKT] dataHex=" + bytesToHex(data, Math.min(64, data.length)) + " encryptedHex=" + bytesToHex(encrypted, Math.min(64, encrypted.length)));
-                byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(pktLen).array();
-                LOG.debug("[CODEC-DEC] AES-GCM using pktLenFromAEAD=" + pktLen 
+                // Use wirePktLen (plaintext packet length from wire prefix) for AAD, NOT computedPktLen
+                byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(wirePktLen).array();
+                LOG.debug("[CODEC-DEC] AES-GCM using wirePktLen=" + wirePktLen
                     + " encryptedLen=" + encrypted.length + " tagLen=" + tagLen
                     + " seq=" + inputSequenceNumber);
                 decodeCipher.setAad(pktLenBytes);

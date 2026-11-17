@@ -295,7 +295,14 @@ public final class SshTransport implements AutoCloseable {
 
             // Encrypt if needed
             if (codec.getEncodeCipher() != null) {
-                packet = codec.encode(packet);
+                // For AEAD ciphers (AES-GCM), codec.encode() expects just the payload,
+                // not the full packet with pktLen prefix. It builds the full packet itself.
+                // For non-AEAD ciphers, pass the full packet.
+                if (codec.getEncodeCipher().isAead()) {
+                    packet = codec.encode(payload);
+                } else {
+                    packet = codec.encode(packet);
+                }
             }
 
             out.write(packet);
@@ -681,19 +688,9 @@ public final class SshTransport implements AutoCloseable {
         buf.flip();
         buf.get(result);
 
-        // RFC 8701: strict KEX requires KEXDH_INIT to be padded to 383 bytes (payload only)
-        // packet_length = 384 = padding_length(1) + payload(383) + padding(0)
-        // Total wire = 4 + 384 = 388 bytes
-        if (localKexInit != null && localKexInit.kexAlgorithms().stream()
-                .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"))) {
-            if (result.length < 383) {
-                byte[] padded = Arrays.copyOf(result, 383);
-                byte[] padding = new byte[383 - result.length];
-                new java.security.SecureRandom().nextBytes(padding);
-                System.arraycopy(padding, 0, padded, result.length, padding.length);
-                result = padded;
-            }
-        }
+        // Do NOT add padding here - let sendPacket handle padding calculation
+        // The payload should be exactly: 1 (msg) + 4 (reserved length) + 65 (reserved data) = 70 bytes
+        // sendPacket will add padding_length=5 to make packet_length=76 (divisible by 8)
         return result;
     }
 
