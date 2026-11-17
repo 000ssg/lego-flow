@@ -54,9 +54,9 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
     @Override
     public byte[] localPublicValue() {
         ECPublicKey pub = (ECPublicKey) keyPair.getPublic();
-        // OpenSSH uses compressed EC point format (0x02 or 0x03 prefix)
-        // Compressed format: 33 bytes (1 prefix + 32 x-coordinate)
-        return encodeEcPointCompressed(pub.getW(), 32);
+        // OpenSSH 8.9p1 server expects uncompressed EC point format (0x04 prefix)
+        // Uncompressed format: 65 bytes (1 prefix + 32 x + 32 y)
+        return encodeEcPoint(pub.getW(), 32);
     }
 
     @Override

@@ -247,17 +247,13 @@ public final class SshTransport implements AutoCloseable {
 
             // Check if strict KEX is negotiated and this is KEXINIT (type 20) or KEXDH_INIT (type 30)
             // RFC 8701: both must have padding_length=0 and the message itself padded to 388 bytes
-            // TEMPORARILY DISABLED to debug basic KEX
-            boolean strictKex = false; // localKexInit != null && localKexInit.kexAlgorithms().stream()
-            //         .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"));
+            boolean strictKex = localKexInit != null && localKexInit.kexAlgorithms().stream()
+                    .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"));
             if (strictKex && payloadLen > 0 && (payload[0] == 20 || payload[0] == 30)) {
                 // RFC 8701: KEXINIT and KEXDH_INIT must have padding_length=0 and total wire length=388
                 // Total wire = packet_length field(4) + padding_length(1) + payload + padding
                 // 388 = 4 + 1 + payload + 0, so payload = 383 bytes
                 // packet_length field = 1 + payload + padding = 1 + 383 + 0 = 384
-                // NOTE: Some implementations (like KexInit.encode) pad to 388 bytes (payload only)
-                // In that case, packet_length = 1 + 388 + 0 = 389, wire = 4 + 389 = 393
-                // But OpenSSH expects payload = 383 bytes, so we normalize:
                 int strictPayloadLength = 383;
                 if (payloadLen > strictPayloadLength) {
                     // Truncate to 383 bytes (remove extra padding)
