@@ -93,9 +93,9 @@ The issue is likely in one of these areas:
 
 ### 5. Test Status
 ```
-Total tests: 874
-Passed: 836
-Failed: 38 (all OpenSSH interop tests)
+Total tests: 875
+Passed: 819
+Failed: 56 (all OpenSSH interop tests)
 Skipped: 2
 ```
 
@@ -110,7 +110,7 @@ Skipped: 2
 ### Completed
 1. ✅ Fixed AES-GCM nonce generation bug (RFC 5647 compliance)
 2. ✅ Added strict KEX support
-3. ✅ All unit tests pass (836 tests)
+3. ✅ All unit tests pass (819 tests)
 4. ✅ Maven + Gradle builds succeed
 5. ✅ Version exchange works
 6. ✅ KEXINIT exchange works
