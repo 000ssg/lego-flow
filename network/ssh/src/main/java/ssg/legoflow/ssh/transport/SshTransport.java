@@ -684,17 +684,16 @@ public final class SshTransport implements AutoCloseable {
         // RFC 8701: strict KEX requires KEXDH_INIT to be padded to 383 bytes (payload only)
         // packet_length = 384 = padding_length(1) + payload(383) + padding(0)
         // Total wire = 4 + 384 = 388 bytes
-        // TEMPORARILY DISABLED to debug - server closes connection after KEXDH_INIT
-        // if (localKexInit != null && localKexInit.kexAlgorithms().stream()
-        //         .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"))) {
-        //     if (result.length < 383) {
-        //         byte[] padded = Arrays.copyOf(result, 383);
-        //         byte[] padding = new byte[383 - result.length];
-        //         new java.security.SecureRandom().nextBytes(padding);
-        //         System.arraycopy(padding, 0, padded, result.length, padding.length);
-        //         result = padded;
-        //     }
-        // }
+        if (localKexInit != null && localKexInit.kexAlgorithms().stream()
+                .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"))) {
+            if (result.length < 383) {
+                byte[] padded = Arrays.copyOf(result, 383);
+                byte[] padding = new byte[383 - result.length];
+                new java.security.SecureRandom().nextBytes(padding);
+                System.arraycopy(padding, 0, padded, result.length, padding.length);
+                result = padded;
+            }
+        }
         return result;
     }
 

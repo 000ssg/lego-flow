@@ -7,7 +7,6 @@ import java.security.*;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.*;
 import javax.crypto.KeyAgreement;
-
 /**
  * ECDH key exchange using nistp256 curve with SHA-256 (RFC 5656).
  *
@@ -16,19 +15,8 @@ import javax.crypto.KeyAgreement;
 public final class EcdhSha2Nistp256 implements KexAlgorithm {
 
     private static final String CURVE_NAME = "secp256r1";
-
-    // P-256 field prime: p = 2^256 - 2^224 + 2^192 + 2^96 - 1
-    private static final BigInteger P_256 = new BigInteger(
-        "FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16);
-
-    // P-256 curve coefficient a = -3 mod p
-    private static final BigInteger A_256 = P_256.subtract(BigInteger.valueOf(3));
-
-    // P-256 curve coefficient b
-    private static final BigInteger B_256 = new BigInteger(
-        "5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16);
-
     private KeyPair keyPair;
+    private byte[] sharedSecret;
 
     @Override
     public String name() {
@@ -54,8 +42,6 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
     @Override
     public byte[] localPublicValue() {
         ECPublicKey pub = (ECPublicKey) keyPair.getPublic();
-        // OpenSSH 8.9p1 server expects uncompressed EC point format (0x04 prefix)
-        // Uncompressed format: 65 bytes (1 prefix + 32 x + 32 y)
         return encodeEcPoint(pub.getW(), 32);
     }
 
@@ -149,72 +135,31 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
     }
 
     /**
-     * Decodes an EC public key from compressed or uncompressed point format.
+     * Decodes an EC public key from uncompressed point format.
      *
-     * @param encoded   the encoded point (0x02/0x03 for compressed, 0x04 for uncompressed)
+     * @param encoded   the encoded point (0x04 || x || y)
      * @param curveName the curve name (e.g., "secp256r1")
      * @return the EC public key
      */
     public static ECPublicKey decodeEcPublicKey(byte[] encoded, String curveName)
             throws GeneralSecurityException {
-        int prefix = encoded[0] & 0xFF;
-        ECPoint point;
-
-        if (prefix == 0x04) {
-            // Uncompressed format: 0x04 || x || y
-            int fieldSize = (encoded.length - 1) / 2;
-            byte[] xBytes = new byte[fieldSize];
-            byte[] yBytes = new byte[fieldSize];
-            System.arraycopy(encoded, 1, xBytes, 0, fieldSize);
-            System.arraycopy(encoded, 1 + fieldSize, yBytes, 0, fieldSize);
-            point = new ECPoint(new BigInteger(1, xBytes), new BigInteger(1, yBytes));
-        } else if (prefix == 0x02 || prefix == 0x03) {
-            // Compressed format: 0x02/0x03 || x
-            // Java's EC implementation can handle compressed points
-            point = decodeCompressedPoint(encoded, curveName);
-        } else {
-            throw new IllegalArgumentException("Invalid EC point prefix: 0x" + Integer.toHexString(prefix));
+        if (encoded[0] != 0x04) {
+            throw new IllegalArgumentException("Only uncompressed EC points are supported");
         }
+        int fieldSize = (encoded.length - 1) / 2;
+        byte[] xBytes = new byte[fieldSize];
+        byte[] yBytes = new byte[fieldSize];
+        System.arraycopy(encoded, 1, xBytes, 0, fieldSize);
+        System.arraycopy(encoded, 1 + fieldSize, yBytes, 0, fieldSize);
+        BigInteger x = new BigInteger(1, xBytes);
+        BigInteger y = new BigInteger(1, yBytes);
 
         KeyFactory kf = KeyFactory.getInstance("EC");
         AlgorithmParameters params = AlgorithmParameters.getInstance("EC");
         params.init(new ECGenParameterSpec(curveName));
         ECParameterSpec spec = params.getParameterSpec(ECParameterSpec.class);
-        ECPublicKeySpec pubSpec = new ECPublicKeySpec(point, spec);
+        ECPublicKeySpec pubSpec = new ECPublicKeySpec(new ECPoint(x, y), spec);
         return (ECPublicKey) kf.generatePublic(pubSpec);
-    }
-
-    /**
-     * Decodes a compressed EC point by recovering y from x.
-     * For P-256: y^2 = x^3 - 3x + b (mod p)
-     */
-    private static ECPoint decodeCompressedPoint(byte[] encoded, String curveName)
-            throws GeneralSecurityException {
-        int fieldSize = encoded.length - 1;
-        byte[] xBytes = new byte[fieldSize];
-        System.arraycopy(encoded, 1, xBytes, 0, fieldSize);
-        BigInteger x = new BigInteger(1, xBytes);
-        boolean yIsOdd = (encoded[0] & 0xFF) == 0x03;
-
-        // Compute y^2 = x^3 + ax + b (mod p)
-        BigInteger y2 = x.multiply(x).multiply(x)
-                .add(A_256.multiply(x))
-                .add(B_256)
-                .mod(P_256);
-
-        // Compute square root modulo p
-        // For P-256, p ≡ 3 (mod 4), so: y = y2^((p+1)/4) mod p
-        BigInteger exponent = P_256.add(BigInteger.ONE).shiftRight(2);
-        BigInteger y = y2.modPow(exponent, P_256);
-
-        // Ensure y has the correct parity
-        if (!y.testBit(0) && yIsOdd) {
-            y = P_256.subtract(y);
-        } else if (y.testBit(0) && !yIsOdd) {
-            y = P_256.subtract(y);
-        }
-
-        return new ECPoint(x, y);
     }
 
     public static byte[] toFixedLength(byte[] input, int length) {
