@@ -150,8 +150,9 @@ public final class SshTransport implements AutoCloseable {
             if (hasCipher) {
                 LOG.debug("[READ-PACKET] Using codec.decode() with cipher");
                 byte[] wireData = readWirePacket();
-                System.err.println("[READ-PACKET] wireData len=" + wireData.length + " first4=" + java.util.Arrays.toString(java.util.Arrays.copyOf(wireData, 4)));
+                System.err.println("[READ-PACKET] wireData len=" + wireData.length + " first4=" + java.util.Arrays.toString(java.util.Arrays.copyOf(wireData, 4)) + " first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(wireData, 8)));
                 byte[] decoded = codec.decode(wireData);
+                System.err.println("[READ-PACKET] decoded len=" + decoded.length + " decoded[0..8]=" + java.util.Arrays.toString(java.util.Arrays.copyOf(decoded, 8)));
                 // codec.decode() returns [pktLen:4][padLen:1][payload][padding]
                 // Extract just the payload
                 if (decoded.length < 5) {
@@ -231,6 +232,19 @@ public final class SshTransport implements AutoCloseable {
     public void sendPacket(byte[] payload) throws IOException {
         writeLock.lock();
         try {
+            // For AEAD ciphers (AES-GCM), codec.encode() handles packet building
+            // For non-AEAD ciphers, build packet here
+            if (codec.getEncodeCipher() != null && codec.getEncodeCipher().isAead()) {
+                // AEAD: codec builds the full packet with wire prefix
+                System.err.println("[SEND-PACKET] AEAD cipher, passing payload to codec.encode()");
+                System.err.println("[SEND-PACKET] payloadLen=" + payload.length + " payload hex=" + bytesToHex(java.util.Arrays.copyOf(payload, Math.min(50, payload.length))));
+                byte[] packet = codec.encode(payload);
+                System.err.println("[SEND-PACKET] encoded packet len=" + packet.length + " first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(packet, Math.min(8, packet.length))));
+                out.write(packet);
+                out.flush();
+                return;
+            }
+
             // Build SSH packet: [packet_length:4][padding_length:1][payload][padding]
             // RFC 4253: packet_length must be a multiple of the cipher block size
             // For unencrypted packets, block size = 8
@@ -295,14 +309,7 @@ public final class SshTransport implements AutoCloseable {
 
             // Encrypt if needed
             if (codec.getEncodeCipher() != null) {
-                // For AEAD ciphers (AES-GCM), codec.encode() expects just the payload,
-                // not the full packet with pktLen prefix. It builds the full packet itself.
-                // For non-AEAD ciphers, pass the full packet.
-                if (codec.getEncodeCipher().isAead()) {
-                    packet = codec.encode(payload);
-                } else {
-                    packet = codec.encode(packet);
-                }
+                packet = codec.encode(packet);
             }
 
             out.write(packet);

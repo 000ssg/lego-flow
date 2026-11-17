@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.security.GeneralSecurityException;
 
@@ -46,35 +47,50 @@ public final class Aes128Gcm implements SshCipher {
     @Override public int authTagLength() { return TAG_LENGTH_BYTES; }
     @Override public int nonceLen() { return NONCE_LEN; }
 
+    /**
+     * Fixed 8-byte nonce prefix (first 8 bytes of IV).
+     */
+    private final byte[] fixedNonce = new byte[8];
+    /**
+     * Initial counter (last 4 bytes of IV).
+     */
+    private long initialCounter = 0;
+
     @Override
     public void init(byte[] key, byte[] iv, boolean encrypt) {
         System.err.println("[AES128GCM-INIT] key=" + (key == null ? "null" : Arrays.toString(key)) + " iv=" + (iv == null ? "null" : Arrays.toString(iv)) + " encrypt=" + encrypt);
         LOG.debug("[AES128GCM-INIT] keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
-        // OpenSSH AES-GCM: full 12-byte IV (8 bytes fixed + 4 bytes initial counter)
-        System.arraycopy(iv, 0, this.baseNonce, 0, Math.min(iv.length, NONCE_LEN));
-        System.err.println("[AES128GCM-INIT] baseNonce after copy=" + Arrays.toString(this.baseNonce));
+        // OpenSSH AES-GCM: IV is 12 bytes = fixed_nonce(8) || initial_counter(4)
+        System.arraycopy(iv, 0, fixedNonce, 0, 8);
+        // Extract initial counter from last 4 bytes of IV
+        this.initialCounter = ByteBuffer.wrap(iv, 8, 4).getInt() & 0xFFFFFFFFL;
+        System.err.println("[AES128GCM-INIT] fixedNonce=" + Arrays.toString(fixedNonce) + " initialCounter=" + initialCounter);
         this.seq = 0;
     }
 
     /**
      * Constructs the GCM nonce per OpenSSH convention:
-     * nonce = IV[0..7] || seq(4 bytes BE)
+     * nonce = fixed_nonce(8) || (initial_counter + seq)(4 bytes BE)
      *
      * OpenSSH cipher-aes-gcm.c:
      *   memcpy(nonce, iv, ivlen - 4);
      *   store_u32(nonce + ivlen - 4, seq);
+     *
+     * Note: OpenSSH uses seq as the counter directly (not initial_counter + seq).
+     * The IV's last 4 bytes ARE the initial counter, and seq starts from there.
      */
     private byte[] makeSeqNonce(long seq) {
         byte[] n = new byte[NONCE_LEN];
-        // First 8 bytes from IV
-        System.arraycopy(baseNonce, 0, n, 0, 8);
-        // Last 4 bytes are the sequence number in big-endian
-        n[8] = (byte) ((seq >> 24) & 0xFF);
-        n[9] = (byte) ((seq >> 16) & 0xFF);
-        n[10] = (byte) ((seq >> 8) & 0xFF);
-        n[11] = (byte) (seq & 0xFF);
-        System.err.println("[AES128GCM-NONCE] baseNonce=" + Arrays.toString(baseNonce) + " seq=" + seq + " nonce=" + Arrays.toString(n));
+        // First 8 bytes are the fixed nonce
+        System.arraycopy(fixedNonce, 0, n, 0, 8);
+        // Last 4 bytes are (initial_counter + seq) in big-endian
+        long counter = initialCounter + seq;
+        n[8] = (byte) ((counter >> 24) & 0xFF);
+        n[9] = (byte) ((counter >> 16) & 0xFF);
+        n[10] = (byte) ((counter >> 8) & 0xFF);
+        n[11] = (byte) (counter & 0xFF);
+        System.err.println("[AES128GCM-NONCE] fixedNonce=" + Arrays.toString(fixedNonce) + " initialCounter=" + initialCounter + " seq=" + seq + " counter=" + counter + " nonce=" + Arrays.toString(n));
         return n;
     }
 
