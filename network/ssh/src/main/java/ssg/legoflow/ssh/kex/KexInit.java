@@ -133,7 +133,7 @@ public record KexInit(
         // Server also has firstKexPacketFollows=0, so client waits for NEWKEYS
         return new KexInit(
                 cookie,
-                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "diffie-hellman-group14-sha256",
+                List.of("curve25519-sha256", "curve25519-sha256@libssh.org", "ecdh-sha2-nistp256",
                         "kex-strict-c-v00@openssh.com",
                         "ext-info-c"),
                 List.of("ssh-ed25519"),
