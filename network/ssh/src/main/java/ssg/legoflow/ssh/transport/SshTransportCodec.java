@@ -164,11 +164,19 @@ public final class SshTransportCodec {
     public void setDecodeKeyAndIV(byte[] key, byte[] iv) {
         this.decodeKey = key;
         this.decodeIV = iv;
+        System.err.println("[CODEC] setDecodeKeyAndIV called, key=" + (key != null ? java.util.Arrays.toString(key) : "null") + " iv=" + (iv != null ? java.util.Arrays.toString(iv) : "null"));
+        System.err.println("[CODEC] setDecodeKeyAndIV stack:");
+        for (StackTraceElement ste : Thread.currentThread().getStackTrace()) {
+            System.err.println("    at " + ste);
+        }
+        // Don't re-initialize the cipher here - it was already initialized in SshTransport.applyNewKeys
+        // The cipher instance was created and initialized there, we just need to store the key/IV for reference
     }
 
     public void setEncodeKeyAndIV(byte[] key, byte[] iv) {
         this.encodeKey = key;
         this.encodeIv = iv;
+        // Don't re-initialize the cipher here - it was already initialized in SshTransport.applyNewKeys
     }
 
     public String getDecodeCipherName() {
@@ -445,23 +453,16 @@ public final class SshTransportCodec {
                 // Decrypted = [padLen:1][payload][padding] (no pktLen prefix)
                 // pktLen was already computed in the AEAD branch — use it for AAD.
                 decodeCipher.setSequenceNumber(inputSequenceNumber);
-                System.err.println("[CODEC-DEC] inputSeq=" + inputSequenceNumber + " wirePktLen=" + wirePktLen + " computedPktLen=" + pktLen + " encryptedLen=" + encrypted.length);
-                LOG.debug("[CODEC-DEC-PKT] dataHex=" + bytesToHex(data, Math.min(64, data.length)) + " encryptedHex=" + bytesToHex(encrypted, Math.min(64, encrypted.length)));
                 // Use wirePktLen (plaintext packet length from wire prefix) for AAD, NOT computedPktLen
                 byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(wirePktLen).array();
-                LOG.debug("[CODEC-DEC] AES-GCM using wirePktLen=" + wirePktLen
-                    + " encryptedLen=" + encrypted.length + " tagLen=" + tagLen
-                    + " seq=" + inputSequenceNumber);
+                LOG.debug("[CODEC-DEC] AES-GCM seq=" + inputSequenceNumber
+                    + " pktLen=" + wirePktLen + " encryptedLen=" + encrypted.length);
                 decodeCipher.setAad(pktLenBytes);
-                LOG.debug("[CODEC-DEC] AES-GCM encryptedOnly=" + bytesToHex(encrypted, Math.min(64, encrypted.length)) + " encryptedLen=" + encrypted.length);
                 byte[] decrypted = decodeCipher.decryptWithAad(encrypted, pktLenBytes);
-                LOG.debug("[CODEC-DEC CIPHER] AES-GCM seq=" + inputSequenceNumber
-                    + " decLen=" + decrypted.length);
                 // Reconstruct: [pktLen:4][padLen:1][payload][padding]
                 packetBytes = new byte[4 + decrypted.length];
                 System.arraycopy(pktLenBytes, 0, packetBytes, 0, 4);
                 System.arraycopy(decrypted, 0, packetBytes, 4, decrypted.length);
-                LOG.debug("[CODEC-DEC RECONSTRUCT] pktLen=" + pktLen + " total=" + packetBytes.length);
             } else {
                 // AES-CTR: standard full-packet mode
                 packetBytes = decodeCipher.decrypt(encrypted);

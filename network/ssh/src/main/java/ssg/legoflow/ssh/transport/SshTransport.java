@@ -146,47 +146,30 @@ public final class SshTransport implements AutoCloseable {
         try {
             // If cipher is active, use codec.decode() which handles decryption
             boolean hasCipher = codec.getDecodeCipher() != null;
-            System.err.println("[READ-PACKET] hasCipher=" + hasCipher + " available=" + in.available() + " decodeCipher=" + codec.getDecodeCipher());
             if (hasCipher) {
                 LOG.debug("[READ-PACKET] Using codec.decode() with cipher");
                 byte[] wireData = readWirePacket();
-                System.err.println("[READ-PACKET] wireData len=" + wireData.length + " first4=" + java.util.Arrays.toString(java.util.Arrays.copyOf(wireData, 4)) + " first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(wireData, 8)));
                 byte[] decoded = codec.decode(wireData);
-                System.err.println("[READ-PACKET] decoded len=" + decoded.length + " decoded[0..8]=" + java.util.Arrays.toString(java.util.Arrays.copyOf(decoded, 8)));
-                // codec.decode() returns [pktLen:4][padLen:1][payload][padding]
-                // Extract just the payload
-                if (decoded.length < 5) {
-                    throw new IOException("Decoded packet too short: " + decoded.length);
-                }
-                int pktLen = ByteBuffer.wrap(decoded, 0, 4).getInt();
-                int payloadLen = pktLen - 1; // subtract padLen byte
-                byte[] message = Arrays.copyOfRange(decoded, 5, 5 + payloadLen);
-                LOG.debug("[READ-PACKET] Decoded message type={}, len={}", message[0] & 0xFF, message.length);
-                return message;
+                // codec.decode() already extracts and returns the payload
+                // No need to parse pktLen prefix again
+                LOG.debug("[READ-PACKET] Decoded message type={}, len={}", decoded[0] & 0xFF, decoded.length);
+                return decoded;
             }
 
             // No cipher: manually parse KEX packet format
             // Format: [packet_length:4][padding_length:1][padding][message][padding]
-            System.err.println("[READ-PACKET] No cipher, reading raw packet...");
-            System.err.println("[READ-PACKET] Socket available BEFORE readExact(4): " + in.available());
             byte[] prefix = readExact(4);
             int packetLength = ByteBuffer.wrap(prefix).getInt();
-            System.err.println("[READ-PACKET] packetLength=" + packetLength + " available=" + in.available());
-            System.err.println("[READ-PACKET] prefix hex: " + bytesToHex(prefix));
 
             byte[] paddingLenBytes = readExact(1);
             int paddingLength = paddingLenBytes[0] & 0xFF;
-            System.err.println("[READ-PACKET] paddingLength=" + paddingLength);
 
             int remainingLength = packetLength - 1;
-            System.err.println("[READ-PACKET] remainingLength=" + remainingLength + " available=" + in.available());
             byte[] payload = readExact(remainingLength);
-            System.err.println("[READ-PACKET] payload[0]=" + (payload[0] & 0xFF) + " len=" + payload.length);
 
             int payloadLength = remainingLength - paddingLength;
             byte[] message = Arrays.copyOfRange(payload, 0, payloadLength);
-            System.err.println("[READ-PACKET] Message type: " + (message[0] & 0xFF) + " length=" + message.length);
-            System.err.println("[READ-PACKET] Message hex: " + bytesToHex(message));
+            LOG.debug("[READ-PACKET] Message type: {} length={}", message[0] & 0xFF, message.length);
             return message;
         } finally {
             readLock.unlock();
@@ -569,6 +552,7 @@ public final class SshTransport implements AutoCloseable {
             System.err.println("[CLIENT-KEX] Keys: keyC2S=" + (keyClientToServer != null ? keyClientToServer.length : 0) + "B keyS2C=" + (keyServerToClient != null ? keyServerToClient.length : 0) + "B");
             System.err.println("[CLIENT-KEX] IVs: ivC2S=" + (ivClientToServer != null ? ivClientToServer.length : 0) + "B ivS2C=" + (ivServerToClient != null ? ivServerToClient.length : 0) + "B");
             System.err.println("[CLIENT-KEX] Codec seq: output=" + codec.outputSequenceNumber());
+            System.err.println("[CLIENT-KEX] Codec decodeKey=" + (codec.getDecodeKey() != null ? java.util.Arrays.toString(codec.getDecodeKey()) : "null"));
 
             LOG.info("Client: key exchange completed");
         } catch (Exception e) {
@@ -833,16 +817,20 @@ public final class SshTransport implements AutoCloseable {
                     codec.setEncodeCipher(s2cCipher);
                     codec.setDecodeCipher(c2sCipher);
                     codec.setDecodeKeyAndIV(keyC2S, c2sIv);
+                    codec.setEncodeKeyAndIV(keyS2C, s2cIv); // FIX: Set encode key for S2C
                     encodeCipher = s2cCipher;
                     decodeCipher = c2sCipher;
+                    System.out.println("[SERVER-KEX] Setting server ciphers: encode=S2C key=" + java.util.Arrays.toString(keyS2C) + " decode=C2S key=" + java.util.Arrays.toString(keyC2S));
                 } else {
                     // Client: encode with c2s cipher, decode with s2c cipher
                     codec.setEncodeCipher(c2sCipher);
+                    codec.setEncodeKeyAndIV(keyC2S, c2sIv); // FIX: Set encode key for C2S
                     encodeCipher = c2sCipher;
                     // Don't set decode cipher yet - we need to receive server's NEWKEYS with old cipher first
                     codec.setDecodeKeyAndIV(keyS2C, s2cIv);
                     pendingDecodeCipher = s2cCipher; // Store for later
                     decodeCipher = null;
+                    System.out.println("[CLIENT-KEX] Setting client ciphers: encode=C2S key=" + java.util.Arrays.toString(keyC2S) + " decode=S2C key=" + java.util.Arrays.toString(keyS2C));
                 }
 
                 LOG.info("Cipher/MAC setup: c2s={}, s2c={}, AEAD={}, keyC2S={}B, encodeCipher={} decodeCipher={}",

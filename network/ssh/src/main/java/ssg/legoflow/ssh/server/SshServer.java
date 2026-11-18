@@ -274,14 +274,20 @@ public final class SshServer implements AutoCloseable {
                 transport.remoteVersion().toString(),
                 transport.localVersion().toString());
             System.out.println("[SERVER-CONNECTION] Key exchange completed");
+            System.out.println("[SERVER-CONNECTION] Cipher state: encodeCipher=" + (transport.codec().getEncodeCipher() != null ? transport.codec().getEncodeCipher().name() : "null") + " decodeCipher=" + (transport.codec().getDecodeCipher() != null ? transport.codec().getDecodeCipher().name() : "null"));
+            System.out.println("[SERVER-CONNECTION] Cipher seq: output=" + transport.codec().outputSequenceNumber() + " input=" + transport.codec().inputSequenceNumber());
             // Handle service request for ssh-userauth
             System.out.println("[SERVER-CONNECTION] About to read service request");
             byte[] serviceReq = transport.readPacket();
+            System.out.println("[SERVER-CONNECTION] Read service request, type=" + (serviceReq.length > 0 ? serviceReq[0] : "empty"));
             transport.sendServiceAccept("ssh-userauth");
+            System.out.println("[SERVER-CONNECTION] Sent SERVICE_ACCEPT, cipher state after send: encodeCipher=" + (transport.codec().getEncodeCipher() != null ? transport.codec().getEncodeCipher().name() : "null"));
 
             System.out.println("[SERVER-CONNECTION] About to read auth request");
             // Handle authentication
             byte[] authReq = transport.readPacket();
+            System.out.println("[SERVER-CONNECTION] Auth request: type=" + (authReq.length > 0 ? authReq[0] : "empty") + " len=" + authReq.length);
+            System.out.println("[SERVER-CONNECTION] Auth request first bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(authReq, Math.min(50, authReq.length))));
             String authenticatedUser = handleAuth(transport, authReq);
             if (authenticatedUser == null) {
                 return; // auth failed, connection closed
@@ -315,6 +321,7 @@ public final class SshServer implements AutoCloseable {
         String username = SshTransportCodec.readString(buf);
         String serviceName = SshTransportCodec.readString(buf);
         String method = SshTransportCodec.readString(buf);
+        System.out.println("[SERVER-AUTH] username=" + username + " service=" + serviceName + " method=" + method);
 
         if ("password".equals(method) && authContext != null) {
             SshTransportCodec.readBoolean(buf); // skip 'new password' flag
