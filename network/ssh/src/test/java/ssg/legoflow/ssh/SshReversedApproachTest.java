@@ -121,6 +121,11 @@ class SshReversedApproachTest {
         System.out.println("KEXDH_INIT first 20 bytes: " + bytesToHex(kexdhInit, 20));
         sendPacket(sock, kexdhInit);
         System.out.println("KEXDH_INIT sent");
+        System.out.println("Socket after send: closed=" + sock.isClosed() + " inputShutdown=" + sock.isInputShutdown());
+        System.out.println("Socket available BEFORE read: " + sock.getInputStream().available());
+        Thread.sleep(100);
+        System.out.println("Socket available AFTER sleep: " + sock.getInputStream().available());
+        System.out.println("Socket after sleep: closed=" + sock.isClosed() + " inputShutdown=" + sock.isInputShutdown());
 
         // Wait for KEXDH_REPLY
         System.out.println("\nWaiting for KEXDH_REPLY...");
@@ -165,65 +170,69 @@ class SshReversedApproachTest {
     // Helper methods
     private byte[] readPacket(Socket sock) throws IOException {
         InputStream in = sock.getInputStream();
-        byte[] data = new byte[4];
+        // Read packet_length (4 bytes)
+        byte[] lenBytes = new byte[4];
         int total = 0;
         while (total < 4) {
-            int n = in.read(data, total, 4 - total);
+            int n = in.read(lenBytes, total, 4 - total);
             if (n == -1) throw new IOException("Unexpected EOF");
             total += n;
         }
-        int pktLen = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16) |
-                     ((data[2] & 0xFF) << 8) | (data[3] & 0xFF);
+        int packetLength = ((lenBytes[0] & 0xFF) << 24) | ((lenBytes[1] & 0xFF) << 16) |
+                    ((lenBytes[2] & 0xFF) << 8) | (lenBytes[3] & 0xFF);
 
-        byte[] pkt = new byte[pktLen];
+        // Read payload: [padding_length:1][payload][padding]
+        byte[] pkt = new byte[packetLength];
         total = 0;
-        while (total < pktLen) {
-            int n = in.read(pkt, total, pktLen - total);
+        while (total < packetLength) {
+            int n = in.read(pkt, total, packetLength - total);
             if (n == -1) throw new IOException("Unexpected EOF");
             total += n;
         }
 
-        // For unencrypted packets, decode the packet:
-        // [packet_length][padding_length][payload][padding][MAC(0)]
-        // pktLen is the packet_length field, which includes padding_length + payload + padding
-        // But we read pktLen bytes AFTER the length field, so pkt includes:
-        // [padding_length][payload][padding]
+        // Extract payload (skip padding_length byte at start)
         int padLen = pkt[0] & 0xFF;
-        int payloadLen = pktLen - 1 - padLen; // -1 for padding_length byte
+        int payloadLen = packetLength - 1 - padLen;
         if (payloadLen < 0 || payloadLen > pkt.length) {
-            throw new IOException("Invalid packet: padLen=" + padLen + " pktLen=" + pktLen);
+            throw new IOException("Invalid packet: padLen=" + padLen + " packetLength=" + packetLength);
         }
         return java.util.Arrays.copyOfRange(pkt, 1, 1 + payloadLen);
     }
 
     private void sendPacket(Socket sock, byte[] payloadData) throws IOException {
         OutputStream out = sock.getOutputStream();
-        // SSH packet format: [4 bytes length][1 byte pad len][payload][pad][MAC]
-        // For unencrypted: length = padLen + payloadLen + padLen + MACLen (0)
+        // SSH packet format: [packet_length:4][padding_length:1][payload][padding]
+        // padding_length must be >= 4, and (1 + payloadLen + paddingLen) % 8 == 0
         int payloadLen = payloadData.length;
-        int padLen = 16 - ((payloadLen + 1) % 16); // minimum 16 bytes padding for unencrypted
-        if (padLen < 4) padLen += 16; // ensure at least 4 bytes
-        int totalLen = 1 + payloadLen + padLen; // length field = padLen + payloadLen + padLen
+        int paddingLen;
+        int packetLength;
 
-        // Write length
-        byte[] lenBytes = new byte[4];
-        lenBytes[0] = (byte) ((totalLen >> 24) & 0xFF);
-        lenBytes[1] = (byte) ((totalLen >> 16) & 0xFF);
-        lenBytes[2] = (byte) ((totalLen >> 8) & 0xFF);
-        lenBytes[3] = (byte) (totalLen & 0xFF);
-        out.write(lenBytes);
+        // Check if this is strict KEX (KEXINIT with 388-byte payload)
+        boolean strictKex = payloadLen == 388 && payloadData[0] == 20;
+        if (strictKex) {
+            // Strict KEX: padding_length=0, packet_length=384
+            paddingLen = 0;
+            packetLength = 384;
+            System.out.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=384 for msg type=" + payloadData[0]);
+        } else {
+            paddingLen = (8 - ((5 + payloadLen) % 8)) % 8;
+            if (paddingLen < 4) {
+                paddingLen += 8;
+            }
+            packetLength = 1 + payloadLen + paddingLen;
+        }
 
-        // Write padding length
-        out.write(padLen);
-
-        // Write payload
-        out.write(payloadData);
-
-        // Write padding
-        byte[] padding = new byte[padLen];
-        new SecureRandom().nextBytes(padding);
-        out.write(padding);
-
+        byte[] packet = new byte[4 + packetLength];
+        java.nio.ByteBuffer.wrap(packet).putInt(packetLength);
+        packet[4] = (byte) paddingLen;
+        System.arraycopy(payloadData, 0, packet, 5, Math.min(payloadLen, packetLength - 1));
+        if (!strictKex) {
+            new SecureRandom().nextBytes(java.util.Arrays.copyOfRange(packet, 5 + payloadLen, packet.length));
+        }
+        System.out.println("[SEND-PACKET] payloadLen=" + payloadLen + " paddingLen=" + paddingLen + " packetLength=" + packetLength + " wireLen=" + packet.length);
+        System.out.println("[SEND-PACKET] first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(packet, Math.min(8, packet.length))));
+        System.out.println("[SEND-PACKET] payload hex=" + bytesToHex(java.util.Arrays.copyOf(payloadData, Math.min(50, payloadData.length)), 50));
+        out.write(packet);
         out.flush();
     }
 
@@ -240,8 +249,7 @@ class SshReversedApproachTest {
     private byte[] buildKexdhInit(byte[] pubKey) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         baos.write(30); // MSG_KEX_ECDH_INIT
-        writeBinary(baos, new byte[0]); // reserved empty string
-        writeBinary(baos, pubKey);
+        writeBinary(baos, pubKey); // EC point with length prefix
 
         byte[] result = baos.toByteArray();
 
