@@ -215,7 +215,8 @@ class SshReversedApproachTest {
             packetLength = 384;
             System.out.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=384 for msg type=" + payloadData[0]);
         } else {
-            paddingLen = (8 - ((5 + payloadLen) % 8)) % 8;
+            // Correct formula: (1 + payloadLen + paddingLen) % 8 == 0
+            paddingLen = (8 - ((1 + payloadLen) % 8)) % 8;
             if (paddingLen < 4) {
                 paddingLen += 8;
             }
