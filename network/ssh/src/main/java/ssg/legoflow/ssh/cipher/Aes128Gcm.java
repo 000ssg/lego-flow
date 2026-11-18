@@ -62,9 +62,15 @@ public final class Aes128Gcm implements SshCipher {
         LOG.debug("[AES128GCM-INIT] keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
         // OpenSSH AES-GCM: IV is 12 bytes = fixed_nonce(8) || initial_counter(4)
-        System.arraycopy(iv, 0, fixedNonce, 0, 8);
+        // Handle short IV gracefully (pad with zeros)
+        int nonceLen = Math.min(8, iv.length);
+        System.arraycopy(iv, 0, fixedNonce, 0, nonceLen);
         // Extract initial counter from last 4 bytes of IV
-        this.initialCounter = ByteBuffer.wrap(iv, 8, 4).getInt() & 0xFFFFFFFFL;
+        if (iv.length >= 12) {
+            this.initialCounter = ByteBuffer.wrap(iv, 8, 4).getInt() & 0xFFFFFFFFL;
+        } else {
+            this.initialCounter = 0;
+        }
         System.err.println("[AES128GCM-INIT] fixedNonce=" + Arrays.toString(fixedNonce) + " initialCounter=" + initialCounter);
         this.seq = 0;
     }

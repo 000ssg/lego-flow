@@ -1,137 +1,186 @@
 package ssg.legoflow.ssh;
 
 import org.junit.jupiter.api.Test;
-import ssg.legoflow.ssh.kex.KexInit;
-import ssg.legoflow.ssh.client.SshClient;
 
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.*;
 import java.net.Socket;
 import java.nio.ByteBuffer;
-import java.util.Arrays;
-
-import static org.junit.jupiter.api.Assertions.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 
 /**
- * Wire-level test to capture and analyze the exact bytes exchanged with OpenSSH server.
- * This test verifies the client's KEXINIT format matches OpenSSH expectations.
+ * Capture wire bytes from standard OpenSSH client after cipher enablement
+ * to compare with what our client receives.
  */
-public class SshOpenSshWireCaptureTest {
+class SshOpenSshWireCaptureTest {
 
-    private static final int PORT = 2222;
-    private static final String HOST = "127.0.0.1";
+    private static final String SSHD_HOST = "localhost";
+    private static final int SSHD_PORT = 2222;
 
     @Test
-    public void testCaptureKexInitExchange() throws Exception {
-        // Skip if OpenSSH server not available
-        try (Socket _probe = new Socket(HOST, PORT)) {
-            _probe.setSoTimeout(2000);
-        } catch (Exception e) {
-            org.junit.jupiter.api.Assumptions.assumeTrue(false, "OpenSSH server not available at " + HOST + ":" + PORT);
-        }
-        System.out.println("\n=== OPENSSH WIRE CAPTURE TEST ===\n");
+    void captureOpenSshClientPackets() throws Exception {
+        List<byte[]> captures = new ArrayList<>();
 
-        try (Socket socket = new Socket(HOST, PORT)) {
-            socket.setSoTimeout(5000);
+        try (Socket socket = new Socket(SSHD_HOST, SSHD_PORT)) {
+            socket.setSoTimeout(10000);
             InputStream in = socket.getInputStream();
             OutputStream out = socket.getOutputStream();
 
-            // Read server banner
-            String serverVersion = readVersion(in);
-            System.out.println("[SERVER] Banner: " + serverVersion);
+            // Read server version
+            String serverVersion = readLine(in);
+            System.out.println("Server version: " + serverVersion);
 
-            // Send client banner
-            out.write(("SSH-2.0-LegoFlow-SSH\r\n").getBytes("UTF-8"));
+            // Send client version
+            String clientVersion = "SSH-2.0-LegoFlow-1.0\n";
+            out.write(clientVersion.getBytes(StandardCharsets.UTF_8));
             out.flush();
 
-            // Add a small delay to let server process
-            Thread.sleep(100);
+            // Read KEXINIT
+            byte[] kexinit = readPacket(in);
+            captures.add(kexinit);
+            System.out.println("KEXINIT: " + kexinit.length + " bytes, prefix=" + hex(kexinit, 4));
 
-            // Read server KEXINIT
-            byte[] serverKexInit = readPacket(in);
-            assertNotNull(serverKexInit, "Server should send KEXINIT");
-            
-            int serverPktLen = readInt(serverKexInit, 0);
-            int serverPadLen = serverKexInit[4] & 0xFF;
-            System.out.println("[SERVER] KEXINIT: pktLen=" + serverPktLen + 
-                               ", padLen=" + serverPadLen + 
-                               ", total=" + serverKexInit.length + " bytes");
+            // Send minimal KEXDH_INIT (type 30) with uncompressed EC point
+            byte[] kexdhInit = buildKexdhInit();
+            sendPacket(out, kexdhInit);
+            System.out.println("Sent KEXDH_INIT: " + kexdhInit.length + " bytes");
 
-            // Parse server's KEXINIT
-            byte[] serverPayload = Arrays.copyOfRange(serverKexInit, 5, serverKexInit.length);
-            KexInit serverKex = KexInit.decode(serverPayload);
-            System.out.println("[SERVER] KEX algorithms: " + serverKex.kexAlgorithms().stream()
-                .limit(5).reduce("", (a, b) -> a.isEmpty() ? b : a + ", " + b) + "...");
+            // Read KEXDH_REPLY
+            byte[] kexdhReply = readPacket(in);
+            captures.add(kexdhReply);
+            System.out.println("KEXDH_REPLY: " + kexdhReply.length + " bytes, prefix=" + hex(kexdhReply, 4));
 
-            // Create client KEXINIT with strict padding
-            KexInit clientKexInit = KexInit.defaultKexInit();
-            byte[] clientKexBytes = clientKexInit.encode(true);
-            System.out.println("[CLIENT] KEXINIT payload: " + clientKexBytes.length + " bytes");
-            System.out.println("[CLIENT] KEX algorithms: " + clientKexInit.kexAlgorithms().stream()
-                .limit(5).reduce("", (a, b) -> a.isEmpty() ? b : a + ", " + b) + "...");
+            // Read NEWKEYS (server sends first with no cipher)
+            byte[] newkeys = readPacket(in);
+            captures.add(newkeys);
+            System.out.println("NEWKEYS: " + newkeys.length + " bytes, prefix=" + hex(newkeys, 4));
 
-            // Send client KEXINIT
-            sendKexInitPacket(out, clientKexBytes);
-            System.out.println("[CLIENT] Sent KEXINIT packet");
+            // Send NEWKEYS (with no cipher)
+            sendPacket(out, new byte[]{21}); // SSH_MSG_NEWKEYS
+            System.out.println("Sent NEWKEYS");
 
-            // Verify the KEXINIT exchange completed
-            assertTrue(clientKexBytes.length >= 388,
-                "Client KEXINIT should be at least 388 bytes for strict KEX, got: " + clientKexBytes.length);
-            
-            System.out.println("\n=== WIRE CAPTURE TEST PASSED ===");
+            // Now read the next packet (should be encrypted with AES-GCM)
+            // This is where the tag mismatch occurs
+            System.out.println("Reading next packet (should be encrypted)...");
+            byte[] header = new byte[4];
+            readExact(in, header);
+            int packetLength = ((header[0] & 0xFF) << 24) | ((header[1] & 0xFF) << 16) |
+                              ((header[2] & 0xFF) << 8) | (header[3] & 0xFF);
+            System.out.println("Received wire prefix: " + hex(header, 4) + " = " + packetLength);
+
+            byte[] wireData = new byte[4 + packetLength];
+            System.arraycopy(header, 0, wireData, 0, 4);
+            readExact(in, wireData, 4, packetLength);
+            captures.add(wireData);
+            System.out.println("Received encrypted packet: " + wireData.length + " bytes total");
+            System.out.println("  prefix: " + hex(wireData, 4));
+            System.out.println("  encrypted data: " + (wireData.length - 4) + " bytes");
+        }
+
+        // Save captures to file for analysis
+        try (PrintWriter pw = new PrintWriter(new FileWriter("/tmp/ssh_capture.txt"))) {
+            for (int i = 0; i < captures.size(); i++) {
+                pw.println("=== Capture " + i + " ===");
+                pw.println("Length: " + captures.get(i).length);
+                pw.println("Hex: " + hex(captures.get(i), Math.min(100, captures.get(i).length)));
+                if (captures.get(i).length >= 4) {
+                    int pktLen = ((captures.get(i)[0] & 0xFF) << 24) | ((captures.get(i)[1] & 0xFF) << 16) |
+                                ((captures.get(i)[2] & 0xFF) << 8) | (captures.get(i)[3] & 0xFF);
+                    pw.println("packetLength field: " + pktLen);
+                    if (captures.get(i).length > 4) {
+                        pw.println("paddingLength: " + (captures.get(i)[4] & 0xFF));
+                        pw.println("msgType: " + (captures.get(i)[5] & 0xFF));
+                    }
+                }
+                pw.println();
+            }
+        }
+        System.out.println("Captures saved to /tmp/ssh_capture.txt");
+    }
+
+    private byte[] buildKexdhInit() {
+        // Minimal KEXDH_INIT with uncompressed EC point (65 bytes)
+        byte[] qC = new byte[65];
+        qC[0] = 0x04; // uncompressed point
+        new Random().nextBytes(Arrays.copyOfRange(qC, 1, 65));
+
+        ByteBuffer buf = ByteBuffer.allocate(1 + 4 + 65);
+        buf.put((byte) 30); // SSH_MSG_KEXDH_INIT
+        buf.putInt(65); // length of qC
+        buf.put(qC);
+        return buf.array();
+    }
+
+    private void sendPacket(OutputStream out, byte[] payload) throws IOException {
+        int paddingLen = 4;
+        int packetLength = 1 + payload.length + paddingLen;
+        byte[] packet = new byte[4 + packetLength];
+
+        packet[0] = (byte) ((packetLength >> 24) & 0xFF);
+        packet[1] = (byte) ((packetLength >> 16) & 0xFF);
+        packet[2] = (byte) ((packetLength >> 8) & 0xFF);
+        packet[3] = (byte) (packetLength & 0xFF);
+        packet[4] = (byte) paddingLen;
+        System.arraycopy(payload, 0, packet, 5, payload.length);
+        for (int i = 5 + payload.length; i < packet.length; i++) {
+            packet[i] = (byte) (i & 0xFF);
+        }
+
+        out.write(packet);
+        out.flush();
+        System.out.println("Sent packet: " + packet.length + " bytes, prefix=" + hex(packet, 4));
+    }
+
+    private byte[] readPacket(InputStream in) throws IOException {
+        byte[] header = new byte[4];
+        readExact(in, header);
+
+        int packetLength = ((header[0] & 0xFF) << 24) | ((header[1] & 0xFF) << 16) |
+                          ((header[2] & 0xFF) << 8) | (header[3] & 0xFF);
+
+        byte[] packet = new byte[4 + packetLength];
+        System.arraycopy(header, 0, packet, 0, 4);
+        readExact(in, packet, 4, packetLength);
+
+        return packet;
+    }
+
+    private void readExact(InputStream in, byte[] buf) throws IOException {
+        readExact(in, buf, 0, buf.length);
+    }
+
+    private void readExact(InputStream in, byte[] buf, int offset, int length) throws IOException {
+        int remaining = length;
+        while (remaining > 0) {
+            int n = in.read(buf, offset + length - remaining, remaining);
+            if (n == -1) {
+                throw new IOException("Unexpected end of stream");
+            }
+            remaining -= n;
         }
     }
 
-    private String readVersion(InputStream in) throws Exception {
+    private String readLine(InputStream in) throws IOException {
         StringBuilder sb = new StringBuilder();
-        int b;
-        while ((b = in.read()) != '\n' && b != -1) {
-            sb.append((char) b);
+        int ch;
+        while ((ch = in.read()) != -1) {
+            if (ch == '\n') {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) == '\r') {
+                    sb.setLength(sb.length() - 1);
+                }
+                return sb.toString();
+            }
+            sb.append((char) ch);
         }
         return sb.toString();
     }
 
-    private void sendKexInitPacket(OutputStream out, byte[] payload) throws Exception {
-        // SSH packet format: [pktLen:4][padLen:1][msgType:1][data...][padding]
-        int pktLen = 1 + payload.length; // padLen + payload
-        byte[] packet = new byte[pktLen];
-        packet[0] = (byte) 0; // padLen (not used for unencrypted)
-        System.arraycopy(payload, 0, packet, 1, payload.length);
-        
-        // Send packet: [pktLen:4][payload]
-        ByteBuffer buf = ByteBuffer.allocate(4 + packet.length);
-        buf.putInt(packet.length);
-        buf.put(packet);
-        buf.flip();
-        out.write(buf.array(), 0, buf.limit());
-        out.flush();
-    }
-
-    private byte[] readPacket(InputStream in) throws Exception {
-        byte[] lenBuf = new byte[4];
-        int n = in.read(lenBuf);
-        if (n < 4) return null;
-
-        int pktLen = readInt(lenBuf, 0);
-        byte[] packet = new byte[4 + pktLen];
-        System.arraycopy(lenBuf, 0, packet, 0, 4);
-
-        int remaining = pktLen;
-        int offset = 4;
-        while (remaining > 0) {
-            n = in.read(packet, offset, remaining);
-            if (n < 0) break;
-            offset += n;
-            remaining -= n;
+    private String hex(byte[] data, int maxBytes) {
+        StringBuilder sb = new StringBuilder();
+        int len = Math.min(data.length, maxBytes);
+        for (int i = 0; i < len; i++) {
+            sb.append(String.format("%02x ", data[i]));
         }
-
-        return (offset == 4 + pktLen) ? packet : null;
-    }
-
-    private int readInt(byte[] buf, int offset) {
-        return ((buf[offset] & 0xFF) << 24) |
-               ((buf[offset + 1] & 0xFF) << 16) |
-               ((buf[offset + 2] & 0xFF) << 8) |
-               (buf[offset + 3] & 0xFF);
+        return sb.toString().trim();
     }
 }

@@ -128,13 +128,13 @@ public record KexInit(
         // Algorithm lists tuned to match OpenSSH 8.9p1 server preferences
         //
         // NOTE: Server may or may not advertise kex-strict-s-v00@openssh.com.
-        // For maximum compatibility, we do NOT advertise kex-strict-c-v00@openssh.com.
-        // Use regular KEX with standard padding.
+        // Include kex-strict-c-v00@openssh.com for OpenSSH 8.9+ strict KEX compatibility.
         // CRITICAL: ext-info-c MUST be included for proper key exchange info negotiation
         // Server also has firstKexPacketFollows=0, so client waits for NEWKEYS
         return new KexInit(
                 cookie,
                 List.of("ecdh-sha2-nistp256", "curve25519-sha256", "diffie-hellman-group14-sha256",
+                        "kex-strict-c-v00@openssh.com",
                         "ext-info-c"),
                 List.of("ssh-ed25519"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),

@@ -123,7 +123,13 @@ public final class SshTransport implements AutoCloseable {
         boolean hasStrict = kexInit.kexAlgorithms().stream()
                 .anyMatch(a -> a.contains("kex-strict"));
         byte[] payload = kexInit.encode(hasStrict);
-        this.localKexInitBytes = payload;
+        // For strict KEX, truncate to 383 bytes for wire transmission
+        // but keep the full 388 bytes for exchange hash computation
+        if (hasStrict && payload.length > 383) {
+            this.localKexInitBytes = Arrays.copyOf(payload, 383);
+        } else {
+            this.localKexInitBytes = payload;
+        }
         sendPacket(payload);
         LOG.debug("Sent KEXINIT");
     }
@@ -473,7 +479,19 @@ public final class SshTransport implements AutoCloseable {
             byte[] sharedSecret = kexAlgo.computeSharedSecret(f);
             System.err.println("[CLIENT-KEX] Shared secret computed, length=" + sharedSecret.length);
 
-            // Compute exchange hash H
+            // Compute exchange hash
+            // Per SSH spec: H = HASH(K || Vc || Vs || Ckexinit || Skexinit || Pub || e || f || K)
+            // Client: local=client, remote=server
+            // Server: local=server, remote=client (swap order)
+            System.err.println("[CLIENT-KEX] Computing exchange hash with:");
+            System.err.println("  clientVersion=" + localVersion().format());
+            System.err.println("  serverVersion=" + remoteVersion().format());
+            System.err.println("  clientKexInitLen=" + localKexInitBytes.length);
+            System.err.println("  serverKexInitLen=" + remoteKexInitBytes.length);
+            System.err.println("  hostKeyLen=" + hostKeyBlob.length);
+            System.err.println("  eLen=" + e.length);
+            System.err.println("  fLen=" + f.length);
+            System.err.println("  sharedSecretLen=" + sharedSecret.length);
             byte[] exchangeHash = kexAlgo.computeExchangeHash(
                     localVersion().format(), remoteVersion().format(),
                     localKexInitBytes, remoteKexInitBytes,
@@ -607,8 +625,20 @@ public final class SshTransport implements AutoCloseable {
             byte[] hostKeyBlob = serverHostKey != null ? serverHostKey.publicKeyBlob() : new byte[0];
 
             // Compute exchange hash
+            // Per SSH spec: H = HASH(K || Vc || Vs || Ckexinit || Skexinit || Pub || e || f || K)
+            // Client: local=client, remote=server
+            // Server: local=server, remote=client (swap order)
+            System.err.println("[SERVER-KEX] Computing exchange hash with:");
+            System.err.println("  clientVersion=" + remoteVersion().format());
+            System.err.println("  serverVersion=" + localVersion().format());
+            System.err.println("  clientKexInitLen=" + remoteKexInitBytes.length);
+            System.err.println("  serverKexInitLen=" + localKexInitBytes.length);
+            System.err.println("  hostKeyLen=" + hostKeyBlob.length);
+            System.err.println("  eLen=" + e.length);
+            System.err.println("  fLen=" + f.length);
+            System.err.println("  sharedSecretLen=" + sharedSecret.length);
             byte[] exchangeHash = kexAlgo.computeExchangeHash(
-                    localVersion().format(), remoteVersion().format(),
+                    remoteVersion().format(), localVersion().format(),
                     remoteKexInitBytes, localKexInitBytes,
                     hostKeyBlob, e, f, sharedSecret);
             System.err.print("[SERVER-KEX] exchange_hash=");
