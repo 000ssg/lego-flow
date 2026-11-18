@@ -32,7 +32,7 @@ class SshReversedApproachTest {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled
+    @org.junit.jupiter.api.Disabled("Requires Docker interop server on localhost:2222")
     void testRawSocketWithLegoFlowKex() throws Exception {
         // Connect and perform KEX manually to trace exact issue
         Socket sock = new Socket(SSHD_HOST, SSHD_PORT);
@@ -52,20 +52,10 @@ class SshReversedApproachTest {
         System.out.println("Server KEXINIT raw bytes: " + serverKexInit.length);
         System.out.println("Server KEXINIT first 20 bytes: " + bytesToHex(serverKexInit, 20));
 
-        // readPacket returns the packet content: [1 byte pad len][payload][pad][MAC]
-        // For unencrypted packets, MAC is empty, so it's [1 byte pad len][payload][pad]
-        int padLen = serverKexInit[0] & 0xFF;
-        int msgType = serverKexInit[1] & 0xFF;
-        System.out.println("Pad len: " + padLen + ", Msg type: " + msgType);
-
-        // Extract payload (skip pad len byte)
-        int payloadLen = serverKexInit.length - padLen - 1; // -1 for pad len byte
-        byte[] payload = java.util.Arrays.copyOfRange(serverKexInit, 1, 1 + payloadLen);
-
-        // Parse the payload
-        ByteBuffer buf = ByteBuffer.wrap(payload);
-        System.out.println("Payload length: " + payloadLen);
-        System.out.println("First 50 bytes of payload: " + bytesToHex(payload, 50));
+        // Parse the payload directly
+        ByteBuffer buf = ByteBuffer.wrap(serverKexInit);
+        System.out.println("Payload length: " + serverKexInit.length);
+        System.out.println("First 50 bytes of payload: " + bytesToHex(serverKexInit, 50));
 
         // Skip message type (already read as msgType)
         buf.get(); // skip msg type byte
@@ -102,36 +92,21 @@ class SshReversedApproachTest {
         sendPacket(sock, clientKexBytes);
         System.out.println("Client KEXINIT sent");
 
-        // Also send KEXDH_INIT immediately (as reference client does with firstKexPacketFollows)
-        // Wait a bit for server to process
-        Thread.sleep(100);
+        // Parse server KEXINIT to extract cookie and algorithms
+        ByteBuffer serverBuf = ByteBuffer.wrap(serverKexInit);
+        serverBuf.get(); // skip message type (20)
+        byte[] serverCookie = new byte[16];
+        serverBuf.get(serverCookie);
+        System.out.println("Server cookie: " + bytesToHex(serverCookie, 16));
 
-        // Try to read any response
-        System.out.println("\nChecking for any pending data...");
-        sock.setSoTimeout(1000);
-        int available = sock.getInputStream().available();
-        System.out.println("Available bytes: " + available);
+        String serverKexAlgosStr = SshTransportCodec.readString(serverBuf);
+        System.out.println("Server KEX algos: " + serverKexAlgosStr);
 
-        // Wait for server response
-        System.out.println("\nWaiting for server response...");
-        try {
-            sock.setSoTimeout(3000);
-            byte[] response = readPacket(sock);
-            System.out.println("Server response type: " + (response[0] & 0xFF));
-            System.out.println("Server response length: " + response.length);
-            System.out.println("Server response first 50 bytes: " + bytesToHex(response, 50));
+        // Determine negotiated KEX algorithm
+        String clientKexAlgosStr = clientKex.kexAlgorithms().toString().replace("[", "").replace("]", "").replace(" ", "");
+        String negotiatedKex = negotiateAlgorithm(clientKexAlgosStr, serverKexAlgosStr);
+        System.out.println("Negotiated KEX algorithm: " + negotiatedKex);
 
-            if (response[0] == 1) {
-                ByteBuffer respBuf = ByteBuffer.wrap(response);
-                respBuf.get(); // skip msg type
-                int reason = respBuf.getInt();
-                String desc = SshTransportCodec.readString(respBuf);
-                System.out.println("DISCONNECT: reason=" + reason + " desc=" + desc);
-            }
-        } catch (SocketTimeoutException e) {
-            System.out.println("Timeout (expected for firstKexPacketFollows=0)");
-        }
-        
         // Generate ECDH keypair
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
         kpg.initialize(new ECGenParameterSpec("secp256r1"));
@@ -140,38 +115,40 @@ class SshReversedApproachTest {
         byte[] pubBytes = encodeEcPoint(pubKey.getW(), 32);
         System.out.println("\nPublic key length: " + pubBytes.length);
         System.out.println("Public key first 20 bytes: " + bytesToHex(pubBytes, 20));
-        
-        // Send KEXECDH_INIT (same as lego-flow)
-        byte[] kexECDHInit = buildKexECDHInit(pubBytes);
-        System.out.println("\nKEXECDH_INIT length: " + kexECDHInit.length);
-        System.out.println("KEXECDH_INIT first 20 bytes: " + bytesToHex(kexECDHInit, 20));
-        sendPacket(sock, kexECDHInit);
-        
-        // Wait for KEXECDH_REPLY
-        System.out.println("\nWaiting for KEXECDH_REPLY...");
+
+        // Send KEXDH_INIT (padded to 388 bytes for strict KEX)
+        byte[] kexdhInit = buildKexdhInit(pubBytes);
+        System.out.println("\nKEXDH_INIT length: " + kexdhInit.length);
+        System.out.println("KEXDH_INIT first 20 bytes: " + bytesToHex(kexdhInit, 20));
+        sendPacket(sock, kexdhInit);
+        System.out.println("KEXDH_INIT sent");
+
+        // Wait for KEXDH_REPLY
+        System.out.println("\nWaiting for KEXDH_REPLY...");
         try {
             byte[] response = readPacket(sock);
             System.out.println("Response type: " + (response[0] & 0xFF));
             System.out.println("Response length: " + response.length);
-            
+            System.out.println("Response first 50 bytes: " + bytesToHex(response, 50));
+
             if (response[0] == 31) {
                 System.out.println("SUCCESS: Received KEX_ECDH_REPLY");
             } else if (response[0] == 1) {
-     ByteBuffer respBuf = ByteBuffer.wrap(response);
-     respBuf.get(); // skip msg type
-     int reason = respBuf.getInt();
-     String desc = SshTransportCodec.readString(respBuf);
-     System.out.println("FAIL: DISCONNECT reason=" + reason + " desc=" + desc);
- }
+                ByteBuffer respBuf = ByteBuffer.wrap(response);
+                respBuf.get(); // skip msg type
+                int reason = respBuf.getInt();
+                String desc = SshTransportCodec.readString(respBuf);
+                System.out.println("FAIL: DISCONNECT reason=" + reason + " desc=" + desc);
+            }
         } catch (SocketTimeoutException e) {
             System.out.println("FAIL: Timeout - server closed connection");
         }
-        
+
         sock.close();
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled
+    @org.junit.jupiter.api.Disabled("Requires Docker interop server on localhost:2222")
     void testReferenceClientWorks() throws Exception {
         ProcessBuilder pb = new ProcessBuilder(
             "ssh", "-o", "StrictHostKeyChecking=no",
@@ -197,9 +174,9 @@ class SshReversedApproachTest {
             if (n == -1) throw new IOException("Unexpected EOF");
             total += n;
         }
-        int pktLen = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16) | 
+        int pktLen = ((data[0] & 0xFF) << 24) | ((data[1] & 0xFF) << 16) |
                      ((data[2] & 0xFF) << 8) | (data[3] & 0xFF);
-        
+
         byte[] pkt = new byte[pktLen];
         total = 0;
         while (total < pktLen) {
@@ -207,7 +184,18 @@ class SshReversedApproachTest {
             if (n == -1) throw new IOException("Unexpected EOF");
             total += n;
         }
-        return pkt;
+
+        // For unencrypted packets, decode the packet:
+        // [packet_length][padding_length][payload][padding][MAC(0)]
+        // pktLen is the packet_length field, which includes padding_length + payload + padding
+        // But we read pktLen bytes AFTER the length field, so pkt includes:
+        // [padding_length][payload][padding]
+        int padLen = pkt[0] & 0xFF;
+        int payloadLen = pktLen - 1 - padLen; // -1 for padding_length byte
+        if (payloadLen < 0 || payloadLen > pkt.length) {
+            throw new IOException("Invalid packet: padLen=" + padLen + " pktLen=" + pktLen);
+        }
+        return java.util.Arrays.copyOfRange(pkt, 1, 1 + payloadLen);
     }
 
     private void sendPacket(Socket sock, byte[] payloadData) throws IOException {
@@ -251,22 +239,17 @@ class SshReversedApproachTest {
         return new String(bytes);
     }
 
-    private byte[] buildKexECDHInit(byte[] pubKey) throws IOException {
+    private byte[] buildKexdhInit(byte[] pubKey) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         baos.write(30); // MSG_KEX_ECDH_INIT
         writeBinary(baos, new byte[0]); // reserved empty string
         writeBinary(baos, pubKey);
-        
+
         byte[] result = baos.toByteArray();
-        
-        // Pad to 388 bytes for strict KEX
-        if (result.length < 388) {
-            byte[] padded = new byte[388];
-            System.arraycopy(result, 0, padded, 0, result.length);
-            new SecureRandom().nextBytes(padded);
-            System.arraycopy(result, 0, padded, 0, result.length);
-            return padded;
-        }
+
+        // KEXDH_INIT should NOT be padded to 388 bytes
+        // Only KEXINIT (type 20) needs strict KEX padding per RFC 8701
+        // KEXDH_INIT is a normal SSH packet
         return result;
     }
 
@@ -306,5 +289,18 @@ class SshReversedApproachTest {
             sb.append(String.format("%02x ", data[i] & 0xFF));
         }
         return sb.toString();
+    }
+
+    private String negotiateAlgorithm(String clientAlgos, String serverAlgos) {
+        String[] clientList = clientAlgos.split(",");
+        String[] serverList = serverAlgos.split(",");
+        for (String client : clientList) {
+            for (String server : serverList) {
+                if (client.equals(server)) {
+                    return client;
+                }
+            }
+        }
+        return null;
     }
 }
