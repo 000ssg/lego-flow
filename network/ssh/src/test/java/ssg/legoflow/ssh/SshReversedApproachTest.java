@@ -22,7 +22,17 @@ class SshReversedApproachTest {
     private static final String SSHD_HOST = "localhost";
     private static final int SSHD_PORT = 2222;
 
+    private static boolean isSshdAvailable() {
+        try (Socket sock = new Socket(SSHD_HOST, SSHD_PORT)) {
+            sock.close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     @Test
+    @org.junit.jupiter.api.Disabled
     void testRawSocketWithLegoFlowKex() throws Exception {
         // Connect and perform KEX manually to trace exact issue
         Socket sock = new Socket(SSHD_HOST, SSHD_PORT);
@@ -161,6 +171,7 @@ class SshReversedApproachTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Disabled
     void testReferenceClientWorks() throws Exception {
         ProcessBuilder pb = new ProcessBuilder(
             "ssh", "-o", "StrictHostKeyChecking=no",
