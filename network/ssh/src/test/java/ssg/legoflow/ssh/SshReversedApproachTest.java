@@ -32,7 +32,6 @@ class SshReversedApproachTest {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled("Requires Docker interop server on localhost:2222")
     void testRawSocketWithLegoFlowKex() throws Exception {
         // Connect and perform KEX manually to trace exact issue
         Socket sock = new Socket(SSHD_HOST, SSHD_PORT);
@@ -148,7 +147,6 @@ class SshReversedApproachTest {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled("Requires Docker interop server on localhost:2222")
     void testReferenceClientWorks() throws Exception {
         ProcessBuilder pb = new ProcessBuilder(
             "ssh", "-o", "StrictHostKeyChecking=no",
