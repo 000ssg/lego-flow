@@ -248,12 +248,12 @@ public final class SshTransport implements AutoCloseable {
 
             int packetLength = 0; // Will be set below
 
-            // Check if strict KEX is negotiated and this is KEXINIT (type 20)
-            // RFC 8701: only KEXINIT needs padding_length=0 and message padded to 388 bytes
-            // KEXDH_INIT (type 30) does NOT need strict KEX padding
+            // Check if strict KEX is negotiated and this is a strict KEX message
+            // RFC 8701: KEXINIT (type 20), KEX_ECDH_INIT (type 30), and KEX_ECDH_REPLY (type 31) need strict padding
             boolean strictKex = localKexInit != null && localKexInit.kexAlgorithms().stream()
                     .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"));
-            if (strictKex && payloadLen > 0 && payload[0] == 20) {
+            boolean isStrictKexMsg = strictKex && (payloadLen > 0 && (payload[0] == 20 || payload[0] == 30 || payload[0] == 31));
+            if (isStrictKexMsg) {
                 // RFC 8701: KEXINIT and KEXDH_INIT must have padding_length=0 and total wire length=388
                 // Total wire = packet_length field(4) + padding_length(1) + payload + padding
                 // 388 = 4 + 1 + payload + 0, so payload = 383 bytes
@@ -419,7 +419,13 @@ public final class SshTransport implements AutoCloseable {
             Thread.sleep(100);
             System.err.println("[CLIENT-KEX] Socket after sleep: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
             System.err.println("[CLIENT-KEX] Socket available BEFORE read: " + in.available());
-
+            // Try to read any available data before blocking read
+            if (in.available() > 0) {
+                byte[] peek = new byte[Math.min(in.available(), 1024)];
+                int peeked = in.read(peek, 0, Math.min(in.available(), 1024));
+                System.err.println("[CLIENT-KEX] Peeked " + peeked + " bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(peek, Math.min(peeked, 100))));
+                System.err.println("[CLIENT-KEX] Peeked hex: " + bytesToHex(peek));
+            }
             // Read KEXDH_REPLY: [MSG][hostKey][serverPublicValue][signature]
             // MUST wait for server response before sending anything else
             System.err.println("[CLIENT-KEX] Calling readPacket() to wait for KEXDH_REPLY...");
@@ -696,23 +702,17 @@ public final class SshTransport implements AutoCloseable {
     }
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
-     * Per RFC 8701 strict KEX (kex-strict-c-v00@openssh.com), KEXDH_INIT must be padded to 388 bytes. */
+     * Per RFC 5656: SSH_MSG_KEX_ECDH_INIT = [MSG][reserved][Q_C] */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
         ByteBuffer buf = ByteBuffer.allocate(128 + localPublicKey.length);
-        // RFC 5656: SSH_MSG_KEX_ECDH_INIT = byte + string reserved + string Q_C
-        // NOTE: OpenSSH reference client sends public key in RESERVED field (not Q_C)!
-        // This appears to be a non-standard implementation, but we must match it for interoperability.
-        // OpenSSH does NOT include Q_C field when it's empty - only reserved + public key.
+        // RFC 5656: SSH_MSG_KEX_ECDH_INIT = byte + string reserved (4 bytes) + string Q_C
         buf.put(MSG_KEX_ECDH_INIT);
-        SshTransportCodec.writeBinary(buf, localPublicKey);  // OpenSSH puts Q_C in reserved field
-        // NOTE: Do NOT write Q_C field - OpenSSH omits it when empty
+        buf.putInt(4); // reserved length = 4 bytes
+        buf.putInt(0); // reserved content (4 bytes of zeros)
+        SshTransportCodec.writeBinary(buf, localPublicKey);  // Q_C
         byte[] result = new byte[buf.position()];
         buf.flip();
         buf.get(result);
-
-        // Do NOT add padding here - let sendPacket handle padding calculation
-        // The payload should be exactly: 1 (msg) + 4 (reserved length) + 65 (reserved data) = 70 bytes
-        // sendPacket will add padding_length=5 to make packet_length=76 (divisible by 8)
         return result;
     }
 
@@ -797,28 +797,33 @@ public final class SshTransport implements AutoCloseable {
                 // 'B' = IV C->S (8 bytes, used as nonce suffix for AEAD)
                 // 'D' = IV S->C
                 // 'I' = AEAD IV C->S (8 bytes)
-                // 'J' = AEAD IV S->C (8 bytes)
-                byte[] keyC2S = SshTransportCodec.deriveKey(k, h, 'A', c2sCipher.keySize(), sessionId, kexHashAlgorithm);
-                byte[] keyS2C = SshTransportCodec.deriveKey(k, h, 'C', s2cCipher.keySize(), sessionId, kexHashAlgorithm);
-                byte[] macC2S = SshTransportCodec.deriveKey(k, h, 'E', macKeyLength(macClientToServer), sessionId, kexHashAlgorithm);
-                byte[] macS2C = SshTransportCodec.deriveKey(k, h, 'F', macKeyLength(macServerToClient), sessionId, kexHashAlgorithm);
-
-                // IV derivation: OpenSSH uses 'A' = IV C->S, 'B' = IV S->C, 'C' = key C->S, 'D' = key S->C
-                // OpenSSH derives all keys with we_need bytes (max of key_len, block_size, iv_len, mac_key_len)
-                // For AES-GCM + ETM-MAC: we_need = max(16, 16, 12, 32) = 32 bytes
+                // OpenSSH key derivation per kex.c:
+                // Derive we_need bytes for each letter 'A'-'F', then extract:
+                //   keys[0]='A': C2S_iv (first ivSize bytes)
+                //   keys[1]='B': S2C_iv (first ivSize bytes)
+                //   keys[2]='C': C2S_key (first keySize bytes)
+                //   keys[3]='D': S2C_key (first keySize bytes)
+                //   keys[4]='E': C2S_mac (first macKeySize bytes)
+                //   keys[5]='F': S2C_mac (first macKeySize bytes)
                 int weNeed = Math.max(Math.max(c2sCipher.keySize(), c2sCipher.ivSize()),
                     Math.max(macKeyLength(macClientToServer), macKeyLength(macServerToClient)));
                 // Also include block size for ciphers that need it
                 weNeed = Math.max(weNeed, Math.max(c2sCipher.blockSize(), s2cCipher.blockSize()));
-                byte[] keyC2SFull = SshTransportCodec.deriveKey(k, h, 'A', weNeed, sessionId, kexHashAlgorithm);
-                byte[] ivC2SFull = SshTransportCodec.deriveKey(k, h, 'B', weNeed, sessionId, kexHashAlgorithm);
-                byte[] keyS2CFull = SshTransportCodec.deriveKey(k, h, 'C', weNeed, sessionId, kexHashAlgorithm);
-                byte[] ivS2CFull = SshTransportCodec.deriveKey(k, h, 'D', weNeed, sessionId, kexHashAlgorithm);
-                // Extract the actual key/IV from the derived material
-                byte[] c2sIv = Arrays.copyOfRange(ivC2SFull, 0, c2sCipher.ivSize());
-                byte[] s2cIv = Arrays.copyOfRange(ivS2CFull, 0, s2cCipher.ivSize());
-                keyC2S = Arrays.copyOfRange(keyC2SFull, 0, c2sCipher.keySize());
-                keyS2C = Arrays.copyOfRange(keyS2CFull, 0, s2cCipher.keySize());
+
+                byte[] c2sMaterial = SshTransportCodec.deriveKey(k, h, 'A', weNeed, sessionId, kexHashAlgorithm);
+                byte[] s2cMaterial = SshTransportCodec.deriveKey(k, h, 'B', weNeed, sessionId, kexHashAlgorithm);
+                byte[] c2sKeyMaterial = SshTransportCodec.deriveKey(k, h, 'C', weNeed, sessionId, kexHashAlgorithm);
+                byte[] s2cKeyMaterial = SshTransportCodec.deriveKey(k, h, 'D', weNeed, sessionId, kexHashAlgorithm);
+                byte[] c2sMacMaterial = SshTransportCodec.deriveKey(k, h, 'E', weNeed, sessionId, kexHashAlgorithm);
+                byte[] s2cMacMaterial = SshTransportCodec.deriveKey(k, h, 'F', weNeed, sessionId, kexHashAlgorithm);
+
+                // Extract key and IV from derived material per OpenSSH kex.c
+                byte[] keyC2S = Arrays.copyOfRange(c2sKeyMaterial, 0, c2sCipher.keySize());
+                byte[] c2sIv = Arrays.copyOfRange(c2sMaterial, 0, c2sCipher.ivSize());
+                byte[] keyS2C = Arrays.copyOfRange(s2cKeyMaterial, 0, s2cCipher.keySize());
+                byte[] s2cIv = Arrays.copyOfRange(s2cMaterial, 0, s2cCipher.ivSize());
+                byte[] macC2S = Arrays.copyOfRange(c2sMacMaterial, 0, macKeyLength(macClientToServer));
+                byte[] macS2C = Arrays.copyOfRange(s2cMacMaterial, 0, macKeyLength(macServerToClient));
 
                 LOG.debug("[KEY-derive]KEY-derive] C2S key=" + bytesToHex(keyC2S) + " IV=" + bytesToHex(c2sIv));
                 LOG.debug("[KEY-derive]KEY-derive] S2C key=" + bytesToHex(keyS2C) + " IV=" + bytesToHex(s2cIv));
