@@ -415,17 +415,6 @@ public final class SshTransport implements AutoCloseable {
             System.err.println("[CLIENT-KEX] Output flushed");
             System.err.println("[CLIENT-KEX] Socket after flush: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
             System.err.println("[CLIENT-KEX] Socket SO_TIMEOUT=" + socket.getSoTimeout() + " SO_LINGER=" + socket.getSoLinger());
-            // Small delay to allow server to process
-            Thread.sleep(100);
-            System.err.println("[CLIENT-KEX] Socket after sleep: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
-            System.err.println("[CLIENT-KEX] Socket available BEFORE read: " + in.available());
-            // Try to read any available data before blocking read
-            if (in.available() > 0) {
-                byte[] peek = new byte[Math.min(in.available(), 1024)];
-                int peeked = in.read(peek, 0, Math.min(in.available(), 1024));
-                System.err.println("[CLIENT-KEX] Peeked " + peeked + " bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(peek, Math.min(peeked, 100))));
-                System.err.println("[CLIENT-KEX] Peeked hex: " + bytesToHex(peek));
-            }
             // Read KEXDH_REPLY: [MSG][hostKey][serverPublicValue][signature]
             // MUST wait for server response before sending anything else
             System.err.println("[CLIENT-KEX] Calling readPacket() to wait for KEXDH_REPLY...");
@@ -614,9 +603,11 @@ public final class SshTransport implements AutoCloseable {
                 throw new IOException("Expected KEX_ECDH_INIT, got " + msgType);
             }
 
-            // Parse client public value (RFC 5656: string Q_C)
+            // Parse client public value (RFC 5656: [MSG][reserved][Q_C])
             ByteBuffer initBuf = ByteBuffer.wrap(clientInit);
             initBuf.get(); // skip message type
+            initBuf.getInt(); // skip reserved length
+            initBuf.getInt(); // skip reserved content (4 bytes)
             byte[] e = SshTransportCodec.readBinary(initBuf);
             System.err.println("[SERVER-KEX] Client public value (e) length: " + e.length);
             System.err.println("[SERVER-KEX] Client public value hex: " + bytesToHex(e));
@@ -656,6 +647,8 @@ public final class SshTransport implements AutoCloseable {
 
             // Build KEXDH_REPLY: [MSG][hostKey][f][signature]
             byte[] kexReply = buildKexReplyMessage(kexAlgo, hostKeyBlob, f, exchangeHash);
+
+            // Send KEXDH_REPLY with no cipher (old state)
             sendPacket(kexReply);
 
             // Apply keys
