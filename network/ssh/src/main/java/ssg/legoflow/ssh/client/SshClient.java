@@ -88,6 +88,7 @@ public final class SshClient implements AutoCloseable {
         System.err.println("[CLIENT] KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(remoteKexPayload, Math.min(50, remoteKexPayload.length))));
         KexInit remoteKexInit = KexInit.decode(remoteKexPayload);
         transport.setRemoteKexInitBytes(remoteKexPayload);
+        transport.setRemoteKexInit(remoteKexInit);
 
         // Negotiate algorithms
         transport.negotiateAlgorithms(localKexInit, remoteKexInit);

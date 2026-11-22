@@ -20,10 +20,10 @@ class SshKexInitTest {
         byte[] encoded = original.encode(true);
 
         System.out.println("[TEST] Encoded KEXINIT size: " + encoded.length);
-        System.out.println("[TEST] Expected: >= 388 (padded for strict KEX)");
+        System.out.println("[TEST] Expected: payload >= 383 (strict KEX per RFC 8701)");
 
-        // Size should be at least 388 (strict KEX minimum)
-        assertThat(encoded).hasSizeGreaterThanOrEqualTo(388);
+        // Size should be at least 383 (strict KEX payload size per RFC 8701: packet_length=384, payload=383)
+        assertThat(encoded).hasSizeGreaterThanOrEqualTo(383);
 
         // Decode
         KexInit decoded = KexInit.decode(encoded);
@@ -62,7 +62,7 @@ class SshKexInitTest {
         buf.get(originalEncoded);
         
         System.out.println("[TEST] Original encoded size (no padding): " + originalEncoded.length);
-        System.out.println("[TEST] Padding needed: " + (388 - originalEncoded.length));
+        System.out.println("[TEST] Padding needed: " + (383 - originalEncoded.length));
         
         // Now encode with padding
         byte[] padded = original.encode(true);

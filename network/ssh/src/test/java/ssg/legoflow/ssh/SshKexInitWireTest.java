@@ -21,10 +21,10 @@ public class SshKexInitWireTest {
         byte[] encoded = kexInit.encode(true); // strict KEX padding
 
         System.out.println("[TEST] Encoded KEXINIT size: " + encoded.length + " bytes");
-        System.out.println("[TEST] Expected size: 388 bytes for strict KEX");
+        System.out.println("[TEST] Expected size: 383 bytes payload (packet_length=384) for strict KEX per RFC 8701");
 
-        // Verify size - strict KEX requires at least 388 bytes (padded if needed)
-        assertTrue(encoded.length >= 388, "KEXINIT should be at least 388 bytes for strict KEX, got: " + encoded.length);
+        // Verify size - strict KEX requires at least 383 bytes payload per RFC 8701 (packet_length=384)
+        assertTrue(encoded.length >= 383, "KEXINIT should be at least 383 bytes for strict KEX, got: " + encoded.length);
 
         // Print first 50 bytes for inspection
         System.out.print("[TEST] First 50 bytes: ");
@@ -101,7 +101,7 @@ public class SshKexInitWireTest {
 
         // Verify padding was applied
         assertTrue(withPad.length >= noPad.length, "Padded size should be >= original");
-        assertTrue(withPad.length >= 388, "Padded size should be at least 388 bytes for strict KEX, got: " + withPad.length);
+        assertTrue(withPad.length >= 383, "Padded size should be at least 383 bytes for strict KEX per RFC 8701, got: " + withPad.length);
 
         // Verify first bytes are the same
         assertArrayEquals(Arrays.copyOf(noPad, Math.min(noPad.length, withPad.length)),

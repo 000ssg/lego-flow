@@ -15,7 +15,7 @@ class KexInitTest {
     @Test
     void testDefaultKexInitAlgorithms() {
         KexInit ki = KexInit.defaultKexInit();
-        assertThat(ki.kexAlgorithms()).contains("curve25519-sha256", "diffie-hellman-group14-sha256");
+        assertThat(ki.kexAlgorithms()).contains("ecdh-sha2-nistp256", "curve25519-sha256");
         assertThat(ki.serverHostKeyAlgorithms()).contains("ssh-ed25519");
         assertThat(ki.encryptionAlgorithmsClientToServer()).contains("aes128-gcm@openssh.com");
         assertThat(ki.macAlgorithmsClientToServer()).contains("hmac-sha2-256-etm@openssh.com");

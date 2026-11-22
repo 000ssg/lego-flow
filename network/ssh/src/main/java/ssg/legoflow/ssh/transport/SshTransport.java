@@ -138,6 +138,10 @@ public final class SshTransport implements AutoCloseable {
         this.remoteKexInitBytes = rawBytes;
     }
 
+    public void setRemoteKexInit(KexInit kexInit) {
+        this.remoteKexInit = kexInit;
+    }
+
     /**
      * Reads and returns the next SSH packet payload.
      *
@@ -250,8 +254,13 @@ public final class SshTransport implements AutoCloseable {
 
             // Check if strict KEX is negotiated and this is a strict KEX message
             // RFC 8701: KEXINIT (type 20), KEX_ECDH_INIT (type 30), and KEX_ECDH_REPLY (type 31) need strict padding
-            boolean strictKex = localKexInit != null && localKexInit.kexAlgorithms().stream()
-                    .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"));
+            // Client should check REMOTE (server) KEXINIT for kex-strict-s-v00@openssh.com
+            boolean strictKex = remoteKexInit != null && remoteKexInit.kexAlgorithms().stream()
+                    .anyMatch(a -> a.contains("kex-strict-s-v00@openssh.com"));
+            System.err.println("[SEND-PACKET] strictKex=" + strictKex + " remoteKexInit=" + (remoteKexInit != null ? "set" : "null"));
+            if (remoteKexInit != null) {
+                System.err.println("[SEND-PACKET] remoteKexAlgs=" + remoteKexInit.kexAlgorithms());
+            }
             boolean isStrictKexMsg = strictKex && (payloadLen > 0 && (payload[0] == 20 || payload[0] == 30 || payload[0] == 31));
             if (isStrictKexMsg) {
                 // RFC 8701: KEXINIT and KEXDH_INIT must have padding_length=0 and total wire length=388

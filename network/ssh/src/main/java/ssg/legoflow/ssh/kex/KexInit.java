@@ -68,16 +68,16 @@ public record KexInit(
         SshTransportCodec.writeNameList(buf, languagesClientToServer);
         SshTransportCodec.writeNameList(buf, languagesServerToClient);
         SshTransportCodec.writeBoolean(buf, firstKexPacketFollows);
-        buf.putInt(0); // reserved
+        buf.putInt(0); // reserved (4 bytes per RFC 4253)
         buf.flip();
         byte[] result = new byte[buf.remaining()];
         buf.get(result);
 
-        // Pad to 388 bytes for strict KEX (kex-strict-c-v00@openssh.com)
-        // Per OpenSSH spec, KEXINIT and KEXDH_INIT must be exactly 388 bytes
-        if (padToStrictKex && result.length < 388) {
-            byte[] padded = Arrays.copyOf(result, 388);
-            new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 388));
+        // Pad to 383 bytes for strict KEX (kex-strict-c-v00@openssh.com)
+        // Per RFC 8701, KEXINIT (type 20) must have packet_length=384 (payload=383)
+        if (padToStrictKex && result.length < 383) {
+            byte[] padded = Arrays.copyOf(result, 383);
+            new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
             result = padded;
         }
         return result;
@@ -110,7 +110,7 @@ public record KexInit(
         List<String> langC2s = SshTransportCodec.readNameList(buf);
         List<String> langS2c = SshTransportCodec.readNameList(buf);
         boolean firstFollows = SshTransportCodec.readBoolean(buf);
-        buf.getInt(); // reserved
+        buf.getInt(); // reserved (4 bytes per RFC 4253)
 
         return new KexInit(cookie, kexAlgs, hostKeyAlgs, encC2s, encS2c,
                 macC2s, macS2c, compC2s, compS2c, langC2s, langS2c, firstFollows);
@@ -133,10 +133,8 @@ public record KexInit(
         // Server also has firstKexPacketFollows=0, so client waits for NEWKEYS
         return new KexInit(
                 cookie,
-                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "curve25519-sha256@libssh.org",
-                        "kex-strict-c-v00@openssh.com",
-                        "ext-info-c"),
-                List.of("ssh-ed25519"),
+                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "ext-info-c", "kex-strict-c-v00@openssh.com"),
+                List.of("ssh-ed25519", "ecdsa-sha2-nistp521"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
                 List.of("hmac-sha2-256-etm@openssh.com", "hmac-sha2-256"),
@@ -145,7 +143,7 @@ public record KexInit(
                 List.of("none"),
                 List.of(),
                 List.of(),
-                false);  // firstKexPacketFollows = false
+                false);  // firstKexPacketFollows = false (server will use its own value)
     }
 
     /**

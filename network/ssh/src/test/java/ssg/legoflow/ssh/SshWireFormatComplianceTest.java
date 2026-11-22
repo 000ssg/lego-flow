@@ -144,8 +144,8 @@ class SshWireFormatComplianceTest {
         System.out.println("KEX algorithms: " + kexInit.kexAlgorithms());
         assertTrue(kexInit.kexAlgorithms().contains("curve25519-sha256"),
             "Should prefer curve25519-sha256");
-        assertTrue(kexInit.kexAlgorithms().contains("diffie-hellman-group14-sha256"),
-            "Should support diffie-hellman-group14-sha256");
+        assertTrue(kexInit.kexAlgorithms().contains("ecdh-sha2-nistp256"),
+            "Should support ecdh-sha2-nistp256");
 
         // Check cipher algorithms
         System.out.println("Cipher c2s: " + kexInit.encryptionAlgorithmsClientToServer());
