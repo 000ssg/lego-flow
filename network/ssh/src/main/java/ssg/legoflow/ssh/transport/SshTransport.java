@@ -265,8 +265,8 @@ public final class SshTransport implements AutoCloseable {
                 System.err.println("[SEND-PACKET] remoteKexAlgs=" + remoteKexInit.kexAlgorithms());
             }
             // RFC 8701: Strict KEX padding rules:
-            // - KEXINIT (type 20): packet_length=384, padding_length=0
-            // - KEX_ECDH_INIT/REPLY (type 30/31): packet_length=388, padding_length=0
+            // - KEXINIT (type 20): normal padding (padding_length >= 4)
+            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_l...[truncated]
             // Strict KEX requires fixed packet sizes with padding_length=0
             // DISABLED for testing - OpenSSH server may not support strict KEX
             boolean isStrictKexMsg = false;
@@ -291,8 +291,19 @@ public final class SshTransport implements AutoCloseable {
                 System.err.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=" + packetLength + " payloadLen=" + payloadLen + " for msg type=" + payload[0]);
             }
 
+            // RFC 4253: SSH packets must be aligned to 8 bytes
+            // wire_length = 4 + packet_length, and wire_length % 8 == 0
+            // packet_length = 1 + payload_len + padding_len
+            // So: (4 + 1 + payload_len + padding_len) % 8 == 0
             if (packetLength == 0) {
                 packetLength = 1 + payloadLen + paddingLen;
+                // Ensure 8-byte alignment
+                int wireLength = 4 + packetLength;
+                int remainder = wireLength % 8;
+                if (remainder != 0) {
+                    paddingLen += 8 - remainder;
+                    packetLength = 1 + payloadLen + paddingLen;
+                }
             }
 
             byte[] packet = new byte[4 + packetLength];
