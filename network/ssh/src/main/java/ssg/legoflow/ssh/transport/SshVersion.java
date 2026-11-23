@@ -140,7 +140,8 @@ public final class SshVersion {
      * @return the default SshVersion
      */
     public static SshVersion defaultVersion() {
-        return new SshVersion("2.0", "OpenSSH_8.9p1 Ubuntu-3ubuntu0.16", null);
+        // Use a different version than the server to ensure unique exchange hash
+        return new SshVersion("2.0", "OpenSSH_10.3p1", null);
     }
 
     @Override

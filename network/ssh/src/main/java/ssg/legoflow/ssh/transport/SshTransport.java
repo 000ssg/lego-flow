@@ -119,17 +119,10 @@ public final class SshTransport implements AutoCloseable {
 
     public void sendKexInit(KexInit kexInit) throws IOException {
         this.localKexInit = kexInit;
-        // Pad to 388 bytes for strict KEX if needed
-        boolean hasStrict = kexInit.kexAlgorithms().stream()
-                .anyMatch(a -> a.contains("kex-strict"));
-        byte[] payload = kexInit.encode(hasStrict);
-        // For strict KEX, truncate to 383 bytes for wire transmission
-        // but keep the full 388 bytes for exchange hash computation
-        if (hasStrict && payload.length > 383) {
-            this.localKexInitBytes = Arrays.copyOf(payload, 383);
-        } else {
-            this.localKexInitBytes = payload;
-        }
+        // KEXINIT uses normal padding - strict KEX padding only applies to KEXDH_INIT/REPLY
+        // We don't know yet if server supports strict KEX when we send our KEXINIT
+        byte[] payload = kexInit.encode(false);
+        this.localKexInitBytes = payload;
         sendPacket(payload);
         LOG.debug("Sent KEXINIT");
     }
@@ -243,47 +236,64 @@ public final class SshTransport implements AutoCloseable {
             // For unencrypted packets, block size = 8
             // packet_length = 1 (padding_length byte) + payloadLen + paddingLen
             // wire_length = 4 (length field) + packet_length
-            // So: (4 + 1 + payloadLen + paddingLen) % 8 == 0
+            // So: (4 + packet_length) % 8 == 0, which means packet_length % 8 == 4
             int payloadLen = payload.length;
-            int paddingLen = (8 - ((5 + payloadLen) % 8)) % 8;
-            if (paddingLen < 4) {
-                paddingLen += 8;  // Ensure minimum 4 bytes of padding
+            int calcPacketLength = 1 + payloadLen; // minimum packet (1 byte padding_length + payload)
+            int paddingLen = (8 - (calcPacketLength % 8)) % 8; // make packet_length % 8 == 4
+            if (paddingLen < 3) {
+                paddingLen += 8;
             }
+            // Ensure minimum 4 bytes of padding
+            if (paddingLen < 4) {
+                paddingLen += 8;
+            }
+            calcPacketLength = 1 + payloadLen + paddingLen;
 
             int packetLength = 0; // Will be set below
 
-            // Check if strict KEX is negotiated and this is a strict KEX message
-            // RFC 8701: KEXINIT (type 20), KEX_ECDH_INIT (type 30), and KEX_ECDH_REPLY (type 31) need strict padding
-            // Client should check REMOTE (server) KEXINIT for kex-strict-s-v00@openssh.com
-            boolean strictKex = remoteKexInit != null && remoteKexInit.kexAlgorithms().stream()
+            // RFC 8701: Strict KEX requires BOTH sides to advertise support
+            // - Client advertises kex-strict-c-v00@openssh.com
+            // - Server advertises kex-strict-s-v00@openssh.com
+            // When both present, KEXDH_INIT/KEXDH_REPLY use padding_length=0
+            // KEXINIT uses normal padding (padding_length=5) even in strict KEX mode
+            boolean clientAdvertisesStrictKex = localKexInit != null && localKexInit.kexAlgorithms().stream()
+                    .anyMatch(a -> a.contains("kex-strict-c-v00@openssh.com"));
+            boolean serverAdvertisesStrictKex = remoteKexInit != null && remoteKexInit.kexAlgorithms().stream()
                     .anyMatch(a -> a.contains("kex-strict-s-v00@openssh.com"));
-            System.err.println("[SEND-PACKET] strictKex=" + strictKex + " remoteKexInit=" + (remoteKexInit != null ? "set" : "null"));
+            boolean strictKex = clientAdvertisesStrictKex && serverAdvertisesStrictKex;
+            System.err.println("[SEND-PACKET] strictKex=" + strictKex + " clientAdvertisesStrictKex=" + clientAdvertisesStrictKex + " serverAdvertisesStrictKex=" + serverAdvertisesStrictKex + " remoteKexInit=" + (remoteKexInit != null ? "set" : "null"));
             if (remoteKexInit != null) {
                 System.err.println("[SEND-PACKET] remoteKexAlgs=" + remoteKexInit.kexAlgorithms());
             }
-            boolean isStrictKexMsg = strictKex && (payloadLen > 0 && (payload[0] == 20 || payload[0] == 30 || payload[0] == 31));
+            // RFC 8701: Strict KEX padding rules:
+            // - KEXINIT (type 20): normal padding (padding_length >= 4)
+            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_length = 0)
+            // - Strict KEX requires fixed packet sizes:
+            //   - KEXINIT: packet_length=384, payload=379
+            //   - KEX_ECDH_INIT/REPLY: packet_length=388, payload=383
+            // DISABLED - testing basic interop without strict KEX
+            boolean isStrictKexMsg = false;
             if (isStrictKexMsg) {
-                // RFC 8701: KEXINIT and KEXDH_INIT must have padding_length=0 and total wire length=388
-                // Total wire = packet_length field(4) + padding_length(1) + payload + padding
-                // 388 = 4 + 1 + payload + 0, so payload = 383 bytes
-                // packet_length field = 1 + payload + padding = 1 + 383 + 0 = 384
+                // RFC 8701 Section 3: Strict KEX requires fixed packet sizes
                 int strictPayloadLength = 383;
-                if (payloadLen > strictPayloadLength) {
-                    // Truncate to 383 bytes (remove extra padding)
-                    payload = Arrays.copyOf(payload, strictPayloadLength);
-                    payloadLen = strictPayloadLength;
-                } else if (payloadLen < strictPayloadLength) {
-                    // Pad to 383 bytes
+                int strictPacketLength = 384; // packet_length includes padding_length byte
+
+                // Pad or truncate payload to 383 bytes
+                if (payloadLen != strictPayloadLength) {
                     byte[] paddedPayload = Arrays.copyOf(payload, strictPayloadLength);
-                    new java.security.SecureRandom().nextBytes(
-                        java.util.Arrays.copyOfRange(paddedPayload, payloadLen, strictPayloadLength));
+                    if (payloadLen < strictPayloadLength) {
+                        // Fill remaining bytes with random padding
+                        new java.security.SecureRandom().nextBytes(
+                            java.util.Arrays.copyOfRange(paddedPayload, payloadLen, strictPayloadLength));
+                    }
                     payload = paddedPayload;
-                    payloadLen = payload.length;
+                    payloadLen = strictPayloadLength;
                 }
-                // Strict KEX: padding_length=0, packet_length=384
+
+                // Strict KEX: padding_length=0
                 paddingLen = 0;
-                packetLength = 384; // Override: packet_length field contains 384
-                System.err.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=384 for msg type=" + payload[0]);
+                packetLength = strictPacketLength;
+                System.err.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=" + packetLength + " payloadLen=" + payloadLen + " for msg type=" + payload[0]);
                 System.err.println("[SEND-PACKET] strict KEX: wireLen=" + (4 + packetLength));
             }
 
@@ -704,18 +714,23 @@ public final class SshTransport implements AutoCloseable {
     }
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
-     * Per RFC 5656: SSH_MSG_KEX_ECDH_INIT = [MSG][reserved][Q_C] */
+     * Per RFC 5656: SSH_MSG_KEX_ECDH_INIT = [MSG][reserved_len][reserved][Q_C_len][Q_C]
+     * Note: RFC 5656 specifies reserved as 4 bytes (length=0, content=4 zero bytes).
+     * OpenSSH sends reserved as empty string (length=0, content=none). */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
-        ByteBuffer buf = ByteBuffer.allocate(128 + localPublicKey.length);
-        // RFC 5656: SSH_MSG_KEX_ECDH_INIT = byte + string reserved (4 bytes) + string Q_C
-        buf.put(MSG_KEX_ECDH_INIT);
-        buf.putInt(4); // reserved length = 4 bytes
-        buf.putInt(0); // reserved content (4 bytes of zeros)
-        SshTransportCodec.writeBinary(buf, localPublicKey);  // Q_C
-        byte[] result = new byte[buf.position()];
-        buf.flip();
-        buf.get(result);
-        return result;
+        // RFC 5656 format: SSH_MSG_KEX_ECDH_INIT = byte + reserved_len(4) + reserved(4) + point_len(4) + point
+        // Total: 1 + 4 + 4 + 4 + 65 = 78 bytes for P-256
+        int msgLen = 1 + 4 + 4 + 4 + localPublicKey.length; // type + reserved_len + reserved + point_len + point
+        byte[] buf = new byte[msgLen];
+        int offset = 0;
+        buf[offset++] = MSG_KEX_ECDH_INIT;
+        // Reserved string (empty: 4 bytes length = 0, 4 bytes content = 0)
+        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; // reserved length = 0
+        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; // reserved content (4 bytes)
+        // Point Q_C with length prefix
+        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = (byte)localPublicKey.length;
+        System.arraycopy(localPublicKey, 0, buf, offset, localPublicKey.length);
+        return buf;
     }
 
     /** Builds KEXDH_REPLY or KEXECDH_REPLY message with host key, server public value, and signature. */
