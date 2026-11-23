@@ -270,8 +270,17 @@ public final class SshTransport implements AutoCloseable {
             boolean isStrictKexMsg = strictKex && (payloadLen > 0 && (payload[0] == 30 || payload[0] == 31));
             if (isStrictKexMsg) {
                 // Strict KEX: KEXDH_INIT/REPLY must have padding_length=0 and packet_length=388
+                // The payload must be padded to 387 bytes (packet_length - 1)
                 paddingLen = 0;
                 packetLength = 388;
+                // Pad payload to 387 bytes if needed
+                if (payloadLen < 387) {
+                    byte[] paddedPayload = Arrays.copyOf(payload, 387);
+                    new java.security.SecureRandom().nextBytes(
+                        java.util.Arrays.copyOfRange(paddedPayload, payloadLen, 387));
+                    payload = paddedPayload;
+                    payloadLen = 387;
+                }
             } else {
                 // Normal padding: ensure minimum 4 bytes and 8-byte alignment
                 paddingLen = (8 - ((1 + payloadLen) % 8)) % 8;
