@@ -130,10 +130,10 @@ public record KexInit(
         // NOTE: Server may or may not advertise kex-strict-s-v00@openssh.com.
         // Include kex-strict-c-v00@openssh.com for OpenSSH 8.9+ strict KEX compatibility.
         // CRITICAL: ext-info-c MUST be included for proper key exchange info negotiation
-        // Server also has firstKexPacketFollows=0, so client waits for NEWKEYS
+        // firstKexPacketFollows=true tells server that KEXDH_INIT follows immediately (required for strict KEX)
         return new KexInit(
                 cookie,
-                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "kex-strict-c-v00@openssh.com"),
+                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "ext-info-c"),
                 List.of("ssh-ed25519", "ecdsa-sha2-nistp521"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
@@ -143,7 +143,7 @@ public record KexInit(
                 List.of("none"),
                 List.of(),
                 List.of(),
-                false);  // firstKexPacketFollows = false (server will use its own value)
+                false);  // firstKexPacketFollows = false (matches server)
     }
 
     /**

@@ -279,23 +279,15 @@ class SshReversedApproachTest {
     }
 
     private byte[] buildKexdhInit(byte[] pubKey) throws IOException {
+        // Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C]
+        // OpenSSH omits the reserved field (RFC 5656 reserved field is not used in practice).
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         baos.write(30); // MSG_KEX_ECDH_INIT
-        // RFC 5656 format: SSH_MSG_KEX_ECDH_INIT = byte + string Q_C + string reserved
-        // Q_C is the client's public key (65 bytes for uncompressed EC point)
-        // reserved must be empty (0 bytes)
-        // Write Q_C first (as SSH string)
         baos.write((pubKey.length >> 24) & 0xFF);
         baos.write((pubKey.length >> 16) & 0xFF);
         baos.write((pubKey.length >> 8) & 0xFF);
         baos.write(pubKey.length & 0xFF);
         baos.write(pubKey);
-        // Write empty reserved field
-        baos.write(0);
-        baos.write(0);
-        baos.write(0);
-        baos.write(0);
-
         return baos.toByteArray();
     }
 
