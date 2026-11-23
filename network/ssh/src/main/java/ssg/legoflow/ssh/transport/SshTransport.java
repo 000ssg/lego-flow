@@ -119,9 +119,8 @@ public final class SshTransport implements AutoCloseable {
 
     public void sendKexInit(KexInit kexInit) throws IOException {
         this.localKexInit = kexInit;
-        // KEXINIT uses normal padding - strict KEX padding only applies to KEXDH_INIT/REPLY
-        // We don't know yet if server supports strict KEX when we send our KEXINIT
-        byte[] payload = kexInit.encode(false);
+        // KEXINIT uses strict padding per RFC 8701 (packet_length=384, payload=383)
+        byte[] payload = kexInit.encode(true);
         this.localKexInitBytes = payload;
         sendPacket(payload);
         LOG.debug("Sent KEXINIT");
@@ -266,12 +265,9 @@ public final class SshTransport implements AutoCloseable {
                 System.err.println("[SEND-PACKET] remoteKexAlgs=" + remoteKexInit.kexAlgorithms());
             }
             // RFC 8701: Strict KEX padding rules:
-            // - KEXINIT (type 20): normal padding (padding_length >= 4)
-            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_length = 0)
-            // - Strict KEX requires fixed packet sizes:
-            //   - KEXINIT: packet_length=384, payload=379
-            //   - KEX_ECDH_INIT/REPLY: packet_length=388, payload=383
-            // DISABLED - testing basic interop without strict KEX
+            // - KEXINIT (type 20): strict padding (padding_length = 0, packet_length = 384)
+            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_length = 0, packet_length = 388)
+            // DISABLED for testing - OpenSSH server may not support strict KEX
             boolean isStrictKexMsg = false;
             if (isStrictKexMsg) {
                 // RFC 8701 Section 3: Strict KEX requires fixed packet sizes
@@ -715,18 +711,18 @@ public final class SshTransport implements AutoCloseable {
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
      * Per RFC 5656: SSH_MSG_KEX_ECDH_INIT = [MSG][reserved_len][reserved][Q_C_len][Q_C]
-     * Note: RFC 5656 specifies reserved as 4 bytes (length=0, content=4 zero bytes).
-     * OpenSSH sends reserved as empty string (length=0, content=none). */
+     * Note: RFC 5656 specifies reserved field length as uint32 with value 0.
+     */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
         // RFC 5656 format: SSH_MSG_KEX_ECDH_INIT = byte + reserved_len(4) + reserved(4) + point_len(4) + point
         // Total: 1 + 4 + 4 + 4 + 65 = 78 bytes for P-256
-        int msgLen = 1 + 4 + 4 + 4 + localPublicKey.length; // type + reserved_len + reserved + point_len + point
+        int msgLen = 1 + 4 + 4 + 4 + localPublicKey.length; // type + reserved_len + reserved(4 bytes) + point_len + point
         byte[] buf = new byte[msgLen];
         int offset = 0;
         buf[offset++] = MSG_KEX_ECDH_INIT;
-        // Reserved string (empty: 4 bytes length = 0, 4 bytes content = 0)
-        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; // reserved length = 0
-        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; // reserved content (4 bytes)
+        // Reserved field: 4 bytes length = 4, 4 bytes content = 0
+        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 4; // reserved length = 4
+        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; // reserved content = 0
         // Point Q_C with length prefix
         buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = (byte)localPublicKey.length;
         System.arraycopy(localPublicKey, 0, buf, offset, localPublicKey.length);
