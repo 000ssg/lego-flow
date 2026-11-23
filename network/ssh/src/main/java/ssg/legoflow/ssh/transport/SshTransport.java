@@ -265,20 +265,19 @@ public final class SshTransport implements AutoCloseable {
                 System.err.println("[SEND-PACKET] remoteKexAlgs=" + remoteKexInit.kexAlgorithms());
             }
             // RFC 8701: Strict KEX padding rules:
-            // - KEXINIT (type 20): strict padding (padding_length = 0, packet_length = 384)
-            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_length = 0, packet_length = 388)
+            // - KEXINIT (type 20): packet_length=384, padding_length=0
+            // - KEX_ECDH_INIT/REPLY (type 30/31): packet_length=388, padding_length=0
+            // Strict KEX requires fixed packet sizes with padding_length=0
             // DISABLED for testing - OpenSSH server may not support strict KEX
             boolean isStrictKexMsg = false;
             if (isStrictKexMsg) {
-                // RFC 8701 Section 3: Strict KEX requires fixed packet sizes
                 int strictPayloadLength = 383;
-                int strictPacketLength = 384; // packet_length includes padding_length byte
+                int strictPacketLength = (payload[0] == 20) ? 384 : 388;
 
-                // Pad or truncate payload to 383 bytes
+                // Pad or truncate payload to strict length
                 if (payloadLen != strictPayloadLength) {
                     byte[] paddedPayload = Arrays.copyOf(payload, strictPayloadLength);
                     if (payloadLen < strictPayloadLength) {
-                        // Fill remaining bytes with random padding
                         new java.security.SecureRandom().nextBytes(
                             java.util.Arrays.copyOfRange(paddedPayload, payloadLen, strictPayloadLength));
                     }
@@ -290,7 +289,6 @@ public final class SshTransport implements AutoCloseable {
                 paddingLen = 0;
                 packetLength = strictPacketLength;
                 System.err.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=" + packetLength + " payloadLen=" + payloadLen + " for msg type=" + payload[0]);
-                System.err.println("[SEND-PACKET] strict KEX: wireLen=" + (4 + packetLength));
             }
 
             if (packetLength == 0) {
