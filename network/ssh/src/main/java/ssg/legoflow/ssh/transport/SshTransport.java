@@ -266,29 +266,17 @@ public final class SshTransport implements AutoCloseable {
             }
             // RFC 8701: Strict KEX padding rules:
             // - KEXINIT (type 20): normal padding (padding_length >= 4)
-            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_l...[truncated]
-            // Strict KEX requires fixed packet sizes with padding_length=0
-            // DISABLED for testing - OpenSSH server may not support strict KEX
-            boolean isStrictKexMsg = false;
+            // - KEX_ECDH_INIT/REPLY (type 30/31): strict padding (padding_length=0)
+            boolean isStrictKexMsg = strictKex && (payloadLen > 0 && (payload[0] == 30 || payload[0] == 31));
             if (isStrictKexMsg) {
-                int strictPayloadLength = 383;
-                int strictPacketLength = (payload[0] == 20) ? 384 : 388;
-
-                // Pad or truncate payload to strict length
-                if (payloadLen != strictPayloadLength) {
-                    byte[] paddedPayload = Arrays.copyOf(payload, strictPayloadLength);
-                    if (payloadLen < strictPayloadLength) {
-                        new java.security.SecureRandom().nextBytes(
-                            java.util.Arrays.copyOfRange(paddedPayload, payloadLen, strictPayloadLength));
-                    }
-                    payload = paddedPayload;
-                    payloadLen = strictPayloadLength;
-                }
-
-                // Strict KEX: padding_length=0
+                // Strict KEX: KEXDH_INIT/REPLY must have padding_length=0 and packet_length=388
                 paddingLen = 0;
-                packetLength = strictPacketLength;
-                System.err.println("[SEND-PACKET] strict KEX: paddingLen=0 packetLength=" + packetLength + " payloadLen=" + payloadLen + " for msg type=" + payload[0]);
+                packetLength = 388;
+            } else {
+                // Normal padding: ensure minimum 4 bytes and 8-byte alignment
+                paddingLen = (8 - ((1 + payloadLen) % 8)) % 8;
+                if (paddingLen < 4) paddingLen += 8;
+                packetLength = 1 + payloadLen + paddingLen;
             }
 
             // RFC 4253: SSH packets must be aligned to 8 bytes
