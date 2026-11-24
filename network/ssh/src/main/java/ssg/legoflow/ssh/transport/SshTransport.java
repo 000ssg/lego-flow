@@ -241,16 +241,14 @@ public final class SshTransport implements AutoCloseable {
                 System.err.println("[SEND-PACKET] AEAD cipher, passing payload to codec.encode()");
                 System.err.println("[SEND-PACKET] payloadLen=" + payload.length + " payload hex=" + bytesToHex(java.util.Arrays.copyOf(payload, Math.min(50, payload.length))));
                 // Determine if strict KEX padding is needed
-                // NOTE: OpenSSH does NOT use strict KEX fixed packet size for AES-GCM
-                // after the KEX phase. It uses normal padding for all post-KEX packets.
-                // The strict KEX fixed packet size only applies to KEXDH_INIT and KEXDH_REPLY.
-                // int fixedPacketSize = 0;
-                // if (strictKex && payload.length > 0) {
-                //     if (kexPhaseComplete) {
-                //         fixedPacketSize = 304;
-                //     }
-                // }
-                byte[] packet = codec.encode(payload, 0);  // Use normal padding for AES-GCM
+                // Per RFC 8701: if both sides advertise kex-strict-*-v00, use fixed packet size
+                // for all encrypted packets after KEXDH_REPLY.
+                int fixedPacketSize = 0;
+                if (strictKex && payload.length > 0 && kexPhaseComplete) {
+                    // Strict KEX: use fixed packet size (304 bytes) to match OpenSSH
+                    fixedPacketSize = 304;
+                }
+                byte[] packet = codec.encode(payload, fixedPacketSize);
                 System.err.println("[SEND-PACKET] encoded packet len=" + packet.length + " first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(packet, Math.min(8, packet.length))));
                 out.write(packet);
                 out.flush();
