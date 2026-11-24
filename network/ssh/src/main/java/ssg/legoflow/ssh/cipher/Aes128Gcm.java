@@ -15,6 +15,7 @@ import java.security.GeneralSecurityException;
  * <p>AEAD cipher using standard JCA AES/GCM. Per RFC 5647:
  * <ul>
  *   <li>Nonce = 4-octet fixed field + 8-octet invocation counter</li>
+ *   <li>OpenSSH uses OpenSSL's EVP_CTRL_GCM_IV_GEN to auto-increment IV after each packet</li>
  *   <li>Encrypt: full packet encrypted with pktLen as AAD, returns [ct][tag]</li>
  *   <li>Decrypt: uses pktLen (from wire format) as AAD, returns [plaintext]</li>
  * </ul>
@@ -33,6 +34,7 @@ public final class Aes128Gcm implements SshCipher {
     private long invocationCounter = 0;  // RFC 5647: 8-octet invocation counter
     private long seq = 0;
     private byte[] aad = new byte[4];
+    private boolean encrypt;
 
     @Override public String name() { return "aes128-gcm@openssh.com"; }
     @Override public int blockSize() { return 16; }
@@ -56,8 +58,9 @@ public final class Aes128Gcm implements SshCipher {
         } else {
             this.invocationCounter = 0;
         }
-        System.err.println("[AES128GCM-INIT] fixedNonce=" + Arrays.toString(fixedNonce) + " invocationCounter=" + invocationCounter);
+        this.encrypt = encrypt;
         this.seq = 0;
+        System.err.println("[AES128GCM-INIT] fixedNonce=" + Arrays.toString(fixedNonce) + " invocationCounter=" + invocationCounter);
     }
 
     /**
@@ -96,6 +99,7 @@ public final class Aes128Gcm implements SshCipher {
                     new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             cipher.updateAAD(aad);
             byte[] result = cipher.doFinal(packet);
+            seq++;
             LOG.debug("[AES128GCM-ENC] encryptedLen=" + result.length);
             return result;
         } catch (GeneralSecurityException e) {
@@ -117,6 +121,7 @@ public final class Aes128Gcm implements SshCipher {
                     new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             cipher.updateAAD(aad);
             byte[] result = cipher.doFinal(ctWithTag);
+            seq++;
             System.err.println("[AES128GCM-DEC] decryptedLen=" + result.length + " first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(result, 8)));
             LOG.debug("[AES128GCM-DEC] decryptedLen=" + result.length);
             return result;
