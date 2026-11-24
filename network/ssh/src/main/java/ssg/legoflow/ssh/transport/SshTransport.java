@@ -277,12 +277,13 @@ public final class SshTransport implements AutoCloseable {
             // RFC 8701: Strict KEX packet padding rules
             // IMPORTANT: OpenSSH reference implementation sends KEXINIT and KEXDH_INIT with
             // normal padding, NOT strict KEX padding. Only packets AFTER NEWKEYS use strict padding.
+            // Per RFC 8701, strict KEX applies to ALL packets after NEWKEYS, not just type >= 32.
             boolean isStrictKexMsg = false;
             if (strictKex && payloadLen > 0) {
                 int msgType = payload[0] & 0xFF;
                 // KEXINIT (type 20), KEXDH_INIT (type 30), KEXDH_REPLY (type 31), NEWKEYS (type 21) use normal padding
-                // Only packets after KEX completes (type >= 32) use strict KEX padding
-                if (msgType >= 32) {
+                // All other packets after KEX use strict KEX padding
+                if (msgType != 20 && msgType != 30 && msgType != 31 && msgType != 21) {
                     // All packets after KEX use fixed packet_length=384
                     isStrictKexMsg = true;
                 }
