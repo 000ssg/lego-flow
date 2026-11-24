@@ -42,15 +42,15 @@ public final class Aes128Gcm implements SshCipher {
     @Override public String name() { return "aes128-gcm@openssh.com"; }
     @Override public int blockSize() { return 16; }
     @Override public int keySize() { return 16; }
-    @Override public int ivSize() { return 12; }  // OpenSSH derives 12-byte IVs for AES-GCM
+    @Override public int ivSize() { return 16; }  // OpenSSH derives 16-byte IVs for AES-GCM
     @Override public boolean isAead() { return true; }
     @Override public int authTagLength() { return TAG_LENGTH_BYTES; }
     @Override public int nonceLen() { return NONCE_LEN; }
 
     /**
-     * Fixed 8-byte nonce prefix (first 8 bytes of IV).
+     * Fixed 12-byte nonce prefix (first 12 bytes of IV).
      */
-    private final byte[] fixedNonce = new byte[8];
+    private final byte[] fixedNonce = new byte[12];
     /**
      * Initial counter (last 4 bytes of IV).
      */
@@ -61,13 +61,16 @@ public final class Aes128Gcm implements SshCipher {
         System.err.println("[AES128GCM-INIT] key=" + (key == null ? "null" : Arrays.toString(key)) + " iv=" + (iv == null ? "null" : Arrays.toString(iv)) + " encrypt=" + encrypt + " this=" + System.identityHashCode(this));
         LOG.debug("[AES128GCM-INIT] keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
-        // OpenSSH AES-GCM: IV is 12 bytes = fixed_nonce(8) || initial_counter(4)
+        // OpenSSH AES-GCM: IV is 16 bytes = fixed_nonce(12) || initial_counter(4)
         // Handle short IV gracefully (pad with zeros)
-        int nonceLen = Math.min(8, iv.length);
+        int nonceLen = Math.min(12, iv.length);
         System.arraycopy(iv, 0, fixedNonce, 0, nonceLen);
         // Extract initial counter from last 4 bytes of IV
-        if (iv.length >= 12) {
-            this.initialCounter = ByteBuffer.wrap(iv, 8, 4).getInt() & 0xFFFFFFFFL;
+        if (iv.length >= 16) {
+            this.initialCounter = ByteBuffer.wrap(iv, 12, 4).getInt() & 0xFFFFFFFFL;
+        } else if (iv.length >= 12) {
+            // IV is only 12 bytes - use as fixed nonce, counter = 0
+            this.initialCounter = 0;
         } else {
             this.initialCounter = 0;
         }
@@ -87,15 +90,15 @@ public final class Aes128Gcm implements SshCipher {
      * The IV's last 4 bytes ARE the initial counter, and seq starts from 0.
      */
     private byte[] makeSeqNonce(long seq) {
-        byte[] n = new byte[NONCE_LEN];
-        // First 8 bytes are the fixed nonce
-        System.arraycopy(fixedNonce, 0, n, 0, 8);
-        // Last 4 bytes are (initialCounter + seq) in big-endian
         long counter = initialCounter + seq;
-        n[8] = (byte) ((counter >> 24) & 0xFF);
-        n[9] = (byte) ((counter >> 16) & 0xFF);
-        n[10] = (byte) ((counter >> 8) & 0xFF);
-        n[11] = (byte) (counter & 0xFF);
+        byte[] n = new byte[NONCE_LEN];
+        // First 12 bytes are the fixed nonce
+        System.arraycopy(fixedNonce, 0, n, 0, fixedNonce.length);
+        // Last 4 bytes are (initialCounter + seq) in big-endian
+        n[12] = (byte) ((counter >> 24) & 0xFF);
+        n[13] = (byte) ((counter >> 16) & 0xFF);
+        n[14] = (byte) ((counter >> 8) & 0xFF);
+        n[15] = (byte) (counter & 0xFF);
         System.err.println("[AES128GCM-NONCE] fixedNonce=" + Arrays.toString(fixedNonce) + " initialCounter=" + initialCounter + " seq=" + seq + " counter=" + counter + " nonce=" + Arrays.toString(n) + " this=" + System.identityHashCode(this));
         return n;
     }

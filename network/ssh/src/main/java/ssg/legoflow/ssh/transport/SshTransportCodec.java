@@ -99,7 +99,11 @@ public final class SshTransportCodec {
             byte[] result = new byte[total * mdsz];
             byte[] chain = new byte[total * mdsz];
 
-            // First hash: K1 = HASH(K || H || "A" || session_id)
+            // OpenSSH key derivation per kex.c:
+            // K1 = HASH(K || H || letter || session_id)
+            System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
+            System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length) + " h=" + bytesToHex(h, h.length));
+            System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
             md.reset();
             md.update(km);
             md.update(h);
@@ -107,6 +111,7 @@ public final class SshTransportCodec {
             md.update(sessionId != null ? sessionId : new byte[0]);
             md.digest(result, 0, mdsz);
             System.arraycopy(result, 0, chain, 0, mdsz);
+            System.err.println("[KEY-derive] K1=" + bytesToHex(chain, mdsz));
 
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
@@ -222,6 +227,14 @@ public final class SshTransportCodec {
      * </ul>
      */
     public byte[] encode(byte[] payload) {
+        return encode(payload, 0);
+    }
+
+    /**
+     * Encode payload with optional fixed packet size (for RFC 8701 strict KEX).
+     * When fixedPacketSize > 0, uses that as the packet length instead of calculating normally.
+     */
+    public byte[] encode(byte[] payload, int fixedPacketSize) {
         Objects.requireNonNull(payload);
 
         // 1. Compress
@@ -229,17 +242,24 @@ public final class SshTransportCodec {
         if (compression != null) cp = compression.compress(payload);
 
         // 2. Calculate padding
-        // Per RFC 4253 section 6:
-        // packet_length = 1 + payload_length + padding_length
-        // padding_length = block_size - ((5 + payload_length) % block_size)
-        // if padding_length < 4, padding_length += block_size
-        int bs = encodeCipher != null ? encodeCipher.blockSize() : 8;
-        if (bs < 8) bs = 8;
-
-        int padLen = bs - ((1 + cp.length) % bs);
-        if (padLen < 4) padLen += bs;
-
-        int packetLen = 1 + cp.length + padLen;
+        int padLen;
+        int packetLen;
+        if (fixedPacketSize > 0) {
+            // Strict KEX: fixed packet size
+            packetLen = fixedPacketSize;
+            padLen = 0;
+            // Pad payload to fit
+            if (cp.length > packetLen - 1) {
+                throw new IllegalArgumentException("Payload too large for strict KEX packet");
+            }
+        } else {
+            // Normal padding per RFC 4253 section 6
+            int bs = encodeCipher != null ? encodeCipher.blockSize() : 8;
+            if (bs < 8) bs = 8;
+            padLen = bs - ((5 + cp.length) % bs);
+            if (padLen < 4) padLen += bs;
+            packetLen = 1 + cp.length + padLen;
+        }
         if (packetLen > MAX_PACKET_SIZE) {
             throw new IllegalArgumentException("Packet too large: " + packetLen);
         }

@@ -20,7 +20,7 @@ public final class SshVersion {
     public static final String SOFTWARE_VERSION = "legoflow_1.0";
 
     /** The full version string sent during version exchange. */
-    public static final String VERSION_STRING = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18";
+    public static final String VERSION_STRING = "SSH-2.0-legoflow_1.0";
 
     /** Maximum allowed length for a version string per RFC 4253 (255 bytes including CR LF). */
     public static final int MAX_VERSION_LENGTH = 255;
@@ -141,7 +141,7 @@ public final class SshVersion {
      */
     public static SshVersion defaultVersion() {
         // Use a different version than the server to ensure unique exchange hash
-        return new SshVersion("2.0", "OpenSSH_10.3p1", null);
+        return new SshVersion("2.0", "legoflow_1.0", null);
     }
 
     @Override

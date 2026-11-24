@@ -79,25 +79,32 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
             byte[] hostKey, byte[] e, byte[] f, byte[] sharedSecret) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            ByteBuffer buf = ByteBuffer.allocate(
-                    4 + clientVersion.length() + 4 + serverVersion.length()
-                    + 4 + clientKexInit.length + 4 + serverKexInit.length
-                    + 4 + hostKey.length + 4 + e.length + 4 + f.length + 4 + sharedSecret.length + 256);
-            writeBuf(buf, clientVersion.getBytes(StandardCharsets.UTF_8));
-            writeBuf(buf, serverVersion.getBytes(StandardCharsets.UTF_8));
-            writeBuf(buf, clientKexInit);
-            writeBuf(buf, serverKexInit);
-            writeBuf(buf, hostKey);
-            writeBuf(buf, e);
-            writeBuf(buf, f);
-            writeBuf(buf, sharedSecret);
-            buf.flip();
-            byte[] data = new byte[buf.remaining()];
-            buf.get(data);
-            return digest.digest(data);
+            // Per RFC 4253: H = HASH(K || Vc || Vs || Ckexinit || Skexinit || Pub || e || f || K)
+            digest.update(sharedSecret);
+            digest.update(clientVersion.getBytes(StandardCharsets.UTF_8));
+            digest.update(serverVersion.getBytes(StandardCharsets.UTF_8));
+            digest.update(toLengthPrefixed(clientKexInit));
+            digest.update(toLengthPrefixed(serverKexInit));
+            digest.update(toLengthPrefixed(hostKey));
+            digest.update(toLengthPrefixed(e));
+            digest.update(toLengthPrefixed(f));
+            digest.update(toLengthPrefixed(sharedSecret));
+            return digest.digest();
         } catch (NoSuchAlgorithmException ex) {
             throw new RuntimeException("SHA-256 not available", ex);
         }
+    }
+
+    private static byte[] toLengthPrefixed(byte[] data) {
+        byte[] len = new byte[4];
+        ByteBuffer buf = ByteBuffer.allocate(4);
+        buf.putInt(data.length);
+        buf.flip();
+        buf.get(len);
+        byte[] result = new byte[4 + data.length];
+        System.arraycopy(len, 0, result, 0, 4);
+        System.arraycopy(data, 0, result, 4, data.length);
+        return result;
     }
 
     /**

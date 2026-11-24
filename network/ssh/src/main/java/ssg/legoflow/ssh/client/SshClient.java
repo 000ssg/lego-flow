@@ -76,9 +76,9 @@ public final class SshClient implements AutoCloseable {
         SshVersion remoteVersion = transport.exchangeVersions();
         LOG.info("Connected to {} ({})", host, remoteVersion);
 
-        // Send KEXINIT
+        // Send KEXINIT (use false to avoid strict KEX padding since server doesn't advertise kex-strict-s-v00)
         KexInit localKexInit = KexInit.defaultKexInit();
-        byte[] localKexBytes = localKexInit.encode(true);
+        byte[] localKexBytes = localKexInit.encode(false);
         System.err.println("[CLIENT] Local KEXINIT bytes: " + java.util.Arrays.toString(localKexBytes));
         transport.sendKexInit(localKexInit);
 
@@ -93,8 +93,8 @@ public final class SshClient implements AutoCloseable {
         // Negotiate algorithms
         transport.negotiateAlgorithms(localKexInit, remoteKexInit);
         System.err.println("[CLIENT] Negotiated: kex=" + transport.kexAlgorithm());
-        System.err.println("[CLIENT] Local KEXINIT len=" + localKexInit.encode(true).length);
-        System.err.println("[CLIENT] Local KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(localKexInit.encode(true), Math.min(50, localKexInit.encode(true).length))));
+        System.err.println("[CLIENT] Local KEXINIT len=" + localKexInit.encode(false).length);
+        System.err.println("[CLIENT] Local KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(localKexInit.encode(false), Math.min(50, localKexInit.encode(false).length))));
 
         // Perform key exchange (DH exchange + applyNewKeys + NEWKEYS)
         transport.performKeyExchange(
