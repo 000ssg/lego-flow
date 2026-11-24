@@ -839,17 +839,15 @@ public final class SshTransport implements AutoCloseable {
                 // keys[4] = derive_key('E', weNeed) -> C2S MAC (first macKeySize bytes)
                 // keys[5] = derive_key('F', weNeed) -> S2C MAC (first macKeySize bytes)
                 // OpenSSH we_need calculation per kex.c:
-                // we_need = max(cipher_seclen, iv_len, mac.key_len, dh_need)
-                // For AES-128-GCM with NIST P-256:
-                // - cipher_seclen = 16
-                // - iv_len = 16 (OpenSSH derives 16-byte IVs)
+                // we_need = max(key_len, block_size, iv_len, mac.key_len)
+                // For AES-128-GCM:
+                // - key_len = 16
+                // - block_size = 16
+                // - iv_len = 12
                 // - mac.key_len = 0 (AEAD)
-                // - dh_need = 32 (NIST P-256 output size)
-                // So we_need = max(16, 16, 0, 32) = 32
-                int dhNeed = kexAlgo != null ? kexAlgo.keySize() : 32;
+                // So we_need = max(16, 16, 12, 0) = 16
                 int weNeed = Math.max(Math.max(c2sCipher.keySize(), c2sCipher.ivSize()),
                     Math.max(s2cCipher.keySize(), s2cCipher.ivSize()));
-                weNeed = Math.max(weNeed, dhNeed);
                 // For AEAD ciphers, don't include MAC key length
                 boolean isAead = c2sCipher.name().contains("gcm") || c2sCipher.name().contains("chacha20");
                 if (!isAead) {

@@ -42,7 +42,7 @@ public final class Aes128Gcm implements SshCipher {
     @Override public String name() { return "aes128-gcm@openssh.com"; }
     @Override public int blockSize() { return 16; }
     @Override public int keySize() { return 16; }
-    @Override public int ivSize() { return 16; }  // OpenSSH derives 16-byte IVs for AES-GCM
+    @Override public int ivSize() { return 12; }  // OpenSSH uses 12-byte IV for AES-GCM
     @Override public boolean isAead() { return true; }
     @Override public int authTagLength() { return TAG_LENGTH_BYTES; }
     @Override public int nonceLen() { return NONCE_LEN; }
@@ -61,8 +61,7 @@ public final class Aes128Gcm implements SshCipher {
         System.err.println("[AES128GCM-INIT] key=" + (key == null ? "null" : Arrays.toString(key)) + " iv=" + (iv == null ? "null" : Arrays.toString(iv)) + " encrypt=" + encrypt + " this=" + System.identityHashCode(this));
         LOG.debug("[AES128GCM-INIT] keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
-        // OpenSSH AES-GCM: IV is 16 bytes = fixed_nonce(8) || initial_counter(8)
-        // But OpenSSH uses first 8 bytes as fixed nonce and last 4 bytes as counter
+        // OpenSSH AES-GCM: IV is 12 bytes = fixed_nonce(8) || initial_counter(4)
         // Handle short IV gracefully (pad with zeros)
         int nonceLen = Math.min(8, iv.length);
         System.arraycopy(iv, 0, fixedNonce, 0, nonceLen);
