@@ -827,21 +827,16 @@ public final class SshTransport implements AutoCloseable {
 
                 // Cipher-specific key derivation per RFC 4253 §7.2:
                 // OpenSSH mapping (per kex.c):
-                // All keys are derived with the same weNeed length, then extracted
-                // keys[0] = derive_key('A', weNeed) -> C2S IV (first ivSize bytes)
-                // keys[1] = derive_key('B', weNeed) -> S2C IV (first ivSize bytes)
-                // keys[2] = derive_key('C', weNeed) -> C2S key (first keySize bytes)
-                // keys[3] = derive_key('D', weNeed) -> S2C key (first keySize bytes)
-                // keys[4] = derive_key('E', weNeed) -> C2S MAC (first macKeySize bytes)
-                // keys[5] = derive_key('F', weNeed) -> S2C MAC (first macKeySize bytes)
                 // OpenSSH we_need calculation per kex.c:
-                // we_need = max(key_len, block_size, iv_len, mac.key_len)
-                // For AES-128-GCM:
+                // we_need = max(key_len, iv_len, mac.key_len, dh_need)
+                // where dh_need is the shared secret size (32 bytes for NIST P-256)
+                // For AES-128-GCM with NIST P-256:
                 // - key_len = 16
-                // - block_size = 16
                 // - iv_len = 12
                 // - mac.key_len = 0 (AEAD)
-                // So we_need = max(16, 16, 12, 0) = 16
+                // - dh_need = 32 (shared secret size)
+                // So we_need = max(16, 12, 0, 32) = 32
+                int dhNeed = k.length; // shared secret size
                 int weNeed = Math.max(Math.max(c2sCipher.keySize(), c2sCipher.ivSize()),
                     Math.max(s2cCipher.keySize(), s2cCipher.ivSize()));
                 // For AEAD ciphers, don't include MAC key length
@@ -850,6 +845,8 @@ public final class SshTransport implements AutoCloseable {
                     weNeed = Math.max(weNeed, macKeyLength(macClientToServer));
                     weNeed = Math.max(weNeed, macKeyLength(macServerToClient));
                 }
+                // OpenSSH also includes dh_need in the calculation
+                weNeed = Math.max(weNeed, dhNeed);
                 byte[] c2sIvMaterial = SshTransportCodec.deriveKey(k, h, 'A', weNeed, sessionId, kexHashAlgorithm);
                 byte[] s2cIvMaterial = SshTransportCodec.deriveKey(k, h, 'B', weNeed, sessionId, kexHashAlgorithm);
                 byte[] c2sKeyMaterial = SshTransportCodec.deriveKey(k, h, 'C', weNeed, sessionId, kexHashAlgorithm);
