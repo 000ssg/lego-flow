@@ -100,7 +100,7 @@ public final class SshTransportCodec {
             byte[] chain = new byte[total * mdsz];
 
             // OpenSSH key derivation per kex.c:
-            // K1 = HASH(K || H || letter || session_id || K)
+            // K1 = HASH(K || H || letter || session_id)
             System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
             System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length) + " h=" + bytesToHex(h, h.length));
             System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
@@ -109,7 +109,6 @@ public final class SshTransportCodec {
             md.update(h);
             md.update((byte) c);
             md.update(sessionId != null ? sessionId : new byte[0]);
-            md.update(km);  // OpenSSH appends shared secret AGAIN
             md.digest(result, 0, mdsz);
             System.arraycopy(result, 0, chain, 0, mdsz);
             System.err.println("[KEY-derive] K1=" + bytesToHex(chain, mdsz));
