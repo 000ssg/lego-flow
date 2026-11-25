@@ -592,16 +592,13 @@ public final class SshTransport implements AutoCloseable {
                 codec.setEncodeKeyAndIV(keyClientToServer, ivClientToServer);
             }
             // Note: AEAD ciphers handle authentication internally, no separate MAC needed
+            // OpenSSH resets sequence numbers to 3 after NEWKEYS (KEXDH_INIT=0, KEXDH_REPLY=1, NEWKEYS=2)
             codec.resetSequenceNumbers();
-            cipherSequenceClientToServer = 0;
-            cipherSequenceServerToClient = 0;
-            // Reset cipher sequence numbers too
-            if (encodeCipher != null) {
-                encodeCipher.setSequenceNumber(0);
-            }
-            if (decodeCipher != null) {
-                decodeCipher.setSequenceNumber(0);
-            }
+            // Set codec sequence numbers to 3 (not 0) to match OpenSSH behavior
+            codec.setOutputSequenceNumber(3);
+            codec.setInputSequenceNumber(3);
+            cipherSequenceClientToServer = 3;
+            cipherSequenceServerToClient = 3;
             System.err.println("[CLIENT-KEX] Cipher switched to new keys, encode=" + (codec.getEncodeCipher() != null) + " decode=" + (codec.getDecodeCipher() != null));
             System.err.println("[CLIENT-KEX] Keys: keyC2S=" + (keyClientToServer != null ? keyClientToServer.length : 0) + "B keyS2C=" + (keyServerToClient != null ? keyServerToClient.length : 0) + "B");
             System.err.println("[CLIENT-KEX] IVs: ivC2S=" + (ivClientToServer != null ? ivClientToServer.length : 0) + "B ivS2C=" + (ivServerToClient != null ? ivServerToClient.length : 0) + "B");

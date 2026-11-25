@@ -106,6 +106,7 @@ public class SshServerPacketDecryptTest {
         System.err.println("[TEST] SUCCESS: seq=0 decryption passed");
 
         // Now test with seq=1
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         cipher.setSequenceNumber(1);
         byte[] encrypted1 = cipher.encrypt(plaintext);
 
@@ -113,6 +114,7 @@ public class SshServerPacketDecryptTest {
         decrypt1.init(s2cKey, s2cIv, false);
         decrypt1.setAad(aad);
         decrypt1.setSequenceNumber(1);
+        ((Aes128Gcm) decrypt1).resetInvocationCounter();
         byte[] decrypted1 = decrypt1.decrypt(encrypted1);
 
         assertArrayEquals(plaintext, decrypted1, "Decryption with seq=1 failed");

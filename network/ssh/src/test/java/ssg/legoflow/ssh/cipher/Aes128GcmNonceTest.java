@@ -36,6 +36,7 @@ public class Aes128GcmNonceTest {
         byte[] ciphertext = cipher.encryptWithAad(plaintext, aad);
         
         cipher.setSequenceNumber(0);
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(ciphertext, aad);
         
         assertArrayEquals(plaintext, decrypted);
@@ -58,9 +59,12 @@ public class Aes128GcmNonceTest {
             byte[] plaintext = ("Packet " + seq).getBytes();
             byte[] aad = ByteBuffer.allocate(4).putInt(plaintext.length).array();
             
+            // Reset invocation counter for each sequence number
+            ((Aes128Gcm) cipher).resetInvocationCounter();
             cipher.setSequenceNumber(seq);
             byte[] ciphertext = cipher.encryptWithAad(plaintext, aad);
             
+            ((Aes128Gcm) cipher).resetInvocationCounter();
             cipher.setSequenceNumber(seq);
             byte[] decrypted = cipher.decryptWithAad(ciphertext, aad);
             
@@ -87,6 +91,7 @@ public class Aes128GcmNonceTest {
         byte[] ciphertext = cipher.encryptWithAad(plaintext, aad);
         
         cipher.setSequenceNumber(0);
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(ciphertext, aad);
         
         assertArrayEquals(plaintext, decrypted);

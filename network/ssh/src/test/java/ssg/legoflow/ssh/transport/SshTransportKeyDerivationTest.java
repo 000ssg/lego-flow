@@ -107,27 +107,29 @@ class SshTransportKeyDerivationTest {
                                 0x08, 0x09, 0x0A, 0x0B};
 
         SshCipher cipher = new Aes128Gcm();
-        
+
         // Initialize cipher
         cipher.init(key, iv, true);
-        
+
         // Verify cipher is initialized
         assertNotNull(cipher, "Cipher must not be null after creation");
-        
+
         // Test encryption/decryption round-trip
         byte[] plaintext = new byte[] {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
                                        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
-        
+
         // Note: AES-GCM encryption requires AAD, so we test with empty AAD
         byte[] aad = new byte[] {0x00, 0x00, 0x00, 0x00}; // seq=0
         cipher.setAad(aad);
         cipher.setSequenceNumber(0);
-        
+
         byte[] encrypted = cipher.encryptWithAad(plaintext, aad);
         assertNotNull(encrypted, "Encrypted data must not be null");
         assertTrue(encrypted.length > plaintext.length, "Encrypted data must include auth tag");
-        
-        // Decrypt
+
+        // Decrypt - must use same sequence number
+        cipher.setSequenceNumber(0);
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(encrypted, aad);
         assertNotNull(decrypted, "Decrypted data must not be null");
         assertArrayEquals(plaintext, decrypted, "Decrypted data must match plaintext");
@@ -240,18 +242,21 @@ class SshTransportKeyDerivationTest {
         // Set same key in codec
         codec.setDecodeCipher(cipher);
         codec.setDecodeKeyAndIV(key, iv);
-        
+
         // Test encryption/decryption round-trip
         byte[] plaintext = new byte[] {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
                                        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
         byte[] aad = new byte[] {0x00, 0x00, 0x00, 0x00};
-        
+
         cipher.setAad(aad);
         cipher.setSequenceNumber(0);
-        
+
         byte[] encrypted = cipher.encryptWithAad(plaintext, aad);
+        // Must reset sequence number before decrypt
+        cipher.setSequenceNumber(0);
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(encrypted, aad);
-        
+
         assertArrayEquals(plaintext, decrypted, "Cipher must encrypt/decrypt correctly with same key");
     }
 

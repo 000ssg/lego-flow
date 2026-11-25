@@ -106,6 +106,7 @@ public class SshAesGcmDecodeTest {
         System.out.println("Encrypted: " + bytesToHex(encrypted));
 
         cipher.setSequenceNumber(0);
+        cipher.resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(encrypted, aad);
         System.out.println("Decrypted: " + bytesToHex(decrypted));
 

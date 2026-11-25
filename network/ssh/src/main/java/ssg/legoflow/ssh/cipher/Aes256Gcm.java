@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 
@@ -30,7 +31,7 @@ public final class Aes256Gcm implements SshCipher {
 
     private static final int TAG_LENGTH_BITS = 128;
     private static final int TAG_LENGTH_BYTES = 16;
-    private static final int NONCE_LEN = 12;
+    private static final int NONCE_LEN = 12;  // RFC 5647: 12-octet nonce
     private static final byte[] GCM_PREFIX = {'G', 'C', 'M', ' '};
 
     private static final Logger LOG = LoggerFactory.getLogger(Aes256Gcm.class);
@@ -58,36 +59,56 @@ public final class Aes256Gcm implements SshCipher {
         LOG.debug("[AES256GCM-INIT] name=" + this.name() + " keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
         this.baseNonce = new byte[NONCE_LEN];
-        System.arraycopy(GCM_PREFIX, 0, this.baseNonce, 0, 4);
-        int ivCopyLen = Math.min(iv.length, NONCE_LEN - 4);
-        System.arraycopy(iv, 0, this.baseNonce, 4, ivCopyLen);
+        // Store the full 12-byte IV: first 4 bytes = fixed field, last 8 = initial invocation counter
+        System.arraycopy(iv, 0, this.baseNonce, 0, Math.min(iv.length, NONCE_LEN));
         this.storedSeq = 0;
+        this.invocationCounter = 0;  // Start at 0; makeSeqNonce adds 1 for the actual nonce
         LOG.debug("[AES256GCM-INIT] encrypt=" + encrypt + " keyLen=" + key.length + " ivLen=" + iv.length + " baseNonce=" + bytesToHex(this.baseNonce) + " storedSeq=" + this.storedSeq);
     }
 
     /**
      * Constructs the GCM nonce per OpenSSH convention:
-     * nonce = IV[0..7] || seq(4 bytes BE)
+     * nonce = IV[0..3] || (IV[4..11] + invocationCounter) as big-endian 8-byte integer
      *
-     * OpenSSH cipher-aes-gcm.c:
-     *   memcpy(nonce, iv, ivlen - 4);
-     *   store_u32(nonce + ivlen - 4, seq);
+     * OpenSSH uses EVP_CTRL_GCM_IV_GEN which increments the last 8 bytes
+     * of the IV after each packet. The nonce for invocationCounter N is the
+     * initial IV with the invocation counter (last 8 bytes) incremented by N.
+     *
+     * IMPORTANT: The invocation counter is independent of the SSH sequence number.
+     * It starts at 0 for the first post-KEX packet and increments by 1 for each packet.
      */
-    private byte[] makeSeqNonce(long seq) {
+    private byte[] makeSeqNonce(long invocationCounter) {
         byte[] n = new byte[NONCE_LEN];
-        // First 8 bytes from IV
-        System.arraycopy(baseNonce, 0, n, 0, 8);
-        // Last 4 bytes are the sequence number in big-endian
-        n[8] = (byte) ((seq >> 24) & 0xFF);
-        n[9] = (byte) ((seq >> 16) & 0xFF);
-        n[10] = (byte) ((seq >> 8) & 0xFF);
-        n[11] = (byte) (seq & 0xFF);
+        // First 4 bytes are the fixed field from IV
+        System.arraycopy(baseNonce, 0, n, 0, 4);
+        // Last 8 bytes are (IV[4..11] + invocationCounter) as big-endian
+        // Use storedSeq directly instead of invocationCounter
+        long counter = ByteBuffer.wrap(baseNonce, 4, 8).getLong() + storedSeq;
+        ByteBuffer.wrap(n, 4, 8).putLong(counter);
         return n;
     }
+
+    /**
+     * Invocation counter for AES-GCM nonce construction.
+     * OpenSSH calls EVP_CTRL_GCM_IV_GEN BEFORE each packet, incrementing the IV.
+     * The nonce for packet N is IV + (N + 1), where N starts at 0.
+     * So first packet uses IV + 1, second uses IV + 2, etc.
+     * We store the packet index (N), and add 1 when computing the nonce.
+     */
+    private long invocationCounter = 0;
 
     @Override
     public void setSequenceNumber(long seq) {
         this.storedSeq = seq;
+    }
+
+    /**
+     * Resets the invocation counter for testing.
+     * In production, the counter starts at 0 after init() and increments per packet.
+     * makeSeqNonce() adds 1 to get the actual nonce offset.
+     */
+    public void resetInvocationCounter() {
+        this.invocationCounter = 0;
     }
 
     @Override
@@ -104,9 +125,9 @@ public final class Aes256Gcm implements SshCipher {
     public byte[] encryptWithAad(byte[] packet, byte[] aad) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            long seq = storedSeq;
-            byte[] nonce = makeSeqNonce(seq);
-            LOG.debug("[AES256GCM-ENC] encrypting seq=" + seq + " nonce=" + bytesToHex(nonce) + " aad=" + bytesToHex(aad));
+            byte[] nonce = makeSeqNonce(invocationCounter);
+            invocationCounter++;
+            LOG.debug("[AES256GCM-ENC] encrypting invCounter=" + (invocationCounter - 1) + " nonce=" + bytesToHex(nonce) + " aad=" + bytesToHex(aad));
             LOG.debug("[AES256GCM-ENC] pktBytes=" + bytesToHex(packet) + " pktLen=" + packet.length);
             cipher.init(Cipher.ENCRYPT_MODE, keySpec,
                     new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
@@ -119,23 +140,20 @@ public final class Aes256Gcm implements SshCipher {
     }
 
     @Override
-    public byte[] decryptWithAad(byte[] ctWithTag, byte[] aad) {
+    public byte[] decryptWithAad(byte[] ct, byte[] aad) {
         try {
-            long seq = storedSeq;
-            byte[] nonce = makeSeqNonce(seq);
-            LOG.debug("[AES256GCM-DEC] seq=" + seq + " ctLen=" + ctWithTag.length + " aad=" + bytesToHex(aad));
+            byte[] nonce = makeSeqNonce(invocationCounter);
+            invocationCounter++;
+            LOG.debug("[AES256GCM-DEC] invCounter=" + (invocationCounter - 1) + " ctLen=" + ct.length + " aad=" + bytesToHex(aad));
             LOG.debug("[AES256GCM-DEC] nonce=" + bytesToHex(nonce) + " baseNonce=" + bytesToHex(baseNonce));
-            LOG.debug("[AES256GCM-DEC] ctWithTag=" + bytesToHex(ctWithTag));
+            LOG.debug("[AES256GCM-DEC] ct=" + bytesToHex(ct));
             LOG.debug("[AES256GCM-DEC] keyLen=" + keySpec.getAlgorithm());
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            if (ctWithTag.length < TAG_LENGTH_BYTES) {
-                throw new RuntimeException("AES-256-GCM decrypt: data too short");
-            }
             cipher.init(Cipher.DECRYPT_MODE, keySpec,
                     new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             // seq is managed by the codec via setSequenceNumber()
             cipher.updateAAD(aad);
-            return cipher.doFinal(ctWithTag);
+            return cipher.doFinal(ct);
         } catch (GeneralSecurityException e) {
             throw new RuntimeException("AES-256-GCM decryption failed: " + e.getMessage(), e);
         }

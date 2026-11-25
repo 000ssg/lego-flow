@@ -1,6 +1,8 @@
 package ssg.legoflow.ssh.transport;
 
 import ssg.legoflow.ssh.cipher.SshCipher;
+import ssg.legoflow.ssh.cipher.Aes128Gcm;
+import ssg.legoflow.ssh.cipher.Aes256Gcm;
 import ssg.legoflow.ssh.mac.SshMac;
 import ssg.legoflow.ssh.compression.SshCompression;
 import org.slf4j.Logger;
@@ -106,11 +108,8 @@ public final class SshTransportCodec {
             System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length) + " h=" + bytesToHex(h, h.length));
             System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
             md.reset();
-            // OpenSSH uses ssh_digest_update_buffer which encodes as mpint (4-byte length + big-endian)
-            byte[] mpint = new byte[4 + km.length];
-            ByteBuffer.wrap(mpint).putInt(km.length);
-            System.arraycopy(km, 0, mpint, 4, km.length);
-            md.update(mpint);
+            // OpenSSH uses raw bytes for shared secret in key derivation
+            md.update(km);
             md.update(h);
             md.update((byte) c);
             md.update(sessionId != null ? sessionId : new byte[0]);
@@ -121,7 +120,7 @@ public final class SshTransportCodec {
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
                 md.reset();
-                md.update(mpint);
+                md.update(km);
                 md.update(h);
                 md.update(chain, 0, i * mdsz);
                 md.digest(result, i * mdsz, mdsz);
@@ -174,6 +173,14 @@ public final class SshTransportCodec {
     public void setDecodeKeyAndIV(byte[] key, byte[] iv) {
         this.decodeKey = key;
         this.decodeIV = iv;
+        // Reset invocation counter for AEAD ciphers when keys are applied
+        if (decodeCipher != null && decodeCipher.isAead()) {
+            if (decodeCipher instanceof Aes128Gcm) {
+                ((Aes128Gcm) decodeCipher).resetInvocationCounter();
+            } else if (decodeCipher instanceof Aes256Gcm) {
+                ((Aes256Gcm) decodeCipher).resetInvocationCounter();
+            }
+        }
         System.err.println("[CODEC] setDecodeKeyAndIV called, key=" + (key != null ? java.util.Arrays.toString(key) : "null") + " iv=" + (iv != null ? java.util.Arrays.toString(iv) : "null"));
         System.err.println("[CODEC] setDecodeKeyAndIV stack:");
         for (StackTraceElement ste : Thread.currentThread().getStackTrace()) {
@@ -186,6 +193,14 @@ public final class SshTransportCodec {
     public void setEncodeKeyAndIV(byte[] key, byte[] iv) {
         this.encodeKey = key;
         this.encodeIv = iv;
+        // Reset invocation counter for AEAD ciphers when keys are applied
+        if (encodeCipher != null && encodeCipher.isAead()) {
+            if (encodeCipher instanceof Aes128Gcm) {
+                ((Aes128Gcm) encodeCipher).resetInvocationCounter();
+            } else if (encodeCipher instanceof Aes256Gcm) {
+                ((Aes256Gcm) encodeCipher).resetInvocationCounter();
+            }
+        }
         // Don't re-initialize the cipher here - it was already initialized in SshTransport.applyNewKeys
     }
 
@@ -426,6 +441,7 @@ public final class SshTransportCodec {
             // Codec receives full wire with prefix — strip prefix, compute pktLen from encrypted data.
             int wirePktLen = ByteBuffer.wrap(data, 0, 4).getInt();
             this.wirePktLen = wirePktLen;  // stored in field for no-cipher path
+            System.err.println("[CODEC-DEC] AEAD data.length=" + data.length + " wirePktLen=" + wirePktLen + " first8=" + java.util.Arrays.toString(Arrays.copyOf(data, 8)));
             // Strip the plaintext pktLen prefix: encrypted = data[4:]
             encrypted = Arrays.copyOfRange(data, 4, data.length);
             // pktLen is the plaintext packet length (padLen + payload + padding).
@@ -480,6 +496,9 @@ public final class SshTransportCodec {
                 decodeCipher.setSequenceNumber(inputSequenceNumber);
                 // Use wirePktLen (plaintext packet length from wire prefix) for AAD, NOT computedPktLen
                 byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(wirePktLen).array();
+                System.err.println("[CODEC-DEC] AES-GCM seq=" + inputSequenceNumber
+                    + " pktLen=" + wirePktLen + " encryptedLen=" + encrypted.length
+                    + " aad=" + java.util.Arrays.toString(pktLenBytes));
                 LOG.debug("[CODEC-DEC] AES-GCM seq=" + inputSequenceNumber
                     + " pktLen=" + wirePktLen + " encryptedLen=" + encrypted.length);
                 decodeCipher.setAad(pktLenBytes);
@@ -647,6 +666,14 @@ public final class SshTransportCodec {
         this.inputSequenceNumber = 0;
         this.outputSequenceNumber = 0;
         this.blocksProcessed = 0;
+    }
+
+    public void setOutputSequenceNumber(long seq) {
+        this.outputSequenceNumber = seq;
+    }
+
+    public void setInputSequenceNumber(long seq) {
+        this.inputSequenceNumber = seq;
     }
 
     private static String bytesToHex(byte[] data, int maxBytes) {
