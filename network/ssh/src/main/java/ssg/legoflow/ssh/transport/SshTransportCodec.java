@@ -101,10 +101,13 @@ public final class SshTransportCodec {
 
             // OpenSSH key derivation per kex.c:
             // K1 = HASH(K || H || letter || session_id)
+            // Note: K (shared secret) is encoded as mpint (4-byte length + big-endian bytes)
             System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
             System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length) + " h=" + bytesToHex(h, h.length));
             System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
             md.reset();
+            // Encode shared secret as mpint for key derivation
+            md.putInt(km.length);
             md.update(km);
             md.update(h);
             md.update((byte) c);
@@ -116,6 +119,8 @@ public final class SshTransportCodec {
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
                 md.reset();
+                // Encode shared secret as mpint in chained hashes too
+                md.putInt(km.length);
                 md.update(km);
                 md.update(h);
                 md.update(chain, 0, i * mdsz);
