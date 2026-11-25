@@ -107,8 +107,10 @@ public final class SshTransportCodec {
             System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
             md.reset();
             // Encode shared secret as mpint for key derivation
-            md.putInt(km.length);
-            md.update(km);
+            byte[] mpint = new byte[4 + km.length];
+            ByteBuffer.wrap(mpint).putInt(km.length);
+            System.arraycopy(km, 0, mpint, 4, km.length);
+            md.update(mpint);
             md.update(h);
             md.update((byte) c);
             md.update(sessionId != null ? sessionId : new byte[0]);
@@ -120,8 +122,7 @@ public final class SshTransportCodec {
             for (int i = 1; i < total; i++) {
                 md.reset();
                 // Encode shared secret as mpint in chained hashes too
-                md.putInt(km.length);
-                md.update(km);
+                md.update(mpint);
                 md.update(h);
                 md.update(chain, 0, i * mdsz);
                 md.digest(result, i * mdsz, mdsz);
