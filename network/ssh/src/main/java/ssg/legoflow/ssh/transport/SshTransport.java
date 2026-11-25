@@ -848,13 +848,15 @@ public final class SshTransport implements AutoCloseable {
                 }
                 // OpenSSH also includes dh_need in the calculation
                 weNeed = Math.max(weNeed, dhNeed);
-                // OpenSSH kex.c mapping:
-                // 'A' = send key (C2S), 'B' = send IV (C2S)
-                // 'C' = recv key (S2C), 'D' = recv IV (S2C)
-                byte[] c2sKeyMaterial = SshTransportCodec.deriveKey(k, h, 'A', weNeed, sessionId, kexHashAlgorithm);
-                byte[] c2sIvMaterial = SshTransportCodec.deriveKey(k, h, 'B', weNeed, sessionId, kexHashAlgorithm);
-                byte[] s2cKeyMaterial = SshTransportCodec.deriveKey(k, h, 'C', weNeed, sessionId, kexHashAlgorithm);
-                byte[] s2cIvMaterial = SshTransportCodec.deriveKey(k, h, 'D', weNeed, sessionId, kexHashAlgorithm);
+                // OpenSSH kex.c mapping (per kex_derive_keys):
+                // 'A' = IV for C2S (client-to-server)
+                // 'B' = IV for S2C (server-to-client)
+                // 'C' = key for C2S
+                // 'D' = key for S2C
+                byte[] c2sIvMaterial = SshTransportCodec.deriveKey(k, h, 'A', weNeed, sessionId, kexHashAlgorithm);
+                byte[] s2cIvMaterial = SshTransportCodec.deriveKey(k, h, 'B', weNeed, sessionId, kexHashAlgorithm);
+                byte[] c2sKeyMaterial = SshTransportCodec.deriveKey(k, h, 'C', weNeed, sessionId, kexHashAlgorithm);
+                byte[] s2cKeyMaterial = SshTransportCodec.deriveKey(k, h, 'D', weNeed, sessionId, kexHashAlgorithm);
                 byte[] c2sMacMaterial = SshTransportCodec.deriveKey(k, h, 'E', weNeed, sessionId, kexHashAlgorithm);
                 byte[] s2cMacMaterial = SshTransportCodec.deriveKey(k, h, 'F', weNeed, sessionId, kexHashAlgorithm);
 
