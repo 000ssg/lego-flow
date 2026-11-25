@@ -69,7 +69,9 @@ public final class Aes128Gcm implements SshCipher {
         // First 4 bytes are the fixed field from IV
         System.arraycopy(baseNonce, 0, n, 0, 4);
         // Last 8 bytes are (IV[4..11] + invocationCounter) as big-endian
-        // OpenSSH uses invocationCounter starting at 1 (due to pre-packet IV_GEN)
+        // OpenSSH uses invocationCounter starting at 0 for the first packet
+        // (EVP_CTRL_GCM_IV_GEN is called BEFORE each packet, so first nonce is IV+1)
+        // But we track the packet index, so first packet uses invocationCounter=0
         long counter = ByteBuffer.wrap(baseNonce, 4, 8).getLong() + invocationCounter;
         ByteBuffer.wrap(n, 4, 8).putLong(counter);
         System.err.println("[AES128GCM-NONCE] storedSeq=" + storedSeq + " invCounter=" + invocationCounter + " baseNonce=" + java.util.Arrays.toString(baseNonce) + " counter=" + counter + " nonce=" + java.util.Arrays.toString(n));
@@ -92,10 +94,11 @@ public final class Aes128Gcm implements SshCipher {
 
     /**
      * Resets the invocation counter for testing.
-     * In production, the counter starts at 1 after init() (due to pre-packet IV_GEN).
+     * In production, the counter starts at 0 after init() and increments per packet.
+     * makeSeqNonce() adds the current invocationCounter to get the actual nonce.
      */
     public void resetInvocationCounter() {
-        this.invocationCounter = 1;
+        this.invocationCounter = 0;
     }
 
     @Override
@@ -123,9 +126,10 @@ public final class Aes128Gcm implements SshCipher {
 
     @Override
     public byte[] decryptWithAad(byte[] ct, byte[] aad) {
+        byte[] nonce = null;
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            byte[] nonce = makeSeqNonce(invocationCounter);
+            nonce = makeSeqNonce(invocationCounter);
             invocationCounter++;
             LOG.debug("[AES128GCM-DEC] invCounter=" + (invocationCounter - 1) + " ctLen=" + ct.length + " aad=" + java.util.Arrays.toString(aad));
             LOG.debug("[AES128GCM-DEC] nonce=" + java.util.Arrays.toString(nonce));
@@ -139,6 +143,11 @@ public final class Aes128Gcm implements SshCipher {
             return result;
         } catch (GeneralSecurityException e) {
             System.err.println("[AES128GCM-DEC] FAILED: " + e.getMessage());
+            System.err.println("[AES128GCM-DEC] ctLen=" + ct.length);
+            System.err.println("[AES128GCM-DEC] ct first 32=" + java.util.Arrays.toString(Arrays.copyOf(ct, Math.min(32, ct.length))));
+            System.err.println("[AES128GCM-DEC] aad=" + java.util.Arrays.toString(aad));
+            System.err.println("[AES128GCM-DEC] nonce=" + java.util.Arrays.toString(nonce));
+            System.err.println("[AES128GCM-DEC] key=" + java.util.Arrays.toString(keySpec.getEncoded()));
             throw new RuntimeException("AES-128-GCM decryption failed: " + e.getMessage(), e);
         }
     }

@@ -33,9 +33,9 @@ public class Aes128GcmNonceTest {
         byte[] aad = ByteBuffer.allocate(4).putInt(plaintext.length).array();
         
         cipher.setSequenceNumber(0);
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] ciphertext = cipher.encryptWithAad(plaintext, aad);
-        
-        cipher.setSequenceNumber(0);
+
         ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(ciphertext, aad);
         
@@ -61,11 +61,9 @@ public class Aes128GcmNonceTest {
             
             // Reset invocation counter for each sequence number
             ((Aes128Gcm) cipher).resetInvocationCounter();
-            cipher.setSequenceNumber(seq);
             byte[] ciphertext = cipher.encryptWithAad(plaintext, aad);
-            
+
             ((Aes128Gcm) cipher).resetInvocationCounter();
-            cipher.setSequenceNumber(seq);
             byte[] decrypted = cipher.decryptWithAad(ciphertext, aad);
             
             assertArrayEquals(plaintext, decrypted, "Decryption failed at seq=" + seq);
@@ -83,14 +81,15 @@ public class Aes128GcmNonceTest {
         cipher.init(key, derivedIv, true);
         
         cipher.setSequenceNumber(0);
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] plaintext = new byte[16];
         Arrays.fill(plaintext, (byte) 0x01);
         byte[] aad = new byte[4];
         ByteBuffer.allocate(4).putInt(16).array();
-        
+
+        ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] ciphertext = cipher.encryptWithAad(plaintext, aad);
-        
-        cipher.setSequenceNumber(0);
+
         ((Aes128Gcm) cipher).resetInvocationCounter();
         byte[] decrypted = cipher.decryptWithAad(ciphertext, aad);
         

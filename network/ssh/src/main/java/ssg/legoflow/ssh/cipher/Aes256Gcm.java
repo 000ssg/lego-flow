@@ -82,8 +82,9 @@ public final class Aes256Gcm implements SshCipher {
         // First 4 bytes are the fixed field from IV
         System.arraycopy(baseNonce, 0, n, 0, 4);
         // Last 8 bytes are (IV[4..11] + invocationCounter) as big-endian
-        // Use storedSeq directly instead of invocationCounter
-        long counter = ByteBuffer.wrap(baseNonce, 4, 8).getLong() + storedSeq;
+        // OpenSSH uses invocationCounter starting at 1 (due to pre-packet IV_GEN)
+        // Use invocationCounter, NOT storedSeq
+        long counter = ByteBuffer.wrap(baseNonce, 4, 8).getLong() + invocationCounter;
         ByteBuffer.wrap(n, 4, 8).putLong(counter);
         return n;
     }
