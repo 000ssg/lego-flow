@@ -11,20 +11,20 @@ class SshVersionTest {
     void testDefaultVersion() {
         SshVersion v = SshVersion.defaultVersion();
         assertThat(v.protocolVersion()).isEqualTo("2.0");
-        assertThat(v.softwareVersion()).isEqualTo("OpenSSH_8.9p1 Ubuntu-3ubuntu0.16");
+        assertThat(v.softwareVersion()).isEqualTo("legoflow_1.0");
         assertThat(v.comments()).isNull();
     }
 
     @Test
     void testFormat() {
-        SshVersion v = new SshVersion("2.0", "OpenSSH_8.9p1 Ubuntu-3ubuntu0.16", null);
-        assertThat(v.format()).isEqualTo("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.16");
+        SshVersion v = new SshVersion("2.0", "legoflow_1.0", null);
+        assertThat(v.format()).isEqualTo("SSH-2.0-legoflow_1.0");
     }
 
     @Test
     void testFormatWithComments() {
-        SshVersion v = new SshVersion("2.0", "OpenSSH_8.9p1 Ubuntu-3ubuntu0.16", "test comment");
-        assertThat(v.format()).isEqualTo("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.16 test comment");
+        SshVersion v = new SshVersion("2.0", "legoflow_1.0", "test comment");
+        assertThat(v.format()).isEqualTo("SSH-2.0-legoflow_1.0 test comment");
     }
 
     @Test
@@ -78,7 +78,7 @@ class SshVersionTest {
         SshVersion v = SshVersion.defaultVersion();
         byte[] bytes = v.toBytes();
         String str = new String(bytes);
-        assertThat(str).isEqualTo("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.16\r\n");
+        assertThat(str).isEqualTo("SSH-2.0-legoflow_1.0\r\n");
     }
 
     @Test
@@ -105,6 +105,6 @@ class SshVersionTest {
 
     @Test
     void testVersionStringConstant() {
-        assertThat(SshVersion.VERSION_STRING).isEqualTo("SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.18");
+        assertThat(SshVersion.VERSION_STRING).isEqualTo("SSH-2.0-legoflow_1.0");
     }
 }

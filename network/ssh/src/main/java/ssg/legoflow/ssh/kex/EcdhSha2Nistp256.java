@@ -80,21 +80,43 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             // Per RFC 4253: H = HASH(K || Vc || Vs || Ckexinit || Skexinit || Pub || e || f || K)
-            digest.update(sharedSecret);
-            digest.update(clientVersion.getBytes(StandardCharsets.UTF_8));
-            digest.update(serverVersion.getBytes(StandardCharsets.UTF_8));
+            // OpenSSH encodes K as SSH mpint (with leading zero if MSB set)
+            digest.update(toSshMpint(sharedSecret));
+            digest.update(toLengthPrefixed(clientVersion.getBytes(StandardCharsets.UTF_8)));
+            digest.update(toLengthPrefixed(serverVersion.getBytes(StandardCharsets.UTF_8)));
             digest.update(toLengthPrefixed(clientKexInit));
             digest.update(toLengthPrefixed(serverKexInit));
             digest.update(toLengthPrefixed(hostKey));
             digest.update(toLengthPrefixed(e));
             digest.update(toLengthPrefixed(f));
-            digest.update(toLengthPrefixed(sharedSecret));
+            digest.update(toSshMpint(sharedSecret));
             return digest.digest();
         } catch (NoSuchAlgorithmException ex) {
             throw new RuntimeException("SHA-256 not available", ex);
         }
     }
 
+    /** Encodes a big-endian byte array as SSH mpint (with leading zero if MSB set). */
+    private static byte[] toSshMpint(byte[] data) {
+        // Skip leading zero bytes
+        int start = 0;
+        while (start < data.length && data[start] == 0) {
+            start++;
+        }
+        int len = data.length - start;
+        // If MSB is set, prepend a zero byte (per sshbuf_put_bignum2_bytes)
+        boolean prepend = len > 0 && (data[start] & 0x80) != 0;
+        byte[] result = new byte[len + (prepend ? 1 : 0)];
+        if (prepend) {
+            result[0] = 0;
+        }
+        if (len > 0) {
+            System.arraycopy(data, start, result, prepend ? 1 : 0, len);
+        }
+        return result;
+    }
+
+    /** Encodes data as SSH length-prefixed string (4-byte length + data). */
     private static byte[] toLengthPrefixed(byte[] data) {
         byte[] len = new byte[4];
         ByteBuffer buf = ByteBuffer.allocate(4);

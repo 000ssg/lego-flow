@@ -74,25 +74,54 @@ public final class EcdhSha2Nistp521 implements KexAlgorithm {
             byte[] hostKey, byte[] e, byte[] f, byte[] sharedSecret) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-512");
-            ByteBuffer buf = ByteBuffer.allocate(
-                    4 + clientVersion.length() + 4 + serverVersion.length()
-                    + 4 + clientKexInit.length + 4 + serverKexInit.length
-                    + 4 + hostKey.length + 4 + e.length + 4 + f.length + 4 + sharedSecret.length + 256);
-            writeBuf(buf, clientVersion.getBytes(StandardCharsets.UTF_8));
-            writeBuf(buf, serverVersion.getBytes(StandardCharsets.UTF_8));
-            writeBuf(buf, clientKexInit);
-            writeBuf(buf, serverKexInit);
-            writeBuf(buf, hostKey);
-            writeBuf(buf, e);
-            writeBuf(buf, f);
-            writeBuf(buf, sharedSecret);
-            buf.flip();
-            byte[] data = new byte[buf.remaining()];
-            buf.get(data);
-            return digest.digest(data);
+            // Per RFC 4253: H = HASH(K || Vc || Vs || Ckexinit || Skexinit || Pub || e || f || K)
+            // OpenSSH encodes K as SSH mpint (with leading zero if MSB set)
+            digest.update(toSshMpint(sharedSecret));
+            digest.update(toLengthPrefixed(clientVersion.getBytes(StandardCharsets.UTF_8)));
+            digest.update(toLengthPrefixed(serverVersion.getBytes(StandardCharsets.UTF_8)));
+            digest.update(toLengthPrefixed(clientKexInit));
+            digest.update(toLengthPrefixed(serverKexInit));
+            digest.update(toLengthPrefixed(hostKey));
+            digest.update(toLengthPrefixed(e));
+            digest.update(toLengthPrefixed(f));
+            digest.update(toSshMpint(sharedSecret));
+            return digest.digest();
         } catch (NoSuchAlgorithmException ex) {
             throw new RuntimeException("SHA-512 not available", ex);
         }
+    }
+
+    /** Encodes a big-endian byte array as SSH mpint (with leading zero if MSB set). */
+    private static byte[] toSshMpint(byte[] data) {
+        // Skip leading zero bytes
+        int start = 0;
+        while (start < data.length && data[start] == 0) {
+            start++;
+        }
+        int len = data.length - start;
+        // If MSB is set, prepend a zero byte (per sshbuf_put_bignum2_bytes)
+        boolean prepend = len > 0 && (data[start] & 0x80) != 0;
+        byte[] result = new byte[len + (prepend ? 1 : 0)];
+        if (prepend) {
+            result[0] = 0;
+        }
+        if (len > 0) {
+            System.arraycopy(data, start, result, prepend ? 1 : 0, len);
+        }
+        return result;
+    }
+
+    /** Encodes data as SSH length-prefixed string (4-byte length + data). */
+    private static byte[] toLengthPrefixed(byte[] data) {
+        byte[] len = new byte[4];
+        ByteBuffer buf = ByteBuffer.allocate(4);
+        buf.putInt(data.length);
+        buf.flip();
+        buf.get(len);
+        byte[] result = new byte[4 + data.length];
+        System.arraycopy(len, 0, result, 0, 4);
+        System.arraycopy(data, 0, result, 4, data.length);
+        return result;
     }
 
     private static void writeBuf(ByteBuffer buf, byte[] data) {

@@ -79,6 +79,11 @@ public record KexInit(
             byte[] padded = Arrays.copyOf(result, 383);
             new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
             result = padded;
+        } else if (result.length < 383) {
+            // If not padding for strict KEX, still pad to 383 for OpenSSH compatibility
+            byte[] padded = Arrays.copyOf(result, 383);
+            new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
+            result = padded;
         }
         return result;
     }
@@ -143,7 +148,7 @@ public record KexInit(
                 List.of("none"),
                 List.of(),
                 List.of(),
-                false);  // firstKexPacketFollows = false (matches server)
+                true);  // firstKexPacketFollows = true (required for strict KEX per RFC 8701)
     }
 
     /**

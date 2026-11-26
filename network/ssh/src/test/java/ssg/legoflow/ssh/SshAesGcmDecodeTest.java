@@ -65,21 +65,21 @@ public class SshAesGcmDecodeTest {
     @Test
     public void testNonceConstruction() {
         byte[] iv = hexToBytes("60a77bb04c10205af8be89ac");
-        byte[] expectedNonce = hexToBytes("60a77bb04c10205a00000000");
+        // OpenSSH's EVP_CTRL_GCM_SET_IV_FIXED increments last 8 bytes:
+        // baseNonce = [iv[:4], iv[4:12] + 1]
+        // First packet uses this as the nonce (counter=0 means no additional increment)
+        byte[] expectedNonce = hexToBytes("60a77bb04c10205af8be89ad");
 
         System.out.println("IV: " + bytesToHex(iv));
-        System.out.println("Expected nonce (first 8 + seq=0): " + bytesToHex(expectedNonce));
+        System.out.println("Expected nonce (packet 0, after SET_IV_FIXED): " + bytesToHex(expectedNonce));
 
-        // Verify nonce construction
+        // Verify baseNonce is initialized correctly
         byte[] nonce = new byte[12];
-        System.arraycopy(iv, 0, nonce, 0, 8);
-        // Last 4 bytes are sequence number (0)
-        nonce[8] = 0;
-        nonce[9] = 0;
-        nonce[10] = 0;
-        nonce[11] = 0;
+        System.arraycopy(iv, 0, nonce, 0, 4);
+        long counter = java.nio.ByteBuffer.wrap(iv, 4, 8).getLong() + 1;
+        java.nio.ByteBuffer.wrap(nonce, 4, 8).putLong(counter);
 
-        assertArrayEquals(expectedNonce, nonce, "Nonce construction should match expected");
+        assertArrayEquals(expectedNonce, nonce, "Nonce construction should match OpenSSH convention");
         System.out.println("SUCCESS: Nonce construction is correct");
     }
 

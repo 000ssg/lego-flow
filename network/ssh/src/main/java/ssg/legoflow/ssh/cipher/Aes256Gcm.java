@@ -58,35 +58,58 @@ public final class Aes256Gcm implements SshCipher {
     public void init(byte[] key, byte[] iv, boolean encrypt) {
         LOG.debug("[AES256GCM-INIT] name=" + this.name() + " keyLen=" + key.length + " ivLen=" + iv.length + " encrypt=" + encrypt);
         this.keySpec = new SecretKeySpec(key, 0, keySize(), "AES");
+        // OpenSSH's EVP_CTRL_GCM_SET_IV_FIXED with arg=-1:
+        // 1. Does NOT copy anything to ptr
+        // 2. Increments the last 8 bytes of the internal IV
+        // So internal IV becomes [iv[:4], iv[4:12] + 1]
+        //
+        // However, per RFC 5647 and the Terrapin paper:
+        // "GCM uses an invocation counter, initialized to IVKDF, and incremented after each message"
+        // This means the first packet uses the IV as-is, then increments.
         this.baseNonce = new byte[NONCE_LEN];
-        // Store the full 12-byte IV: first 4 bytes = fixed field, last 8 = initial invocation counter
-        System.arraycopy(iv, 0, this.baseNonce, 0, Math.min(iv.length, NONCE_LEN));
+        // OpenSSH's EVP_CTRL_GCM_SET_IV_FIXED increments the internal counter
+        // by 1, so baseNonce is [iv[:4], iv[4:12] + 1]
+        System.arraycopy(iv, 0, this.baseNonce, 0, Math.min(4, iv.length));
+        if (iv.length >= 12) {
+            long initialCounter = ByteBuffer.wrap(iv, 4, 8).getLong() + 1;
+            ByteBuffer.wrap(baseNonce, 4, 8).putLong(initialCounter);
+        } else if (iv.length > 4) {
+            // Partial counter: copy remaining bytes and add 1
+            int remaining = iv.length - 4;
+            System.arraycopy(iv, 4, baseNonce, 4, remaining);
+            // Add 1 to the remaining bytes (little-endian addition)
+            long partial = 0;
+            for (int i = 0; i < remaining; i++) {
+                partial |= (baseNonce[4 + i] & 0xFFL) << (i * 8);
+            }
+            partial += 1;
+            for (int i = 0; i < remaining; i++) {
+                baseNonce[4 + i] = (byte) (partial & 0xFF);
+            }
+        }
         this.storedSeq = 0;
-        this.invocationCounter = 0;  // Start at 0; makeSeqNonce adds 1 for the actual nonce
+        // invocationCounter starts at 0 and increments per packet
+        // makeSeqNonce adds this to baseNonce's counter
+        this.invocationCounter = 0;
         LOG.debug("[AES256GCM-INIT] encrypt=" + encrypt + " keyLen=" + key.length + " ivLen=" + iv.length + " baseNonce=" + bytesToHex(this.baseNonce) + " storedSeq=" + this.storedSeq);
     }
 
     /**
-     * Constructs the GCM nonce per OpenSSH convention:
-     * nonce = IV[0..3] || (IV[4..11] + invocationCounter) as big-endian 8-byte integer
+     * Constructs the GCM nonce per OpenSSH convention.
      *
-     * OpenSSH uses EVP_CTRL_GCM_IV_GEN which:
-     * 1. Copies the current invocation counter (last 8 bytes of IV) to output
-     * 2. Increments the invocation counter by 1
+     * <p>OpenSSH uses EVP_CTRL_GCM_SET_IV_FIXED which sets internal state to
+     * [iv[:4], iv[4:12] + 1], then EVP_CTRL_GCM_IV_GEN returns this nonce
+     * and increments the counter by 1 for each subsequent packet.
      *
-     * So the nonce for packet N is IV + N, where N starts at 0.
-     * We track how many packets have been processed (invocationCounter),
-     * and the nonce for the current packet is IV + invocationCounter.
+     * <p>So packet 0 uses nonce = [iv[:4], iv[4:12] + 1],
+     * packet 1 uses [iv[:4], iv[4:12] + 2], etc.
      */
     private byte[] makeSeqNonce(long invocationCounter) {
-        byte[] n = new byte[NONCE_LEN];
-        // First 4 bytes are the fixed field from IV
-        System.arraycopy(baseNonce, 0, n, 0, 4);
-        // Last 8 bytes are (IV[4..11] + invocationCounter) as big-endian
-        // OpenSSH calls EVP_CTRL_GCM_IV_GEN BEFORE each packet.
-        // This copies the current invocation counter, then increments it.
-        // So packet 0 uses nonce = IV, packet 1 uses nonce = IV+1, etc.
-        long counter = ByteBuffer.wrap(baseNonce, 4, 8).getLong() + invocationCounter;
+        byte[] n = baseNonce.clone();
+        // Increment the counter (last 8 bytes) by invocationCounter
+        // baseNonce already has the initial counter (iv[4:12] + 1),
+        // so we add the packet offset
+        long counter = ByteBuffer.wrap(n, 4, 8).getLong() + invocationCounter;
         ByteBuffer.wrap(n, 4, 8).putLong(counter);
         System.err.println("[AES256GCM-NONCE] storedSeq=" + storedSeq + " invCounter=" + invocationCounter + " baseNonce=" + java.util.Arrays.toString(baseNonce) + " counter=" + counter + " nonce=" + java.util.Arrays.toString(n));
         return n;

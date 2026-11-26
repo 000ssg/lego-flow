@@ -997,10 +997,16 @@ public final class SshTransport implements AutoCloseable {
     }
 
     private String negotiate(List<String> clientList, List<String> serverList, String type) {
-        List<String> client = isServer ? serverList : clientList;
-        List<String> server = isServer ? clientList : serverList;
-        for (String alg : client) {
-            if (server.contains(alg)) {
+        // Per RFC 4253 §7.1, the SERVER chooses the first algorithm from its own list
+        // that appears in the client's list. The client's preference order is ignored
+        // for server-side selection.
+        // For client-side (when isServer=true), we use server's preference order.
+        // For server-side (when isServer=false), we use server's preference order.
+        // In both cases, the server's preference order wins.
+        List<String> serverPref = serverList;
+        List<String> clientPref = clientList;
+        for (String alg : serverPref) {
+            if (clientPref.contains(alg)) {
                 return alg;
             }
         }

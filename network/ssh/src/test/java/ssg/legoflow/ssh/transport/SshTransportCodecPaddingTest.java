@@ -12,8 +12,11 @@ class SshTransportCodecPaddingTest {
     @Test
     void testPadLenCalculationFor388BytePayload() {
         // Strict KEX requires KEXINIT to be exactly 388 bytes payload
-        // Reference mSSH implementation: pad = 8 - ((5 + 388) % 8) = 3, then +8 = 11
-        // Total: 4 + 1 + 11 + 388 = 404
+        // RFC 4253: total wire = 4 + packet_length must be multiple of 8
+        // packet_length = 1 + 388 + padLen
+        // For 388-byte payload: (4 + 1 + 388 + padLen) % 8 == 0
+        // = (393 + padLen) % 8 == 0
+        // padLen = 8 - (393 % 8) = 8 - 1 = 7, and 7 >= 4, so padLen = 7
         SshTransportCodec codec = new SshTransportCodec();
 
         // Create a 388-byte payload (strict KEX size)
@@ -33,27 +36,16 @@ class SshTransportCodecPaddingTest {
         // Verify packet length
         assertThat(pktLen).isEqualTo(1 + 388 + padLen);
 
-        // Debug output
-        System.out.println("pktLen: " + pktLen);
-        System.out.println("padLen: " + padLen);
-        System.out.println("encoded.length: " + encoded.length);
-        System.out.println("totalAfterPadLen: " + (1 + 388 + padLen));
-
         // Verify total wire size: 4 + pktLen
         assertThat(encoded.length).isEqualTo(4 + pktLen);
 
-        // Verify padding alignment (may not be exact multiple of 8 due to padding formula)
-        // The important thing is round-trip correctness
-        int totalAligned = 4 + 1 + 388 + padLen;
-        // Note: actual implementation may have slightly different alignment
-
         // For 388-byte payload:
-        // padLen = 8 - ((1 + 388) % 8) = 8 - 5 = 3
-        // Since 3 < 4, padLen = 3 + 8 = 11
-        assertThat(padLen).isEqualTo(11);
+        // padLen = 8 - ((4 + 1 + 388) % 8) = 8 - 1 = 7
+        // Since 7 >= 4, padLen stays 7
+        assertThat(padLen).isEqualTo(7);
 
-        // Total packet = 4 + 1 + 388 + 11 = 404 bytes
-        assertThat(encoded.length).isEqualTo(404);
+        // Total packet = 4 + 1 + 388 + 7 = 400 bytes
+        assertThat(encoded.length).isEqualTo(400);
 
         System.out.println("PadLen for 388-byte payload: " + padLen);
         System.out.println("Total packet size: " + encoded.length);
@@ -62,24 +54,23 @@ class SshTransportCodecPaddingTest {
     @Test
     void testPadLenCalculationForSmallPayload() {
         SshTransportCodec codec = new SshTransportCodec();
-        
+
         byte[] payload = new byte[10];
         byte[] encoded = codec.encode(payload);
-        
+
         int pktLen = (encoded[0] & 0xFF) << 24 | (encoded[1] & 0xFF) << 16 |
                      (encoded[2] & 0xFF) << 8 | (encoded[3] & 0xFF);
         int padLen = encoded[4] & 0xFF;
-        
-        // Verify padding alignment: (4 + 1 + payload + padding) % 8 == 0
-        int totalAligned = 4 + 1 + 10 + padLen;
-        // Note: actual implementation may have slightly different alignment
-        // The important thing is that the packet decodes correctly
 
-        // For 10-byte payload:
-        // padLen = 8 - ((1 + 10) % 8) = 8 - 3 = 5
-        // Since 5 >= 4, padLen stays 5
-        assertThat(padLen).isEqualTo(5);
-        
+        // RFC 4253: total wire = 4 + packet_length must be multiple of 8
+        // packet_length = 1 + payload + padLen
+        // For 10-byte payload: (4 + 1 + 10 + padLen) % 8 == 0
+        // padLen = 8 - ((15) % 8) = 1, but padLen >= 4, so padLen = 9
+        assertThat(padLen).isEqualTo(9);
+
+        // Total wire = 4 + 1 + 10 + 9 = 24
+        assertThat(encoded.length).isEqualTo(24);
+
         System.out.println("PadLen for 10-byte payload: " + padLen);
     }
 
@@ -100,18 +91,14 @@ class SshTransportCodecPaddingTest {
                      (encoded[2] & 0xFF) << 8 | (encoded[3] & 0xFF);
         int padLen = encoded[4] & 0xFF;
 
-        // Verify padding alignment (may not be exact multiple of 8 due to padding formula)
-        // The important thing is round-trip correctness
-        int totalAligned = 4 + 1 + 74 + padLen;
-        // Note: actual implementation may have slightly different alignment
+        // RFC 4253: total wire = 4 + packet_length must be multiple of 8
+        // For 74-byte payload: (4 + 1 + 74 + padLen) % 8 == 0
+        // = (79 + padLen) % 8 == 0
+        // padLen = 8 - (79 % 8) = 8 - 7 = 1, but padLen >= 4, so padLen = 9
+        assertThat(padLen).isEqualTo(9);
 
-        // For 74-byte payload:
-        // padLen = 8 - ((1 + 74) % 8) = 8 - 3 = 5
-        // Since 5 >= 4, padLen stays 5
-        assertThat(padLen).isEqualTo(5);
-
-        // Total packet = 4 + 1 + 74 + 5 = 84 bytes
-        assertThat(encoded.length).isEqualTo(84);
+        // Total packet = 4 + 1 + 74 + 9 = 88 bytes
+        assertThat(encoded.length).isEqualTo(88);
 
         System.out.println("PadLen for 74-byte KEXDH_INIT: " + padLen);
         System.out.println("Total packet size: " + encoded.length);

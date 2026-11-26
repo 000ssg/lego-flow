@@ -93,7 +93,8 @@ public final class SshTransportCodec {
      * This is different from RFC 4253 which uses: K1 = HASH(K || H || "A" || K || count).
      * Uses the KEX hash algorithm (e.g., SHA-256 for ecdh-sha2-nistp256).
      *
-     * IMPORTANT: OpenSSH encodes the shared secret as SSH mpint (4-byte length + big-endian bytes).
+     * IMPORTANT: OpenSSH encodes the shared secret as SSH mpint (4-byte length + big-endian bytes)
+     * before feeding it to the hash via ssh_digest_update_buffer().
      */
     public static byte[] deriveKey(byte[] km, byte[] h, char c, int length, byte[] sessionId, String hashAlg) {
         try {
@@ -103,22 +104,21 @@ public final class SshTransportCodec {
             byte[] result = new byte[total * mdsz];
             byte[] chain = new byte[total * mdsz];
 
-            // OpenSSH key derivation per kex.c:
-            // K1 = HASH(K || H || letter || session_id)
-            // NOTE: K (shared secret) is encoded as mpint (4-byte length + big-endian bytes)
-            System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
-            System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length) + " h=" + bytesToHex(h, h.length));
+            // OpenSSH encodes shared secret as SSH mpint: [4-byte length][big-endian bytes]
+            // per sshbuf_put_bignum2_bytes() in sshbuf-getput-basic.c
+            byte[] kmEncoded = encodeSshMpint(km);
+            System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " kmEncodedLen=" + kmEncoded.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
+            System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length));
+            System.err.println("[KEY-derive] kmEncoded=" + bytesToHex(kmEncoded, kmEncoded.length));
+            System.err.println("[KEY-derive] h=" + bytesToHex(h, h.length));
             System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
+
             md.reset();
-            // OpenSSH uses mpint encoding for shared secret: 4-byte length + big-endian bytes
-            ByteBuffer.wrap(new byte[4]).putInt(km.length).array(); // dummy, just for buffer
-            byte[] kmMpint = new byte[4 + km.length];
-            ByteBuffer.wrap(kmMpint).putInt(km.length).put(km);
-            System.err.println("[KEY-derive] kmMpint=" + bytesToHex(kmMpint, kmMpint.length));
-            md.update(kmMpint);
-            md.update(h);
-            md.update((byte) c);
-            md.update(sessionId != null ? sessionId : new byte[0]);
+            // OpenSSH: ssh_digest_update_buffer(hashctx, shared_secret) where shared_secret is mpint-encoded
+            md.update(kmEncoded);  // K - SSH mpint encoded
+            md.update(h);   // H - exchange hash
+            md.update((byte) c);  // letter
+            md.update(sessionId != null ? sessionId : new byte[0]);  // session_id
             md.digest(result, 0, mdsz);
             System.arraycopy(result, 0, chain, 0, mdsz);
             System.err.println("[KEY-derive] K1=" + bytesToHex(chain, mdsz));
@@ -126,7 +126,7 @@ public final class SshTransportCodec {
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
                 md.reset();
-                md.update(kmMpint);
+                md.update(kmEncoded);  // K - SSH mpint encoded
                 md.update(h);
                 md.update(chain, 0, i * mdsz);
                 md.digest(result, i * mdsz, mdsz);
@@ -138,6 +138,29 @@ public final class SshTransportCodec {
         } catch (Exception e) {
             throw new RuntimeException("Key derivation failed", e);
         }
+    }
+
+    /** Encodes a big-endian byte array as SSH mpint (sshbuf_put_bignum2_bytes format).
+     * Format: [4-byte length][big-endian bytes with leading zero if MSB set]
+     */
+    private static byte[] encodeSshMpint(byte[] data) {
+        // Skip leading zero bytes
+        int start = 0;
+        while (start < data.length && data[start] == 0) {
+            start++;
+        }
+        int len = data.length - start;
+        // If MSB is set, prepend a zero byte
+        boolean prepend = len > 0 && (data[start] & 0x80) != 0;
+        byte[] result = new byte[4 + len + (prepend ? 1 : 0)];
+        java.nio.ByteBuffer.wrap(result).putInt(len + (prepend ? 1 : 0));
+        if (prepend) {
+            result[4] = 0;
+        }
+        if (len > 0) {
+            System.arraycopy(data, start, result, 4 + (prepend ? 1 : 0), len);
+        }
+        return result;
     }
 
     /** Derives key material per RFC 4253 §7.2 (legacy). */

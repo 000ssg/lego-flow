@@ -193,9 +193,14 @@ class SshReversedApproachTest {
 
     @Test
     void testReferenceClientWorks() throws Exception {
+        // Use sshpass to provide password for the reference client test
+        // against the Docker OpenSSH server
         ProcessBuilder pb = new ProcessBuilder(
+            "sshpass", "-p", "legoflow",
             "ssh", "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "PasswordAuthentication=yes",
+            "-o", "PreferredAuthentications=password",
             "-p", String.valueOf(SSHD_PORT),
             "legoflow@localhost", "echo test"
         );
