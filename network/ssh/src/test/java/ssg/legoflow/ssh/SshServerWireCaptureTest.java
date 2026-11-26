@@ -13,7 +13,7 @@ import java.util.*;
  */
 public class SshServerWireCaptureTest {
 
-    private static final String SSHD_HOST = "localhost";
+    private static final String SSHD_HOST = "127.0.0.1";
     private static final int SSHD_PORT = 2222;
 
     @Test

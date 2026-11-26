@@ -25,7 +25,7 @@ class SshWireCaptureTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(SshWireCaptureTest.class);
     private static final int PASS_THROUGH_PORT = 2223;
-    private static final String SSHD_HOST = "localhost";
+    private static final String SSHD_HOST = "127.0.0.1";
     private static final int SSHD_PORT = 2222;
     private static final String SSHD_USER = "legoflow";
     private static final String SSHD_PASSWORD = "legoflow";

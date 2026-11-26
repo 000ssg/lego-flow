@@ -49,7 +49,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Timeout(30)
 class SshOpenSshClientInteropTest {
 
-    private static final String SSHD_HOST = System.getProperty("interop.sshd.host", "localhost");
+    private static final String SSHD_HOST = System.getProperty("interop.sshd.host", "127.0.0.1");
     private static final int SSHD_PORT = Integer.parseInt(System.getProperty("interop.sshd.port", "2222"));
     private static final String SSHD_USER = System.getProperty("interop.sshd.user", "legoflow");
     private static final String SSHD_PASSWORD = System.getProperty("interop.sshd.password", "legoflow");

@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SshOpenSshDebugTest {
 
-    private static final String SSHD_HOST = "localhost";
+    private static final String SSHD_HOST = "127.0.0.1";
     private static final int SSHD_PORT = 2222;
     private static final int PASS_THROUGH_PORT = 2223;
 

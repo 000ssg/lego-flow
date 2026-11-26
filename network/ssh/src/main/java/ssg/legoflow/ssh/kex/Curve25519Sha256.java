@@ -39,7 +39,7 @@ public final class Curve25519Sha256 implements KexAlgorithm {
 
     @Override
     public byte[] localPublicValue() {
-        // X25519 public key raw bytes
+        // X25519 public key raw bytes (32 bytes)
         byte[] encoded = keyPair.getPublic().getEncoded();
         // The raw 32-byte key starts at offset 12 in the X.509 encoding
         if (encoded.length > 32) {

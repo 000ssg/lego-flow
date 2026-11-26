@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class SshReversedApproachTest {
 
-    private static final String SSHD_HOST = "localhost";
+    private static final String SSHD_HOST = "127.0.0.1";
     private static final int SSHD_PORT = 2222; // OpenSSH server for debugging
 
     private static boolean isSshdAvailable() {

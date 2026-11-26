@@ -53,8 +53,10 @@ public class SshOpenSshPacketFormatTest {
             int padLen = encoded[4] & 0xFF;
             int totalLen = encoded.length - 4; // exclude prefix
 
-            // Per RFC 4253: totalLen should be multiple of 8
-            assertEquals(0, totalLen % 8, "Total len not multiple of 8 for payload=" + payloadLen);
+            // Per RFC 4253: (packet_length + 4) % block_size == 0
+            // packet_length includes the 4-byte length field
+            int packetLength = pktLen;
+            assertTrue((packetLength + 4) % 8 == 0, "Padding not aligned for payload=" + payloadLen);
             // Per RFC 4253: padLen >= 4
             assertTrue(padLen >= 4, "Padding < 4 for payload=" + payloadLen);
             // Per RFC 4253: totalLen = packet_length (which includes padLen byte)
