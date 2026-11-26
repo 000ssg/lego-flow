@@ -70,31 +70,32 @@ public final class Aes256Gcm implements SshCipher {
      * Constructs the GCM nonce per OpenSSH convention:
      * nonce = IV[0..3] || (IV[4..11] + invocationCounter) as big-endian 8-byte integer
      *
-     * OpenSSH uses EVP_CTRL_GCM_IV_GEN which increments the last 8 bytes
-     * of the IV after each packet. The nonce for invocationCounter N is the
-     * initial IV with the invocation counter (last 8 bytes) incremented by N.
+     * OpenSSH uses EVP_CTRL_GCM_IV_GEN which:
+     * 1. Copies the current invocation counter (last 8 bytes of IV) to output
+     * 2. Increments the invocation counter by 1
      *
-     * IMPORTANT: The invocation counter is independent of the SSH sequence number.
-     * It starts at 0 for the first post-KEX packet and increments by 1 for each packet.
+     * So the nonce for packet N is IV + N, where N starts at 0.
+     * We track how many packets have been processed (invocationCounter),
+     * and the nonce for the current packet is IV + invocationCounter.
      */
     private byte[] makeSeqNonce(long invocationCounter) {
         byte[] n = new byte[NONCE_LEN];
         // First 4 bytes are the fixed field from IV
         System.arraycopy(baseNonce, 0, n, 0, 4);
         // Last 8 bytes are (IV[4..11] + invocationCounter) as big-endian
-        // OpenSSH uses invocationCounter starting at 1 (due to pre-packet IV_GEN)
-        // Use invocationCounter, NOT storedSeq
+        // OpenSSH calls EVP_CTRL_GCM_IV_GEN BEFORE each packet.
+        // This copies the current invocation counter, then increments it.
+        // So packet 0 uses nonce = IV, packet 1 uses nonce = IV+1, etc.
         long counter = ByteBuffer.wrap(baseNonce, 4, 8).getLong() + invocationCounter;
         ByteBuffer.wrap(n, 4, 8).putLong(counter);
+        System.err.println("[AES256GCM-NONCE] storedSeq=" + storedSeq + " invCounter=" + invocationCounter + " baseNonce=" + java.util.Arrays.toString(baseNonce) + " counter=" + counter + " nonce=" + java.util.Arrays.toString(n));
         return n;
     }
 
     /**
      * Invocation counter for AES-GCM nonce construction.
-     * OpenSSH calls EVP_CTRL_GCM_IV_GEN BEFORE each packet, incrementing the IV.
-     * The nonce for packet N is IV + (N + 1), where N starts at 0.
-     * So first packet uses IV + 1, second uses IV + 2, etc.
-     * We store the packet index (N), and add 1 when computing the nonce.
+     * Tracks how many packets have been processed.
+     * The nonce for the current packet is IV + invocationCounter.
      */
     private long invocationCounter = 0;
 
@@ -106,7 +107,6 @@ public final class Aes256Gcm implements SshCipher {
     /**
      * Resets the invocation counter for testing.
      * In production, the counter starts at 0 after init() and increments per packet.
-     * makeSeqNonce() adds 1 to get the actual nonce offset.
      */
     public void resetInvocationCounter() {
         this.invocationCounter = 0;

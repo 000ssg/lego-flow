@@ -92,6 +92,8 @@ public final class SshTransportCodec {
      * OpenSSH uses: K1 = HASH(K || H || "A" || session_id), then chained.
      * This is different from RFC 4253 which uses: K1 = HASH(K || H || "A" || K || count).
      * Uses the KEX hash algorithm (e.g., SHA-256 for ecdh-sha2-nistp256).
+     *
+     * IMPORTANT: OpenSSH encodes the shared secret as SSH mpint (4-byte length + big-endian bytes).
      */
     public static byte[] deriveKey(byte[] km, byte[] h, char c, int length, byte[] sessionId, String hashAlg) {
         try {
@@ -103,13 +105,17 @@ public final class SshTransportCodec {
 
             // OpenSSH key derivation per kex.c:
             // K1 = HASH(K || H || letter || session_id)
-            // Note: K (shared secret) is encoded as mpint (4-byte length + big-endian bytes)
+            // NOTE: K (shared secret) is encoded as mpint (4-byte length + big-endian bytes)
             System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
             System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length) + " h=" + bytesToHex(h, h.length));
             System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
             md.reset();
-            // OpenSSH uses raw bytes for shared secret in key derivation
-            md.update(km);
+            // OpenSSH uses mpint encoding for shared secret: 4-byte length + big-endian bytes
+            ByteBuffer.wrap(new byte[4]).putInt(km.length).array(); // dummy, just for buffer
+            byte[] kmMpint = new byte[4 + km.length];
+            ByteBuffer.wrap(kmMpint).putInt(km.length).put(km);
+            System.err.println("[KEY-derive] kmMpint=" + bytesToHex(kmMpint, kmMpint.length));
+            md.update(kmMpint);
             md.update(h);
             md.update((byte) c);
             md.update(sessionId != null ? sessionId : new byte[0]);
@@ -120,7 +126,7 @@ public final class SshTransportCodec {
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
                 md.reset();
-                md.update(km);
+                md.update(kmMpint);
                 md.update(h);
                 md.update(chain, 0, i * mdsz);
                 md.digest(result, i * mdsz, mdsz);

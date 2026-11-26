@@ -595,10 +595,10 @@ public final class SshTransport implements AutoCloseable {
             // OpenSSH resets sequence numbers to 3 after NEWKEYS (KEXDH_INIT=0, KEXDH_REPLY=1, NEWKEYS=2)
             codec.resetSequenceNumbers();
             // Set codec sequence numbers to 3 (not 0) to match OpenSSH behavior
-            codec.setOutputSequenceNumber(3);
-            codec.setInputSequenceNumber(3);
-            cipherSequenceClientToServer = 3;
-            cipherSequenceServerToClient = 3;
+            codec.setOutputSequenceNumber(0);
+            codec.setInputSequenceNumber(0);
+            cipherSequenceClientToServer = 0;
+            cipherSequenceServerToClient = 0;
             System.err.println("[CLIENT-KEX] Cipher switched to new keys, encode=" + (codec.getEncodeCipher() != null) + " decode=" + (codec.getDecodeCipher() != null));
             System.err.println("[CLIENT-KEX] Keys: keyC2S=" + (keyClientToServer != null ? keyClientToServer.length : 0) + "B keyS2C=" + (keyServerToClient != null ? keyServerToClient.length : 0) + "B");
             System.err.println("[CLIENT-KEX] IVs: ivC2S=" + (ivClientToServer != null ? ivClientToServer.length : 0) + "B ivS2C=" + (ivServerToClient != null ? ivServerToClient.length : 0) + "B");
