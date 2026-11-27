@@ -75,12 +75,8 @@ public record KexInit(
 
         // Pad to 383 bytes for strict KEX (kex-strict-c-v00@openssh.com)
         // Per RFC 8701, KEXINIT (type 20) must have packet_length=384 (payload=383)
+        // ONLY when BOTH sides advertise strict KEX support
         if (padToStrictKex && result.length < 383) {
-            byte[] padded = Arrays.copyOf(result, 383);
-            new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
-            result = padded;
-        } else if (result.length < 383) {
-            // If not padding for strict KEX, still pad to 383 for OpenSSH compatibility
             byte[] padded = Arrays.copyOf(result, 383);
             new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
             result = padded;
@@ -134,7 +130,7 @@ public record KexInit(
         //
         // NOTE: Server may or may not advertise kex-strict-s-v00@openssh.com.
         // Include kex-strict-c-v00@openssh.com for OpenSSH 8.9+ strict KEX compatibility.
-        // NOTE: ext-info-c is an extension flag required by OpenSSH 8.9p1+ for extended KEX info.
+        // NOTE: ext-info-c is an extension flag (handled separately, NOT in kexAlgorithms).
         // firstKexPacketFollows=false per RFC 8701 absolute findings.
         return new KexInit(
                 cookie,

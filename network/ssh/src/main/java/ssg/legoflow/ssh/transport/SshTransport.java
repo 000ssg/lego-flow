@@ -143,18 +143,30 @@ public final class SshTransport implements AutoCloseable {
      */
     public byte[] readPacketSkipIgnore() throws IOException {
         int ignoreCount = 0;
+        int debugCount = 0;
         while (true) {
+            System.err.println("[CLIENT] readPacketSkipIgnore: calling readPacket()");
             byte[] packet = readPacket();
-            if (packet.length == 0) {
+            System.err.println("[CLIENT] readPacketSkipIgnore: got packet, length=" + (packet == null ? "null" : packet.length));
+            if (packet == null || packet.length == 0) {
+                System.err.println("[CLIENT] readPacketSkipIgnore: packet is null or empty, continuing");
                 continue;
             }
             int msgType = packet[0] & 0xFF;
+            System.err.println("[CLIENT] readPacketSkipIgnore: msgType=" + msgType);
             if (msgType == 10) { // SSH_MSG_IGNORE
                 ignoreCount++;
+                LOG.debug("[CLIENT] Skipping SSH_MSG_IGNORE #{}", ignoreCount);
                 System.err.println("[CLIENT] Skipping SSH_MSG_IGNORE #" + ignoreCount);
                 continue;
             }
-            System.err.println("[CLIENT] readPacketSkipIgnore: received type=" + msgType);
+            if (msgType == 9) { // SSH_MSG_DEBUG
+                debugCount++;
+                LOG.debug("[CLIENT] Skipping SSH_MSG_DEBUG #{}", debugCount);
+                System.err.println("[CLIENT] Skipping SSH_MSG_DEBUG #" + debugCount + ", content=" + java.util.Arrays.toString(java.util.Arrays.copyOf(packet, Math.min(50, packet.length))));
+                continue;
+            }
+            System.err.println("[CLIENT] readPacketSkipIgnore: returning packet type=" + msgType + " len=" + packet.length);
             return packet;
         }
     }
@@ -191,8 +203,11 @@ public final class SshTransport implements AutoCloseable {
             byte[] paddingLenBytes = readExact(1);
             int paddingLength = paddingLenBytes[0] & 0xFF;
 
+            System.err.println("[CLIENT-RECV] Packet: pktLen=" + packetLength + " padLen=" + paddingLength);
+            System.err.println("[CLIENT-RECV] Calling readExact for payload...");
             int remainingLength = packetLength - 1;
             byte[] payload = readExact(remainingLength);
+            System.err.println("[CLIENT-RECV] Read payload: " + payload.length + " bytes, type=" + (payload[0] & 0xFF));
 
             int payloadLength = remainingLength - paddingLength;
             byte[] message = Arrays.copyOfRange(payload, 0, payloadLength);
@@ -765,21 +780,30 @@ public final class SshTransport implements AutoCloseable {
     }
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
-     * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C]
-     * Per WIP.md finding: OpenSSH 8.9p1 does NOT include reserved field in KEXDH_INIT
-     * (reference client sends exactly 32 bytes for point, no reserved 4 bytes).
-     * Total: 1 + 4 + 32 = 37 bytes for Curve25519.
+     * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][payload_len:4][pub_len:4][pub]
+     * Per RFC 5656: The Q_C string is the client's public value.
+     * For curve25519 (RFC 7748): Q_C is exactly 32 bytes, no reserved field.
      */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
-        // Per WIP.md: OpenSSH reference client sends KEXDH_INIT WITHOUT reserved field
-        int msgLen = 1 + 4 + localPublicKey.length; // type + point_len + point (NO reserved)
+        // Wire format: type + payload_len(4) + pub_len(4) + public_value
+        // payload = pub_len(4) + pub(32) = 36 bytes for curve25519
+        // Per RFC 5656: no reserved field for curve25519
+        int payloadLen = 4 + localPublicKey.length; // pub_len + pub
+        int msgLen = 1 + 4 + payloadLen; // type + payload_len field + payload
         byte[] buf = new byte[msgLen];
         int offset = 0;
         buf[offset++] = MSG_KEX_ECDH_INIT;
+        // Payload length (big-endian)
+        buf[offset++] = (byte)((payloadLen >> 24) & 0xFF);
+        buf[offset++] = (byte)((payloadLen >> 16) & 0xFF);
+        buf[offset++] = (byte)((payloadLen >> 8) & 0xFF);
+        buf[offset++] = (byte)(payloadLen & 0xFF);
+        // Public value length
         buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = (byte)localPublicKey.length;
+        // Public value
         System.arraycopy(localPublicKey, 0, buf, offset, localPublicKey.length);
         offset += localPublicKey.length;
-        System.err.println("[CLIENT-KEX] KEXDH_INIT built (no reserved field), length=" + msgLen);
+        System.err.println("[CLIENT-KEX] KEXDH_INIT built, length=" + msgLen + " payloadLen=" + payloadLen);
         return buf;
     }
 
