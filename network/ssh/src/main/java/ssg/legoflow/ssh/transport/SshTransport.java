@@ -344,7 +344,6 @@ public final class SshTransport implements AutoCloseable {
 
             out.write(packet);
             out.flush();
-            System.err.println("[SEND-PACKET] STACK TRACE (non-AEAD): " + Arrays.stream(Thread.currentThread().getStackTrace()).map(StackTraceElement::toString).reduce("", (a, b) -> a + "\n  at " + b));
         } finally {
             writeLock.unlock();
         }

@@ -47,10 +47,12 @@ public class SshKexdhInitComparisonTest {
         byte[] e = kexAlgo.localPublicValue();
         System.out.println("Our EC point length: " + e.length);
 
-        // Build KEXDH_INIT message
+        // Build KEXDH_INIT message with reserved field (per RFC 5656)
+        // Format: [MSG][Q_C_len][Q_C][reserved_len][reserved]
         ByteBuffer buf = ByteBuffer.allocate(128);
         buf.put((byte) 30); // SSH_MSG_KEX_ECDH_INIT
         SshTransportCodec.writeBinary(buf, e);
+        SshTransportCodec.writeBinary(buf, new byte[0]); // reserved field (empty)
         byte[] ourKexdhInit = new byte[buf.position()];
         buf.flip();
         buf.get(ourKexdhInit);

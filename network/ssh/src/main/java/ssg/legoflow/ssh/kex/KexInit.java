@@ -134,11 +134,11 @@ public record KexInit(
         //
         // NOTE: Server may or may not advertise kex-strict-s-v00@openssh.com.
         // Include kex-strict-c-v00@openssh.com for OpenSSH 8.9+ strict KEX compatibility.
-        // NOTE: ext-info-c is an extension flag, NOT a kex algorithm — do not put it in the name-list.
+        // NOTE: ext-info-c is an extension flag required by OpenSSH 8.9p1+ for extended KEX info.
         // firstKexPacketFollows=false per RFC 8701 absolute findings.
         return new KexInit(
                 cookie,
-                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "kex-strict-c-v00@openssh.com"),
+                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "kex-strict-c-v00@openssh.com", "ext-info-c"),
                 List.of("ssh-ed25519", "ecdsa-sha2-nistp521"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
