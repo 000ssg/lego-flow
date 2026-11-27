@@ -137,6 +137,29 @@ public final class SshTransport implements AutoCloseable {
     }
 
     /**
+     * Reads and returns the next SSH packet payload, skipping SSH_MSG_IGNORE (type 10) messages.
+     * Per RFC 4253 Section 11.4, SSH_MSG_IGNORE should be discarded by the receiver.
+     * During strict KEX, the server may send SSH_MSG_IGNORE before KEXINIT.
+     */
+    public byte[] readPacketSkipIgnore() throws IOException {
+        int ignoreCount = 0;
+        while (true) {
+            byte[] packet = readPacket();
+            if (packet.length == 0) {
+                continue;
+            }
+            int msgType = packet[0] & 0xFF;
+            if (msgType == 10) { // SSH_MSG_IGNORE
+                ignoreCount++;
+                System.err.println("[CLIENT] Skipping SSH_MSG_IGNORE #" + ignoreCount);
+                continue;
+            }
+            System.err.println("[CLIENT] readPacketSkipIgnore: received type=" + msgType);
+            return packet;
+        }
+    }
+
+    /**
      * Reads and returns the next SSH packet payload.
      *
      * <p>During KEX (no cipher), manually parses the unencrypted packet format.
@@ -457,8 +480,9 @@ public final class SshTransport implements AutoCloseable {
             System.err.println("[CLIENT-KEX] Socket SO_TIMEOUT=" + socket.getSoTimeout() + " SO_LINGER=" + socket.getSoLinger());
             // Read KEXDH_REPLY: [MSG][hostKey][serverPublicValue][signature]
             // MUST wait for server response before sending anything else
-            System.err.println("[CLIENT-KEX] Calling readPacket() to wait for KEXDH_REPLY...");
-            byte[] serverReply = readPacket();
+            // During strict KEX, server may send SSH_MSG_IGNORE before KEXDH_REPLY
+            System.err.println("[CLIENT-KEX] Calling readPacketSkipIgnore() to wait for KEXDH_REPLY...");
+            byte[] serverReply = readPacketSkipIgnore();
             int msgType = serverReply[0] & 0xFF;
             System.err.println("[CLIENT-KEX] Received server reply: type=" + msgType + " len=" + serverReply.length);
             System.err.println("[CLIENT-KEX] First 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(serverReply, Math.min(50, serverReply.length))));
@@ -741,23 +765,21 @@ public final class SshTransport implements AutoCloseable {
     }
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
-     * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C][reserved_len][reserved]
-     * Per RFC 5656 Section 4: reserved field MUST be sent with value of zero.
-     * Total: 1 + 4 + 32 + 4 = 41 bytes for Curve25519.
+     * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C]
+     * Per WIP.md finding: OpenSSH 8.9p1 does NOT include reserved field in KEXDH_INIT
+     * (reference client sends exactly 32 bytes for point, no reserved 4 bytes).
+     * Total: 1 + 4 + 32 = 37 bytes for Curve25519.
      */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
-        // RFC 5656: reserved field is REQUIRED (empty string with zero value)
-        int reservedLen = 4;
-        int msgLen = 1 + 4 + localPublicKey.length + reservedLen; // type + point_len + point + reserved
+        // Per WIP.md: OpenSSH reference client sends KEXDH_INIT WITHOUT reserved field
+        int msgLen = 1 + 4 + localPublicKey.length; // type + point_len + point (NO reserved)
         byte[] buf = new byte[msgLen];
         int offset = 0;
         buf[offset++] = MSG_KEX_ECDH_INIT;
         buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = (byte)localPublicKey.length;
         System.arraycopy(localPublicKey, 0, buf, offset, localPublicKey.length);
         offset += localPublicKey.length;
-        // Write reserved field (4 bytes of zeros)
-        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0;
-        System.err.println("[CLIENT-KEX] KEXDH_INIT built with reserved field, length=" + msgLen);
+        System.err.println("[CLIENT-KEX] KEXDH_INIT built (no reserved field), length=" + msgLen);
         return buf;
     }
 
