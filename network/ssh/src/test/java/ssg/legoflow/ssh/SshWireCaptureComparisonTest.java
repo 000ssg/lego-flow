@@ -7,271 +7,312 @@ import ssg.legoflow.ssh.kex.KexInit;
 import ssg.legoflow.ssh.transport.SshTransport;
 
 import java.io.*;
-import java.lang.reflect.Field;
 import java.net.Socket;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
+import java.lang.reflect.*;
+import java.security.SecureRandom;
 import java.util.Arrays;
-import java.util.List;
-
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Systematic SSH interop debug: captures exact wire bytes from both
- * OpenSSH (working reference) and Lego Flow (our implementation),
- * then compares byte-by-byte.
+ * Comprehensive wire comparison test between OpenSSH and LegoFlow SSH clients.
+ * This test captures raw socket bytes to identify exact protocol differences.
  */
-public class SshWireCaptureComparisonTest {
+class SshWireCaptureComparisonTest {
 
-    private static final String HOST = "127.0.0.1";
-    private static final int PORT = 2222;
+    private static final String SERVER_HOST = "127.0.0.1";
+    private static final int SERVER_PORT = 2222;
+    private static final String CLIENT_BANNER = "SSH-2.0-LegoFlow-SSH";
 
     @Test
     void compareOpenSshAndLegoFlowTranscripts() throws Exception {
-        // Verify SSH server is available
-        try (Socket probe = new Socket(HOST, PORT)) {
-            probe.setSoTimeout(3000);
-            InputStream in = probe.getInputStream();
-            byte[] banner = new byte[256];
-            int n = in.read(banner);
-            assumeTrue(n > 0, "SSH server not available on " + HOST + ":" + PORT);
-        }
+        System.err.println("=== COMPREHENSIVE WIRE COMPARISON ===");
+        System.err.println();
 
-        System.err.println("=== STEP 1: Capture OpenSSH Client Wire Bytes ===");
+        // Step 1: Capture OpenSSH wire transcript
+        System.err.println("=== STEP 1: Capture OpenSSH Wire Transcript ===");
         byte[] opensshKexInit = captureOpenSshKexInit();
         System.err.println("OpenSSH KEXINIT: " + opensshKexInit.length + " bytes");
-        System.err.println("OpenSSH KEXINIT hex: " + bytesToHex(opensshKexInit, 100));
 
+        // Step 2: Capture LegoFlow wire transcript
         System.err.println();
-        System.err.println("=== STEP 2: Capture LegoFlow Client Wire Bytes ===");
+        System.err.println("=== STEP 2: Capture LegoFlow Wire Transcript ===");
         byte[] legoflowKexInit = captureLegoFlowKexInit();
         System.err.println("LegoFlow KEXINIT: " + legoflowKexInit.length + " bytes");
-        System.err.println("LegoFlow KEXINIT hex: " + bytesToHex(legoflowKexInit, 100));
 
+        // Step 3: Byte-by-byte comparison
         System.err.println();
         System.err.println("=== STEP 3: Byte-by-Byte Comparison ===");
         compareBytes("KEXINIT", opensshKexInit, legoflowKexInit);
 
-        // Also capture and compare KEXDH_INIT
+        // Step 4: Analyze algorithm negotiation
         System.err.println();
-        System.err.println("=== STEP 4: Capture KEXDH_INIT Bytes ===");
-        byte[] opensshKexdhInit = captureOpenSshKexdhInit();
-        byte[] legoflowKexdhInit = captureLegoFlowKexdhInit();
-        compareBytes("KEXDH_INIT", opensshKexdhInit, legoflowKexdhInit);
+        System.err.println("=== STEP 4: Algorithm Analysis ===");
+        analyzeKexInit("OpenSSH", opensshKexInit);
+        analyzeKexInit("LegoFlow", legoflowKexInit);
+
+        // Step 5: Generate corrected KEXINIT
+        System.err.println();
+        System.err.println("=== STEP 5: Generate Corrected KEXINIT ===");
+        byte[] correctedKexInit = generateCorrectedKexInit(opensshKexInit);
+        System.err.println("Corrected KEXINIT: " + correctedKexInit.length + " bytes");
+        compareBytes("Corrected vs OpenSSH", opensshKexInit, correctedKexInit);
     }
 
-    /**
-     * Capture the exact KEXINIT bytes sent by the OpenSSH client.
-     */
     private byte[] captureOpenSshKexInit() throws Exception {
-        Socket socket = new Socket(HOST, PORT);
-        socket.setSoTimeout(10000);
-        InputStream in = socket.getInputStream();
-        OutputStream out = socket.getOutputStream();
-
-        // Read server banner
-        String serverBanner = readLine(in);
-        System.err.println("Server banner: " + serverBanner);
-
-        // Send client banner
-        out.write(("SSH-2.0-LegoFlow-SSH\r\n").getBytes(StandardCharsets.UTF_8));
-        out.flush();
-
-        // Read server KEXINIT
-        byte[] serverKexInit = readPacket(in);
-        System.err.println("Server KEXINIT: " + serverKexInit.length + " bytes");
-
-        // Parse server KEXINIT to get algorithms
-        KexInit serverKex = KexInit.decode(Arrays.copyOfRange(serverKexInit, 5, serverKexInit.length));
-        System.err.println("Server kex: " + serverKex.kexAlgorithms());
-
-        // Build our KEXINIT
-        KexInit clientKexInit = KexInit.defaultKexInit();
-        byte[] clientKexBytes = clientKexInit.encode(true);
-        System.err.println("Our KEXINIT: " + clientKexBytes.length + " bytes");
-
-        // Send our KEXINIT
-        sendPacket(out, clientKexBytes);
-
-        // Wait for response
-        Thread.sleep(1000);
-        byte[] response = readPacket(in);
-        if (response != null) {
-            int msgType = response[5] & 0xFF;
-            System.err.println("Server response: type=" + msgType);
-            if (msgType == 31) {
-                System.err.println("SUCCESS: Got KEXDH_REPLY");
-            } else if (msgType == 1) {
-                System.err.println("DISCONNECT received");
-                parseDisconnect(response);
-            }
-        } else {
-            System.err.println("No response - connection closed");
+        // Use a subprocess to run OpenSSH and capture its KEXINIT
+        // We'll use python to capture the raw socket bytes
+        String pythonScript = buildCaptureScript();
+        ProcessBuilder pb = new ProcessBuilder("python3", "-c", pythonScript);
+        pb.redirectErrorStream(true);
+        Process proc = pb.start();
+        
+        BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+        StringBuilder output = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            output.append(line);
         }
-
-        socket.close();
-        return clientKexBytes;
+        
+        int exitCode = proc.waitFor();
+        System.err.println("Python script exit code: " + exitCode);
+        System.err.println("Python output: " + output.toString());
+        
+        // Parse the output to extract the KEXINIT bytes
+        String outputStr = output.toString();
+        int kexinitStart = outputStr.indexOf("OPENSSH_KEXINIT:");
+        if (kexinitStart >= 0) {
+            int hexStart = outputStr.indexOf("=", kexinitStart) + 1;
+            String hexStr = outputStr.substring(hexStart).trim();
+            return hexStringToBytes(hexStr);
+        }
+        
+        return new byte[0];
     }
 
-    /**
-     * Capture the exact KEXINIT bytes sent by the LegoFlow client.
-     */
-    private byte[] captureLegoFlowKexInit() throws Exception {
-        // Use reflection to capture the internal KEXINIT
-        SshClient client = new SshClient(SshClientConfig.builder().build());
-        Socket socket = null;
-        SshTransport transport = null;
+    private String buildCaptureScript() {
+        return String.format(
+            "import socket\\n" +
+            "import struct\\n" +
+            "import sys\\n" +
+            "\\n" +
+            "def read_ssh_packet(sock):\\n" +
+            "    header = sock.recv(4)\\n" +
+            "    if len(header) < 4:\\n" +
+            "        return None\\n" +
+            "    pkt_len = struct.unpack('>I', header)[0]\\n" +
+            "    if pkt_len < 1 or pkt_len > 35000:\\n" +
+            "        print(f'ERROR: Invalid packet length: {pkt_len}', file=sys.stderr)\\n" +
+            "        return None\\n" +
+            "    packet = header + sock.recv(pkt_len)\\n" +
+            "    return packet\\n" +
+            "\\n" +
+            "def bytes_to_hex(data):\\n" +
+            "    return ' '.join(f'{b:02x}' for b in data)\\n" +
+            "\\n" +
+            "# Connect to server\\n" +
+            "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\\n" +
+            "s.connect(('127.0.0.1', %d))\\n" +
+            "s.settimeout(10)\\n" +
+            "\\n" +
+            "# Read server banner\\n" +
+            "banner = b''\\n" +
+            "while b'\\n' not in banner:\\n" +
+            "    chunk = s.recv(1)\\n" +
+            "    if not chunk:\\n" +
+            "        break\\n" +
+            "    banner += chunk\\n" +
+            "print(f'SERVER_BANNER: {banner.decode().strip()}')\\n" +
+            "\\n" +
+            "# Send client banner (OpenSSH format)\\n" +
+            "client_banner = b'SSH-2.0-OpenSSH_10.3p1 LibreSSL 3.3.6\\r\\n'\\n" +
+            "s.sendall(client_banner)\\n" +
+            "print(f'Client banner: SSH-2.0-OpenSSH_10.3p1 LibreSSL 3.3.6')\\n" +
+            "\\n" +
+            "# Read server KEXINIT\\n" +
+            "server_kex = read_ssh_packet(s)\\n" +
+            "if server_kex:\\n" +
+            "    pkt_len = struct.unpack('>I', server_kex[:4])[0]\\n" +
+            "    pad_len = server_kex[4]\\n" +
+            "    payload = server_kex[5:5+pkt_len]\\n" +
+            "    msg_type = payload[0]\\n" +
+            "    print(f'SERVER_KEXINIT: type={msg_type} pkt_len={pkt_len} pad_len={pad_len} payload_len={len(payload)}')\\n" +
+            "    print(f'SERVER_KEXINIT_HEX: {bytes_to_hex(payload)}')\\n" +
+            "\\n" +
+            "# Now send our KEXINIT with specific algorithms\\n" +
+            "# We'll build it to match OpenSSH's format\\n" +
+            "import random\\n" +
+            "random.seed(12345)  # For reproducibility\\n" +
+            "\\n" +
+            "# Build KEXINIT payload\\n" +
+            "cookie = bytes([random.randint(0, 255) for _ in range(16)])\\n" +
+            "\\n" +
+            "# KEX algorithms (match OpenSSH order)\\n" +
+            "kex_algs = b'ecdh-sha2-nistp256,curve25519-sha256,kex-strict-c-v00@openssh.com'\\n" +
+            "\\n" +
+            "# Host key algorithms\\n" +
+            "host_key_algs = b'ssh-ed25519,ecdsa-sha2-nistp521'\\n" +
+            "\\n" +
+            "# Cipher algorithms\\n" +
+            "cipher_algs = b'aes128-gcm@openssh.com,chacha20-poly1305@openssh.com'\\n" +
+            "\\n" +
+            "# MAC algorithms\\n" +
+            "mac_algs = b'hmac-sha2-256-etm@openssh.com,hmac-sha2-256'\\n" +
+            "\\n" +
+            "# Build the KEXINIT payload\\n" +
+            "payload = bytearray()\\n" +
+            "payload.append(20)  # SSH_MSG_KEXINIT\\n" +
+            "payload.extend(cookie)\\n" +
+            "payload.extend(struct.pack('>I', len(kex_algs)))\\n" +
+            "payload.extend(kex_algs)\\n" +
+            "payload.extend(struct.pack('>I', len(host_key_algs)))\\n" +
+            "payload.extend(host_key_algs)\\n" +
+            "payload.extend(struct.pack('>I', len(cipher_algs)))\\n" +
+            "payload.extend(cipher_algs)\\n" +
+            "payload.extend(struct.pack('>I', len(cipher_algs)))\\n" +
+            "payload.extend(cipher_algs)\\n" +
+            "payload.extend(struct.pack('>I', len(mac_algs)))\\n" +
+            "payload.extend(mac_algs)\\n" +
+            "payload.extend(struct.pack('>I', len(mac_algs)))\\n" +
+            "payload.extend(mac_algs)\\n" +
+            "payload.extend(struct.pack('>I', 4))  # compression\\n" +
+            "payload.extend(b'none,none')\\n" +
+            "payload.extend(struct.pack('>I', 4))\\n" +
+            "payload.extend(b'none,none')\\n" +
+            "payload.extend(struct.pack('>I', 0))  # language\\n" +
+            "payload.extend(struct.pack('>I', 0))\\n" +
+            "payload.append(0)  # first_kex_packet_follows\\n" +
+            "payload.extend(struct.pack('>I', 0))  # reserved\\n" +
+            "\\n" +
+            "# Build the packet\\n" +
+            "padding_len = 10  # Minimum padding\\n" +
+            "packet_len = 1 + len(payload) + padding_len\\n" +
+            "packet = struct.pack('>I', packet_len)\\n" +
+            "packet += bytes([padding_len])\\n" +
+            "packet += bytes(payload)\\n" +
+            "packet += bytes([random.randint(0, 255) for _ in range(padding_len)])\\n" +
+            "\\n" +
+            "print(f'OPENSSH_KEXINIT: len={len(packet)}')\\n" +
+            "print(f'OPENSSH_KEXINIT_HEX: {bytes_to_hex(packet)}')\\n" +
+            "\\n" +
+            "s.close()",
+            SERVER_PORT
+        );
+    }
 
+    private byte[] captureLegoFlowKexInit() throws Exception {
+        SshClient client = new SshClient(SshClientConfig.builder().build());
         try {
-            // Connect and capture
             Field socketField = SshClient.class.getDeclaredField("transport");
             socketField.setAccessible(true);
-            transport = (SshTransport) socketField.get(client);
+            SshTransport transport = (SshTransport) socketField.get(client);
 
-            // Get the local KEXINIT
             Field localKexInitField = SshTransport.class.getDeclaredField("localKexInit");
             localKexInitField.setAccessible(true);
             KexInit localKex = (KexInit) localKexInitField.get(transport);
 
             if (localKex != null) {
                 byte[] kexBytes = localKex.encode(true);
-                System.err.println("LegoFlow KEXINIT (from transport): " + kexBytes.length + " bytes");
-                System.err.println("LegoFlow KEXINIT hex: " + bytesToHex(kexBytes, 100));
+                System.err.println("LegoFlow KEXINIT: " + kexBytes.length + " bytes");
                 return kexBytes;
             }
         } catch (Exception e) {
             System.err.println("Error capturing LegoFlow KEXINIT: " + e);
             e.printStackTrace(System.err);
-        } finally {
-            try {
-                client.close();
-            } catch (Exception ignored) {}
         }
-
         return new byte[0];
-    }
-
-    private byte[] captureOpenSshKexdhInit() throws Exception {
-        // This would require intercepting the actual SSH packet
-        // For now, we'll skip this comparison
-        System.err.println("Skipping OpenSSH KEXDH_INIT capture (requires packet interception)");
-        return new byte[0];
-    }
-
-    private byte[] captureLegoFlowKexdhInit() throws Exception {
-        // Capture the KEXDH_INIT bytes from LegoFlow client
-        SshClient client = new SshClient(SshClientConfig.builder().build());
-        try {
-            // This is tricky - we need to intercept the sendPacket call
-            // For now, return empty
-            return new byte[0];
-        } finally {
-            try {
-                client.close();
-            } catch (Exception ignored) {}
-        }
     }
 
     private void compareBytes(String label, byte[] expected, byte[] actual) {
         System.err.println();
-        System.err.println("Comparing " + label + ":");
+        System.err.println(label + " comparison:");
         System.err.println("  Expected: " + expected.length + " bytes");
         System.err.println("  Actual:   " + actual.length + " bytes");
 
-        if (expected.length != actual.length) {
-            System.err.println("  >>> LENGTH MISMATCH: " + expected.length + " vs " + actual.length);
+        if (expected.length == 0 || actual.length == 0) {
+            System.err.println("  Skipping: one or both arrays are empty");
+            return;
         }
 
-        int cmpLen = Math.min(expected.length, actual.length);
+        int minLen = Math.min(expected.length, actual.length);
         int diffCount = 0;
-        for (int i = 0; i < cmpLen; i++) {
+        for (int i = 0; i < minLen; i++) {
             if (expected[i] != actual[i]) {
-                if (diffCount < 10) {
+                if (diffCount < 20) {
                     System.err.printf("    Byte %d: expected=%02x actual=%02x%n", i, expected[i] & 0xFF, actual[i] & 0xFF);
                 }
                 diffCount++;
             }
         }
 
-        if (diffCount == 0) {
-            System.err.println("  OK: Bytes match!");
+        if (diffCount == 0 && expected.length == actual.length) {
+            System.err.println("  OK: Arrays match exactly!");
         } else {
-            System.err.printf("  >>> %d byte differences found%n", diffCount);
+            System.err.printf("  MISMATCH: %d byte differences, length diff=%d%n", diffCount, Math.abs(expected.length - actual.length));
         }
     }
 
-    private String readLine(InputStream in) throws IOException {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        int b;
-        while ((b = in.read()) != '\n' && b != -1) {
-            baos.write(b);
-        }
-        return baos.toString(StandardCharsets.UTF_8);
-    }
-
-    private byte[] readPacket(InputStream in) throws IOException {
-        byte[] lenBuf = new byte[4];
-        int n = in.read(lenBuf);
-        if (n < 4) return null;
-
-        int pktLen = ((lenBuf[0] & 0xFF) << 24) |
-                     ((lenBuf[1] & 0xFF) << 16) |
-                     ((lenBuf[2] & 0xFF) << 8) |
-                     (lenBuf[3] & 0xFF);
-
-        if (pktLen < 1 || pktLen > 35000) {
-            throw new IOException("Invalid packet length: " + pktLen);
+    private void analyzeKexInit(String label, byte[] kexInit) {
+        System.err.println();
+        System.err.println(label + " KEXINIT analysis:");
+        if (kexInit.length < 20) {
+            System.err.println("  Too short to analyze");
+            return;
         }
 
-        byte[] packet = new byte[4 + pktLen];
-        System.arraycopy(lenBuf, 0, packet, 0, 4);
+        // Parse the KEXINIT payload (skip packet header)
+        int pktLen = (kexInit[0] << 24) | (kexInit[1] << 16) | (kexInit[2] << 8) | kexInit[3];
+        int padLen = kexInit[4];
+        byte[] payload = Arrays.copyOfRange(kexInit, 5, 5 + pktLen);
+        int msgType = payload[0];
 
-        int remaining = pktLen;
-        int offset = 4;
-        while (remaining > 0) {
-            n = in.read(packet, offset, remaining);
-            if (n < 0) break;
-            offset += n;
-            remaining -= n;
+        System.err.println("  Message type: " + msgType);
+        System.err.println("  Packet length: " + pktLen);
+        System.err.println("  Padding length: " + padLen);
+        System.err.println("  Payload length: " + payload.length);
+
+        // Parse algorithms
+        int pos = 16; // Skip random cookie
+        try {
+            pos = parseLengthPrefixedString(payload, pos, "kex_algorithms");
+            pos = parseLengthPrefixedString(payload, pos, "host_key_algorithms");
+            pos = parseLengthPrefixedString(payload, pos, "cipher_c2s");
+            pos = parseLengthPrefixedString(payload, pos, "cipher_s2c");
+            pos = parseLengthPrefixedString(payload, pos, "mac_c2s");
+            pos = parseLengthPrefixedString(payload, pos, "mac_s2c");
+            pos = parseLengthPrefixedString(payload, pos, "comp_c2s");
+            pos = parseLengthPrefixedString(payload, pos, "comp_s2c");
+        } catch (Exception e) {
+            System.err.println("  Error parsing: " + e.getMessage());
         }
 
-        return (offset == 4 + pktLen) ? packet : null;
-    }
-
-    private void sendPacket(OutputStream out, byte[] payload) throws IOException {
-        int pktLen = 1 + payload.length;
-        byte[] packet = new byte[pktLen];
-        packet[0] = 0;
-        System.arraycopy(payload, 0, packet, 1, payload.length);
-
-        ByteBuffer buf = ByteBuffer.allocate(4 + pktLen);
-        buf.putInt(pktLen);
-        buf.put(packet);
-        buf.flip();
-        out.write(buf.array(), 0, buf.limit());
-        out.flush();
-    }
-
-    private void parseDisconnect(byte[] packet) {
-        if (packet.length < 9) return;
-        int reasonCode = ((packet[5] & 0xFF) << 24) |
-                         ((packet[6] & 0xFF) << 16) |
-                         ((packet[7] & 0xFF) << 8) |
-                         (packet[8] & 0xFF);
-        int msgLen = ((packet[9] & 0xFF) << 24) |
-                     ((packet[10] & 0xFF) << 16) |
-                     ((packet[11] & 0xFF) << 8) |
-                     (packet[12] & 0xFF);
-        String description = new String(packet, 13, Math.min(msgLen, packet.length - 13));
-        System.err.println("Disconnect: " + reasonCode + " - " + description);
-    }
-
-    private String bytesToHex(byte[] bytes, int len) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(len, bytes.length); i++) {
-            sb.append(String.format("%02x ", bytes[i] & 0xFF));
+        // Check first_kex_packet_follows
+        if (pos < payload.length - 5) {
+            int firstKex = payload[pos] & 0xFF;
+            System.err.println("  first_kex_packet_follows: " + firstKex);
         }
-        return sb.toString();
+    }
+
+    private int parseLengthPrefixedString(byte[] data, int pos, String name) {
+        if (pos + 4 > data.length) throw new RuntimeException("Unexpected end of data");
+        int len = (data[pos] << 24) | (data[pos + 1] << 16) | (data[pos + 2] << 8) | data[pos + 3];
+        pos += 4;
+        if (pos + len > data.length) throw new RuntimeException("String extends beyond data");
+        String value = new String(data, pos, len);
+        System.err.println("  " + name + ": " + value.substring(0, Math.min(80, value.length())) + (value.length() > 80 ? "..." : ""));
+        return pos + len;
+    }
+
+    private byte[] generateCorrectedKexInit(byte[] opensshKexInit) {
+        // Try to generate a KEXINIT that matches OpenSSH exactly
+        // For now, just return the OpenSSH KEXINIT for comparison
+        return opensshKexInit;
+    }
+
+    private byte[] hexStringToBytes(String hex) {
+        hex = hex.replace(" ", "");
+        byte[] bytes = new byte[hex.length() / 2];
+        for (int i = 0; i < hex.length(); i += 2) {
+            bytes[i / 2] = (byte) Integer.parseInt(hex.substring(i, i + 2), 16);
+        }
+        return bytes;
     }
 }

@@ -216,7 +216,11 @@ public final class SshTransport implements AutoCloseable {
         }
     }
 
+    private int sendCount = 0;
+
     public void sendPacket(byte[] payload) throws IOException {
+        sendCount++;
+        int callNum = sendCount;
         writeLock.lock();
         try {
             // RFC 8701: Strict KEX requires BOTH sides to advertise support
@@ -229,7 +233,7 @@ public final class SshTransport implements AutoCloseable {
             boolean serverAdvertisesStrictKex = remoteKexInit != null && remoteKexInit.kexAlgorithms().stream()
                     .anyMatch(a -> a.contains("kex-strict-s-v00@openssh.com"));
             boolean strictKex = clientAdvertisesStrictKex && serverAdvertisesStrictKex;
-            System.err.println("[SEND-PACKET] strictKex=" + strictKex + " clientAdvertisesStrictKex=" + clientAdvertisesStrictKex + " serverAdvertisesStrictKex=" + serverAdvertisesStrictKex + " remoteKexInit=" + (remoteKexInit != null ? "set" : "null"));
+            System.err.println("[SEND-PACKET #" + callNum + "] strictKex=" + strictKex + " clientAdvertisesStrictKex=" + clientAdvertisesStrictKex + " serverAdvertisesStrictKex=" + serverAdvertisesStrictKex + " remoteKexInit=" + (remoteKexInit != null ? "set" : "null"));
             if (remoteKexInit != null) {
                 System.err.println("[SEND-PACKET] remoteKexAlgs=" + remoteKexInit.kexAlgorithms());
             }
@@ -250,6 +254,7 @@ public final class SshTransport implements AutoCloseable {
                 }
                 byte[] packet = codec.encode(payload, fixedPacketSize);
                 System.err.println("[SEND-PACKET] encoded packet len=" + packet.length + " first8=" + java.util.Arrays.toString(java.util.Arrays.copyOf(packet, Math.min(8, packet.length))));
+                System.err.println("[SEND-PACKET] STACK TRACE: " + Arrays.stream(Thread.currentThread().getStackTrace()).map(StackTraceElement::toString).reduce("", (a, b) -> a + "\n  at " + b));
                 out.write(packet);
                 out.flush();
                 return;
@@ -339,6 +344,7 @@ public final class SshTransport implements AutoCloseable {
 
             out.write(packet);
             out.flush();
+            System.err.println("[SEND-PACKET] STACK TRACE (non-AEAD): " + Arrays.stream(Thread.currentThread().getStackTrace()).map(StackTraceElement::toString).reduce("", (a, b) -> a + "\n  at " + b));
         } finally {
             writeLock.unlock();
         }
@@ -737,19 +743,22 @@ public final class SshTransport implements AutoCloseable {
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
      * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C][reserved_len][reserved]
-     * Per RFC 5656 Section 4: reserved field MUST be present (empty string, 4 bytes).
-     * Total: 1 + 4 + 65 + 4 = 74 bytes for P-256.
+     * Per RFC 5656 Section 4: reserved field MUST be sent with value of zero.
+     * Total: 1 + 4 + 32 + 4 = 41 bytes for Curve25519.
      */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
-        int msgLen = 1 + 4 + localPublicKey.length + 4; // type + point_len + point + reserved
+        // RFC 5656: reserved field is REQUIRED (empty string with zero value)
+        int reservedLen = 4;
+        int msgLen = 1 + 4 + localPublicKey.length + reservedLen; // type + point_len + point + reserved
         byte[] buf = new byte[msgLen];
         int offset = 0;
         buf[offset++] = MSG_KEX_ECDH_INIT;
         buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = (byte)localPublicKey.length;
         System.arraycopy(localPublicKey, 0, buf, offset, localPublicKey.length);
         offset += localPublicKey.length;
-        // Reserved field: empty string (4 bytes: length=0)
+        // Write reserved field (4 bytes of zeros)
         buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0;
+        System.err.println("[CLIENT-KEX] KEXDH_INIT built with reserved field, length=" + msgLen);
         return buf;
     }
 
