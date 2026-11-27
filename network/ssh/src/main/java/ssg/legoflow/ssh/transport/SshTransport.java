@@ -736,17 +736,20 @@ public final class SshTransport implements AutoCloseable {
     }
 
     /** Builds KEXDH_INIT or KEXECDH_INIT message with the client's public value.
-     * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C]
-     * OpenSSH omits the reserved field entirely (RFC 5656 reserved field is not used in practice).
-     * Total: 1 + 4 + 65 = 70 bytes for P-256.
+     * Wire format: SSH_MSG_KEX_ECDH_INIT = [MSG][Q_C_len][Q_C][reserved_len][reserved]
+     * Per RFC 5656 Section 4: reserved field MUST be present (empty string, 4 bytes).
+     * Total: 1 + 4 + 65 + 4 = 74 bytes for P-256.
      */
     private byte[] buildKexInitMessage(KexAlgorithm kexAlgo, byte[] localPublicKey) {
-        int msgLen = 1 + 4 + localPublicKey.length; // type + point_len + point
+        int msgLen = 1 + 4 + localPublicKey.length + 4; // type + point_len + point + reserved
         byte[] buf = new byte[msgLen];
         int offset = 0;
         buf[offset++] = MSG_KEX_ECDH_INIT;
         buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = (byte)localPublicKey.length;
         System.arraycopy(localPublicKey, 0, buf, offset, localPublicKey.length);
+        offset += localPublicKey.length;
+        // Reserved field: empty string (4 bytes: length=0)
+        buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0; buf[offset++] = 0;
         return buf;
     }
 
