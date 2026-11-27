@@ -275,16 +275,15 @@ public final class SshTransport implements AutoCloseable {
             LOG.debug("[SEND-PACKET] payload hex={}", bytesToHex2(payload, Math.min(64, payload.length)));
 
             // RFC 8701: Strict KEX packet padding rules
-            // IMPORTANT: OpenSSH reference implementation sends KEXINIT and KEXDH_INIT with
-            // normal padding, NOT strict KEX padding. Only packets AFTER NEWKEYS use strict padding.
-            // Per RFC 8701, strict KEX applies to ALL packets after NEWKEYS, not just type >= 32.
+            // Per RFC 8701, when both sides advertise kex-strict-*-v00:
+            // - KEXDH_INIT (30) and KEXDH_REPLY (31) use padding_length=0 with packet_length=384
+            // - All packets after NEWKEYS also use padding_length=0 with packet_length=384
             boolean isStrictKexMsg = false;
             if (strictKex && payloadLen > 0) {
                 int msgType = payload[0] & 0xFF;
-                // KEXINIT (type 20), KEXDH_INIT (type 30), KEXDH_REPLY (type 31), NEWKEYS (type 21) use normal padding
-                // All other packets after KEX use strict KEX padding
-                if (msgType != 20 && msgType != 30 && msgType != 31 && msgType != 21) {
-                    // All packets after KEX use fixed packet_length=384
+                // KEXDH_INIT (30) and KEXDH_REPLY (31) use strict KEX padding
+                // Packets after KEX phase (type >= 32) also use strict KEX padding
+                if (msgType == 30 || msgType == 31 || (kexPhaseComplete && msgType >= 32)) {
                     isStrictKexMsg = true;
                 }
             }
@@ -292,11 +291,12 @@ public final class SshTransport implements AutoCloseable {
                 // Strict KEX: packet_length=384 (383 bytes payload + 1 byte padding_length)
                 paddingLen = 0;
                 packetLength = 384;
-                // Pad payload to 383 bytes if needed
+                // Pad payload to 383 bytes with random data (required by RFC 8701)
                 if (payloadLen < 383) {
                     byte[] paddedPayload = Arrays.copyOf(payload, 383);
-                    new java.security.SecureRandom().nextBytes(
-                        java.util.Arrays.copyOfRange(paddedPayload, payloadLen, 383));
+                    byte[] randomBytes = new byte[383 - payloadLen];
+                    new java.security.SecureRandom().nextBytes(randomBytes);
+                    System.arraycopy(randomBytes, 0, paddedPayload, payloadLen, randomBytes.length);
                     payload = paddedPayload;
                     payloadLen = 383;
                 }
@@ -321,10 +321,10 @@ public final class SshTransport implements AutoCloseable {
             java.nio.ByteBuffer.wrap(packet).putInt(packetLength);
             packet[4] = (byte) paddingLen;
             System.arraycopy(payload, 0, packet, 5, payloadLen);
-            // Fill padding with random bytes (required by RFC 8701 strict KEX)
-            if (paddingLen > 0) {
-                new java.security.SecureRandom().nextBytes(
-                    java.util.Arrays.copyOfRange(packet, 5 + payloadLen, 4 + packetLength));
+            // Fill remaining bytes with random data (required by RFC 8701 strict KEX)
+            // Even when paddingLen=0, there may be bytes after the payload up to packetLength
+            for (int i = 5 + payloadLen; i < 4 + packetLength; i++) {
+                packet[i] = (byte) new java.security.SecureRandom().nextInt(256);
             }
 
             System.err.println("[SEND-PACKET] payloadLen=" + payloadLen + " paddingLen=" + paddingLen + " packetLength=" + packetLength + " wireLen=" + packet.length);
