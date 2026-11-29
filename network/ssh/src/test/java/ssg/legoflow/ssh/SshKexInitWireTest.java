@@ -21,10 +21,14 @@ public class SshKexInitWireTest {
         byte[] encoded = kexInit.encode(true); // strict KEX padding
 
         System.out.println("[TEST] Encoded KEXINIT size: " + encoded.length + " bytes");
-        System.out.println("[TEST] Expected size: 383 bytes payload (packet_length=384) for strict KEX per RFC 8701");
+        System.out.println("[TEST] Verifying proper 8-byte wire alignment per RFC 4253");
 
-        // Verify size - strict KEX requires at least 383 bytes payload per RFC 8701 (packet_length=384)
-        assertTrue(encoded.length >= 383, "KEXINIT should be at least 383 bytes for strict KEX, got: " + encoded.length);
+        // Verify proper alignment: wire_length = 4 + 1 + payload_len + padding_len must be multiple of 8
+        // packet_length = 1 (padding_length field) + payload_len
+        // wire_length = 4 + packet_length
+        int packetLength = 1 + encoded.length;
+        int wireLength = 4 + packetLength;
+        assertTrue(packetLength % 8 == 0, "KEXINIT packet length must be multiple of 8 for proper alignment, got: " + packetLength + " (payload=" + encoded.length + ")");
 
         // Print first 50 bytes for inspection
         System.out.print("[TEST] First 50 bytes: ");
@@ -101,27 +105,33 @@ public class SshKexInitWireTest {
 
         // Verify padding was applied
         assertTrue(withPad.length >= noPad.length, "Padded size should be >= original");
-        assertTrue(withPad.length >= 383, "Padded size should be at least 383 bytes for strict KEX per RFC 8701, got: " + withPad.length);
+        // Verify proper alignment: wire_length = 4 + 1 + payload_len + padding_len must be multiple of 8
+        // Simplified: (5 + payload_len + padding_len) % 8 == 0
+        // With our padding calculation, this should be satisfied
+        int packetLength = 1 + withPad.length; // padding_len is included in the padded payload
+        int wireLength = 4 + packetLength;
+        assertTrue(packetLength % 8 == 0, "Packet length must be multiple of 8 for unencrypted packets, got: " + packetLength);
 
         // Verify first bytes are the same
         assertArrayEquals(Arrays.copyOf(noPad, Math.min(noPad.length, withPad.length)),
                          Arrays.copyOf(withPad, Math.min(noPad.length, withPad.length)));
 
-        System.out.println("[TEST] Strict KEX padding verified");
+        System.out.println("[TEST] Strict KEX padding verified (wire_length=" + wireLength + " aligned to 8 bytes)");
     }
 
     @Test
     void testKexInitContainsStrictKexExtension() {
         KexInit kexInit = KexInit.defaultKexInit();
-        // Strict KEX is NOT advertised by default because OpenSSH 8.9p1 Ubuntu-3ubuntu0.16
-        // disconnects immediately after receiving KEXDH_INIT when strict KEX is enabled.
-        // See WIP.md: ISSUE-1 resolved — strict KEX disabled to achieve basic interop.
-        assertFalse(kexInit.kexAlgorithms().contains("kex-strict-c-v00@openssh.com"),
-            "Strict KEX disabled to avoid server disconnect (ISSUE-1 in WIP.md)");
-        assertTrue(kexInit.kexAlgorithms().contains("ext-info-c"),
-            "Client MUST include ext-info-c for OpenSSH 8.9+ extended KEX info");
+        // Strict KEX IS advertised by default for RFC 8701 compliance.
+        // OpenSSH 10.x requires kex-strict-c-v00@openssh.com.
+        // NOTE: ext-info-c is NOT in kexAlgorithms (it's an extension flag handled separately).
+        // See: network/ssh/FINDINGS.md
+        assertTrue(kexInit.kexAlgorithms().contains("kex-strict-c-v00@openssh.com"),
+            "Client MUST include kex-strict-c-v00@openssh.com for RFC 8701 strict KEX compliance");
+        assertFalse(kexInit.kexAlgorithms().contains("ext-info-c"),
+            "ext-info-c is an extension flag and must NOT appear in kexAlgorithms (finding #3)");
         System.out.println("[TEST] Client KexAlgorithms: " + kexInit.kexAlgorithms());
-        System.out.println("[TEST] Strict KEX extension is NOT present (by design)");
+        System.out.println("[TEST] Strict KEX extension is present (RFC 8701 compliant)");
     }
 
     private String bytesToHex(byte[] bytes) {

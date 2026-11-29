@@ -76,10 +76,9 @@ public final class SshClient implements AutoCloseable {
         SshVersion remoteVersion = transport.exchangeVersions();
         LOG.info("Connected to {} ({})", host, remoteVersion);
 
-        // Send KEXINIT (use false to avoid strict KEX padding since server doesn't advertise kex-strict-s-v00)
+        // Send KEXINIT with normal padding (finding #5: KEXINIT uses normal padding).
         KexInit localKexInit = KexInit.defaultKexInit();
         byte[] localKexBytes = localKexInit.encode(false);
-        System.err.println("[CLIENT] Local KEXINIT bytes: " + java.util.Arrays.toString(localKexBytes));
         transport.sendKexInit(localKexInit);
 
         // Read remote KEXINIT

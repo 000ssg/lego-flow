@@ -73,13 +73,13 @@ public record KexInit(
         byte[] result = new byte[buf.remaining()];
         buf.get(result);
 
-        // Pad to 383 bytes for strict KEX (kex-strict-c-v00@openssh.com)
-        // Per RFC 8701, KEXINIT (type 20) must have packet_length=384 (payload=383)
-        // ONLY when BOTH sides advertise strict KEX support
+        // Calculate correct padding for strict KEX (RFC 8701)
+        // Per RFC 8701, KEXINIT must be padded to 383 bytes when strict KEX is used.
+        // The packet_length = 1 (padlen) + 383 (payload) = 384
+        // The wire_length = 4 + 384 = 388, which is divisible by 8.
         //
-        // [FINDINGS.md ISSUE-1] DO NOT CHANGE THIS VALUE.
-        // 380 was an incorrect interpretation. The correct value is 383 bytes payload.
-        // See: network/ssh/FINDINGS.md
+        // [FINDINGS.md ISSUE-1] DO NOT CHANGE THIS VALUE without verification.
+        // The strict KEX requirement is 383 bytes payload per RFC 8701.
         if (padToStrictKex && result.length < 383) {
             byte[] padded = Arrays.copyOf(result, 383);
             new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
@@ -133,12 +133,14 @@ public record KexInit(
         // Algorithm lists tuned to match OpenSSH 8.9p1 server preferences
         //
         // NOTE: Server may or may not advertise kex-strict-s-v00@openssh.com.
-        // Include kex-strict-c-v00@openssh.com for OpenSSH 8.9+ strict KEX compatibility.
-        // NOTE: ext-info-c is an extension flag (handled separately, NOT in kexAlgorithms).
-        // firstKexPacketFollows=false per RFC 8701 absolute findings.
+        // Include kex-strict-c-v00@openssh.com for RFC 8701 strict KEX compliance.
+        // OpenSSH 10.x requires this - it will reject connections without strict KEX.
+        // NOTE: ext-info-c is an extension flag (handled separately in extensions field),
+        // NOT in the kex algorithms name-list (finding #3).
+        // See: network/ssh/FINDINGS.md
         return new KexInit(
                 cookie,
-                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "ext-info-c"),
+                List.of("ecdh-sha2-nistp256", "curve25519-sha256", "kex-strict-c-v00@openssh.com"),
                 List.of("ssh-ed25519", "ecdsa-sha2-nistp521"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),
                 List.of("aes128-gcm@openssh.com", "chacha20-poly1305@openssh.com"),

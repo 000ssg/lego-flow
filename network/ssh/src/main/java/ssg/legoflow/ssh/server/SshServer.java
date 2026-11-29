@@ -259,7 +259,7 @@ public final class SshServer implements AutoCloseable {
             KexInit clientKexInit = KexInit.decode(clientKexPayload);
             transport.setRemoteKexInitBytes(clientKexPayload);
 
-            // Send server KEXINIT
+            // Send server KEXINIT (normal padding per finding #5)
             KexInit serverKexInit = KexInit.defaultKexInit();
             transport.sendKexInit(serverKexInit);
 

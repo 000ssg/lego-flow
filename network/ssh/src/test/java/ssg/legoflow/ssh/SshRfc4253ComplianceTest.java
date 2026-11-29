@@ -181,16 +181,15 @@ class SshRfc4253ComplianceTest {
 
     @Test
     void testStrictKexExtensions() {
-        // Strict KEX is NOT advertised by default because OpenSSH 8.9p1 Ubuntu-3ubuntu0.16
-        // disconnects immediately after receiving KEXDH_INIT when strict KEX is enabled.
-        // See WIP.md: ISSUE-1 resolved — strict KEX disabled to achieve basic interop.
-        //
-        // ext-info-c IS present as it's required by OpenSSH 8.9p1+ for extended KEX info.
+        // Strict KEX IS advertised for RFC 8701 compliance.
+        // OpenSSH 10.x requires kex-strict-c-v00@openssh.com.
+        // NOTE: ext-info-c is NOT in kexAlgorithms (extension flag handled separately, finding #3).
+        // See: network/ssh/FINDINGS.md
         KexInit clientKexInit = KexInit.defaultKexInit();
-        assertFalse(clientKexInit.kexAlgorithms().contains("kex-strict-c-v00@openssh.com"),
-            "Strict KEX disabled to avoid server disconnect (ISSUE-1 in WIP.md)");
-        assertTrue(clientKexInit.kexAlgorithms().contains("ext-info-c"),
-            "Client KEXINIT MUST include ext-info-c (OpenSSH 8.9p1 requires this extension)");
+        assertTrue(clientKexInit.kexAlgorithms().contains("kex-strict-c-v00@openssh.com"),
+            "Client MUST include kex-strict-c-v00@openssh.com for RFC 8701 strict KEX compliance");
+        assertFalse(clientKexInit.kexAlgorithms().contains("ext-info-c"),
+            "ext-info-c is an extension flag and must NOT appear in kexAlgorithms (finding #3)");
     }
 
     @Test

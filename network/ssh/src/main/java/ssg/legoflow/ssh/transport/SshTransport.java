@@ -120,8 +120,9 @@ public final class SshTransport implements AutoCloseable {
 
     public void sendKexInit(KexInit kexInit) throws IOException {
         this.localKexInit = kexInit;
-        // Send KEXINIT with normal padding (matching OpenSSH reference implementation).
-        // The kex-strict-c-v00@openssh.com extension is about algorithm binding, not packet padding.
+        // Send KEXINIT with normal padding (finding #5: KEXINIT uses normal padding even
+        // when strict KEX is negotiated. Only KEXDH_INIT (30) and KEXDH_REPLY (31) use
+        // strict KEX padding with packet_length=384).
         byte[] payload = kexInit.encode(false);
         this.localKexInitBytes = payload;
         sendPacket(payload);
@@ -320,12 +321,16 @@ public final class SshTransport implements AutoCloseable {
             // RFC 8701: Strict KEX packet padding rules
             // Per RFC 8701, when both sides advertise kex-strict-*-v00:
             // - KEXDH_INIT (30) and KEXDH_REPLY (31) use padding_length=0 with packet_length=384
+            // - KEXINIT (20) is padded in encode() method, NOT here
             // - All packets after NEWKEYS also use padding_length=0 with packet_length=384
             boolean isStrictKexMsg = false;
             if (strictKex && payloadLen > 0) {
                 int msgType = payload[0] & 0xFF;
                 // KEXDH_INIT (30) and KEXDH_REPLY (31) use strict KEX padding
                 // Packets after KEX phase (type >= 32) also use strict KEX padding
+                // KEXINIT (20) is handled separately in encode()
+                // NOTE: KEXDH_INIT uses packet_length=384 but the payload should NOT be padded to 383 bytes here
+                // The strict KEX padding for KEXDH_INIT is handled by the encode() method
                 if (msgType == 30 || msgType == 31 || (kexPhaseComplete && msgType >= 32)) {
                     isStrictKexMsg = true;
                 }
@@ -488,9 +493,11 @@ public final class SshTransport implements AutoCloseable {
             sendPacket(kexInitMsg);
             System.err.println("[CLIENT-KEX] KEXDH_INIT sent, waiting for KEXDH_REPLY...");
             System.err.println("[CLIENT-KEX] Socket after send: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
+            System.err.println("[CLIENT-KEX] Input stream available before flush: " + in.available());
             System.err.println("[CLIENT-KEX] Flushing output stream...");
             out.flush();
             System.err.println("[CLIENT-KEX] Output flushed");
+            System.err.println("[CLIENT-KEX] Input stream available after flush: " + in.available());
             System.err.println("[CLIENT-KEX] Socket after flush: " + socket + " closed=" + socket.isClosed() + " inputShutdown=" + socket.isInputShutdown());
             System.err.println("[CLIENT-KEX] Socket SO_TIMEOUT=" + socket.getSoTimeout() + " SO_LINGER=" + socket.getSoLinger());
             // Read KEXDH_REPLY: [MSG][hostKey][serverPublicValue][signature]
@@ -1054,16 +1061,16 @@ public final class SshTransport implements AutoCloseable {
     }
 
     private String negotiate(List<String> clientList, List<String> serverList, String type) {
-        // Per RFC 4253 §7.1, the SERVER chooses the first algorithm from its own list
-        // that appears in the client's list. The client's preference order is ignored
-        // for server-side selection.
-        // For client-side (when isServer=true), we use server's preference order.
-        // For server-side (when isServer=false), we use server's preference order.
-        // In both cases, the server's preference order wins.
-        List<String> serverPref = serverList;
-        List<String> clientPref = clientList;
-        for (String alg : serverPref) {
-            if (clientPref.contains(alg)) {
+        // Per RFC 4253 §7.1, the SERVER chooses the algorithm.
+        // For client-side: use server's preference order (serverList).
+        // For server-side: use server's preference order (local list when isServer=true).
+        // Always use the LOCAL side's preference (the side calling this method).
+        // In negotiateAlgorithms(), 'local' is the calling side, 'remote' is the peer.
+        // We need to use the LOCAL side's preference, which is 'clientList' for client
+        // and 'serverList' for server. But since this method is called with
+        // negotiate(local, remote), we should iterate over 'clientList' (local).
+        for (String alg : clientList) {
+            if (serverList.contains(alg)) {
                 return alg;
             }
         }
