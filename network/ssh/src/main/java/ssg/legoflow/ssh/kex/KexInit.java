@@ -76,6 +76,10 @@ public record KexInit(
         // Pad to 383 bytes for strict KEX (kex-strict-c-v00@openssh.com)
         // Per RFC 8701, KEXINIT (type 20) must have packet_length=384 (payload=383)
         // ONLY when BOTH sides advertise strict KEX support
+        //
+        // [FINDINGS.md ISSUE-1] DO NOT CHANGE THIS VALUE.
+        // 380 was an incorrect interpretation. The correct value is 383 bytes payload.
+        // See: network/ssh/FINDINGS.md
         if (padToStrictKex && result.length < 383) {
             byte[] padded = Arrays.copyOf(result, 383);
             new SecureRandom().nextBytes(Arrays.copyOfRange(padded, result.length, 383));
