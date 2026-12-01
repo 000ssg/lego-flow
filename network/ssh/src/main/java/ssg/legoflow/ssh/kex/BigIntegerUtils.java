@@ -33,6 +33,41 @@ public final class BigIntegerUtils {
     }
 
     /**
+     * Encodes a big-endian byte array as SSH mpint/bignum2 wire format,
+     * byte-for-byte equivalent to OpenSSH {@code sshbuf_put_bignum2_bytes}
+     * (sshbuf-getput-basic.c, V_8_9_P1):
+     * {@code [4-byte length][0x00 if MSB set][big-endian value, leading zeros stripped]}.
+     *
+     * <p>[FREEZE-F4] This is the K encoding used in both the exchange hash H
+     * (OpenSSH {@code kex_gen_hash} hashes the shared-secret buffer verbatim)
+     * and the key derivation (OpenSSH {@code derive_key} feeds the same
+     * buffer to the hash). Verified against a captured OpenSSH 8.9p1
+     * signature: see doc/plans/claude-fixes/WIP.md.
+     *
+     * @param data big-endian bytes of K (may contain leading zero bytes)
+     * @return the mpint-encoded bytes
+     */
+    public static byte[] toMpintBytes(byte[] data) {
+        // Strip leading zero bytes
+        int start = 0;
+        while (start < data.length && data[start] == 0) {
+            start++;
+        }
+        int len = data.length - start;
+        // If MSB is set, prepend a zero byte (avoid negative interpretation)
+        boolean prepend = len > 0 && (data[start] & 0x80) != 0;
+        byte[] result = new byte[4 + len + (prepend ? 1 : 0)];
+        ByteBuffer.wrap(result).putInt(len + (prepend ? 1 : 0));
+        if (prepend) {
+            result[4] = 0;
+        }
+        if (len > 0) {
+            System.arraycopy(data, start, result, 4 + (prepend ? 1 : 0), len);
+        }
+        return result;
+    }
+
+    /**
      * Converts SSH mpint wire format back to BigInteger.
      */
     public static BigInteger fromMpint(byte[] mpint) {

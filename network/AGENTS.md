@@ -55,7 +55,7 @@ lego-flow (root)
 | snmp | 23 |
 | syslog | 13 |
 | modbus | 11 |
-| ssh | 57 |
+| ssh | 89 |
 | ftp | 27 |
 | cluster/core | 13 |
 | cluster/discovery | 10 |

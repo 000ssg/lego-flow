@@ -83,17 +83,12 @@ public final class SshClient implements AutoCloseable {
 
         // Read remote KEXINIT
         byte[] remoteKexPayload = transport.readPacket();
-        System.err.println("[CLIENT] Received KEXINIT: len=" + remoteKexPayload.length);
-        System.err.println("[CLIENT] KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(remoteKexPayload, Math.min(50, remoteKexPayload.length))));
         KexInit remoteKexInit = KexInit.decode(remoteKexPayload);
         transport.setRemoteKexInitBytes(remoteKexPayload);
         transport.setRemoteKexInit(remoteKexInit);
 
         // Negotiate algorithms
         transport.negotiateAlgorithms(localKexInit, remoteKexInit);
-        System.err.println("[CLIENT] Negotiated: kex=" + transport.kexAlgorithm());
-        System.err.println("[CLIENT] Local KEXINIT len=" + localKexInit.encode(false).length);
-        System.err.println("[CLIENT] Local KEXINIT first 50 bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(localKexInit.encode(false), Math.min(50, localKexInit.encode(false).length))));
 
         // Perform key exchange (DH exchange + applyNewKeys + NEWKEYS)
         transport.performKeyExchange(
@@ -101,14 +96,8 @@ public final class SshClient implements AutoCloseable {
             remoteVersion.format());
         LOG.debug("Key exchange completed");
         // Request ssh-userauth service
-        System.err.println("[CLIENT] About to send SERVICE_REQUEST...");
         transport.sendServiceRequest("ssh-userauth");
-        System.err.println("[CLIENT] Sent SERVICE_REQUEST for ssh-userauth");
-        System.err.println("[CLIENT] Transport state after send: closed=" + transport.isClosed() + " encodeCipher=" + (transport.codec().getEncodeCipher() != null ? transport.codec().getEncodeCipher().name() : "null") + " decodeCipher=" + (transport.codec().getDecodeCipher() != null ? transport.codec().getDecodeCipher().name() : "null"));
-        System.err.println("[CLIENT] Reading SERVICE_ACCEPT with cipher=" + (transport.codec().getDecodeCipher() != null ? transport.codec().getDecodeCipher().name() : "none"));
-        System.err.println("[CLIENT] Transport state before read: closed=" + transport.isClosed() + " encodeCipher=" + (transport.codec().getEncodeCipher() != null ? transport.codec().getEncodeCipher().name() : "null") + " decodeCipher=" + (transport.codec().getDecodeCipher() != null ? transport.codec().getDecodeCipher().name() : "null"));
         byte[] serviceAccept = transport.readServiceAccept();
-        System.err.println("[CLIENT] Received SERVICE_ACCEPT, type=" + serviceAccept[0] + " len=" + serviceAccept.length);
 
         connection = new SshConnection(transport);
     }
@@ -122,14 +111,9 @@ public final class SshClient implements AutoCloseable {
      * @throws IOException if an I/O error occurs
      */
     public AuthResult authenticate(String username, AuthMethod method) throws IOException {
-        System.err.println("[CLIENT-AUTH] authenticate() called, username=" + username + " method=" + method + " authenticated=" + authenticated);
         byte[] request = method.encodeRequest(username, "ssh-connection");
-        System.err.println("[CLIENT-AUTH] Sending auth request, type=" + (request.length > 0 ? request[0] : "empty") + " len=" + request.length);
-        System.err.println("[CLIENT-AUTH] Auth request first bytes: " + java.util.Arrays.toString(java.util.Arrays.copyOf(request, Math.min(30, request.length))));
         transport.sendPacket(request);
-        System.err.println("[CLIENT-AUTH] Auth request sent, waiting for response...");
         byte[] response = transport.readPacket();
-        System.err.println("[CLIENT-AUTH] Received response, type=" + (response.length > 0 ? response[0] : "empty") + " len=" + response.length);
         if (response.length == 0) {
             throw new IOException("Empty authentication response");
         }
@@ -215,7 +199,6 @@ public final class SshClient implements AutoCloseable {
      * @throws IOException if an I/O error occurs
      */
     public void disconnect() throws IOException {
-        System.err.println("[CLIENT-DISCONNECT] disconnect() called, connection=" + (connection != null) + " transport=" + (transport != null) + " transportClosed=" + (transport != null ? transport.isClosed() : "null"));
         if (connection != null) {
             connection.close();
         }

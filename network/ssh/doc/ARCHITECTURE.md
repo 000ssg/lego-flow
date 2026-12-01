@@ -20,7 +20,7 @@ graph TD
 - `SshVersion`: Version string exchange (SSH-2.0-legoflow_0.1)
 - `SshMessageType`: Enum with all message type codes (1-100)
 - `SshPacket`: Sealed interface with 30 inner record types for exhaustive pattern matching
-- `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers
+- `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers. Padding alignment follows the negotiated cipher: non-AEAD uses the RFC 4253 `(4 + packet_length) % block_size == 0` rule; AEAD ciphers align `packet_length` itself to the block size (OpenSSH `packet.c`: `need = packlen` when AAD is present), i.e. `packet_length % 16 == 0` for AES-GCM
 - `SshTransport`: Full transport over Socket with cipher/MAC/compression layers, ReentrantLock thread safety
 
 ### Key Exchange (`kex`)
@@ -31,7 +31,7 @@ graph TD
 ### Encryption (`cipher`)
 - `SshCipher`: Interface with encrypt/decrypt, AEAD support (isAead(), authTagLength())
 - `CipherFactory`: Registry mapping algorithm names to cipher instances
-- AES-CTR uses Cipher.update() for streaming; AES-GCM uses IV increment per packet; ChaCha20-Poly1305 uses dual-key scheme
+- AES-CTR uses Cipher.update() for streaming; AES-GCM uses the 12-byte KEX-derived IV with a big-endian 64-bit counter in the last 8 bytes incremented per packet (nonce n = `IV[0..3] || be64(be64(IV[4..11]) + n)`, matching OpenSSL 3.x `getivgen`); ChaCha20-Poly1305 uses dual-key scheme
 
 ### MAC (`mac`)
 - `SshMac`: Interface with constant-time verify() default method
@@ -51,7 +51,7 @@ graph TD
 
 ### Connection Layer (`connection`)
 - `SshChannel`: Abstract base with data queues, EOF/close, flow control
-- `WindowManager`: Thread-safe window tracking with AtomicLong
+- `WindowManager`: Thread-safe window tracking with AtomicLong; blocking remote-window wait via ReentrantLock/Condition (signaled by WINDOW_ADJUST)
 - `SessionChannel`: PTY, shell, exec, subsystem requests
 - `DirectTcpIpChannel` / `ForwardedTcpIpChannel`: Port forwarding
 
@@ -76,7 +76,7 @@ graph TD
 ## Thread Safety Model
 
 - `SshTransport`: ReentrantLock for send/receive synchronization
-- `WindowManager`: AtomicLong for lock-free window tracking
+- `WindowManager`: AtomicLong for window counters; ReentrantLock/Condition for blocking remote-window waits
 - `SshConnection`: ConcurrentHashMap for channel registry
 - `SshServer`: AtomicBoolean for running state, AtomicInteger for connection count, virtual thread per connection
 - `AuthContext`: ReentrantLock for failure counting
@@ -98,4 +98,4 @@ graph TD
 
 ---
 
-**Last Updated**: 2026-06-26
+**Last Updated**: 2026-12-02

@@ -63,7 +63,8 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 ### Window Management
 - Default window size: 2 MB
 - Default max packet size: 32 KB
-- AtomicLong for thread-safe window tracking
+- AtomicLong for window counters; ReentrantLock/Condition for blocking remote-window waits (signaled by WINDOW_ADJUST)
+- Outgoing CHANNEL_DATA is fragmented to the peer's max packet size (from CHANNEL_OPEN_CONFIRMATION)
 - Auto-adjust when local window falls below half initial size
 
 ### Sealed Interface Pattern
@@ -80,5 +81,5 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 - Factory tests: algorithm creation, supported/unsupported checks
 - Config tests: builder defaults, custom values, immutability
 - SCP server tests: sink/source with actual file I/O via @TempDir
-- All tests use loopback or in-memory constructs (no external SSH server required)
-- Test count: 430
+- Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest`, which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
+- Test count: 856

@@ -5,6 +5,7 @@ import ssg.legoflow.ssh.transport.SshTransport;
 import ssg.legoflow.ssh.transport.SshTransportCodec;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 /**
  * Session channel for terminal, exec, and subsystem requests per RFC 4254 section 6.
  *
@@ -67,8 +68,9 @@ public final class SessionChannel extends SshChannel {
      * @throws IOException if an I/O error occurs
      */
     public void requestExec(String command) throws IOException {
-        ByteBuffer data = ByteBuffer.allocate(4 + command.length());
-        SshTransportCodec.writeString(data, command);
+        byte[] utf8 = command.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer data = ByteBuffer.allocate(4 + utf8.length);
+        data.putInt(utf8.length).put(utf8);
         data.flip();
         byte[] dataBytes = new byte[data.remaining()];
         data.get(dataBytes);
@@ -82,8 +84,9 @@ public final class SessionChannel extends SshChannel {
      * @throws IOException if an I/O error occurs
      */
     public void requestSubsystem(String subsystem) throws IOException {
-        ByteBuffer data = ByteBuffer.allocate(4 + subsystem.length());
-        SshTransportCodec.writeString(data, subsystem);
+        byte[] utf8 = subsystem.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer data = ByteBuffer.allocate(4 + utf8.length);
+        data.putInt(utf8.length).put(utf8);
         data.flip();
         byte[] dataBytes = new byte[data.remaining()];
         data.get(dataBytes);
@@ -98,9 +101,11 @@ public final class SessionChannel extends SshChannel {
      * @throws IOException if an I/O error occurs
      */
     public void setEnv(String name, String value) throws IOException {
-        ByteBuffer data = ByteBuffer.allocate(8 + name.length() + value.length());
-        SshTransportCodec.writeString(data, name);
-        SshTransportCodec.writeString(data, value);
+        byte[] nameUtf8 = name.getBytes(StandardCharsets.UTF_8);
+        byte[] valueUtf8 = value.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer data = ByteBuffer.allocate(8 + nameUtf8.length + valueUtf8.length);
+        data.putInt(nameUtf8.length).put(nameUtf8);
+        data.putInt(valueUtf8.length).put(valueUtf8);
         data.flip();
         byte[] dataBytes = new byte[data.remaining()];
         data.get(dataBytes);
@@ -114,8 +119,9 @@ public final class SessionChannel extends SshChannel {
      * @throws IOException if an I/O error occurs
      */
     public void sendSignal(String signal) throws IOException {
-        ByteBuffer data = ByteBuffer.allocate(4 + signal.length());
-        SshTransportCodec.writeString(data, signal);
+        byte[] utf8 = signal.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer data = ByteBuffer.allocate(4 + utf8.length);
+        data.putInt(utf8.length).put(utf8);
         data.flip();
         byte[] dataBytes = new byte[data.remaining()];
         data.get(dataBytes);

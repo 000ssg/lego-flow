@@ -274,6 +274,7 @@ public final class SshConnection implements AutoCloseable {
         if (channel != null) {
             channel.setRemoteId(senderChannel);
             channel.windowManager().setRemoteWindow(initialWindow);
+            channel.windowManager().setMaxPacketSize(maxPacket);
             channel.setOpen();
             LOG.debug("Channel {} confirmed, remote id={}", recipientChannel, senderChannel);
         }

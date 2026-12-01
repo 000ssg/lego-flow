@@ -11,6 +11,7 @@ import ssg.legoflow.ssh.connection.SessionChannel;
 import ssg.legoflow.ssh.hostkey.Ed25519;
 import ssg.legoflow.ssh.hostkey.SshKeyPair;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -416,12 +417,28 @@ class SshOpenSshClientInteropTest {
                 byte[] testData = new byte[102400];
                 new java.security.SecureRandom().nextBytes(testData);
 
-                // Write to file and read back
+                // Write to file and read back.
+                // cat(1) reads stdin until EOF, so the client must send EOF
+                // after the data; the response arrives as multiple CHANNEL_DATA
+                // chunks and is accumulated until the channel EOF signal.
                 session.requestExec("cat > /tmp/testdata.bin && cat /tmp/testdata.bin && rm /tmp/testdata.bin");
                 session.sendData(testData);
-                byte[] response = session.receiveData(200000);
-                assertThat(response).isNotNull();
-                assertThat(response).isEqualTo(testData);
+                session.sendEof();
+
+                ByteArrayOutputStream response = new ByteArrayOutputStream();
+                boolean eof = false;
+                while (!eof) {
+                    byte[] chunk = session.receiveData(10000);
+                    if (chunk == null) {
+                        throw new IOException("Timed out waiting for transfer data");
+                    }
+                    if (chunk.length == 0) {
+                        eof = true;
+                        break;
+                    }
+                    response.write(chunk);
+                }
+                assertThat(response.toByteArray()).isEqualTo(testData);
                 System.out.println("[SSH-INTEROP] Large data transfer successful: " + testData.length + " bytes");
             }
         }
@@ -548,16 +565,21 @@ class SshOpenSshClientInteropTest {
             client.connect(SSHD_HOST, SSHD_PORT);
             client.authenticate(SSHD_USER, new PasswordAuth(SSHD_PASSWORD));
 
-            try (SessionChannel session = client.openSession()) {
-                for (int i = 0; i < 10; i++) {
+            // RFC 4254: a session channel runs exactly one command, after which
+            // the channel is closed. Sequential commands therefore each need a
+            // fresh session channel (OpenSSH rejects a second exec on a closed
+            // session). The point of this test is sequential command execution
+            // over a single connection.
+            for (int i = 0; i < 10; i++) {
+                try (SessionChannel session = client.openSession()) {
                     session.requestExec("echo command" + i);
                     byte[] data = session.receiveData(5000);
                     assertThat(data).isNotNull();
                     String output = new String(data, StandardCharsets.UTF_8).trim();
                     assertThat(output).isEqualTo("command" + i);
                 }
-                System.out.println("[SSH-INTEROP] Multiple sequential commands successful");
             }
+            System.out.println("[SSH-INTEROP] Multiple sequential commands successful");
         }
     }
 

@@ -1210,3 +1210,66 @@ Updated `service/AGENTS.md` with the buffer contract: `send()` never mutates cal
 ### References
 - `InMemoryByteHeadBuffer.send()` already had correct copy semantics — this fix aligns `InMemoryByteTransport` with that contract
 - RabbitMQ 4.2.0 release notes: https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.2.0
+
+## 2026-12-02: SSH client interop with OpenSSH — verified fixes and debug cleanup
+
+The lego-flow SSH client now completes a full session (key exchange, host-key
+verification, authentication, exec, data transfer) against OpenSSH 8.9p1.
+Every formula below was proven against the actual OpenSSH 8.9p1 source and/or
+live captures before being frozen in
+`network/ssh/doc/plans/claude-fixes/WIP.md` (FREEZE registry), because earlier
+fix cycles had regressed unverified changes.
+
+### Root causes fixed (client)
+- **AEAD padding alignment** (`SshTransportCodec.encode`): OpenSSH `packet.c`
+  requires `packet_length % block_size == 0` when the cipher has AAD (AES-GCM),
+  not the RFC 4253 `(4 + packet_length)` rule. Wrong alignment made sshd
+  disconnect with "Packet corrupt / padding error" (FREEZE-F5).
+- **AES-GCM nonce** (`BaseAesGcm`): packet n uses
+  `IV[0..3] || be64(be64(IV[4..11]) + n)` over the 12-byte KEX-derived IV —
+  matches OpenSSL 3.x `getivgen` (FREEZE-F6).
+- **Exchange hash H**: `HASH(string*7 || bignum2(K))` with `K` as an mpint
+  carrying its 4-byte length prefix (FREEZE-F4); KDF uses bignum2 K.
+- **KEX_ECDH_INIT / KEXDH_INIT**: no reserved/payload-length field beyond the
+  RFC message format.
+- **UTF-8 sizing** in `SessionChannel` request payloads (buffers sized with
+  `String.length()` overflowed on non-ASCII).
+- **Channel data fragmentation** in `SshChannel.sendData`: chunks limited to the
+  peer's max packet size (from CHANNEL_OPEN_CONFIRMATION, via
+  `WindowManager.setMaxPacketSize`); remote-window wait replaced a spin loop
+  with ReentrantLock/Condition signaled by WINDOW_ADJUST.
+- **Idempotent disconnect** in `SshTransport` (double close from
+  try-with-resources hit a closed socket).
+- **Hard host-key signature verification** in `SshTransport` (a failed
+  ECDH_REPLY signature now throws instead of logging a warning).
+
+### Debug cleanup
+Removed 18 debug/capture test classes left by earlier fix cycles (print-only or
+always-skipped, unguarded raw sockets to `127.0.0.1:2222`, `Thread.sleep`,
+`docker` invoked from inside a test). The wire-format facts they printed are
+preserved in the FREEZE registry. Also removed `SshTransportCodec.java.bak2/.bak3`,
+stray `.py` capture scripts, and `tmp/` scratch files.
+
+### Files Changed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransportCodec.java` — AEAD padding alignment
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransport.java` — idempotent disconnect, hard signature verification, debug output removed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/kex/*.java` — exchange hash / KDF bignum2 K, KEX message formats
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/SshChannel.java` — fragmentation + condition-based window wait
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/WindowManager.java` — maxPacketSize, ReentrantLock/Condition window signaling
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/SshConnection.java` — wire peer maxPacketSize from confirmation
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/SessionChannel.java` — UTF-8 payload sizing
+- `network/ssh/src/test/java/ssg/legoflow/ssh/SshOpenSshClientInteropTest.java` — two tests rewritten (exec-on-closed-session was protocol-impossible; large transfer needed EOF + chunked reads)
+- `network/ssh/src/test/java/ssg/legoflow/ssh/cipher/Aes128GcmTest.java` — re-aligned stale assertions
+- 18 debug/capture test classes removed (list in `network/ssh/doc/plans/claude-fixes/WIP.md` Progress Log 2026-12-02)
+- `network/ssh/doc/plans/claude-fixes/WIP.md` — FREEZE-F5/F6, decisions, progress log
+- `network/ssh/doc/ARCHITECTURE.md`, `network/ssh/AGENTS.md`, `network/AGENTS.md` — current-state updates
+
+### Verification
+- `mvn test -pl network/ssh` (clean): **856 tests, 0 failures, 0 errors, 0 skipped**
+- `SshOpenSshClientInteropTest` in the same run: **30/30 PASS** against docker OpenSSH 8.9p1 (`interop-tests` container on port 2222)
+- Validity gate (Phase A, 2026-11-30): OpenSSH 10.3 CLI ↔ OpenSSH 8.9 10/10; MINA ↔ OpenSSH 8.9 21/21 — reference-side interop was green before lego-flow was substituted
+
+### Knowledge Captured
+- FREEZE registry at `network/ssh/doc/plans/claude-fixes/WIP.md` (F4/F5/F6 proven with source + capture evidence) — do not re-derive these without new evidence
+- OpenSSH 8.9p1 ECDH_REPLY signature is a nested string `[string method][string blob]`
+- OpenSSH `sshd -d` handles a single connection; multi-connection debug needs `-D` + `LogLevel=DEBUG3` with child logs captured from `/dev/log`

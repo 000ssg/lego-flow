@@ -88,13 +88,18 @@ public final class SshTransportCodec {
     public SshCipher getDecodeCipher() { return decodeCipher; }
     public SshMac getDecodeMac() { return decodeMac; }
 
-    /** Derives key material per OpenSSH key derivation (not RFC 4253).
-     * OpenSSH uses: K1 = HASH(K || H || "A" || session_id), then chained.
-     * This is different from RFC 4253 which uses: K1 = HASH(K || H || "A" || K || count).
+    /** Derives key material per OpenSSH key derivation (kex.c derive_key, 8.7-8.9+).
+     * OpenSSH uses: K1 = HASH(K || H || id || session_id), then chained:
+     * Kn = HASH(K || H || K1 || ... || Kn-1).
      * Uses the KEX hash algorithm (e.g., SHA-256 for ecdh-sha2-nistp256).
      *
-     * IMPORTANT: OpenSSH encodes the shared secret as SSH mpint (4-byte length + big-endian bytes)
-     * before feeding it to the hash via ssh_digest_update_buffer().
+     * <p>[FREEZE-F4 FROZEN] K is fed to the hash as the OpenSSH shared-secret
+     * bignum2 buffer: {@code [4-byte length][big-endian K, 0x00 pad if MSB set]}
+     * (OpenSSH builds it via {@code sshbuf_put_bignum2} in kexecdh.c/kexdh.c and
+     * passes the same buffer to both {@code kex_gen_hash} and {@code derive_key}
+     * via {@code ssh_digest_update_buffer}). This is the RFC 4253 §7 "mpint K"
+     * form — verified against OpenSSH 8.9p1 (doc/plans/claude-fixes/WIP.md).
+     * Do NOT change to raw bytes or the RFC 4253 K||H||id||K||count form.
      */
     public static byte[] deriveKey(byte[] km, byte[] h, char c, int length, byte[] sessionId, String hashAlg) {
         try {
@@ -104,29 +109,21 @@ public final class SshTransportCodec {
             byte[] result = new byte[total * mdsz];
             byte[] chain = new byte[total * mdsz];
 
-            // OpenSSH encodes shared secret as SSH mpint: [4-byte length][big-endian bytes]
-            // per sshbuf_put_bignum2_bytes() in sshbuf-getput-basic.c
-            byte[] kmEncoded = encodeSshMpint(km);
-            System.err.println("[KEY-derive] deriveKey called: char=" + c + " length=" + length + " kmLen=" + km.length + " kmEncodedLen=" + kmEncoded.length + " hLen=" + h.length + " sessionIdLen=" + (sessionId != null ? sessionId.length : 0));
-            System.err.println("[KEY-derive] km=" + bytesToHex(km, km.length));
-            System.err.println("[KEY-derive] kmEncoded=" + bytesToHex(kmEncoded, kmEncoded.length));
-            System.err.println("[KEY-derive] h=" + bytesToHex(h, h.length));
-            System.err.println("[KEY-derive] sessionId=" + (sessionId != null ? bytesToHex(sessionId, sessionId.length) : "null"));
+            // OpenSSH shared_secret buffer = bignum2: [u32 len][big-endian, 0x00 if MSB set]
+            byte[] kmEncoded = toMpint(km);
 
             md.reset();
-            // OpenSSH: ssh_digest_update_buffer(hashctx, shared_secret) where shared_secret is mpint-encoded
-            md.update(kmEncoded);  // K - SSH mpint encoded
+            md.update(kmEncoded);  // K - bignum2 encoded (same buffer OpenSSH uses in H)
             md.update(h);   // H - exchange hash
             md.update((byte) c);  // letter
             md.update(sessionId != null ? sessionId : new byte[0]);  // session_id
             md.digest(result, 0, mdsz);
             System.arraycopy(result, 0, chain, 0, mdsz);
-            System.err.println("[KEY-derive] K1=" + bytesToHex(chain, mdsz));
 
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
                 md.reset();
-                md.update(kmEncoded);  // K - SSH mpint encoded
+                md.update(kmEncoded);  // K - bignum2 encoded
                 md.update(h);
                 md.update(chain, 0, i * mdsz);
                 md.digest(result, i * mdsz, mdsz);
@@ -140,10 +137,10 @@ public final class SshTransportCodec {
         }
     }
 
-    /** Encodes a big-endian byte array as SSH mpint (sshbuf_put_bignum2_bytes format).
+    /** Encodes a big-endian byte array as SSH mpint (RFC 4253 §3.4).
      * Format: [4-byte length][big-endian bytes with leading zero if MSB set]
      */
-    private static byte[] encodeSshMpint(byte[] data) {
+    public static byte[] toMpint(byte[] data) {
         // Skip leading zero bytes
         int start = 0;
         while (start < data.length && data[start] == 0) {
@@ -209,11 +206,6 @@ public final class SshTransportCodec {
             } else if (decodeCipher instanceof Aes256Gcm) {
                 ((Aes256Gcm) decodeCipher).resetInvocationCounter();
             }
-        }
-        System.err.println("[CODEC] setDecodeKeyAndIV called, key=" + (key != null ? java.util.Arrays.toString(key) : "null") + " iv=" + (iv != null ? java.util.Arrays.toString(iv) : "null"));
-        System.err.println("[CODEC] setDecodeKeyAndIV stack:");
-        for (StackTraceElement ste : Thread.currentThread().getStackTrace()) {
-            System.err.println("    at " + ste);
         }
         // Don't re-initialize the cipher here - it was already initialized in SshTransport.applyNewKeys
         // The cipher instance was created and initialized there, we just need to store the key/IV for reference
@@ -302,10 +294,18 @@ public final class SshTransportCodec {
                 throw new IllegalArgumentException("Payload too large for strict KEX packet");
             }
         } else {
-            // Normal padding per RFC 4253 section 6
+            // Padding alignment — [FREEZE-F5] proven against OpenSSH 8.9p1 packet.c
+            // (read_poll2, "padding error: need N block B mod M" check):
+            //   non-AEAD: (4 + packet_length) % max(8, bs) == 0   (RFC 4253 section 6)
+            //   AEAD (GCM): packet_length % max(8, bs) == 0       (need = packlen)
+            // OpenSSH rejects AEAD packets whose length is not a multiple of the
+            // cipher block size (16 for aes128/256-gcm) with
+            // SSH2_MSG_DISCONNECT "Packet corrupt". Verified empirically: OpenSSH
+            // 10.3 C2S GCM packets were all multiples of 16 (32/48/128).
             int bs = encodeCipher != null ? encodeCipher.blockSize() : 8;
             if (bs < 8) bs = 8;
-            padLen = bs - ((5 + cp.length) % bs);
+            int headerOffset = (encodeCipher != null && encodeCipher.isAead()) ? 1 : 5;
+            padLen = bs - ((headerOffset + cp.length) % bs);
             if (padLen < 4) padLen += bs;
             packetLen = 1 + cp.length + padLen;
         }
@@ -324,7 +324,6 @@ public final class SshTransportCodec {
 
         byte[] packetBytes = buf.array();
         byte[] encPktLenBytes = ByteBuffer.allocate(4).putInt(packetLen).array();
-        System.err.println("[CODEC-ENC] packetLen=" + packetLen + " encPktLenBytes=" + java.util.Arrays.toString(encPktLenBytes));
 
         LOG.debug("[CODEC-ENC] seq=" + outputSequenceNumber + " cipher="
             + (encodeCipher != null ? encodeCipher.name() : "none")
@@ -334,7 +333,6 @@ public final class SshTransportCodec {
             + " ETM=" + (encodeMac != null && encodeMac.isEncryptThenMac())
             + " pktBytes=" + packetBytes.length
             + " pktLen=" + packetLen);
-        System.err.println("[CODEC-ENC-DEBUG] outputSeq=" + outputSequenceNumber + " cipher=" + (encodeCipher != null ? encodeCipher.name() : "none"));
 
         // 4. Compute non-AEAD MAC (before encryption, over plaintext packet)
         byte[] macBytes = new byte[0];
@@ -470,7 +468,6 @@ public final class SshTransportCodec {
             // Codec receives full wire with prefix — strip prefix, compute pktLen from encrypted data.
             int wirePktLen = ByteBuffer.wrap(data, 0, 4).getInt();
             this.wirePktLen = wirePktLen;  // stored in field for no-cipher path
-            System.err.println("[CODEC-DEC] AEAD data.length=" + data.length + " wirePktLen=" + wirePktLen + " first8=" + java.util.Arrays.toString(Arrays.copyOf(data, 8)));
             // Strip the plaintext pktLen prefix: encrypted = data[4:]
             encrypted = Arrays.copyOfRange(data, 4, data.length);
             // pktLen is the plaintext packet length (padLen + payload + padding).
@@ -525,9 +522,6 @@ public final class SshTransportCodec {
                 decodeCipher.setSequenceNumber(inputSequenceNumber);
                 // Use wirePktLen (plaintext packet length from wire prefix) for AAD, NOT computedPktLen
                 byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(wirePktLen).array();
-                System.err.println("[CODEC-DEC] AES-GCM seq=" + inputSequenceNumber
-                    + " pktLen=" + wirePktLen + " encryptedLen=" + encrypted.length
-                    + " aad=" + java.util.Arrays.toString(pktLenBytes));
                 LOG.debug("[CODEC-DEC] AES-GCM seq=" + inputSequenceNumber
                     + " pktLen=" + wirePktLen + " encryptedLen=" + encrypted.length);
                 decodeCipher.setAad(pktLenBytes);

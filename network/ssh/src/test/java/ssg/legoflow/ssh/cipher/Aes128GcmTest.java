@@ -80,7 +80,10 @@ class Aes128GcmTest {
         byte[] key = "0123456789abcdef".getBytes();
         byte[] shortIv = new byte[4];
 
-        assertThatCode(() -> cipher.init(key, shortIv, true)).doesNotThrowAnyException();
+        // GCM nonce is exactly 12 bytes; a shorter IV must be rejected
+        assertThatThrownBy(() -> cipher.init(key, shortIv, true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("12");
     }
 
     @Test void testDecryptAuthFailure() {
@@ -97,7 +100,7 @@ class Aes128GcmTest {
         byte[] encrypted = encrypt.encrypt(data);
         assertThatThrownBy(() -> decrypt.decrypt(encrypted))
                 .isInstanceOf(RuntimeException.class)
-                .hasMessageContaining("AES-128-GCM");
+                .hasMessageContaining("decryption failed");
     }
 
     @Test void testEncryptLargePayload() {

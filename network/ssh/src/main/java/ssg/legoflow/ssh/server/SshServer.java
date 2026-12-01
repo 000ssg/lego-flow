@@ -304,7 +304,6 @@ public final class SshServer implements AutoCloseable {
             processConnectionPackets(transport, connId);
 
         } catch (Exception e) {
-            System.err.println("[SERVER-CONNECTION] FATAL: " + e.getClass().getName() + ": " + e.getMessage());
             e.printStackTrace();
             LOG.error("Connection {} error: {}", connId, e.getMessage(), e);
         } finally {

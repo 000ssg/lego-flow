@@ -1,6 +1,9 @@
 package ssg.legoflow.ssh.connection;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * SSH channel window size management per RFC 4254 section 5.2.
@@ -23,7 +26,11 @@ public final class WindowManager {
     private final AtomicLong localWindow;
     private final AtomicLong remoteWindow;
     private final long initialWindowSize;
-    private final long maxPacketSize;
+    private volatile long maxPacketSize;
+
+    /** Signals senders when remote window space becomes available. */
+    private final ReentrantLock windowLock = new ReentrantLock();
+    private final Condition windowAvailable = windowLock.newCondition();
 
     /**
      * Creates a new window manager with default sizes.
@@ -51,7 +58,13 @@ public final class WindowManager {
      * @param size the remote window size
      */
     public void setRemoteWindow(long size) {
-        remoteWindow.set(size);
+        windowLock.lock();
+        try {
+            remoteWindow.set(size);
+            windowAvailable.signalAll();
+        } finally {
+            windowLock.unlock();
+        }
     }
 
     /**
@@ -60,7 +73,46 @@ public final class WindowManager {
      * @param bytesToAdd bytes to add to remote window
      */
     public void adjustRemoteWindow(long bytesToAdd) {
-        remoteWindow.addAndGet(bytesToAdd);
+        windowLock.lock();
+        try {
+            remoteWindow.addAndGet(bytesToAdd);
+            windowAvailable.signalAll();
+        } finally {
+            windowLock.unlock();
+        }
+    }
+
+    /**
+     * Sets the peer's maximum packet size (from channel open confirmation).
+     *
+     * @param size peer max packet size in bytes
+     */
+    public void setMaxPacketSize(long size) {
+        this.maxPacketSize = size;
+    }
+
+    /**
+     * Blocks until at least {@code bytes} of remote window space is available
+     * or the timeout elapses.
+     *
+     * @param bytes     bytes of window space required
+     * @param timeoutMs maximum time to wait, in milliseconds
+     * @return true if the requested window space became available
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public boolean waitForRemoteWindow(long bytes, long timeoutMs) throws InterruptedException {
+        windowLock.lock();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+            while (remoteWindow.get() < bytes) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) return false;
+                windowAvailable.awaitNanos(remaining);
+            }
+            return true;
+        } finally {
+            windowLock.unlock();
+        }
     }
 
     /**
