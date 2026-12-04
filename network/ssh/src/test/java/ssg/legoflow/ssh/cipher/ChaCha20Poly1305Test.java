@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
@@ -118,10 +119,36 @@ class ChaCha20Poly1305Test {
         decrypt.setSequenceNumber(0);
 
         byte[] payload = makePayload(64);
-        byte[] encrypted = encrypt.encryptPayload(payload, 68);
-        byte[] decrypted = decrypt.decryptPayload(encrypted, 68);
+        byte[] frame = encrypt.encryptPayload(payload);
+        byte[] decrypted = decrypt.decryptPayload(frame);
 
         assertThat(decrypted).isEqualTo(payload);
+    }
+
+    @Test
+    void testFrameCarriesEncryptedLengthField() {
+        // OpenSSH 8.9 chachapoly_crypt wire frame: [encPktLen(4)][encBody][tag(16)]
+        // where pktLen == body length (padLen byte + payload + padding).
+        ChaCha20Poly1305 encrypt = new ChaCha20Poly1305();
+        ChaCha20Poly1305 decrypt = new ChaCha20Poly1305();
+        byte[] key = makeKey();
+
+        encrypt.init(key, null, true);
+        decrypt.init(key, null, false);
+        encrypt.setSequenceNumber(3);
+        decrypt.setSequenceNumber(3);
+
+        byte[] payload = makePayload(31);
+        byte[] frame = encrypt.encryptPayload(payload);
+
+        assertThat(frame).hasSize(4 + payload.length + 16);
+        // decryptHeaderLength is stateless: recover the length from the wire bytes
+        assertThat(encrypt.decryptHeaderLength(Arrays.copyOf(frame, 4), 3)).isEqualTo(payload.length);
+        assertThat(decrypt.decryptHeaderLength(Arrays.copyOf(frame, 4), 3)).isEqualTo(payload.length);
+        // the encrypted length field is NOT the plaintext length in clear
+        int wireLen = ((frame[0] & 0xFF) << 24) | ((frame[1] & 0xFF) << 16)
+            | ((frame[2] & 0xFF) << 8) | (frame[3] & 0xFF);
+        assertThat(wireLen).isNotEqualTo(payload.length);
     }
 
     @Test
@@ -136,12 +163,12 @@ class ChaCha20Poly1305Test {
         decrypt.setSequenceNumber(0);
 
         byte[] payload = makePayload(8);
-        byte[] encrypted = encrypt.encryptPayload(payload, 12);
+        byte[] frame = encrypt.encryptPayload(payload);
 
-        // Tamper with the encrypted body (offset 4 is inside encBody)
-        encrypted[4] ^= 0xFF;
+        // Tamper with the encrypted body (offset 4 is the first encBody byte)
+        frame[4] ^= 0xFF;
 
-        assertThatThrownBy(() -> decrypt.decryptPayload(encrypted, 12))
+        assertThatThrownBy(() -> decrypt.decryptPayload(frame))
                 .isInstanceOf(SecurityException.class)
                 .hasMessageContaining("tag verification failed");
     }
@@ -154,10 +181,10 @@ class ChaCha20Poly1305Test {
 
         byte[] payload = makePayload(8);
         encrypt.setSequenceNumber(0);
-        byte[] encrypted0 = encrypt.encryptPayload(payload, 12);
+        byte[] encrypted0 = encrypt.encryptPayload(payload);
 
         encrypt.setSequenceNumber(1);
-        byte[] encrypted1 = encrypt.encryptPayload(payload, 12);
+        byte[] encrypted1 = encrypt.encryptPayload(payload);
 
         assertThat(encrypted0).isNotEqualTo(encrypted1);
     }

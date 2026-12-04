@@ -1,8 +1,10 @@
 package ssg.legoflow.ssh.transport;
 
 import ssg.legoflow.ssh.cipher.SshCipher;
+import ssg.legoflow.ssh.cipher.BaseCtr;
 import ssg.legoflow.ssh.cipher.Aes128Gcm;
 import ssg.legoflow.ssh.cipher.Aes256Gcm;
+import ssg.legoflow.ssh.cipher.CipherFactory;
 import ssg.legoflow.ssh.mac.SshMac;
 import ssg.legoflow.ssh.compression.SshCompression;
 import org.slf4j.Logger;
@@ -25,10 +27,13 @@ import java.util.Objects;
  * <p>Cipher modes (dispatched via {@code SshCipher.isPayloadOnly()}):
  * <ul>
  *   <li>AES-CTR: cipher receives full packet, returns encrypted packet (same length)</li>
- *   <li>AES-GCM: cipher receives full packet with pktLen as AAD, returns [ciphertext][16-byte tag]</li>
- *       Codec prepends plaintext pktLen to wire format: [pktLen][ct][tag]</li>
- *   <li>ChaCha20-Poly1305: cipher receives payload only, returns [encPayload][16-byte tag]</li>
- *       Codec prepends plaintext pktLen to wire format: [pktLen][encPayload][tag]</li>
+ *   <li>AES-GCM: cipher receives the body with the 4-byte length field as AAD,
+ *       returns [ciphertext][16-byte tag]. The length field travels in CLEAR
+ *       (OpenSSH 8.9 {@code cipher_get_length} reads it unencrypted):
+ *       wire = [pktLen][ct][tag]</li>
+ *   <li>ChaCha20-Poly1305: cipher receives the body and produces the complete
+ *       wire frame with the length field ENCRYPTED (OpenSSH 8.9
+ *       {@code chachapoly_crypt}): wire = [encPktLen][encBody][tag]</li>
  * </ul>
  *
  * @since 0.1.0
@@ -106,27 +111,28 @@ public final class SshTransportCodec {
             MessageDigest md = MessageDigest.getInstance(hashAlg != null ? hashAlg : "SHA-1");
             int mdsz = md.getDigestLength();
             int total = (length + mdsz - 1) / mdsz; // number of hashes needed
-            byte[] result = new byte[total * mdsz];
-            byte[] chain = new byte[total * mdsz];
 
             // OpenSSH shared_secret buffer = bignum2: [u32 len][big-endian, 0x00 if MSB set]
             byte[] kmEncoded = toMpint(km);
 
+            // K1 = HASH(K || H || x || session_id), written directly into `chain`
+            // so the chained blocks below build on it. OpenSSH 8.9 kex.c
+            // derive_key: Kn = HASH(K || H || K1 || K2 || ... || Kn-1).
+            byte[] chain = new byte[total * mdsz];
             md.reset();
             md.update(kmEncoded);  // K - bignum2 encoded (same buffer OpenSSH uses in H)
             md.update(h);   // H - exchange hash
             md.update((byte) c);  // letter
             md.update(sessionId != null ? sessionId : new byte[0]);  // session_id
-            md.digest(result, 0, mdsz);
-            System.arraycopy(result, 0, chain, 0, mdsz);
+            md.digest(chain, 0, mdsz);
 
             // Chained expansion: Kn = HASH(K || H || K1 || K2 || ... || Kn-1)
             for (int i = 1; i < total; i++) {
                 md.reset();
                 md.update(kmEncoded);  // K - bignum2 encoded
                 md.update(h);
-                md.update(chain, 0, i * mdsz);
-                md.digest(result, i * mdsz, mdsz);
+                md.update(chain, 0, i * mdsz);  // K1..Kn-1
+                md.digest(chain, i * mdsz, mdsz);
             }
 
             byte[] key = new byte[length];
@@ -157,37 +163,6 @@ public final class SshTransportCodec {
         if (len > 0) {
             System.arraycopy(data, start, result, 4 + (prepend ? 1 : 0), len);
         }
-        return result;
-    }
-
-    /** Derives key material per RFC 4253 §7.2 (legacy). */
-    public static byte[] deriveKey(byte[] km, byte[] h, char c, int length) {
-        int offset = 0;
-        int count = 1;
-        byte[] key = new byte[length];
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-1");
-            while (offset < length) {
-                md.reset();
-                md.update(km);
-                md.update(h);
-                md.update((byte) c);
-                md.update(km.length >= 20 ? Arrays.copyOfRange(km, 0, 20) : pad(km, 20));
-                md.update(ByteBuffer.allocate(4).putInt(count++).array());
-                byte[] hash = md.digest();
-                int copy = Math.min(hash.length, length - offset);
-                System.arraycopy(hash, 0, key, offset, copy);
-                offset += copy;
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("Key derivation failed", e);
-        }
-        return key;
-    }
-
-    private static byte[] pad(byte[] src, int len) {
-        byte[] result = new byte[len];
-        System.arraycopy(src, 0, result, 0, Math.min(src.length, len));
         return result;
     }
 
@@ -238,12 +213,23 @@ public final class SshTransportCodec {
         return 16;
     }
 
-    /** Returns MAC length for non-AEAD modes. */
+    /**
+     * Returns the on-wire MAC length for the negotiated MAC.
+     *
+     * <p>Both legacy (RFC 4253 §6.4: MAC over the cleartext packet, appended in
+     * clear after the ciphertext) and encrypt-then-MAC (MAC over
+     * seq ‖ len ‖ ciphertext, appended in clear) transmit the MAC outside the
+     * ciphertext, so it is part of the wire length in either mode. AEAD ciphers
+     * carry their own authentication tag, so the MAC length is zero there.
+     */
     public int macLength() {
-        if (decodeMac != null && !decodeMac.isEncryptThenMac()) {
-            return decodeMac.macLength();
+        if (decodeMac == null) {
+            return 0;
         }
-        return 0;
+        if (decodeCipher != null && decodeCipher.isAead()) {
+            return 0;
+        }
+        return decodeMac.macLength();
     }
 
     /** Returns AEAD tag length. */
@@ -252,6 +238,37 @@ public final class SshTransportCodec {
             return decodeCipher.authTagLength();
         }
         return 0;
+    }
+
+    /**
+     * Recovers the packet_length of a legacy-layout wire packet, where the
+     * length field is inside the ciphertext, by decrypting the first cipher
+     * block with a throwaway cipher instance.
+     *
+     * <p>Matches the OpenSSH 8.9 receive path (packet.c ssh_packet_read_poll2):
+     * the first block is decrypted and the length read from it before the rest
+     * of the packet can be sized. The stream state of the active decode cipher
+     * is NOT affected — pass the full wire packet to {@link #decode(byte[])}
+     * afterwards to perform the real decryption.
+     *
+     * @param firstBlock the first blockSize() wire bytes of a legacy packet
+     * @return the packet_length field value (length of the packet after the
+     *         length field: padLen + payload + padding, excluding the MAC)
+     */
+    public int headerPacketLength(byte[] firstBlock) {
+        Objects.requireNonNull(decodeCipher, "No decode cipher set");
+        SshCipher probe = CipherFactory.create(decodeCipher.name());
+        // The probe must start at the live cipher's CURRENT counter
+        // position, not the base IV: from the second legacy packet on the
+        // server has already consumed blocks, and a base-IV probe would
+        // decrypt with the wrong keystream.
+        if (decodeCipher instanceof BaseCtr) {
+            probe.init(decodeKey, ((BaseCtr) decodeCipher).currentIv(), false);
+        } else {
+            probe.init(decodeKey, decodeIV, false);
+        }
+        byte[] plain = probe.decrypt(firstBlock);
+        return ByteBuffer.wrap(plain, 0, 4).getInt();
     }
 
     /**
@@ -282,6 +299,11 @@ public final class SshTransportCodec {
         byte[] cp = payload;
         if (compression != null) cp = compression.compress(payload);
 
+        // Wire mode: legacy (length encrypted, MAC over cleartext), ETM
+        // (length in clear, MAC over len‖ciphertext), AEAD, or no cipher.
+        boolean etmEncode = encodeCipher != null && !encodeCipher.isAead()
+                && encodeMac != null && encodeMac.isEncryptThenMac();
+
         // 2. Calculate padding
         int padLen;
         int packetLen;
@@ -304,7 +326,15 @@ public final class SshTransportCodec {
             // 10.3 C2S GCM packets were all multiples of 16 (32/48/128).
             int bs = encodeCipher != null ? encodeCipher.blockSize() : 8;
             if (bs < 8) bs = 8;
-            int headerOffset = (encodeCipher != null && encodeCipher.isAead()) ? 1 : 5;
+            // OpenSSH 8.9 packet.c (ssh_packet_write_poll2): the padding alignment
+            // depends on whether the length field is encrypted.
+            //   legacy (length encrypted):  (4 + packet_length) % bs == 0  (RFC 4253 §6)
+            //   AEAD / ETM (length in clear): packet_length % bs == 0
+            // OpenSSH applies `len -= aadlen` before the modulus, where aadlen=4
+            // for ETM and AEAD and 0 otherwise.
+            boolean lenInClear = (encodeCipher != null
+                    && (encodeCipher.isAead() || etmEncode));
+            int headerOffset = lenInClear ? 1 : 5;
             padLen = bs - ((headerOffset + cp.length) % bs);
             if (padLen < 4) padLen += bs;
             packetLen = 1 + cp.length + padLen;
@@ -325,20 +355,10 @@ public final class SshTransportCodec {
         byte[] packetBytes = buf.array();
         byte[] encPktLenBytes = ByteBuffer.allocate(4).putInt(packetLen).array();
 
-        LOG.debug("[CODEC-ENC] seq=" + outputSequenceNumber + " cipher="
-            + (encodeCipher != null ? encodeCipher.name() : "none")
-            + " mac=" + (encodeMac != null ? encodeMac.name() : "none")
-            + " AEAD=" + (encodeCipher != null && encodeCipher.isAead())
-            + " payloadOnly=" + (encodeCipher != null && encodeCipher.isPayloadOnly())
-            + " ETM=" + (encodeMac != null && encodeMac.isEncryptThenMac())
-            + " pktBytes=" + packetBytes.length
-            + " pktLen=" + packetLen);
-
         // 4. Compute non-AEAD MAC (before encryption, over plaintext packet)
         byte[] macBytes = new byte[0];
         if (encodeMac != null && !encodeMac.isEncryptThenMac()) {
             macBytes = encodeMac.compute(outputSequenceNumber, packetBytes);
-            LOG.debug("[CODEC-MAC] non-ETM seq=" + outputSequenceNumber);
         }
 
         // 5. Encrypt — cipher dispatch
@@ -349,60 +369,63 @@ public final class SshTransportCodec {
             }
 
             if (encodeCipher.isAead() && encodeCipher.isPayloadOnly()) {
-                // ChaCha20-Poly1305: payload-only mode
-                LOG.debug("[CODEC-ENC-PKT] fullPacketHex=" + bytesToHex(packetBytes, Math.min(64, packetBytes.length)) + " pktLenField=" + packetLen);
-                // Packet format: [pktLen:4][padLen:1][payload][padding]
-                // Cipher receives: [padLen:1][payload][padding] (pktLen sent in clear)
+                // ChaCha20-Poly1305: the cipher produces the complete wire frame
+                // [encPktLen(4)][encBody][tag(16)] — the length field is
+                // ciphertext (OpenSSH 8.9 chachapoly_crypt, aadlen=4).
                 byte[] payloadOnly = Arrays.copyOfRange(packetBytes, 4, packetBytes.length);
-                LOG.debug("[CODEC-ENC] ChaCha20 payloadOnly=" + payloadOnly.length + " pktLen=" + packetLen);
-                encodeCipher.setPktLen(packetLen);
                 encrypted = encodeCipher.encryptPayload(payloadOnly);
-                LOG.debug("[CODEC-ENC] ChaCha20 encrypted payload+tag=" + encrypted.length);
             } else if (encodeCipher.isAead()) {
-                // AES-GCM: payload mode (per OpenSSH convention)
-                // Packet format: [pktLen:4][padLen:1][payload][padding]
-                // Cipher receives: [padLen:1][payload][padding] (skip pktLen prefix)
-                // AAD = plaintext pktLen
-                LOG.debug("[CODEC-ENC] AES-GCM encrypt pktLen=" + packetLen + " payloadLen=" + (packetBytes.length - 4) + " aad=" + bytesToHex(encPktLenBytes, 4));
+                // AES-GCM: the length field travels in CLEAR as AAD
+                // (OpenSSH 8.9 cipher_get_length reads it unencrypted).
                 encodeCipher.setAad(encPktLenBytes);
                 byte[] payloadOnly = Arrays.copyOfRange(packetBytes, 4, packetBytes.length);
-                LOG.debug("[CODEC-ENC] AES-GCM payloadOnlyLen=" + payloadOnly.length + " payloadOnly=" + bytesToHex(payloadOnly, Math.min(64, payloadOnly.length)));
                 encrypted = encodeCipher.encryptWithAad(payloadOnly, encPktLenBytes);
-                LOG.debug("[CODEC-ENC] AES-GCM encrypted=" + encrypted.length
-                    + " (payload=" + payloadOnly.length + ", tag=" + (encrypted.length - payloadOnly.length) + ")");
             } else {
-                // AES-CTR: full packet mode, no AAD
-                encrypted = encodeCipher.encrypt(packetBytes);
-                LOG.debug("[CODEC-ENC] AES-CTR encrypted=" + encrypted.length);
+                // AES-CTR: legacy mode encrypts the full packet (the length field
+                // is inside the ciphertext, RFC 4253 §6); ETM mode encrypts the
+                // body only (the length field goes on the wire in clear, OpenSSH
+                // aadlen convention).
+                byte[] toEncrypt = etmEncode
+                        ? Arrays.copyOfRange(packetBytes, 4, packetBytes.length)
+                        : packetBytes;
+                encrypted = encodeCipher.encrypt(toEncrypt);
             }
         } else {
-            // No cipher — send plaintext packet as-is
-            encrypted = Arrays.copyOfRange(packetBytes, 4, packetBytes.length);
+            // No cipher (KEX phase) — plaintext packet on the wire
+            outputSequenceNumber++;
+            return packetBytes;
         }
 
-        // 6. Compute ETM MAC (over encrypted data)
-        // NOTE: AEAD ciphers handle authentication internally, skip ETM MAC
-        if (encodeMac != null && encodeMac.isEncryptThenMac() && encodeCipher == null) {
-            LOG.debug("[CODEC-MAC] ETM-ENC seq=" + outputSequenceNumber);
-            macBytes = encodeMac.compute(outputSequenceNumber, encrypted);
-            LOG.debug("[CODEC-MAC] ETM computed=" + bytesToHex(macBytes, 16));
+        // 6. Compute ETM MAC over the wire representation: seq ‖ len ‖ ciphertext.
+        // OpenSSH 8.9 packet.c: "EtM: compute mac over aadlen + cipher text" —
+        // the plaintext length field is AAD, followed by the ciphertext (body).
+        // AEAD ciphers authenticate internally, so no ETM MAC is emitted there.
+        if (etmEncode) {
+            byte[] macInput = new byte[4 + encrypted.length];
+            System.arraycopy(encPktLenBytes, 0, macInput, 0, 4);
+            System.arraycopy(encrypted, 0, macInput, 4, encrypted.length);
+            macBytes = encodeMac.compute(outputSequenceNumber, macInput);
         }
 
-        LOG.debug("[CODEC-SEQ] outputSequenceNumber: " + outputSequenceNumber + " -> " + (outputSequenceNumber + 1));
         outputSequenceNumber++;
 
-        // 7. Build wire format
-        // ChaCha20 (AEAD payload-only): wire = [unenc_pktLen:4][encrypted_payload][tag]
-        //   encrypted.length = pktLen + tagLen, wire = 4 + encrypted.length + macLen
-        // AES-GCM (AEAD full-packet): wire = [unenc_pktLen:4][encrypted_full_packet][tag]
-        //   encrypted.length = packetBytes.length + tagLen, wire = 4 + encrypted.length + macLen
-        // Non-AEAD (AES-CTR, no-cipher): wire = [pktLen:4][padLen:1][payload][padding][mac]
-        //   encrypted = packetBytes (includes pktLen), wire = encrypted.length + macLen
+        // 7. Build wire format — matching OpenSSH 8.9 byte-for-byte:
+        //   chacha20-poly1305: wire = [encPktLen][encBody][tag]
+        //       (the cipher frame already carries the encrypted length field)
+        //   AES-GCM / ETM:     wire = [pktLen:4 clear][ciphertext(+tag)][mac]
+        //   legacy:            wire = [ciphertext: 4+packetLen][mac]
+        //       (length inside ciphertext)
         int macLen = macBytes.length;
-        boolean hasWirePrefix = (encodeCipher != null && encodeCipher.isAead());
+        boolean chachaFrame = encodeCipher.isAead() && encodeCipher.isPayloadOnly();
         byte[] result;
-        if (hasWirePrefix) {
-            // AEAD: prepend plaintext pktLen
+        if (chachaFrame) {
+            result = new byte[encrypted.length + macLen];
+            System.arraycopy(encrypted, 0, result, 0, encrypted.length);
+            if (macLen > 0) {
+                System.arraycopy(macBytes, 0, result, encrypted.length, macLen);
+            }
+        } else if (encodeCipher.isAead() || etmEncode) {
+            // Length field in clear: prepend plaintext pktLen
             result = new byte[4 + encrypted.length + macLen];
             System.arraycopy(encPktLenBytes, 0, result, 0, 4);
             System.arraycopy(encrypted, 0, result, 4, encrypted.length);
@@ -410,16 +433,13 @@ public final class SshTransportCodec {
                 System.arraycopy(macBytes, 0, result, 4 + encrypted.length, macLen);
             }
         } else {
-            // Non-AEAD: [plaintext_pktLen:4][encPacket:packetLen][mac]
-            // The packetLen already includes the pktLen field (pktLen = packetLen from the spec)
-            result = new byte[4 + encrypted.length + macLen];
-            System.arraycopy(encPktLenBytes, 0, result, 0, 4);
-            System.arraycopy(encrypted, 0, result, 4, encrypted.length);
+            // Legacy: ciphertext already includes the length field; MAC appended in clear
+            result = new byte[encrypted.length + macLen];
+            System.arraycopy(encrypted, 0, result, 0, encrypted.length);
             if (macLen > 0) {
-                System.arraycopy(macBytes, 0, result, 4 + encrypted.length, macLen);
+                System.arraycopy(macBytes, 0, result, encrypted.length, macLen);
             }
         }
-        LOG.debug("[CODEC-ENC] wire total=" + result.length + " (prefix=" + (hasWirePrefix ? "yes" : "no") + ")");
         return result;
     }
 
@@ -436,36 +456,32 @@ public final class SshTransportCodec {
      * </ul>
      */
     public byte[] decode(byte[] data) {
-        LOG.debug("[CODEC-DEC] data.length=" + data.length
-            + " cipher=" + (decodeCipher != null ? decodeCipher.name() : "none")
-            + " mac=" + (decodeMac != null ? decodeMac.name() : "none")
-            + " AEAD=" + (decodeCipher != null && decodeCipher.isAead())
-            + " payloadOnly=" + (decodeCipher != null && decodeCipher.isPayloadOnly())
-            + " seq=" + inputSequenceNumber
-            + " decodeCipherPresent=" + (decodeCipher != null));
-        LOG.debug("[CODEC DECODE] data.length={} AEAD tag={} mac={}",
-            data.length, aeadTagLength(), decodeMac != null ? decodeMac.macLength() : 0);
-
         Objects.requireNonNull(data);
 
-        // Determine overhead (MAC tag or AEAD tag) and split
-        int aeadTagLen = (decodeCipher != null && decodeCipher.isAead()) ? decodeCipher.authTagLength() : 0;
-        int macLen = (decodeCipher != null && !decodeCipher.isAead() && decodeMac != null && !decodeMac.isEncryptThenMac()) ? decodeMac.macLength() : 0;
+        // Wire modes (matching OpenSSH 8.9p1 byte-for-byte):
+        //   chacha20-poly1305: [encPktLen:4 CIPHERTEXT][encBody][tag]
+        //   AES-GCM / ETM:     [pktLen:4 clear][ciphertext: packetLen][mac]
+        //   legacy:            [ciphertext: 4+packetLen][mac]   (length INSIDE the ciphertext)
+        //   no-cipher (KEX):   [pktLen:4][padLen][payload][padding] plaintext
+        boolean isAead = decodeCipher != null && decodeCipher.isAead();
+        boolean isEtm = !isAead && decodeMac != null && decodeMac.isEncryptThenMac();
+        int macLen = decodeMac != null && !isAead ? decodeMac.macLength() : 0;
 
-        // Wire format:
-        // ChaCha20 (AEAD): [unenc_pktLen:4][encrypted_payload][tag]
-        // AES-GCM (AEAD): [unenc_pktLen:4][encrypted_full_packet][tag]
-        // Non-AEAD (AES-CTR, no-cipher): [pktLen:4][encrypted_data][mac]
-        
-        boolean hasWirePrefix = (decodeCipher != null && decodeCipher.isAead());
         int pktLen;
         byte[] encrypted;
-        byte[] authData; // MAC only (tag is inside encrypted for AEAD)
-        int tagLen = (decodeCipher != null && decodeCipher.isAead()) ? decodeCipher.authTagLength() : 0;
-        if (hasWirePrefix) {
-            // AEAD wire format: [unenc_pktLen:4][encrypted_payload_or_full_packet][tag]
-            // The plaintext pktLen is sent in clear at the wire prefix.
-            // Codec receives full wire with prefix — strip prefix, compute pktLen from encrypted data.
+        byte[] authData; // trailing MAC (legacy/ETM); empty for AEAD/no-cipher
+        if (isAead && decodeCipher.isPayloadOnly()) {
+            // ChaCha20-Poly1305: the wire frame IS the data — [encPktLen(4)][encBody][tag(16)].
+            // The length field is ciphertext; it is recovered by the cipher during
+            // decryption (checked against the body size), not read in clear.
+            encrypted = data;
+            int tagLen = decodeCipher.authTagLength();
+            pktLen = data.length - 4 - tagLen;
+            wirePktLen = pktLen;
+            authData = new byte[0];
+        } else if (isAead) {
+            // AES-GCM: [unenc_pktLen:4][encBody][tag] — the length field travels in
+            // clear as AAD (OpenSSH 8.9 cipher_get_length reads it unencrypted).
             int wirePktLen = ByteBuffer.wrap(data, 0, 4).getInt();
             this.wirePktLen = wirePktLen;  // stored in field for no-cipher path
             // Strip the plaintext pktLen prefix: encrypted = data[4:]
@@ -473,104 +489,116 @@ public final class SshTransportCodec {
             // pktLen is the plaintext packet length (padLen + payload + padding).
             // AEAD cipher outputs (pktLen) ciphertext + tagLen.
             // So encrypted.length = pktLen + tagLen, meaning pktLen = encrypted.length - tagLen.
+            int tagLen = decodeCipher.authTagLength();
             pktLen = encrypted.length - tagLen;
             if (pktLen != wirePktLen) {
                 LOG.warn("[CODEC-DEC-AEAD-LEN-MISMATCH] wirePktLen=" + wirePktLen + " computedPktLen=" + pktLen + " encryptedLen=" + encrypted.length + " tagLen=" + tagLen);
             }
             authData = new byte[0];
-            LOG.debug("[CODEC-DEC] AEAD wirePktLen=" + wirePktLen + " computedPktLen=" + pktLen
-                + " encryptedLen=" + encrypted.length + " tagLen=" + tagLen);
-        } else {
-            // Non-AEAD: data may include plaintext prefix or not
-            // Wire: [prefix:4][packet:packetLen][mac] or [packet:packetLen][mac]
-            // Detect: if data.length == pktLen + macLen → no prefix; if data.length == 4 + pktLen + macLen → has prefix
+        } else if (isEtm) {
+            // ETM: length in clear, then the ciphertext (packetLen bytes), then the MAC.
             pktLen = ByteBuffer.wrap(data, 0, 4).getInt();
             wirePktLen = pktLen;
-            LOG.debug("[CODEC-DEC] Non-AEAD pktLen=" + pktLen + " dataLen=" + data.length);
-            int packetStart = (data.length == pktLen + macLen) ? 0 : 4;
-            LOG.debug("[CODEC-DEC] Non-AEAD packetStart=" + packetStart);
-            int packetEnd = data.length - macLen;
-            encrypted = Arrays.copyOfRange(data, packetStart, packetEnd);
-            authData = macLen > 0 ? Arrays.copyOfRange(data, packetEnd, data.length) : new byte[0];
-            LOG.debug("[CODEC-DEC] Non-AEAD encrypted=" + encrypted.length + " (from " + packetStart + " to " + packetEnd + ")");
+            if (pktLen < 4 || (long) 4 + pktLen + macLen > data.length) {
+                throw new IllegalArgumentException(
+                    "Invalid ETM packet size: wire=" + data.length + " declared=" + pktLen + " macLen=" + macLen);
+            }
+            encrypted = Arrays.copyOfRange(data, 4, 4 + pktLen);
+            authData = Arrays.copyOfRange(data, 4 + pktLen, 4 + pktLen + macLen);
+        } else if (decodeCipher != null) {
+            // Legacy: [ciphertext: 4+packetLen][mac] — the length field is encrypted
+            // inside the first block; recovered during decryption below.
+            encrypted = Arrays.copyOfRange(data, 0, data.length - macLen);
+            authData = macLen > 0 ? Arrays.copyOfRange(data, data.length - macLen, data.length) : new byte[0];
+            pktLen = -1;
+        } else {
+            // No cipher: [pktLen:4][padLen][payload][padding] plaintext
+            pktLen = ByteBuffer.wrap(data, 0, 4).getInt();
+            wirePktLen = pktLen;
+            encrypted = Arrays.copyOfRange(data, 4, data.length);
+            authData = new byte[0];
         }
-
-        LOG.debug("[CODEC-DEC PARSE] pktLen=" + pktLen + " encryptedLen=" + encrypted.length
-            + " aead=" + aeadTagLen + " mac=" + macLen);
 
         // 2. Decrypt — cipher dispatch
         byte[] packetBytes;
         if (decodeCipher != null) {
-            LOG.debug("[CODEC-DEC] seq=" + inputSequenceNumber + " encryptedLen=" + encrypted.length);
             if (decodeCipher.isAead() && decodeCipher.isPayloadOnly()) {
-                // ChaCha20-Poly1305: payload-only mode
-                // Wire: [unenc_pktLen:4][encPayloadWithTag]
-                // Cipher receives only the encrypted payload (pktLen NOT encrypted)
+                // ChaCha20-Poly1305: the cipher consumes the complete wire frame
+                // [encPktLen(4)][encBody][tag(16)] and returns [padLen][payload][padding].
+                // It verifies the Poly1305 tag and checks the decrypted length
+                // field against the body size.
                 decodeCipher.setSequenceNumber(inputSequenceNumber);
-                byte[] encPayloadWithTag = encrypted;
-                LOG.debug("[CODEC-DEC] ChaCha20 encPayloadWithTag=" + encPayloadWithTag.length
-                    + " hex=" + bytesToHex(encPayloadWithTag, Math.min(64, encPayloadWithTag.length)));
-                decodeCipher.setPktLen(pktLen);
-                packetBytes = decodeCipher.decryptPayload(encPayloadWithTag);
-                LOG.debug("[CODEC-DEC] ChaCha20 decrypted (payload-only)=" + packetBytes.length);
+                packetBytes = decodeCipher.decryptPayload(encrypted);
                 // packetBytes = [padLen:1][payload][padding] — NO pktLen prefix
             } else if (decodeCipher.isAead()) {
                 // AES-GCM: payload mode (per OpenSSH convention)
-                // Wire: [unenc_pktLen:4][encrypted_payload_with_tag]
+                // Wire: [unenc_pktLen:4][encBody][tag]
                 // Decrypted = [padLen:1][payload][padding] (no pktLen prefix)
                 // pktLen was already computed in the AEAD branch — use it for AAD.
                 decodeCipher.setSequenceNumber(inputSequenceNumber);
                 // Use wirePktLen (plaintext packet length from wire prefix) for AAD, NOT computedPktLen
                 byte[] pktLenBytes = ByteBuffer.allocate(4).putInt(wirePktLen).array();
-                LOG.debug("[CODEC-DEC] AES-GCM seq=" + inputSequenceNumber
-                    + " pktLen=" + wirePktLen + " encryptedLen=" + encrypted.length);
                 decodeCipher.setAad(pktLenBytes);
                 byte[] decrypted = decodeCipher.decryptWithAad(encrypted, pktLenBytes);
                 // Reconstruct: [pktLen:4][padLen:1][payload][padding]
                 packetBytes = new byte[4 + decrypted.length];
                 System.arraycopy(pktLenBytes, 0, packetBytes, 0, 4);
                 System.arraycopy(decrypted, 0, packetBytes, 4, decrypted.length);
+            } else if (isEtm) {
+                // ETM: the ciphertext is the body only ([padLen][payload][padding]);
+                // the length field travels in clear. Reconstruct the full packet.
+                byte[] body = decodeCipher.decrypt(encrypted);
+                packetBytes = new byte[4 + body.length];
+                System.arraycopy(data, 0, packetBytes, 0, 4); // clear length field
+                System.arraycopy(body, 0, packetBytes, 4, body.length);
             } else {
-                // AES-CTR: standard full-packet mode
-                packetBytes = decodeCipher.decrypt(encrypted);
-                LOG.debug("[CODEC-DEC CIPHER] AES-CTR seq=" + inputSequenceNumber
-                    + " plainLen=" + packetBytes.length);
+                // Legacy AES-CTR: ciphertext = [pktLen:4][padLen][payload][padding].
+                // Decrypt in one stream: first block (to recover the declared
+                // length) then the remainder — both halves are block-aligned, so
+                // the CTR counter stays in sync across the split.
+                int bs = Math.max(8, decodeCipher.blockSize());
+                byte[] firstBlock = decodeCipher.decrypt(Arrays.copyOfRange(encrypted, 0, bs));
+                pktLen = ByteBuffer.wrap(firstBlock, 0, 4).getInt();
+                wirePktLen = pktLen;
+                if (pktLen < 4 || encrypted.length != 4 + pktLen || (4 + pktLen) % bs != 0) {
+                    throw new IllegalArgumentException(
+                        "Packet size mismatch: wire=" + encrypted.length + " declared=" + (4 + pktLen));
+                }
+                byte[] rest = decodeCipher.decrypt(Arrays.copyOfRange(encrypted, bs, encrypted.length));
+                packetBytes = new byte[encrypted.length];
+                System.arraycopy(firstBlock, 0, packetBytes, 0, bs);
+                System.arraycopy(rest, 0, packetBytes, bs, rest.length);
                 // packetBytes = [pktLen:4][padLen:1][payload][padding]
             }
         } else {
-            // No cipher — encrypted is plaintext packet bytes
+            // No cipher — encrypted is the plaintext packet body (no len prefix)
             packetBytes = encrypted;
-            LOG.debug("[CODEC-DEC NO-CIPHER] pktLen=" + pktLen + " packetBytesLen=" + packetBytes.length
-                + " first4=" + bytesToHex(Arrays.copyOf(packetBytes, Math.min(16, packetBytes.length)), 16));
         }
 
-        // 3. Verify MAC / tag
-        if (decodeMac != null) {
+        // 3. Verify MAC (AEAD ciphers authenticate internally via the tag)
+        if (decodeMac != null && !isAead) {
             byte[] expectedMac;
-            if (decodeMac.isEncryptThenMac()) {
-                expectedMac = decodeMac.compute(inputSequenceNumber, encrypted);
-            } else if (!decodeCipher.isAead()) {
-                expectedMac = decodeMac.compute(inputSequenceNumber, packetBytes);
+            if (isEtm) {
+                // ETM: MAC over seq ‖ len ‖ ciphertext
+                byte[] macInput = new byte[4 + encrypted.length];
+                System.arraycopy(data, 0, macInput, 0, 4);
+                System.arraycopy(encrypted, 0, macInput, 4, encrypted.length);
+                expectedMac = decodeMac.compute(inputSequenceNumber, macInput);
             } else {
-                expectedMac = null;
+                // Legacy: MAC over seq ‖ cleartext packet (RFC 4253 §6.4:
+                // "computed before encryption from ... unencrypted_packet")
+                expectedMac = decodeMac.compute(inputSequenceNumber, packetBytes);
             }
-            if (expectedMac != null) {
-                if (!constantTimeEquals(expectedMac, authData)) {
-                    LOG.debug("[CODEC-MAC] MISMATCH seq=" + inputSequenceNumber
-                        + " expected=" + bytesToHex(expectedMac, 16)
-                        + " got=" + bytesToHex(authData, 16));
-                    throw new IllegalArgumentException("MAC verification failed");
-                }
+            boolean macOk = constantTimeEquals(expectedMac, authData);
+            if (!macOk) {
+                throw new IllegalArgumentException("MAC verification failed");
             }
-            LOG.debug("[CODEC-MAC] OK seq=" + inputSequenceNumber);
         }
 
         // 4. Track blocks for CTR counter sync
         int bs = decodeCipher != null ? decodeCipher.blockSize() : 16;
         if (bs < 8) bs = 8;
         blocksProcessed += (encrypted.length / bs);
-        LOG.debug("[CODEC-DEC BLOCKS] seq=" + inputSequenceNumber
-            + " encBlocks=" + (encrypted.length / bs) + " total=" + blocksProcessed);
 
         inputSequenceNumber++;
 
@@ -582,15 +610,12 @@ public final class SshTransportCodec {
             // ChaCha20: parse payload-only format
             int paddingLength = buf.get() & 0xFF;
             int payloadLength = packetBytes.length - 1 - paddingLength;
-            LOG.debug("[CODEC-DEC] ChaCha20 padLen=" + paddingLength + " payloadLen=" + payloadLength);
             if (payloadLength < 0 || payloadLength > MAX_PACKET_SIZE) {
                 throw new IllegalArgumentException("Invalid payload length: " + payloadLength);
             }
             byte[] payload = new byte[payloadLength];
             buf.get(payload);
             if (compression != null) payload = compression.decompress(payload);
-            LOG.debug("[CODEC-DEC] ChaCha20 payloadLen=" + payload.length + " msgType="
-                + (payload.length > 0 ? (payload[0] & 0xFF) : -1));
             return payload;
         } else {
             // Standard: parse packet format
@@ -608,15 +633,12 @@ public final class SshTransportCodec {
                 paddingLength = buf.get() & 0xFF;
             }
             int payloadLength = packetLength - paddingLength - 1;
-            LOG.debug("[CODEC-DEC] pktLen=" + packetLength + " padLen=" + paddingLength + " payloadLen=" + payloadLength);
             if (payloadLength < 0 || payloadLength > MAX_PACKET_SIZE) {
                 throw new IllegalArgumentException("Invalid payload length: " + payloadLength);
             }
             byte[] payload = new byte[payloadLength];
             buf.get(payload);
             if (compression != null) payload = compression.decompress(payload);
-            LOG.debug("[CODEC-DEC] payloadLen=" + payload.length + " msgType="
-                + (payload.length > 0 ? (payload[0] & 0xFF) : -1));
             return payload;
         }
     }
@@ -699,12 +721,4 @@ public final class SshTransportCodec {
         this.inputSequenceNumber = seq;
     }
 
-    private static String bytesToHex(byte[] data, int maxBytes) {
-        StringBuilder sb = new StringBuilder();
-        int len = Math.min(data.length, maxBytes);
-        for (int i = 0; i < len; i++) {
-            sb.append(String.format("%02x ", data[i]));
-        }
-        return sb.toString().trim();
-    }
 }

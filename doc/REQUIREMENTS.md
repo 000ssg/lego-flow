@@ -1273,3 +1273,74 @@ stray `.py` capture scripts, and `tmp/` scratch files.
 - FREEZE registry at `network/ssh/doc/plans/claude-fixes/WIP.md` (F4/F5/F6 proven with source + capture evidence) — do not re-derive these without new evidence
 - OpenSSH 8.9p1 ECDH_REPLY signature is a nested string `[string method][string blob]`
 - OpenSSH `sshd -d` handles a single connection; multi-connection debug needs `-D` + `LogLevel=DEBUG3` with child logs captured from `/dev/log`
+
+## 2026-12-04: SSH full interop matrix green — CTR legacy fixes, client config wiring, freeze registry complete
+
+The complete SSH client/server compatibility matrix (lego-flow × OpenSSH 8.9p1 ×
+Apache MINA sshd 2.14.0, all directions) now passes: **48/48 cells** across
+chacha20-poly1305 / aes128-192-256-ctr / aes128-256-gcm, ETM + legacy
+hmac-sha2-256 MACs, curve25519 + ecdh-sha2-nistp256 KEX, and rsa-sha2-512 /
+rsa-sha2-256 host keys. The SSH fix effort is complete; all fixes are frozen
+(FREEZE-F1..F13) with the registry re-baselined in `network/ssh/FINDINGS.md`.
+
+### Root causes fixed (this round)
+- **AES-CTR counter reset** (`BaseCtr`, new): SunJCE's `doFinal()` resets the
+  CTR engine's counter to the IV, so a long-lived `Cipher` re-encrypted every
+  packet after the first with counter 0. Counter is now explicit
+  (`blocksSinceKeySetup`, low 64 bits — the OpenSSL EVP convention OpenSSH and
+  MINA use), with the engine re-initialized per call; `decrypt(empty)` returns
+  an empty array, never null (16-byte legacy packets have an empty "rest" half)
+  (FREEZE-F10).
+- **Legacy-mode sizing probe** (`SshTransportCodec.headerPacketLength`): the
+  probe cipher must start at the live decode cipher's CURRENT counter
+  (`BaseCtr.currentIv()`), not the base IV — from the second legacy packet on
+  the peer's counter has advanced, and the counter-0 probe garbled the length
+  (FREEZE-F11). Only non-AEAD, non-ETM sessions exercise this path.
+- **Client config ignored** (`SshClient` + `KexInit.clientKexInit`): connect()
+  used a hardcoded `defaultKexInit()`, silently ignoring pinned ciphers/MACs/kex
+  (FREEZE-F13).
+- **Client advertised unverifiable host keys**: defaults listed ECDSA, which
+  `HostKeyAlgorithm.create()` cannot verify → "Unsupported host key algorithm"
+  whenever a server picked ECDSA. Defaults now honestly list ssh-ed25519,
+  rsa-sha2-512, rsa-sha2-256 (FREEZE-F13).
+- **chacha20-poly1305 state layout frozen** with golden vectors against
+  captured OpenSSH 8.9p1 wire bytes (`ChaCha20Poly1305GoldenTest`) — seqnr is
+  the ChaCha nonce with OpenSSH's POKE_U64/GET_U32 byte-swapped halves
+  (FREEZE-F12).
+
+### Debug cleanup
+All temporary interop diagnostics removed from `SshTransport` /
+`SshTransportCodec` / `ChaCha20Poly1305` (NEG-DBG, KDF-DBG/KDF-DBG2, WIRE-DBG,
+LEGACY-DBG, CHACHA-DBG, DEC-DBG prints, bytesToHex/bytesToHex2, inBytesRead /
+readOffsetTracker / sendCount counters, debugKeyHalves, readPacketWithDebug,
+isChachaNegotiated, stale "state[14]" comments).
+
+### Documentation
+- `network/ssh/FINDINGS.md` re-baselined as the verified-fix freeze registry
+  (F1..F13) with explicit retractions of the cycling-era claims (383-byte
+  KEXINIT padding, the "RFC 8701" TLS-doc fabrication, compressed-point
+  disconnect, GCM be32 nonce, stale test list)
+- `network/ssh/doc/plans/claude-fixes/WIP.md` — FREEZE-F10..F13 sections,
+  registry table, current state, progress log
+- `network/ssh/doc/ARCHITECTURE.md` — BaseCtr, legacy probe, new client section
+- `network/ssh/doc/REQUIREMENTS.md` — interop matrix entry
+
+### Files Changed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/cipher/BaseCtr.java` — new (AES-CTR base: low-64 counter, per-call re-init, currentIv(), no-null-on-empty)
+- `network/ssh/src/main/java/ssg/legoflow/ssh/cipher/Aes128Ctr.java` / `Aes192Ctr.java` / `Aes256Ctr.java` — thin BaseCtr subclasses
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransportCodec.java` — probe from live counter, diagnostics removed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransport.java` — diagnostics removed, stale comments corrected
+- `network/ssh/src/main/java/ssg/legoflow/ssh/client/SshClient.java` — KEXINIT from SshClientConfig
+- `network/ssh/src/main/java/ssg/legoflow/ssh/client/SshClientConfig.java` — honest host-key defaults
+- `network/ssh/src/main/java/ssg/legoflow/ssh/kex/KexInit.java` — clientKexInit factory
+- `network/ssh/src/test/java/ssg/legoflow/ssh/cipher/ChaCha20Poly1305GoldenTest.java` — new (golden vectors vs captured OpenSSH bytes)
+- `network/ssh/FINDINGS.md`, `network/ssh/doc/{ARCHITECTURE,REQUIREMENTS}.md`, `network/ssh/doc/plans/claude-fixes/WIP.md`, `doc/REQUIREMENTS.md`, `interop-tests/{pom.xml,scripts/ssh-interop.sh,src/.../SshOpenSShInteropTest.java}`
+
+### Verification
+- Interop matrix: **48/48 PASS** on the final build (OpenSSH client → lego server 9; lego client → OpenSSH server 13; lego client → MINA server 9; lego client → lego server 9; MINA client → lego server 7; OpenSSH client → lego rsa-sha2-256 host key 1)
+- `mvn test -pl network/ssh`: **861 tests, 0 failures, 0 errors, 0 skipped** (includes `SshOpenSshClientInteropTest` 30/30 against the live OpenSSH 8.9p1 container when it is up)
+
+### Knowledge Captured
+- FREEZE-F10..F13 in `network/ssh/doc/plans/claude-fixes/WIP.md`; canonical registry table in `network/ssh/FINDINGS.md`
+- Message numbers verified against canonical sources: USERAUTH_REQUEST=50, USERAUTH_FAILURE=51, USERAUTH_SUCCESS=52 (RFC 4252); channel layer = 90-99 (RFC 4254: CHANNEL_OPEN=90, DATA=94, REQUEST=96, CLOSE=99)
+- SunJCE `Cipher.update(empty)` / `doFinal()` on CTR returns null for zero-length input — JCE ciphers must null-guard before returning to codec layers

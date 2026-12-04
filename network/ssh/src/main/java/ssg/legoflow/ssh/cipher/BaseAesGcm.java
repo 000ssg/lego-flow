@@ -13,16 +13,27 @@ import java.util.Arrays;
 /**
  * Base for the AES-GCM SSH ciphers (aes128-gcm@openssh.com, aes256-gcm@openssh.com).
  *
- * <p><b>Nonce construction — FROZEN (doc/plans/claude-fixes/WIP.md, FREEZE-F3):</b>
- * The 12-byte nonce is the KEX-derived IV verbatim: bytes [0..3] are a fixed
- * prefix, bytes [4..11] are a big-endian packet counter. The FIRST packet uses
- * the raw IV (counter = initial value); each packet's counter is the initial
- * value plus the packet sequence number. AAD is the 4-byte packet length prefix.
+ * <p><b>Nonce construction — FROZEN (doc/plans/claude-fixes/WIP.md, FREEZE-F6):</b>
+ * The 12-byte nonce is the KEX-derived IV: bytes [0..3] are a fixed prefix,
+ * bytes [4..11] are a big-endian 64-bit counter. The counter starts at the
+ * derived IV's value at key setup and increments by one per encrypted packet:
+ * the FIRST encrypted packet after key setup uses the raw IV, the second uses
+ * initial+1, and so on. This is OpenSSH 8.9's construction (cipher.c:
+ * {@code EVP_CTRL_GCM_SET_IV_FIXED(-1, iv)} at key setup, then
+ * {@code EVP_CTRL_GCM_IV_GEN} per packet before {@code EVP_Cipher}).
+ * AAD is the 4-byte plaintext packet length prefix.
  *
- * <p>This construction was proven against OpenSSH 8.9p1 by the interop gate test
- * {@code SshAesGcmInteropTest} (MINA client forced to aes128-gcm ↔ OpenSSH sshd).
- * Prior variants ("+1 pre-increment", '"GCM " prefix', little-endian counter) were
- * all wrong — do not re-evaluate.
+ * <p>The counter is therefore <b>relative to key setup, not to the transport
+ * sequence number</b>. After the initial KEX the first encrypted packet is
+ * transport seq 3, but the GCM counter offset is 0. (ChaCha20-Poly1305 is
+ * different: its nonce uses the transport sequence number itself — see
+ * {@link ChaCha20Poly1305}.)
+ *
+ * <p>This construction was proven against OpenSSH 8.9p1 by the interop gate
+ * {@code SshOpenSshClientInteropTest} (30/30, lego client ↔ OpenSSH sshd, aes128-gcm
+ * negotiated in both directions) and by decrypting live captures. Prior variants
+ * ("+1 pre-increment", '"GCM " prefix', little-endian counter) were all wrong —
+ * do not re-evaluate.
  *
  * @since 0.1.0
  */
@@ -35,7 +46,10 @@ public abstract class BaseAesGcm implements SshCipher {
     private final Logger LOG = LoggerFactory.getLogger(getClass());
     private SecretKeySpec keySpec;
     private byte[] baseNonce;
+    /** Last transport sequence number set by the codec — logging only. */
     private long sequenceNumber = 0;
+    /** Packets encrypted/decrypted since key setup (OpenSSL getivgen offset). */
+    private long packetsSinceKeySetup = 0;
     private byte[] aad = new byte[4];
 
     @Override public int blockSize() { return 16; }
@@ -55,28 +69,32 @@ public abstract class BaseAesGcm implements SshCipher {
         // No pre-increment: the first packet uses the raw IV.
         this.baseNonce = Arrays.copyOf(iv, NONCE_LEN);
         this.sequenceNumber = 0;
+        this.packetsSinceKeySetup = 0;
         LOG.debug("[AESCm-INIT] name={} keyLen={} ivLen={} encrypt={}", name(), key.length, iv.length, encrypt);
     }
 
     @Override
     public void setSequenceNumber(long seq) {
+        // Logging only. The GCM counter is packetsSinceKeySetup (see
+        // makeNonce) and must NOT track the transport sequence number:
+        // OpenSSH increments its IV once per packet since key setup.
         this.sequenceNumber = seq;
     }
 
     /**
-     * @deprecated No-op since the nonce is derived from the sequence number set via
-     * {@link #setSequenceNumber(long)}. Retained temporarily for legacy test
-     * compatibility; remove when tests are re-aligned (Phase D).
+     * Resets the per-key-setup packet counter to zero (the next packet uses
+     * the raw IV). Called when a new key/IV pair is applied.
      */
-    @Deprecated
     public void resetInvocationCounter() {
-        this.sequenceNumber = 0;
+        this.packetsSinceKeySetup = 0;
     }
 
     private byte[] makeNonce() {
         byte[] n = baseNonce.clone();
-        // Big-endian counter in the last 8 bytes: initial value + packet sequence.
-        long counter = ByteBuffer.wrap(n, 4, 8).getLong() + sequenceNumber;
+        // Big-endian counter in the last 8 bytes: initial value + packets
+        // since key setup (OpenSSL getivgen: the Nth packet uses initial+N,
+        // first packet N=0 uses the raw IV).
+        long counter = ByteBuffer.wrap(n, 4, 8).getLong() + packetsSinceKeySetup;
         ByteBuffer.wrap(n, 4, 8).putLong(counter);
         return n;
     }
@@ -96,8 +114,10 @@ public abstract class BaseAesGcm implements SshCipher {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] nonce = makeNonce();
-            LOG.debug("[AESGCM-ENC] name={} seq={} nonce={} aad={} pktLen={}",
-                    name(), sequenceNumber, Arrays.toString(nonce), Arrays.toString(aad), packet.length);
+            packetsSinceKeySetup++; // this packet consumed its counter value
+            LOG.debug("[AESGCM-ENC] name={} seq={} counter={} nonce={} aad={} pktLen={}",
+                    name(), sequenceNumber, packetsSinceKeySetup - 1,
+                    Arrays.toString(nonce), Arrays.toString(aad), packet.length);
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             cipher.updateAAD(aad);
             return cipher.doFinal(packet);
@@ -111,8 +131,10 @@ public abstract class BaseAesGcm implements SshCipher {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] nonce = makeNonce();
-            LOG.debug("[AESGCM-DEC] name={} seq={} nonce={} aad={} ctLen={}",
-                    name(), sequenceNumber, Arrays.toString(nonce), Arrays.toString(aad), ct.length);
+            packetsSinceKeySetup++; // this packet consumed its counter value
+            LOG.debug("[AESGCM-DEC] name={} seq={} counter={} nonce={} aad={} ctLen={}",
+                    name(), sequenceNumber, packetsSinceKeySetup - 1,
+                    Arrays.toString(nonce), Arrays.toString(aad), ct.length);
             cipher.init(Cipher.DECRYPT_MODE, keySpec, new GCMParameterSpec(TAG_LENGTH_BITS, nonce));
             cipher.updateAAD(aad);
             return cipher.doFinal(ct);

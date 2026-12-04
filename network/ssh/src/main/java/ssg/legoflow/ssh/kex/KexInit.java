@@ -207,4 +207,57 @@ public record KexInit(
                 false
         );
     }
+
+    /**
+     * Creates a KEXINIT for the client using its configured algorithm
+     * preferences (see {@code SshClientConfig}). When a preference list is
+     * null the standard client list is used.
+     *
+     * @param preferredKex             preferred key exchange algorithms
+     * @param preferredHostKeys        preferred host key algorithms
+     * @param preferredCiphers         preferred ciphers
+     * @param preferredMacs            preferred MAC algorithms
+     * @param preferredCompressions    preferred compression algorithms
+     * @return a new KEXINIT with the client-preferred algorithms
+     */
+    public static KexInit clientKexInit(List<String> preferredKex, List<String> preferredHostKeys,
+                                         List<String> preferredCiphers, List<String> preferredMacs,
+                                         List<String> preferredCompressions) {
+        byte[] cookie = new byte[16];
+        new SecureRandom().nextBytes(cookie);
+
+        return new KexInit(
+                cookie,
+                preferredKex != null ? preferredKex : List.of(
+                    "curve25519-sha256", "ecdh-sha2-nistp256",
+                    "diffie-hellman-group16-sha512", "diffie-hellman-group14-sha256",
+                    "kex-strict-c-v00@openssh.com"
+                ),
+                preferredHostKeys != null ? preferredHostKeys : List.of(
+                    "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
+                    "rsa-sha2-512", "rsa-sha2-256"
+                ),
+                preferredCiphers != null ? preferredCiphers : List.of(
+                    "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+                    "aes256-ctr", "aes192-ctr", "aes128-ctr"
+                ),
+                preferredCiphers != null ? preferredCiphers : List.of(
+                    "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+                    "aes256-ctr", "aes192-ctr", "aes128-ctr"
+                ),
+                preferredMacs != null ? preferredMacs : List.of(
+                    "hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com",
+                    "hmac-sha2-512", "hmac-sha2-256"
+                ),
+                preferredMacs != null ? preferredMacs : List.of(
+                    "hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com",
+                    "hmac-sha2-512", "hmac-sha2-256"
+                ),
+                preferredCompressions != null ? preferredCompressions : List.of("none", "zlib@openssh.com"),
+                preferredCompressions != null ? preferredCompressions : List.of("none", "zlib@openssh.com"),
+                List.of(),
+                List.of(),
+                false
+        );
+    }
 }

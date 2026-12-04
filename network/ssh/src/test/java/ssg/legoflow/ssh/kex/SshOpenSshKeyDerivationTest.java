@@ -50,6 +50,33 @@ public class SshOpenSshKeyDerivationTest {
         assertNotNull(key);
     }
 
+    /**
+     * Multi-block (chained) derivation — the 64-byte chacha20-poly1305 key case.
+     *
+     * <p>Regression: the chain loop used to write block 2 into a scratch buffer
+     * and never feed it back into the output, so key[32:64] came out all zeros
+     * (the chacha20 header key was zero and OpenSSH's encrypted length field
+     * could not be decrypted). Single-block derivations (16/32-byte keys) never
+     * exposed the bug.
+     *
+     * <p>Values independently computed (Python hashlib, OpenSSH 8.9 kex.c order:
+     * K1 = SHA256(bignum2(K)||H||'C'||H), K2 = SHA256(bignum2(K)||H||K1)).
+     * K's MSB is set, so the bignum2 form carries a 0x00 pad byte. Session from
+     * a live lego-server ↔ OpenSSH 8.9p1 chacha20 exchange (2026-12-03).
+     */
+    @Test
+    public void testMultiBlockChainProducesAllBlocks() {
+        byte[] K = hex("de613e861202997d474cd5a9447ff2f6bfb4008c97e66ed9bff6c04cfa63f91f");
+        byte[] H = hex("a4bcd5379bc20712d1fd7cf7b2c03c1d39105e77aa46798ecfe0582de2b0e8a3");
+
+        byte[] key = SshTransportCodec.deriveKey(K, H, 'C', 64, H, "SHA-256");
+
+        byte[] expected = hex(
+            "6e55f795e77fe6af63043d419744a2b30eb881ba8cf497f27c38ecbe1e310d5b"
+          + "1ff6fb6af830e1815f8578c8502d1a689cecacf3e0fc3b77fabf38bba6475c02");
+        assertArrayEquals(expected, key);
+    }
+
     @Test
     public void testOpenSshKeyDerivationWithRealValues() throws Exception {
         // Use a real ECDH exchange to generate test vectors
@@ -104,5 +131,13 @@ public class SshOpenSshKeyDerivationTest {
         assertEquals(16, keyS2C.length);
         assertEquals(12, ivC2S.length);
         assertEquals(12, ivS2C.length);
+    }
+
+    private static byte[] hex(String s) {
+        byte[] out = new byte[s.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        }
+        return out;
     }
 }

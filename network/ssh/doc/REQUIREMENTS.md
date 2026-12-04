@@ -44,6 +44,26 @@
 **Test files**: 22 test classes with 319 test methods
 **Packages**: transport, kex, cipher, mac, compression, hostkey, auth, connection, client, server, sftp, scp, demo
 
+## SSH Interop Full Matrix (2026-12-04)
+
+### Request
+
+Run the complete SSH client/server interop matrix (lego-flow, OpenSSH 8.9p1, Apache MINA sshd 2.14.0) in all directions; fix every lego-flow-side bug found; deliver the compatibility matrix.
+
+### Fixed in this round
+
+- **AES-CTR counter reset** (`BaseCtr`): SunJCE `doFinal()` resets the CTR counter, so a long-lived `Cipher` re-encrypted every packet after the first with counter 0. Now every encrypt/decrypt re-inits the engine from the explicitly tracked counter (low 64 bits — the OpenSSL EVP convention OpenSSH and MINA use). `decrypt(empty)` returns an empty array, never null (16-byte legacy packets have an empty "rest" half).
+- **Legacy-mode packet sizing probe** (`SshTransportCodec.headerPacketLength`): the first 4 bytes of a legacy packet are ciphertext; the probe cipher must start at the live decode cipher's CURRENT counter (`BaseCtr.currentIv()`), not the base IV — the old counter-0 probe garbled every legacy packet after the first.
+- **Client config ignored**: `SshClient.connect()` built KEXINIT from a hardcoded `defaultKexInit()`, silently ignoring pinned ciphers/MACs/kex from `SshClientConfig`. Now `KexInit.clientKexInit(...)` wires the configured lists.
+- **Client advertised unverifiable host keys**: the default host-key list included ECDSA, which `HostKeyAlgorithm.create()` cannot verify → "Unsupported host key algorithm" the moment a server picked ECDSA. Defaults now honestly list ssh-ed25519, rsa-sha2-512, rsa-sha2-256.
+- All temporary interop diagnostics removed from `SshTransport`/`SshTransportCodec`/`ChaCha20Poly1305`.
+
+### Verification
+
+- Full 48-cell interop matrix green on the final build: OpenSSH client → lego server (9), lego client → OpenSSH server (13), lego client → MINA server (9), lego client → lego server (9), MINA client → lego server (7), OpenSSH client → lego server with rsa-sha2-256 host key (1)
+- `mvn test -pl network/ssh`: **861 tests, 0 failures, 0 errors, 0 skipped** (includes `SshOpenSshClientInteropTest` 30/30 against the live OpenSSH 8.9p1 container)
+- Freeze entries FREEZE-F10..F13 in `doc/plans/claude-fixes/WIP.md`; `FINDINGS.md` re-baselined as the verified-fix registry
+
 ### Test Coverage
 
 - Transport: 60 tests (version, message types, codec, packets)

@@ -20,7 +20,7 @@ graph TD
 - `SshVersion`: Version string exchange (SSH-2.0-legoflow_0.1)
 - `SshMessageType`: Enum with all message type codes (1-100)
 - `SshPacket`: Sealed interface with 30 inner record types for exhaustive pattern matching
-- `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers. Padding alignment follows the negotiated cipher: non-AEAD uses the RFC 4253 `(4 + packet_length) % block_size == 0` rule; AEAD ciphers align `packet_length` itself to the block size (OpenSSH `packet.c`: `need = packlen` when AAD is present), i.e. `packet_length % 16 == 0` for AES-GCM
+- `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers. Padding alignment follows the negotiated cipher: non-AEAD uses the RFC 4253 `(4 + packet_length) % block_size == 0` rule; AEAD ciphers align `packet_length` itself to the block size (OpenSSH `packet.c`: `need = packlen` when AAD is present), i.e. `packet_length % 16 == 0` for AES-GCM. Legacy (length-encrypted) packets are sized by `headerPacketLength(firstBlock)`: a throwaway probe cipher initialized from the LIVE decode cipher's current counter position (`BaseCtr.currentIv()`), not the base IV — from the second packet on the peer's counter has already advanced
 - `SshTransport`: Full transport over Socket with cipher/MAC/compression layers, ReentrantLock thread safety
 
 ### Key Exchange (`kex`)
@@ -31,12 +31,17 @@ graph TD
 ### Encryption (`cipher`)
 - `SshCipher`: Interface with encrypt/decrypt, AEAD support (isAead(), authTagLength())
 - `CipherFactory`: Registry mapping algorithm names to cipher instances
-- AES-CTR uses Cipher.update() for streaming; AES-GCM uses the 12-byte KEX-derived IV with a big-endian 64-bit counter in the last 8 bytes incremented per packet (nonce n = `IV[0..3] || be64(be64(IV[4..11]) + n)`, matching OpenSSL 3.x `getivgen`); ChaCha20-Poly1305 uses dual-key scheme
+- `BaseCtr` (base for aes128/192/256-ctr): explicit counter state (`blocksSinceKeySetup`) — the counter is the LOW 64 bits of the 16-byte block (OpenSSL EVP convention, what OpenSSH and MINA use), and every encrypt/decrypt (re-)initializes the JCE `AES/CTR/NoPadding` engine from the advanced counter because SunJCE `doFinal()` resets the engine's counter to the IV. Decrypt returns an empty array (never null) for empty input — a 16-byte legacy packet has an empty "rest" half. `currentIv()` exposes the next block stateless for the legacy sizing probe
+- AES-GCM uses the 12-byte KEX-derived IV with a big-endian 64-bit counter in the last 8 bytes incremented per packet (nonce n = `IV[0..3] || be64(be64(IV[4..11]) + n)`, matching OpenSSL 3.x `getivgen`); ChaCha20-Poly1305 uses the dual-key scheme with the packet sequence number as the ChaCha nonce (OpenSSH `POKE_U64`/`GET_U32` byte-swapped halves in state[14]/[15]) — pinned by golden vectors in `ChaCha20Poly1305GoldenTest`
 
 ### MAC (`mac`)
 - `SshMac`: Interface with constant-time verify() default method
-- Encrypt-then-MAC variants compute MAC over encrypted data
+- Encrypt-then-MAC variants compute MAC over encrypted data (seq ‖ len ‖ ciphertext); legacy variants compute MAC over seq ‖ cleartext packet
 - Sequence number prepended to data for MAC computation
+
+### Client (`client`)
+- `SshClientConfig`: Builder with preferred algorithm lists; the default host-key list contains ONLY algorithms the client can actually verify (`HostKeyAlgorithm.create`: ssh-ed25519, rsa-sha2-512, rsa-sha2-256) — ECDSA must not be advertised because the client would negotiate a key type it cannot verify
+- `KexInit.clientKexInit(...)`: builds the KEXINIT from the configured lists (null → standard defaults), so pinned ciphers/MACs in `SshClientConfig` are honored end-to-end; `SshClient.connect()` uses it (never a hardcoded default KEXINIT)
 
 ### Host Keys (`hostkey`)
 - `HostKeyAlgorithm`: Interface for sign/verify/encode
@@ -98,4 +103,4 @@ graph TD
 
 ---
 
-**Last Updated**: 2026-12-02
+**Last Updated**: 2026-12-04

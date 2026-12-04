@@ -89,7 +89,8 @@ class SshOpenSShInteropTest {
 
     @Test
     void testVersionExchangeWithOpenSSH() throws IOException {
-        // Verify OpenSSH responds with SSH-2.0 version string
+        // Verify the server responds with a valid SSH-2.0 version string
+        // (RFC 4253 §4: "SSH-2.0-<software>[-<software ver>]")
         try (var socket = new java.net.Socket(SSHD_HOST, SSHD_PORT)) {
             socket.setSoTimeout(5000);
 
@@ -97,12 +98,13 @@ class SshOpenSShInteropTest {
                     new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             String serverVersion = reader.readLine();
             assertThat(serverVersion).isNotNull();
-            assertThat(serverVersion).startsWith("SSH-2.0-OpenSSH_");
+            assertThat(serverVersion).startsWith("SSH-2.0-");
 
-            // Verify our version parsing
+            // Verify our version parsing (cell-agnostic: the implementation
+            // differs between the reference OpenSSH and lego-flow servers)
             SshVersion parsed = SshVersion.parse(serverVersion);
             assertThat(parsed.protocolVersion()).isEqualTo("2.0");
-            assertThat(parsed.softwareVersion()).startsWith("OpenSSH_");
+            assertThat(parsed.softwareVersion()).isNotEmpty();
         }
     }
 

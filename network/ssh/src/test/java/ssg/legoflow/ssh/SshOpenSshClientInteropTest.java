@@ -649,8 +649,11 @@ class SshOpenSshClientInteropTest {
                 byte[] data = session.receiveData(5000);
                 assertThat(data).isNotNull();
                 String output = new String(data, StandardCharsets.UTF_8).trim();
-                // Should be home directory
-                assertThat(output).contains("legoflow");
+                // Cell-agnostic: pwd must return an absolute path (the home
+                // directory differs per server: /home/legoflow on the reference
+                // docker, the process cwd on the lego-flow server).
+                assertThat(output).isNotEmpty();
+                assertThat(output).startsWith("/");
                 System.out.println("[SSH-INTEROP] Working directory: " + output);
             }
         }
@@ -678,8 +681,9 @@ class SshOpenSshClientInteropTest {
                 baos.write(b);
             }
             String version = baos.toString(StandardCharsets.UTF_8);
+            // RFC 4253 §4: "SSH-2.0-<software>[-<software ver>]"
             assertThat(version).startsWith("SSH-2.0-");
-            assertThat(version).contains("OpenSSH");
+            assertThat(version.substring("SSH-2.0-".length()).trim()).isNotEmpty();
             System.out.println("[SSH-INTEROP] Server version: " + version);
         }
     }

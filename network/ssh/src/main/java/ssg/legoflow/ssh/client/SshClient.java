@@ -77,8 +77,15 @@ public final class SshClient implements AutoCloseable {
         LOG.info("Connected to {} ({})", host, remoteVersion);
 
         // Send KEXINIT with normal padding (finding #5: KEXINIT uses normal padding).
-        KexInit localKexInit = KexInit.defaultKexInit();
-        byte[] localKexBytes = localKexInit.encode(false);
+        // The algorithm lists come from the client config so users can pin
+        // ciphers/MACs/kex per connection (mirrors SshServer's use of
+        // KexInit.serverKexInit with its config).
+        KexInit localKexInit = KexInit.clientKexInit(
+                config.preferredKexAlgorithms(),
+                config.preferredHostKeyAlgorithms(),
+                config.preferredCiphers(),
+                config.preferredMacs(),
+                config.preferredCompressions());
         transport.sendKexInit(localKexInit);
 
         // Read remote KEXINIT
@@ -203,7 +210,7 @@ public final class SshClient implements AutoCloseable {
             connection.close();
         }
         if (transport != null) {
-            transport.disconnect(11, "disconnected by user");
+            transport.disconnect(8, "disconnected by user");
         }
         if (readerThread != null) {
             readerThread.interrupt();

@@ -163,7 +163,9 @@ public final class EcdhSha2Nistp256 implements KexAlgorithm {
     public static ECPublicKey decodeEcPublicKey(byte[] encoded, String curveName)
             throws GeneralSecurityException {
         if (encoded[0] != 0x04) {
-            throw new IllegalArgumentException("Only uncompressed EC points are supported");
+            throw new IllegalArgumentException(
+                    "Only uncompressed EC points are supported (len=" + encoded.length
+                    + ", first=" + Integer.toHexString(encoded[0] & 0xFF) + ")");
         }
         int fieldSize = (encoded.length - 1) / 2;
         byte[] xBytes = new byte[fieldSize];

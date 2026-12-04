@@ -28,6 +28,11 @@
         <interop.group/>
         <!-- Fail when a group is requested but matches no tests (typo guard). -->
         <interop.failIfNoTests>false</interop.failIfNoTests>
+        <!-- SSH interop target, overridable per cell:
+             -Dinterop.sshd.port=2230 -Dinterop.sshd.user=<server user> -->
+        <interop.sshd.port>2222</interop.sshd.port>
+        <interop.sshd.user>legoflow</interop.sshd.user>
+        <interop.sshd.password>legoflow</interop.sshd.password>
     </properties>
 
     <dependencies>
@@ -342,9 +347,9 @@
                         <interop.pg.password>legoflow</interop.pg.password>
                         <interop.pg.db>legoflow_test</interop.pg.db>
                         <interop.sshd.host>localhost</interop.sshd.host>
-                        <interop.sshd.port>2222</interop.sshd.port>
-                        <interop.sshd.user>legoflow</interop.sshd.user>
-                        <interop.sshd.password>legoflow</interop.sshd.password>
+                        <interop.sshd.port>${interop.sshd.port}</interop.sshd.port>
+                        <interop.sshd.user>${interop.sshd.user}</interop.sshd.user>
+                        <interop.sshd.password>${interop.sshd.password}</interop.sshd.password>
                         <interop.telnet.host>localhost</interop.telnet.host>
                         <interop.telnet.port>2223</interop.telnet.port>
                         <!-- P2 protocols -->
@@ -406,9 +411,9 @@
                         <interop.pg.password>legoflow</interop.pg.password>
                         <interop.pg.db>legoflow_test</interop.pg.db>
                         <interop.sshd.host>localhost</interop.sshd.host>
-                        <interop.sshd.port>2222</interop.sshd.port>
-                        <interop.sshd.user>legoflow</interop.sshd.user>
-                        <interop.sshd.password>legoflow</interop.sshd.password>
+                        <interop.sshd.port>${interop.sshd.port}</interop.sshd.port>
+                        <interop.sshd.user>${interop.sshd.user}</interop.sshd.user>
+                        <interop.sshd.password>${interop.sshd.password}</interop.sshd.password>
                         <interop.telnet.host>localhost</interop.telnet.host>
                         <interop.telnet.port>2223</interop.telnet.port>
                         <!-- P2 protocols -->

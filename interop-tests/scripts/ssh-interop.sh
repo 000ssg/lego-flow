@@ -15,7 +15,7 @@ HOST=${1:-127.0.0.1}
 PORT=${2:-2222}
 USER=${3:-legoflow}
 KEY=${4:-/tmp/lego-ssh-interop-key}
-SSH_OPTS="-i $KEY -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=10 -p $PORT"
+SSH_OPTS="-i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=10 -p $PORT"
 PASS=0; FAIL=0
 
 check() { # $1=name $2=expected $3=actual $4=exit
@@ -39,7 +39,8 @@ BANNER=$(nc -w 5 $HOST $PORT </dev/null 2>/dev/null | head -1)
 check_contains "1.version-exchange" "SSH-2.0-" "$BANNER" 0
 
 # 2. KEX + auth + exec echo
-OUT=$(ssh $SSH_OPTS "$USER@$HOST" "echo hello" 2>&1); RC=$?
+# (filter: with UserKnownHostsFile=/dev/null every run prints a host-key warning)
+OUT=$(ssh $SSH_OPTS "$USER@$HOST" "echo hello" 2>&1 | grep -v "^Warning: Permanently added"); RC=${PIPESTATUS[0]}
 check "2.exec-echo" "hello" "$OUT" $RC
 
 # 3. Exec exit status
@@ -81,7 +82,7 @@ if [ "$R1" = "first" ] && [ "$R1RC" -eq 0 ] && [ "$R2" = "second" ] && [ "$R2RC"
 else echo "FAIL: 8.reconnect (r1=$R1/$R1RC r2=$R2/$R2RC)"; FAIL=$((FAIL+1)); fi
 
 # 9. Strict KEX on/off: standard connection negotiates strict (both 8.9+); force non-strict via KexAlgorithms override
-OUT=$(ssh $SSH_OPTS -o KexAlgorithms=ecdh-sha2-nistp256 "$USER@$HOST" "echo nonstrict" 2>&1); RC=$?
+OUT=$(ssh $SSH_OPTS -o KexAlgorithms=ecdh-sha2-nistp256 "$USER@$HOST" "echo nonstrict" 2>&1 | grep -v "^Warning: Permanently added"); RC=${PIPESTATUS[0]}
 check "9a.non-strict-kex" "nonstrict" "$OUT" $RC
 KV=$(ssh -vvv $SSH_OPTS "$USER@$HOST" "true" 2>&1 | grep -E "kex: algorithm" | head -1)
 echo "INFO: negotiated kex (default): $KV"

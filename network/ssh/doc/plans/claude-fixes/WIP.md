@@ -48,39 +48,37 @@ docker stop sshd-strict; docker run -d --name sshd-tmp -p 2222:22 interop-tests-
 ssh -o StrictHostKeyChecking=no -p 2222 legoflow@127.0.0.1   # password: legoflow
 ```
 
-## Current State (2026-11-30)
+## Current State (2026-12-04)
 
-- **Working tree** (uncommitted): `SshTransport.java` modified — mid-debug state, NOT verified:
-  - removed strict-KEX 384-byte padding from KEXINIT path
-  - `buildKexInitMessage` now writes `type + kex_algo_str + Q_C_len + Q_C` — **non-RFC** (RFC 5656 KEX_ECDH_INIT is `byte + string K_C` only)
-  - server-side parsing unwraps a nested `[pub_len][P]` inside Q_C — **non-RFC** (Q_C IS the point)
-  - heavy `System.err`/`System.out` debug output throughout the file
-- **Untracked**: ~45 debug artifacts: 6 Java debug/capture tests + ~19 python scripts in `network/ssh/src/test/resources/` + 16 in `tmp/`
-- **Doc conflicts** (root cause of cycling):
-  - `FINDINGS.md` (commit c8043d7f): KEXINIT MUST use strict 383-byte padding; "do NOT re-evaluate"
-  - commit 6132b9b9 message: "Finding #5: KEXINIT uses normal padding, not strict KEX padding" — **contradicts FINDINGS.md**
-  - `network/ssh/WIP.md` (2026-11-27): claims different states (e.g. SshOpenSshClientInteropTest FAIL, ext-info-c "added")
-  - → Three overlapping tracking docs, none current. THIS FILE supersedes them; they get reconciled in the plan.
-- **Interop test reality**:
-  - `interop-tests/src/.../SshOpenSShInteropTest.java` uses **Apache MINA** as "reference client" — NOT OpenSSH CLI (task requires OpenSSH client)
-  - `interop-tests/docker-compose.core.yml` has **no sshd service** (only artemis/rabbitmq/mosquitto)
-  - `network/ssh` has ~40 top-level test classes, mostly one-off capture/debug tests (SshWire*Test, SshKex*Capture*Test, SshOpenSsh*Test…)
+- **DONE**: full interop matrix green — **48/48 cells** (OpenSSH 8.9p1 client ↔ lego server, lego client ↔ OpenSSH server, lego client ↔ MINA 2.14 server, lego client ↔ lego server, MINA client ↔ lego server; ciphers chacha20-poly1305 / aes128-192-256-ctr / aes128-256-gcm; MACs ETM + legacy hmac-sha2-256; KEX curve25519 + ecdh-sha2-nistp256; host keys rsa-sha2-512 + rsa-sha2-256).
+- **DONE**: all temporary interop diagnostics removed from `SshTransport` / `SshTransportCodec` / `ChaCha20Poly1305`; module suite **861 tests, 0F/0E/0S** (incl. `SshOpenSshClientInteropTest` 30/30 against live OpenSSH).
+- **DONE**: `network/ssh/FINDINGS.md` re-baselined as the verified-fix freeze registry (the 2026-11-28 cycling-era version with the unretracted "RFC 8701" claims is replaced; retractions documented there).
+- Working tree: uncommitted fix batch (this round) — see Progress Log 2026-12-04.
 
 ## Next Step
 
-**PLAN.md written (2026-11-30). Now executing Phase A (gate validation):**
-1. A0: add `sshd` service to `interop-tests/docker-compose.core.yml` (image `interop-tests-sshd:latest`); verify legoflow login (password + pubkey).
-2. A2: OpenSSH CLI ↔ docker OpenSSH — full 10-case set.
-3. A3: MINA (`SshOpenSShInteropTest`) ↔ docker OpenSSH — fix harness until green.
-4. Then Phase B (lego client) starting with FREEZE-F1 (KEX_ECDH_INIT format).
+Fix effort COMPLETE for the stated task (all directions, all reference implementations, bugs fixed and frozen). Open follow-ups, none blocking:
+1. Push the branch when the user says so (NEVER auto-push).
+2. `interop-tests` MINA test (`SshOpenSShInteropTest`) could be extended with the same 48-cell matrix as CI-gated interop (needs `run-interop` label).
+3. Add ECDSA *verification* support to `HostKeyAlgorithm` (currently sign/verify supports ed25519 + RSA-SHA2 only) so ECDSA host keys can be advertised honestly — separate feature, out of scope for the interop fix.
 
 ## Frozen Fixes Registry (verified vs reference → no re-evaluation)
 
-| # | Fix | Verified by | Commit |
-|---|-----|-------------|--------|
-| (none yet — the registry is empty until a fix passes ref↔ref + lego↔ref validation) | | | |
+Canonical table: `../../FINDINGS.md` (re-baselined 2026-12-04). Summary:
 
-> NOTE: FINDINGS.md entries (383-byte KEXINIT padding, uncompressed EC point, no reserved field in KEXDH_INIT) are **UNVERIFIED claims** from the cycling period. Each must be re-verified against primary RFC + OpenSSH behavior before being promoted to frozen.
+| # | Fix | Verified by |
+|---|-----|-------------|
+| F1 | KEX_ECDH_INIT = `type + string Q_C` only | RFC 5656/8731 + OpenSSH wire |
+| F4 | Exchange hash + KDF bignum2 K | byte-verified vs OpenSSH signature |
+| F5 | AEAD padding `packet_length % 16 == 0` | OpenSSH DISCONNECT capture |
+| F6 | GCM nonce be64 tail counter | OpenSSL 3.x source + live decrypt |
+| F7 | Client-preference-order negotiation | RFC 4253 §7.1 + MINA mismatch |
+| F8 | No ssh-connection service request required | OpenSSH 8.9p1/10.3 wire |
+| F9 | KEX messages 30/31 under strict KEX too | OpenSSH 8.9p1/10.3 wire |
+| F10 | CTR low-64 counter + per-call re-init | OpenSSH 8.9p1 + MINA bytecode |
+| F11 | Legacy sizing probe from live counter; no null on empty | live matrix, both directions |
+| F12 | chacha20 seqnr nonce layout (bswap32 halves) | golden vectors vs captured OpenSSH bytes |
+| F13 | Client honors SshClientConfig; honest host-key list | live matrix (pinned ciphers now negotiate) |
 
 ## 🔬 REAL BUG #1 (HEAD, lego↔lego AND lego↔OpenSSH): extra `payload_len` in KEX_ECDH_INIT
 
@@ -258,6 +256,40 @@ bytes" are both WRONG.
      (data arrives as chunks). Rewritten: `sendData` + `sendEof` + accumulate
      chunks until the channel EOF signal.
 
+## 🧊 FREEZE-F10 (VERIFIED 2026-12-04): AES-CTR counter semantics (BaseCtr)
+
+**FROZEN rules** (`network/ssh/src/main/java/ssg/legoflow/ssh/cipher/BaseCtr.java`):
+1. **Counter placement**: the CTR counter is the **LOW 64 bits** of the 16-byte block (high 8 bytes = fixed prefix). This is OpenSSL's EVP CTR convention (`EVP_aes_128_ctr` → 16-byte IV → `ctr64` in the low half), which is what OpenSSH's standard OpenSSL build uses. (RFC 4253 §6.1 literally describes the HIGH 32 bits; OpenSSH's non-OpenSSL built-in `aesctr` follows that wording, but every mainstream OpenSSL-based interop target — OpenSSH, BouncyCastle/MINA — uses low-64. lego-flow targets the OpenSSL convention.)
+2. **Counter continuity**: the counter CONTINUES across all packets until a rekey (`blocksSinceKeySetup`, advanced by `(len+15)/16` per call).
+3. **Per-call engine re-init is REQUIRED**: SunJCE's `AES/CTR/NoPadding` engine resets its counter to the IV when `doFinal()` returns. A long-lived `Cipher` driven by repeated `update()/doFinal()` pairs re-encrypts every packet after the first with counter 0. Every `encrypt/decrypt` therefore creates a fresh engine initialized from the advanced counter.
+4. **No null output**: `decrypt(empty)` returns an empty array, never null — a 16-byte legacy packet decrypts with an empty "rest" half, and null propagated into the codec as an NPE.
+
+**Evidence**: (a) OpenSSH 8.9p1 aes128-ctr captures: packet N+1 decrypts ONLY with the low-64 continuation; the "counter-0" variant reproduced the exact garbling (e.g. seq=4 packet came out as the counter-0 keystream in a live session); (b) MINA 2.14 `BaseCTRCipher` bytecode confirmed: reads `iv[len-8..len]`, adds `blocksProcessed`, re-inits per call — same convention; (c) `CtrProbe` output matched `openssl enc -aes-128-ctr` stream byte-for-byte (probe == openssl: True).
+
+**Wrong variants (do NOT re-introduce)**: shared long-lived Cipher instance; high-32 counter placement; counter reset on NEWKEYS/rekey; returning null for empty input.
+
+## 🧊 FREEZE-F11 (VERIFIED 2026-12-04): legacy-mode packet sizing probe
+
+**FROZEN rule** (`SshTransportCodec.headerPacketLength`): in legacy (length-encrypted) mode the wire's first 4 bytes are ciphertext. To size the packet, a throwaway probe cipher decrypts the first block — and it MUST be initialized from the live decode cipher's **CURRENT** counter position (`BaseCtr.currentIv()`: base IV + `blocksSinceKeySetup`, low-64), NOT from the base IV.
+
+**Why**: from the second legacy packet on, the peer's CTR counter has already advanced by the blocks it consumed. A base-IV probe decrypts with the counter-0 keystream → garbage `packet_length` → `NegativeArraySizeException` (garbage negative length) / wrong-size read. This path is exercised ONLY in legacy (non-AEAD, non-ETM) mode, which is why it stayed hidden while GCM/ETM/chacha cells passed: in those modes the length field is in the clear.
+
+**Wrong variants (do NOT re-introduce)**: probe from base IV; probe that consumes/advances live cipher state (must be stateless — the live cipher decrypts the same block itself right after).
+
+## 🧊 FREEZE-F12 (VERIFIED 2026-12-04): chacha20-poly1305 seqnr→nonce layout
+
+**FROZEN rule** (`ChaCha20Poly1305.chacha20Block`): the SSH sequence number is the 64-bit nonce. OpenSSH's `chachapoly_crypt` builds it with `POKE_U64(seqbuf, seqnr)` (BIG-endian write) and `chacha_ivsetup` reads it back with two little-endian `GET_U32` — the BE-write + LE-read byte-reverses each 32-bit half: `state[14] = bswap32(seqnr >> 32)`, `state[15] = bswap32(seqnr & 0xFFFFFFFF)` (Java: `Integer.reverseBytes`). Block counters: polyKey=0, header(encPktLen)=0, body=1. Wire frame: `[encPktLen:4][encBody][tag:16]` — the length field is CIPHERTEXT (recovered via `decryptHeaderLength`, stateless).
+
+**Why it is pinned by golden vectors** (`ChaCha20Poly1305GoldenTest`): a round-trip test cannot catch a state-layout mistake because BOTH directions share the same layout — the golden tests pin the exact keystream bytes against CAPTURED OpenSSH 8.9p1 wire bytes.
+
+**Wrong variants (do NOT re-introduce)**: raw seqnr in state[14]/[15] (no bswap32); seqnr in the counter slot; "state[13]=seqnr" layouts from older drafts.
+
+## 🧊 FREEZE-F13 (VERIFIED 2026-12-04): client config wiring + honest advertisement
+
+**FROZEN rules**:
+1. `SshClient.connect()` builds the KEXINIT via `KexInit.clientKexInit(kex, hostKeys, ciphers, macs, compressions)` from `SshClientConfig` — never a hardcoded `defaultKexInit()`. (Observed bug: a pinned `aes128-ctr` silently negotiated as `aes128-gcm@openssh.com` because the config was ignored.)
+2. The advertised host-key list may contain ONLY algorithms the client can actually VERIFY — `HostKeyAlgorithm.create()` supports ssh-ed25519, rsa-sha2-256, rsa-sha2-512 (NO ECDSA). Defaults: `[ssh-ed25519, rsa-sha2-512, rsa-sha2-256]`. Advertising ECDSA → server picks it → "Unsupported host key algorithm" during KEX (same bug class as the server-side host-key advertisement fix).
+
 ## Decisions Log
 
 - **D1** (2026-11-30, extended same day): Reference implementations = **BOTH** OpenSSH (CLI client + sshd server) **and** Apache MINA SSHD (client, already used by `SshOpenSShInteropTest`). A CLI-driven interop harness (scripted `ssh` invocations with expected outputs) is added on top of the existing MINA tests. Validity gate applies to BOTH: OpenSSH↔OpenSSH and MINA↔OpenSSH must pass before lego-flow is substituted on either side.
@@ -274,6 +306,7 @@ bytes" are both WRONG.
 
 ## Progress Log (newest first)
 
+- **2026-12-04 (FULL MATRIX GREEN — fix effort complete)**: Final-build interop matrix **48/48 PASS**: OpenSSH 8.9p1 client → lego server (9 cells: chacha20 + aes128/192/256-ctr + aes128/256-gcm × curve25519, chacha20/aes128-ctr × ecdh-p256, aes128-ctr + legacy hmac-sha2-256); lego client → OpenSSH server (13: 6 ciphers × curve25519, 6 × ecdh-p256, aes128-ctr + legacy MAC); lego client → MINA 2.14 server RSA-3072 (9); lego client → lego server 2227 rsa-sha2-512 + 2228 rsa-sha2-256 (9); MINA client → lego server (7: default + 6 pinned ciphers); OpenSSH client → lego 2228 rsa-sha2-256 (1). Fixes this round: (1) `BaseCtr` — CTR low-64 counter continuation + per-call re-init (SunJCE doFinal resets the engine) + no-null-on-empty (FREEZE-F10); (2) legacy sizing probe from the live counter via `BaseCtr.currentIv()` (FREEZE-F11); (3) `SshClient` honored `SshClientConfig` via `KexInit.clientKexInit` (FREEZE-F13); (4) client host-key defaults restricted to verifiable algorithms (no ECDSA — FREEZE-F13); (5) chacha20-poly1305 state layout frozen with golden vectors (FREEZE-F12, fixed earlier this effort). All temporary interop diagnostics removed from `SshTransport`/`SshTransportCodec`/`ChaCha20Poly1305` (NEG-DBG, KDF-DBG/KDF-DBG2, WIRE-DBG, LEGACY-DBG, CHACHA-DBG, DEC-DBG, bytesToHex(2), inBytesRead/readOffsetTracker/sendCount, debugKeyHalves, readPacketWithDebug, isChachaNegotiated, stale "state[14]" comments). `network/ssh/FINDINGS.md` re-baselined as the verified-fix registry with explicit retractions of the cycling-era claims (383-byte KEXINIT padding, "RFC 8701", compressed-point disconnect, GCM be32 nonce). `mvn test -pl network/ssh`: **861 tests, 0F/0E/0S** (incl. SshOpenSshClientInteropTest 30/30 live). Docs: module ARCHITECTURE.md (BaseCtr, client section, probe), module REQUIREMENTS.md, root REQUIREMENTS.md, WIP.md registry.
 - **2026-12-02 (cleanup complete, module fully green)**: Removed 18 debug/capture test artifacts left by earlier fix cycles — all were print-only or always-skipped, all opened raw sockets to `127.0.0.1:2222` without exception guards (they would ERROR in CI where no docker sshd exists), several used `Thread.sleep` or invoked `docker` from inside a test. Removed: `SshReversedApproachTest` (shelled out to `sshpass ssh`; raw-socket KEX trace with no assertions), `SshWireCompareTest`, `SshWireComparisonTest`, `SshPostKexCaptureTest`, `SshOpenSshKexCaptureTest`, `SshKexdhInitComparisonTest`, `SshKexdhInitWireCaptureTest`, `SshKexdhInitWireComparisonTest`, `SshOpenSshKexInitCaptureTest`, `SshOpenSshKexDhInitCaptureTest`, `SshOpenSshKexInitComparisonTest`, `SshKexInitCompareTest`, `SshOpenSshServerBytesTest`, `SshRawKexTest`, `SshBasicConnectivityTest` (unreachable assertions after `assumeTrue(false)`), `SshKexInitExactComparisonTest` / `SshKexInitExactByteComparisonTest` (dead placeholders / assertion-free hex dumps), `SshServerPacketDebugTest` (`docker run` inside a test). The wire-format facts these printed are preserved in the FREEZE registry and in `SshOpenSshClientInteropTest`. Final state: **856 tests, 0 failures, 0 errors, 0 skipped** (89 test classes); `SshOpenSshClientInteropTest` **30/30 PASS** in the same run against docker OpenSSH 8.9p1 on 2222. Docs updated: module ARCHITECTURE.md (AEAD padding rule, GCM nonce convention, WindowManager lock/condition), AGENTS.md test counts (430→856 tests, 57→89 files), root REQUIREMENTS.md.
 - **2026-12-01 (Phase B GATE PASSED)**: `SshOpenSshClientInteropTest` **30/30 PASS** against docker OpenSSH 8.9p1 (both the plain server on 2222 and a `sshd -D LogLevel=DEBUG3` second container on 2225 used for server-side diagnosis). Root cause of the post-FREEZE-F4 stall (server silent after lego's first C2S packet): **padding alignment** — OpenSSH requires `packet_length % 16 == 0` for AEAD ciphers (packet.c `need = packlen` when aadlen>0), lego used the RFC `(4+plen)` form → `padding error: need 28 block 16 mod 12` → DISCONNECT "Packet corrupt" (see FREEZE-F5). Also froze the GCM nonce construction (FREEZE-F6) after decrypting live captures with the OpenSSL-3 `be64(IV[4..11])+seq` convention. Follow-up fixes: UTF-8 sizing in SessionChannel, channel-data fragmentation to peer max packet size + condition-based window wait, idempotent disconnect; two interop tests rewritten (protocol-impossible exec-on-closed-session; missing EOF + chunked read). Full module suite: 902 tests, remaining failures are 12 stale debug/capture tests from earlier cycles (committed) → cleanup phase. Aes128GcmTest 8/8 after re-aligning two stale message assertions.
 - **2026-12-01 (diagnosis tooling)**: Server-side visibility achieved two ways: (a) relay-capture of both sides (`/tmp/ssh_relay.py`, log arg + upstream arg), (b) second docker container `sshd-dd` from the same image with `sshd -D -p 22 -o LogLevel=DEBUG3` — `sshd -d` handles only ONE connection (sshd.c: closes listen socket in debug mode), so multi-connection debug requires `-D` + LogLevel, and child-process logs go to syslog: a tiny python unix-dgram listener on `/dev/log` inside the container captures them (`/tmp/sshd-syslog.log`). Note: OpenSSH 8.9 ECDH_REPLY signature is a NESTED string [string method][string blob] (83 bytes total for ed25519) — lego's ECDH_REPLY parser must unwrap one string level, then method+blob.
