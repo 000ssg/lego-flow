@@ -254,16 +254,30 @@ public class MysqlClient implements AutoCloseable {
      * A simple MysqlTransport wrapper around a SocketChannel for TCP connections.
      */
     private static class PipelineMysqlTransportWrapper implements MysqlTransport {
+        /**
+         * Bounded read attempt: a blocking read parks in the kernel (zero CPU)
+         * until data or EOF, and fails fast after this socket timeout instead
+         * of hanging the caller (e.g. a test run) when the peer goes silent.
+         * A timeout is NOT EOF: the transport stays open.
+         */
+        private static final long SO_TIMEOUT_MS = 60_000;
+
         private final SocketChannel channel;
-        private boolean open = true;
+        private volatile boolean open = true;
 
         PipelineMysqlTransportWrapper(SocketChannel channel) {
             this.channel = channel;
+            try {
+                channel.socket().setSoTimeout((int) SO_TIMEOUT_MS);
+            } catch (IOException e) {
+                open = false;
+            }
         }
 
         @Override
         public void send(ByteBuffer data) {
             try {
+                // Blocking mode (set in connect()): write drains the buffer fully.
                 channel.write(data);
             } catch (IOException e) {
                 open = false;
@@ -272,23 +286,25 @@ public class MysqlClient implements AutoCloseable {
 
         @Override
         public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
-            try {
-                long nanos = unit.toNanos(timeout);
-                long deadline = System.nanoTime() + nanos;
-                while (System.nanoTime() < deadline) {
-                    int n = channel.read(buffer);
-                    if (n > 0) {
-                        return n;
-                    }
-                    if (n == 0) {
-                        Thread.yield();
-                    }
-                    if (!channel.isOpen()) {
-                        open = false;
-                        return -1;
-                    }
-                }
+            if (!buffer.hasRemaining()) {
                 return 0;
+            }
+            if (!channel.isOpen()) {
+                open = false;
+                return -1;
+            }
+            try {
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
+                // The SPI timeout parameters are superseded by the socket
+                // timeout; the stream adapter retries on timeout up to its own cap.
+                int n = channel.read(buffer);
+                if (n == -1) {
+                    open = false;
+                }
+                return n;
+            } catch (java.net.SocketTimeoutException e) {
+                // Silent peer: transport still open, stream adapter retries.
+                return -1;
             } catch (IOException e) {
                 open = false;
                 return -1;

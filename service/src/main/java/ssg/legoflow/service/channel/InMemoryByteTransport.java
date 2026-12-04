@@ -192,7 +192,13 @@ public class InMemoryByteTransport implements ByteTransport {
                 }
                 if (data == null) continue; // poll timed out; loop re-checks deadline/open
             }
-            if (!data.hasRemaining()) return -1; // poison marker => closed
+            if (!data.hasRemaining()) {
+                // Poison marker: peer closed. The SPI contract says callers
+                // distinguish "timed out" from "closed" via isOpen(), so mark
+                // this side closed as soon as the peer EOF is observed.
+                open.set(false);
+                return -1;
+            }
             int n = Math.min(buffer.remaining(), data.remaining());
             int limit = data.limit();
             data.limit(data.position() + n);

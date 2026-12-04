@@ -85,5 +85,10 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
 - Capability and status flags tests: bitmask operations, toString formatting
 - Column type tests: numeric/string/blob/temporal classification, fromCode lookup
 - Auth plugin tests: mysql_native_password and caching_sha2_password generate/verify/storedHash
-- All tests use in-process byte arrays (no external MySQL server required)
-- Test count: 204
+- Stream adapter tests: zero-length sentinel read, silent-peer bounded timeout,
+  closed-peer EOF, delayed-data retry (`MysqlTransportStreamAdapterTest`)
+- Integration tests (WHERE/JOIN/aggregate/ORDER BY/transactions/prepared
+  statements) run an in-process `MysqlServer` over loopback sockets with a
+  `MysqlClient` — fast (~5s for the whole module) since the socket transports
+  block in the kernel instead of busy-waiting
+- Test count: 335

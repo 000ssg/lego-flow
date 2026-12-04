@@ -221,23 +221,19 @@ public final class AmqpContainer implements AutoCloseable {
 
     /** Shared protocol loop — called from executor or directly. */
     private void handleConnectionInternal(ConnectionContext ctx) {
-        System.out.println("[SERVER-" + ctx.id + "] handleConnectionInternal START");
         listener.onEvent(AmqpEventListener.EventType.CONNECTION_STARTED, ctx.id, null);
-        System.out.println("[SERVER-" + ctx.id + "] CONNECTION_STARTED event fired");
         try {
             runProtocol(ctx);
-            System.out.println("[SERVER-" + ctx.id + "] protocol handshake complete");
         } catch (IllegalStateException e) {
             // Expected during teardown when client closes connection
             if (!e.getMessage().contains("Transport closed")) {
-                System.out.println("[SERVER-" + ctx.id + "] protocol error: " + e.getMessage());
+                LOG.warn("Protocol handshake error for connection {}", ctx.id, e);
             }
         } finally {
             listener.onEvent(AmqpEventListener.EventType.CONNECTION_CLOSING, ctx.id, null);
             cleanupConnection(ctx);
             connections.remove(ctx.id);
             ctx.transport.close();
-            System.out.println("[SERVER-" + ctx.id + "] handleConnectionInternal END");
         }
     }
 
@@ -303,46 +299,30 @@ public final class AmqpContainer implements AutoCloseable {
 
     /** Executes the full protocol handshake and frame loop. Extracted for sync/async dispatch. */
     private void runProtocol(ConnectionContext ctx) {
-        long startNs = System.nanoTime();
-        System.out.println("[SERVER-" + ctx.id + "] START protocol at " + startNs);
         Optional<byte[]> firstHeaderOpt = readHeader(ctx.transport);
         if (firstHeaderOpt.isEmpty()) {
             throw new IllegalStateException("Transport closed before header");
         }
         byte[] firstHeader = firstHeaderOpt.get();
-        long readNs = System.nanoTime();
-        System.out.println("[SERVER-" + ctx.id + "] READ header: " + Arrays.toString(firstHeader) + " at " + readNs + " (delta=" + (readNs - startNs) + "ns)");
 
         if (Arrays.equals(firstHeader, AmqpConstants.SASL_HEADER)) {
-            System.out.println("[SERVER-" + ctx.id + "] SASL-FIRST, echoing SASL_HEADER");
             ctx.transport.send(ByteBuffer.wrap(AmqpConstants.SASL_HEADER));
-            long sendSaslNs = System.nanoTime();
-            System.out.println("[SERVER-" + ctx.id + "] SENT SASL_HEADER at " + sendSaslNs + " (delta=" + (sendSaslNs - readNs) + "ns)");
             doSaslExchange(ctx, ctx.transport);
-            long saslDoneNs = System.nanoTime();
-            System.out.println("[SERVER-" + ctx.id + "] SASL DONE at " + saslDoneNs + " (delta=" + (saslDoneNs - sendSaslNs) + "ns)");
             Optional<byte[]> amqpHeaderOpt = readHeader(ctx.transport);
             if (amqpHeaderOpt.isEmpty()) {
                 throw new IllegalStateException("Transport closed before AMQP header");
             }
             byte[] amqpHeader = amqpHeaderOpt.get();
-            long readAmqpNs = System.nanoTime();
-            System.out.println("[SERVER-" + ctx.id + "] READ AMQP header: " + Arrays.toString(amqpHeader) + " at " + readAmqpNs + " (delta=" + (readAmqpNs - saslDoneNs) + "ns)");
             if (!Arrays.equals(amqpHeader, AmqpConstants.AMQP_HEADER)) {
                 throw new IllegalStateException("Expected AMQP header after SASL: " + Arrays.toString(amqpHeader));
             }
-            System.out.println("[SERVER-" + ctx.id + "] Echoing AMQP_HEADER");
             ctx.transport.send(ByteBuffer.wrap(AmqpConstants.AMQP_HEADER));
-            long sendAmqpNs = System.nanoTime();
-            System.out.println("[SERVER-" + ctx.id + "] SENT AMQP_HEADER at " + sendAmqpNs + " (delta=" + (sendAmqpNs - readAmqpNs) + "ns)");
             ctx.state = ConnectionState.HDR_EXCH;
             handleConnectionLifecycle(ctx, true);
         } else if (Arrays.equals(firstHeader, AmqpConstants.AMQP_HEADER)) {
             if (!config.proto0Accepted()) {
-                System.out.println("[SERVER-" + ctx.id + "] proto-0 rejected");
                 throw new IllegalStateException("Protocol header exchange not supported in this mode");
             }
-            System.out.println("[SERVER-" + ctx.id + "] proto-0 protocol");
             ctx.transport.send(ByteBuffer.wrap(AmqpConstants.AMQP_HEADER));
             ctx.state = ConnectionState.HDR_EXCH;
             handleConnectionLifecycle(ctx, false);

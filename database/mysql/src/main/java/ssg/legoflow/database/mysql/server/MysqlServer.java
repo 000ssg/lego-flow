@@ -11,6 +11,7 @@ import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,6 +39,8 @@ public class MysqlServer implements AutoCloseable {
     private final QueryExecutor queryExecutor;
     private final AtomicInteger connectionCounter = new AtomicInteger(1);
     private final AtomicInteger activeConnectionCount = new AtomicInteger(0);
+    /** Accepted channels, closed on stop() so parked session reads terminate. */
+    private final Set<SocketChannel> connections = ConcurrentHashMap.newKeySet();
 
     private volatile ServerSocketChannel serverChannel;
     private volatile ExecutorService executor;
@@ -90,6 +93,7 @@ public class MysqlServer implements AutoCloseable {
                     }
                     int connId = connectionCounter.getAndIncrement();
                     activeConnectionCount.incrementAndGet();
+                    connections.add(clientChannel);
                     LOG.debug("New connection {} from {}", connId, clientChannel.getRemoteAddress());
 
                     executor.submit(() -> {
@@ -101,6 +105,7 @@ public class MysqlServer implements AutoCloseable {
                             LOG.debug("Connection {} error: {}", connId, e.getMessage());
                         } finally {
                             activeConnectionCount.decrementAndGet();
+                            connections.remove(clientChannel);
                         }
                     });
                 } catch (IOException e) {
@@ -147,6 +152,14 @@ public class MysqlServer implements AutoCloseable {
                 serverChannel.close();
             }
         } catch (IOException ignored) {}
+        // Close accepted channels so session threads parked in a blocking
+        // read wake up and terminate instead of outliving the server.
+        for (var c : connections) {
+            try {
+                c.close();
+            } catch (IOException ignored) {}
+        }
+        connections.clear();
         if (executor != null) {
             executor.close();
         }
@@ -277,16 +290,36 @@ public class MysqlServer implements AutoCloseable {
      * A simple MysqlTransport wrapper around a SocketChannel for use in handleConnection.
      */
     private static class PipelineMysqlTransportWrapper implements MysqlTransport {
+        /**
+         * Bounded read attempt: parks in the kernel (zero CPU) until the next
+         * packet, EOF, or this socket timeout. A timeout is NOT EOF (transport
+         * stays open, the stream adapter retries), so an idle client never
+         * kills the session and no yield-spin burns a core.
+         */
+        private static final long SO_TIMEOUT_MS = 600_000;
+
         private final SocketChannel channel;
-        private boolean open = true;
+        private volatile boolean open = true;
 
         PipelineMysqlTransportWrapper(SocketChannel channel) {
             this.channel = channel;
+            try {
+                // Accepted channels inherit the listener's non-blocking mode.
+                // Session reads must block (a yield-spin on a zero-byte read
+                // wastes the virtual thread's carrier), and writes must drain
+                // the whole packet (a non-blocking write can silently drop
+                // bytes) — both require blocking mode.
+                channel.configureBlocking(true);
+                channel.socket().setSoTimeout((int) SO_TIMEOUT_MS);
+            } catch (IOException e) {
+                open = false;
+            }
         }
 
         @Override
         public void send(ByteBuffer data) {
             try {
+                // Blocking mode: write drains the buffer fully.
                 channel.write(data);
             } catch (IOException e) {
                 open = false;
@@ -295,23 +328,25 @@ public class MysqlServer implements AutoCloseable {
 
         @Override
         public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
-            try {
-                long nanos = unit.toNanos(timeout);
-                long deadline = System.nanoTime() + nanos;
-                while (System.nanoTime() < deadline) {
-                    int n = channel.read(buffer);
-                    if (n > 0) {
-                        return n;
-                    }
-                    if (n == 0) {
-                        Thread.yield();
-                    }
-                    if (!channel.isOpen()) {
-                        open = false;
-                        return -1;
-                    }
-                }
+            if (!buffer.hasRemaining()) {
                 return 0;
+            }
+            if (!channel.isOpen()) {
+                open = false;
+                return -1;
+            }
+            try {
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
+                // The SPI timeout parameters are superseded by the socket
+                // timeout so that an idle connection neither spins nor dies.
+                int n = channel.read(buffer);
+                if (n == -1) {
+                    open = false;
+                }
+                return n;
+            } catch (java.net.SocketTimeoutException e) {
+                // Silent peer: transport still open, stream adapter retries.
+                return -1;
             } catch (IOException e) {
                 open = false;
                 return -1;

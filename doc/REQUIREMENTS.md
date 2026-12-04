@@ -1573,3 +1573,105 @@ isChachaNegotiated, stale "state[14]" comments).
 - :lego-flow-mysql:test is the heaviest test suite in the repo
   (in-process MySQL server+client integration); it dominates the tail
   of any --parallel cold run on small runners
+
+## 2026-12-04: Root cause of :lego-flow-mysql:test heaviness — per-read yield spin; fixed; committed debug prints removed from shared transports
+
+### Problem
+- `:lego-flow-mysql:test` took "tens of minutes" and in a full-repo run
+  never completed (74+ min with the worker parked in a kernel read; one
+  earlier run burned 117 CPU-minutes in the suite). The 2026-12-04
+  addendum above treated the module as intrinsically "the heaviest test
+  suite in the repo" — that was a misdiagnosis. The heaviness was a
+  compound transport bug.
+
+### Root Cause
+- **JDK 25 `InputStream.readNBytes(int)` issues a zero-length sentinel
+  read** (`read(buf, nread, 0)`) to terminate its loop once the chunk
+  buffer fills. The old `MysqlTransportStreamAdapter` treated that
+  `len == 0` read as a live transport read; the transport returned 0
+  (nothing pending), so the adapter spun in `Thread.yield()` for the
+  full 5 s read wait per call. Every packet read (header + payload of
+  every query) therefore cost ~5 s of one core at 100 % CPU.
+- Server side: accepted channels inherit non-blocking mode from
+  `ServerSocketChannel`; the wrapper wrapped that non-blocking channel
+  and spin-polled. The common pool (`ForkJoinPool-1`, carrier of all
+  server virtual threads) burned ~65 CPU-min in the same pattern.
+- The adapter mapped "transport timed out" (-1 while open) to stream
+  EOF (-1), so an idle-but-live session self-killed after 5 s
+  ("Unexpected end of stream").
+- Client channels had no `SO_TIMEOUT`: a silent peer meant an infinite
+  kernel read (observed live: Test worker parked in `MysqlClient.connect()`
+  forever, zombie ESTABLISHED socket to a dead listener port).
+- `MysqlServer.stop()` never closed accepted channels → leaked
+  connections kept the test worker JVM alive after all tests finished.
+- `InMemoryByteTransport` consumed the peer-close poison marker while
+  its own `open` flag was still true, so callers could not distinguish
+  EOF from timeout via `isOpen()` as the ByteTransport SPI requires.
+- **Committed debug `System.out.println` in shared transport hot
+  paths** (introduced across 1b0ffd74 and later interop sessions):
+  `PipelineByteTransport` (5 prints, incl. `Arrays.toString` of every
+  byte on every send), `SelectableChannelManager` (1 per accepted
+  connection), `AmqpClient.connect` (~20) and `AmqpContainer` (~15) —
+  stdout + string building on every packet of every socket-based test
+  suite in the repo.
+
+### Fix
+- `MysqlTransportStreamAdapter`: `len == 0 → 0` (InputStream contract);
+  transport -1 while open = timeout, keep waiting until a deadline and
+  then throw `SocketTimeoutException` (new injectable cap,
+  `DEFAULT_MAX_READ_WAIT_MS = 60_000`); -1 after `open = false` = true
+  EOF.
+- Server-side `PipelineMysqlTransportWrapper` (in `MysqlServer`):
+  `configureBlocking(true)` + `SO_TIMEOUT(600 s)` on accepted channels —
+  blocking reads park in the kernel (zero CPU), writes drain fully;
+  `SocketTimeoutException → -1` with transport still open.
+- Client-side wrapper (in `MysqlClient`): same pattern,
+  `SO_TIMEOUT(60 s)`.
+- `MysqlServer`: accepted channels tracked in a concurrent set;
+  `stop()` closes them before shutting the executor.
+- `InMemoryByteTransport`: consuming the peer-close marker now marks
+  this side closed, restoring the SPI timeout-vs-EOF distinction.
+- Removed all committed debug prints listed above (no logic change;
+  the one swallowed unexpected-handshake-error print in
+  `AmqpContainer.handleConnectionInternal` becomes a `LOG.warn`).
+- New regression tests: `MysqlTransportStreamAdapterTest` (5 tests —
+  zero-length sentinel returns immediately; `readNBytes`
+  header-then-payload; delayed data is waited for, not EOF; silent peer
+  → bounded `SocketTimeoutException`; closed peer → immediate EOF).
+
+### Before / After
+| | Before | After |
+|---|---|---|
+| `:lego-flow-mysql:test` wall | 74+ min (never finished in a full run) | **11.4 s** |
+| CPU burned by the suite | 117 CPU-min | < 1 CPU-min |
+| Tests / failures | — (unreachable) | 335 / 0 |
+| Line coverage | 80.3 % (transport pkg 39.1 %) | **81.0 %** (transport pkg 77.6 %) |
+
+### Duplication audit
+- All 335 tests audited: each exercises a distinct SQL/protocol path
+  (WHERE 12, JOIN 12, aggregates 18, ORDER/LIMIT 10, transactions 8,
+  prepared statements 20, protocol unit tests). No unreasonable
+  duplication → no reduction needed.
+- The per-method `TestEnv` server startups are cheap now (~5–11 s for
+  the whole module) → **no separate CI job required**.
+
+### Verification
+- `:lego-flow-mysql:test` 335/335, 11.4 s wall; coverage floor ≥ 80 %
+  holds (81.0 %)
+- `:lego-flow-service:test` 340/340 (covers the changed
+  `InMemoryByteTransport`, `PipelineByteTransport`,
+  `SelectableChannelManager`)
+- `:lego-flow-amqp:test` 397/397 and `:lego-flow-stomp:test` 238/238
+  after the print removal; stomp's `InMemoryTransportTest` 8/8 with the
+  `InMemoryByteTransport` change in place
+
+### Findings (reported, not fixed here)
+- Under full-repo parallel load, `StompServerServiceTest.testMultipleClients`
+  can hang indefinitely: `StompFrameCodec.receive` retries broker silence
+  in 5 s cycles with **no deadline**, and `StompClient.connect` has no
+  overall connect timeout. Pre-existing socket-path issue (suite passes
+  in isolation); the unbounded client retry is a latent hang worth a
+  follow-up.
+- `AmqpServiceIntegrationTest.testMultipleClients` is a known load flake
+  (30 s latch; prior flake in CI run 127880780880) — passed in
+  isolation.
