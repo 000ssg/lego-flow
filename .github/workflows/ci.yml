@@ -27,6 +27,10 @@ jobs:
   build:
     name: "Build & Test (${{ matrix.os }}, Java ${{ matrix.java }})"
     runs-on: ${{ matrix.os }}
+    # Hard backstop: the GitHub default is 360 minutes. A hung test or a
+    # wedged Gradle run must surface as a clear timeout, not a 47-minute
+    # mystery (CI run 127964976985).
+    timeout-minutes: 45
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-latest]
@@ -63,17 +67,36 @@ jobs:
       # 127880780880: bcprov/bcpkix/jackson/snakeyaml 429s). Retry with backoff
       # ONLY when the rate-limit signature is present; any other failure fails
       # immediately.
+      # RETRY GUARDS (added after CI run 127964976985 hung 47+ minutes):
+      #  - retry ONLY on the exact rate-limit signature. The previous trigger
+      #    also matched the generic "Could not resolve", so ANY dependency or
+      #    test failure silently re-ran the whole build up to 3 times.
+      #  - hard wall-clock deadline around the loop: the step can never run
+      #    forever, regardless of what Gradle does.
+      #  - on failure the attempt logs are uploaded so the hung/failed step
+      #    is diagnosable from the run page.
+      #  - --continue: run ALL tasks to completion even after a failure. In
+      #    run 127964976985 a single failing task (un-gated SSH debug tests)
+      #    put the --parallel build into a state where it never finished;
+      #    --continue avoids that transition and always yields the full
+      #    result set.
       - name: Compile and run unit tests (retry on Maven Central 429)
         run: |
           set -o pipefail
           attempt=1
           max=3
+          start=$(date +%s)
+          deadline=2400
           while [ $attempt -le $max ]; do
+            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
+              echo "ERROR: build retry deadline (40m) exceeded; aborting"
+              exit 1
+            fi
             echo "Build attempt $attempt of $max"
-            if ./gradlew clean compileJava test -PskipInteropTests=true --parallel --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew clean compileJava test -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
               exit 0
             fi
-            if grep -qE "status code 429|Too Many Requests|Could not resolve" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
               echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
               sleep 90
               attempt=$((attempt + 1))
@@ -87,6 +110,14 @@ jobs:
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Upload build logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-logs-${{ matrix.os }}
+          path: build-attempt-*.log
+          retention-days: 7
 
       # ── Upload test results (Gradle format) ───────────────────────────
       # Upload only the root report (aggregates all module results) to avoid
@@ -105,6 +136,7 @@ jobs:
   build-windows:
     name: "Build & Test (windows-latest, Java 25)"
     runs-on: windows-latest
+    timeout-minutes: 60
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-windows') }}
 
     steps:
@@ -127,7 +159,9 @@ jobs:
             ${{ runner.os }}-gradle-caches-
 
       - name: Compile and run unit tests
-        run: .\\gradlew.bat clean compileJava test -PskipInteropTests=true --parallel --no-daemon
+        # --continue: same rationale as the build job — never leave the
+        # parallel build in a mid-failure state (run 127964976985).
+        run: .\\gradlew.bat clean compileJava test -PskipInteropTests=true --parallel --continue --no-daemon
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -148,6 +182,7 @@ jobs:
   coverage-gate:
     name: "Coverage Gate"
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     needs: build
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
@@ -193,6 +228,7 @@ jobs:
   protocol-tests:
     name: "Protocol Tests (${{ matrix.profile }})"
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       matrix:
         include:
@@ -224,17 +260,25 @@ jobs:
             ${{ runner.os }}-gradle-caches-
 
       # Same Maven Central HTTP 429 retry as the build job (see above).
+      # Same retry guards as the build job (see there): exact 429 signature
+      # only, wall-clock deadline, failure logs uploaded.
       - name: Run ${{ matrix.profile }} tests (retry on Maven Central 429)
         run: |
           set -o pipefail
           attempt=1
           max=3
+          start=$(date +%s)
+          deadline=1500
           while [ $attempt -le $max ]; do
+            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
+              echo "ERROR: build retry deadline (25m) exceeded; aborting"
+              exit 1
+            fi
             echo "Build attempt $attempt of $max"
-            if ./gradlew -PskipInteropTests=true --parallel --no-daemon --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew -PskipInteropTests=true --parallel --continue --no-daemon --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
               exit 0
             fi
-            if grep -qE "status code 429|Too Many Requests|Could not resolve" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
               echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
               sleep 90
               attempt=$((attempt + 1))
@@ -248,6 +292,14 @@ jobs:
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Upload build logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: protocol-logs-${{ matrix.profile }}
+          path: build-attempt-*.log
+          retention-days: 7
 
   # ──────────────────────────────────────────────
   # 4. Interoperability tests (Gradle + Docker Compose) — 3 active jobs
@@ -265,6 +317,7 @@ jobs:
   interoperability-tests:
     name: "Interop (${{ matrix.group }})"
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     needs: build
     # Enable on PR by adding the 'run-interop' label (disabled by default).
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
@@ -372,6 +425,7 @@ jobs:
   ssh-interop:
     name: "SSH Interop (lego-flow client + server)"
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     needs: build
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
 

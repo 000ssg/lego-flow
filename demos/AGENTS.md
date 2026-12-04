@@ -58,5 +58,5 @@ Add new module dependencies to `demos/build.gradle.kts` in the appropriate categ
 
 - **No COMPLIANCE.md required** — Demos validate integration, not spec compliance
 - **Test coverage** — Demo tests verify multi-module scenarios
-- **Flaky tests** — Some demos depend on timing (network, CoAP) and may timeout; these are documented
+- **Flaky tests** — Some demos depend on timing (network, CoAP). CoAP demo tests build their client with a loopback-tuned retransmission profile (`CoapClientConfig` ackTimeout 500ms, maxRetransmit 3) instead of the RFC 7252 public-network defaults, and wrap requests in a small retry helper — a starved loopback receive thread under full-suite load must not hang a request for the full ~62s default budget
 - **No source code published** — Demos are development/test assets, not library code

@@ -1432,3 +1432,105 @@ isChachaNegotiated, stale "state[14]" comments).
 - MINA 2.14 `Command` has no `setErrStream` (only setErrorStream)
 - Interop-tests: a stale Gradle module dependency list is the failure mode
   when the pom gains modules — enforce the mirror rule at commit time
+
+## 2026-12-04: Debug artifact cleanup + CoAP demo UDP flake fix
+
+### Request
+- Remove the accidentally committed JUnit console-standalone jar from
+  interoptests and the untracked python debug/capture scripts left over
+  from the SSH interop effort
+- Fix the COAP demo UDP failure
+  (`SimpleServerDemoTest.testGetTemperature` — "Request timed out after
+  4 retransmissions" under full-suite load)
+
+### Design Decisions
+- The CoAP client/server retransmission and deduplication logic is
+  RFC 7252-correct (the server re-answers every retransmitted CON via the
+  deduplication/response cache); the failure was a starved loopback UDP
+  receive thread sitting out the client's full ~62s public-network
+  retransmission budget (2s ack timeout, 4 retransmissions, doubling)
+- Fix at the demo-test level: build the client with a loopback-tuned
+  `CoapClientConfig` (ackTimeout 500ms, maxRetransmit 3 → 7.5s budget) and
+  wrap requests in a 3-attempt retry helper — same pattern as the AMQP
+  `AmqpServiceIntegrationTest` retry wrapper; library defaults (RFC 7252
+  public-network values) stay unchanged
+- demos/AGENTS.md "Flaky tests" note updated to current state
+
+### Files Changed
+- Deleted: `interop-tests/1b09d6463199eeb0...` (stray 2.8MB JUnit
+  console-standalone jar, accidentally committed)
+- Deleted: untracked python debug scripts — root `tmp/` (capture/analysis
+  scripts), `network/ssh/src/test/resources/*.py`,
+  `interop-tests/src/test/resources/*.py`
+- `demos/src/test/java/ssg/legoflow/coap/demo/SimpleServerDemoTest.java` —
+  loopback-tuned client config + `withRetry` request helper
+- `demos/AGENTS.md` — flaky-tests note updated to the mitigation
+
+### Verification
+- `:demos:test --tests "*SimpleServerDemoTest"` — 5/5 PASS, repeated runs
+- `git status` clean of debug artifacts
+
+### Knowledge Captured
+- CoAP retransmission budget = sum of doubling ack timeouts
+  (2+4+8+16+32 ≈ 62s for the RFC defaults); loopback tests should tune the
+  config rather than rely on the public-network default
+
+## 2026-12-04: CI run 127964976985 — 47-minute hang diagnosis and structural hardening
+
+### Request
+- CI pipeline hung 47+ minutes on all platforms (normally 2-3 minutes);
+  find the reason and make sure such situations cannot recur
+
+### Diagnosis (from the run logs)
+- Every build job (ubuntu, macos, windows) ran the full suite in ~2.5
+  minutes, then stopped making progress until manual cancellation
+- Trigger: three tracked SSH debug tests — `SshKexInitByteComparisonTest`
+  (2 tests) and `SshServerConnectivityTest` (1 test) — hardcode
+  127.0.0.1:2222 (a local dev OpenSSH port), have no availability gate
+  (one carries an unused `assumeTrue` import), and assert almost nothing.
+  On every CI runner they fail, so the build enters its failure path
+- After the first failed task, the `--parallel --no-daemon` Gradle build
+  never completed: in-flight test tasks are never reported, no BUILD
+  summary is printed, for 35-43 minutes. Gradle documents that parallel
+  execution "may not work for all builds" and advises against it when
+  instability is observed
+- The 429 retry loop did NOT fire (gradle never exited, so the loop
+  could not iterate)
+
+### Design Decisions
+- Deleted the two debug test classes (same category as the untracked
+  debug scripts removed in the same round): real coverage exists and is
+  properly gated — `SshOpenSshClientInteropTest` (30 tests, assumption
+  gated), `SshOpenSshLiveTest` / `SshWireByteComparisonTest` (probe +
+  assumeTrue), golden vectors, and the interop-ssh CI cells
+- CI hardening in .github/workflows/ci.yml:
+  - `timeout-minutes` on every job (build 45, windows 60, others 30) —
+    the GitHub default is 360 minutes; a hung step now fails fast with a
+    clear timeout
+  - `--continue` on all test builds: all tasks always run to completion;
+    the mid-parallel failure transition that hung the build can no longer
+    occur, and failures always yield the full result set
+  - retry loop: exact rate-limit signature only (dropped the generic
+    "Could not resolve" which matched any failure), plus a wall-clock
+    deadline inside the loop
+  - attempt logs uploaded as an artifact on failure, so a hung/failed
+    step is diagnosable from the run page
+
+### Files Changed
+- Deleted: `network/ssh/src/test/java/ssg/legoflow/ssh/SshKexInitByteComparisonTest.java`,
+  `network/ssh/src/test/java/ssg/legoflow/ssh/SshServerConnectivityTest.java`
+- `.github/workflows/ci.yml` — timeout-minutes, --continue, tight retry
+  trigger, retry deadline, failure log upload
+
+### Verification
+- `:network:ssh:test` locally (gated tests skip without a live sshd)
+- YAML workflow validated
+
+### Knowledge Captured
+- In a `--parallel` Gradle build, a failing task mid-run can leave the
+  build unable to finish; `--continue` (run everything, report all
+  failures) is the defensive form for CI
+- Tests that reach a fixed local port (2222) without an availability
+  probe turn every CI build red; the probe + assumeTrue pattern
+  (`SshOpenSshLiveTest.isSshdAvailable()`) is the house style for the
+  few legitimate live-ssh dev tests
