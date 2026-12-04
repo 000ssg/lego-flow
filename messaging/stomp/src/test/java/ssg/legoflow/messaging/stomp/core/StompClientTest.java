@@ -4,6 +4,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ssg.legoflow.messaging.stomp.core.transport.InMemoryStompTransport;
+import ssg.legoflow.messaging.stomp.transport.InMemoryTransport;
+import ssg.legoflow.service.channel.InMemoryByteTransport;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -59,6 +61,36 @@ class StompClientTest {
         } finally {
             client.close();
         }
+    }
+
+    @Test
+    void testConnectTimesOutOnSilentBroker() {
+        // A broker that never replies must fail the connect within the
+        // handshake budget — not pin the caller (this hung a full-repo run).
+        var pair = InMemoryTransport.createPair();
+        pair[1].withTcpSemantics(InMemoryByteTransport.TcpSemantics.NONE);
+        var client = new StompClient(pair[1]);
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> client.connect("localhost", null, null, 0, 0, 500))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Timed out");
+        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                .describedAs("connect must be bounded by the handshake timeout")
+                .isLessThan(5_000);
+        assertThat(pair[1].isOpen()).isFalse();
+    }
+
+    @Test
+    void testConnectFailsWhenBrokerClosesBeforeReply() {
+        // A broker that dies mid-handshake surfaces as a clear error, not a
+        // wait on a dead connection.
+        var pair = InMemoryTransport.createPair();
+        pair[1].withTcpSemantics(InMemoryByteTransport.TcpSemantics.NONE);
+        var client = new StompClient(pair[1]);
+        pair[0].close();
+        assertThatThrownBy(() -> client.connect("localhost"))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("closed by broker");
     }
 
     @Test

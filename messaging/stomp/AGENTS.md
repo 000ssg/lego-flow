@@ -94,6 +94,13 @@ Three transport implementations exist:
 - Codec tests: encode/decode round-trips for all 16 commands, header escaping, binary body
 - Broker tests: pub/sub, ack modes (auto/client/client-individual), transactions, receipts, version negotiation
 - Client tests: connect, subscribe, send, transactions, disconnect
+- Connect handshake is bounded: `StompClient.connect` fails within the
+  handshake budget (default 30 s, `StompClient.DEFAULT_CONNECT_TIMEOUT_MS`)
+  on a silent or dead broker instead of blocking forever —
+  `StompFrameCodec.receiveBy(deadline)` for bounded receives, unbounded
+  `receive()` for session loops where broker silence is normal. The broker
+  closes the connection transport on every handler exit path so a peer
+  observes EOF promptly.
 - TCP adapter tests: full round-trip over real TCP sockets
 
 > **General test patterns**: See [../../../doc/AGENTS_test_patterns.md](../../../doc/AGENTS_test_patterns.md)

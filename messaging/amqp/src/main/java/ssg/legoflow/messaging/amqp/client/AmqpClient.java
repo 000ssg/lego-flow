@@ -89,11 +89,18 @@ public final class AmqpClient implements AutoCloseable {
      * @param transport the transport to use
      * @throws IOException if the connection fails
      */
+    /** Epoch millis by which the handshake must complete; 0 = unbounded. */
+    private long handshakeDeadline;
+
     public void connect(ByteTransport transport) throws IOException {
         if (transport == null) {
             throw new IllegalArgumentException("Transport must not be null");
         }
         this.transport = transport;
+        // Bound the whole header/SASL/Open exchange — an unbounded read
+        // hung forever on a silent peer, and a 5 s transport timeout was
+        // misread as EOF (see readFully).
+        this.handshakeDeadline = System.currentTimeMillis() + config.connectTimeout().toMillis();
 
         SaslMechanism mechanism;
         if (config.saslMechanism() != null) {
@@ -121,7 +128,14 @@ public final class AmqpClient implements AutoCloseable {
             try {
                 readFully(headerBuf);
             } catch (AmqpException e) {
-                throw new IOException("Server does not support SASL-first protocol", e);
+                if (!transport.isOpen()) {
+                    // Server closed the connection after the SASL header —
+                    // it does not support SASL-first.
+                    throw new IOException("Server does not support SASL-first protocol", e);
+                }
+                // Transport still open (handshake read timed out) — propagate
+                // the timeout, do not misclassify it as protocol rejection.
+                throw e;
             }
             headerBuf.flip();
             byte[] serverHeader = new byte[8];
@@ -537,12 +551,29 @@ public final class AmqpClient implements AutoCloseable {
     /**
      * Reads exactly buffer.remaining() bytes from transport.
      * Used by handshake (header exchange, SASL frames).
+     *
+     * <p>Peer silence is waited out (bounded by the handshake deadline set in
+     * {@link #connect}); only a closed transport or a deadline expiry is fatal.
      */
     private void readFully(ByteBuffer buf) {
         while (buf.hasRemaining()) {
-            int n = transport.receive(buf);
+            long waitMs = 5_000;
+            if (handshakeDeadline > 0) {
+                long remainingMs = handshakeDeadline - System.currentTimeMillis();
+                if (remainingMs <= 0) {
+                    throw new AmqpException(AmqpError.CONNECTION_FORCED,
+                            "Read timed out during handshake");
+                }
+                waitMs = Math.min(waitMs, remainingMs);
+            }
+            int n = transport.receiveWithTimeout(buf, waitMs, TimeUnit.MILLISECONDS);
             if (n < 0) {
-                throw new AmqpException(AmqpError.CONNECTION_FORCED, "Transport closed");
+                if (!transport.isOpen()) {
+                    throw new AmqpException(AmqpError.CONNECTION_FORCED, "Transport closed");
+                }
+                // Transport timed out but is still open: silent peer — keep
+                // waiting until the deadline (a timeout is not EOF).
+                continue;
             }
         }
     }

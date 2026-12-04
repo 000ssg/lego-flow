@@ -1675,3 +1675,81 @@ isChachaNegotiated, stale "state[14]" comments).
 - `AmqpServiceIntegrationTest.testMultipleClients` is a known load flake
   (30 s latch; prior flake in CI run 127880780880) — passed in
   isolation.
+
+## 2026-12-04: Stomp infinite hang + AMQP multi-client flake — bounded handshakes, retry robustness, listener visibility
+
+### Problem
+- Two follow-ups from the mysql heaviness work: (a) a full-repo run hung
+  indefinitely in `StompServerServiceTest.testMultipleClients` — the test
+  worker parked in `StompClient.connect` → `StompFrameCodec.receive`
+  (5 s read cycles, no deadline) waiting for a CONNECTED frame that never
+  came; (b) `AmqpServiceIntegrationTest.testMultipleClients` failed under
+  load ("Server should complete all client handshakes" latch false at
+  30 s) while all three client handshakes had succeeded.
+
+### Root Causes
+- **Stomp** — `StompFrameCodec.receive()` retries broker silence in 5 s
+  cycles with no overall deadline, and `StompClient.connect` used it
+  unbounded: if the broker-side handler died (or never started replying),
+  the connection stayed open and the client waited forever. The broker's
+  `handleConnection` swallowed handler exceptions at `LOG.debug` and, on
+  exit paths before the session was established, never closed the
+  transport — so the peer could not observe EOF either.
+- **AMQP flake** — (1) the retry loop caught only `Exception`; a failed
+  latch assertion is an `AssertionError`, so the first flaky attempt
+  failed the test immediately (the failed CI run showed no "Attempt N"
+  retry lines); (2) `*Internal` methods had no cleanup on the failure
+  path — a leaked server/clients polluted the next attempt; (3) the
+  client handshake (header/SASL/Open) was unbounded, and a 5 s transport
+  timeout was misread as a closed transport ("Transport closed") on a
+  silent-but-alive peer; (4) the client's 10 s budget was shorter than
+  the server-side 30 s latch, so a slow-but-alive handshake could be
+  killed client-side while the server was still counting it; (5)
+  `AmqpContainer.listener` was a plain field written from the
+  service/test thread and read from per-connection virtual threads (no
+  happens-before edge); (6) the swallowed-exception guard
+  `e.getMessage().contains(...)` was NPE-prone.
+
+### Fix
+- **Stomp**: `StompFrameCodec.receiveBy(deadlineMillis)` — bounded variant;
+  individual 5 s read timeouts keep waiting until the deadline, the
+  deadline throws `StompProtocolException`; unbounded `receive()` retained
+  for session loops where silence is normal. `StompClient.connect` gained
+  a 6-arg overload with `connectTimeoutMs` (default
+  `StompClient.DEFAULT_CONNECT_TIMEOUT_MS = 30_000`); timeout closes the
+  transport and throws; a null frame (broker closed mid-handshake) throws
+  a clear "Connection closed by broker during handshake". `StompBroker.
+  handleConnection` now closes the transport on every exit path (incl.
+  handler death before the session existed) and logs handler errors at
+  `LOG.warn`. `StompClientService` passes the default budget for the
+  protocol handshake (the 10 s `timeoutMs` still bounds the TCP latch).
+  `InMemoryStompTransport` marks this side closed on the peer-close marker
+  (SPI timeout-vs-EOF contract). `StompServerServiceTest.testMultipleClients`
+  retries 3 attempts on `Exception | AssertionError` with try/finally
+  cleanup.
+- **AMQP**: `AmqpClient.connect` bounds the whole header/SASL/Open
+  exchange by `config.connectTimeout()` (`handshakeDeadline`);
+  `readFully` distinguishes closed transport (fatal) from transport
+  timeout (silent peer — wait out until the deadline, not EOF); a
+  handshake timeout propagates as `AmqpException` and is only mapped to
+  "Server does not support SASL-first protocol" when the transport is
+  actually closed. `AmqpContainer.listener` is volatile; the teardown
+  guard is null-safe. `AmqpServiceIntegrationTest`: all three retry loops
+  catch `Exception | AssertionError`, all `*Internal` methods clean up
+  server/clients in try/finally, client `.timeout` raised 10 s → 30 s to
+  match the server-side latch.
+- New regression tests: stomp — `StompFrameCodecTest` deadline-throws-on-
+  silent-peer + survives-silence-within-deadline; `StompClientTest`
+  connect-times-out-on-silent-broker + closed-broker-during-handshake.
+  AMQP — `AmqpClientConnectTimeoutTest` (silent peer → bounded timeout;
+  closed peer → SASL-unsupported, not a timeout).
+
+### Verification
+- Full-repo `./gradlew test --rerun-tasks` (all 249 tasks fresh, full
+  parallel load — the condition that produced both failures):
+  **13,260 tests / 0 failures / 0 errors in 2 m 26 s**, with zero retry
+  attempts triggered in either multi-client test
+- Isolated: stomp 242/242, amqp 399/399, service 340/340, mysql 335/335
+- Docs: messaging/AGENTS.md (amqp test files 18 → 19), amqp AGENTS.md
+  (test count 399 + load-flake protection rules), stomp AGENTS.md
+  (bounded handshake)

@@ -42,7 +42,7 @@ lego-flow (root)
 | Module | Test Files |
 |--------|------------|
 | kafka | 25 |
-| amqp | 18 |
+| amqp | 19 |
 | stomp | 13 |
 | nats | 28 |
 | mqtt | 21 |

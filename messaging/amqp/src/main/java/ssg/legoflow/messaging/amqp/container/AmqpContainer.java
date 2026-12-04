@@ -174,8 +174,10 @@ public final class AmqpContainer implements AutoCloseable {
         }
     }
 
-    // Lightweight event listener — zero overhead when not configured
-    private AmqpEventListener listener = AmqpEventListener.NO_OP;
+    // Lightweight event listener — zero overhead when not configured.
+    // volatile: written from the service/test thread, read from per-connection
+    // virtual threads.
+    private volatile AmqpEventListener listener = AmqpEventListener.NO_OP;
 
     /**
      * Sets a lightweight event listener for protocol lifecycle events.
@@ -226,7 +228,7 @@ public final class AmqpContainer implements AutoCloseable {
             runProtocol(ctx);
         } catch (IllegalStateException e) {
             // Expected during teardown when client closes connection
-            if (!e.getMessage().contains("Transport closed")) {
+            if (e.getMessage() == null || !e.getMessage().contains("Transport closed")) {
                 LOG.warn("Protocol handshake error for connection {}", ctx.id, e);
             }
         } finally {
