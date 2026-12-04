@@ -23,11 +23,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Comprehensive SSH interoperability tests against OpenSSH sshd.
+ * Comprehensive MINA SSHD <b>client</b> against OpenSSH sshd interop tests.
  *
- * <p><b>Reference:</b> OpenSSH (https://www.openssh.com/), RFC 4251–4256
+ * <p><b>Scope: local-only periodic verification — NOT part of CI.</b> CI
+ * covers the four lego-flow cells in the {@code interop-ssh} group (see
+ * {@code interop-tests/doc/ci-groups.md}); this MINA↔OpenSSH combination is
+ * an extra belt-and-braces check run locally against the Docker OpenSSH
+ * server. Skipped (assumption) when no OpenSSH sshd is reachable.
  *
- * <p><b>Prerequisites:</b>
+ * <p><b>Reference:</b> OpenSSH (https://www.openssh.com), RFC 4251–4256
+ *
+ * <p><b>Prerequisites (to actually run):</b>
  * <ul>
  *   <li>OpenSSH sshd running on interop.sshd.port (default 2222)</li>
  *   <li>User "legoflow" with password "legoflow" configured</li>
@@ -56,13 +62,38 @@ class SshOpenSShInteropTest {
     private static final String SSHD_USER = System.getProperty("interop.sshd.user", "legoflow");
     private static final String SSHD_PASSWORD = System.getProperty("interop.sshd.password", "legoflow");
 
+    // Skip (assumption) when no OpenSSH sshd is reachable — local-only test
+    private static boolean sshdAvailable = false;
+
     private static final Path TEST_DIR = Path.of(System.getProperty("java.io.tmpdir"), "ssh-interop-test");
 
     // Reference SSH client (Apache MINA SSHD)
     private SshClient sshClient;
 
+    @BeforeAll
+    static void checkSshdAvailability() {
+        try (var socket = new java.net.Socket(SSHD_HOST, SSHD_PORT)) {
+            socket.setSoTimeout(3000);
+            java.io.InputStream in = socket.getInputStream();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            int b;
+            while ((b = in.read()) != '\n' && b != -1) {
+                baos.write(b);
+            }
+            String version = baos.toString(StandardCharsets.UTF_8);
+            sshdAvailable = version.startsWith("SSH-2.0-");
+            System.out.println("[SSH-INTEROP] OpenSSH server available: " + sshdAvailable + ", version: " + version);
+        } catch (IOException e) {
+            sshdAvailable = false;
+            System.out.println("[SSH-INTEROP] OpenSSH server not available: " + e.getMessage());
+        }
+    }
+
     @BeforeEach
     void setUp() throws IOException {
+        org.junit.jupiter.api.Assumptions.assumeTrue(sshdAvailable,
+                "OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT
+                        + " (local-only periodic test — start the Docker sshd to run it)");
         Files.createDirectories(TEST_DIR);
         sshClient = SshClient.setUpDefaultClient();
         sshClient.setServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE);

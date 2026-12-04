@@ -155,15 +155,32 @@ fun Project.setupBenchmarkModule() {
 }
 
 // Configure interop-tests module: protocol deps + Docker system properties (mirrors interop-tests/pom.xml)
-// Skip by default — only run when Docker services are available (-PskipInteropTests=false mirrors Maven)
+//
+// BUILD POLICY: interop-tests is NOT part of the normal build. It compiles and
+// runs only with explicit opt-in: -PskipInteropTests=false (CI interop jobs,
+// or a deliberate local periodic run). A plain `./gradlew test` never touches
+// it. (The 2026-12-04 CI failure — interop test sources compiled in the normal
+// build against an incomplete classpath — must not be able to recur.)
+//
+// DEPENDENCY MIRROR: the list below must stay in sync with interop-tests/pom.xml
+// (same lego modules + same external reference implementations). Adding an
+// interop test against a new protocol requires updating BOTH files.
 fun Project.setupInteropTestsModule() {
+    val interopEnabled = findProperty("skipInteropTests") == "false"
+
     // Protocol modules under test (mirrors interop-tests/pom.xml dependencies)
     dependencies {
+        // Core
+        "testImplementation"(project(":lego-flow-service"))
+        // P1 protocol modules
         "testImplementation"(project(":lego-flow-http"))
         "testImplementation"(project(":lego-flow-mqtt"))
         "testImplementation"(project(":lego-flow-redis"))
+        "testImplementation"(project(":lego-flow-mysql"))
         "testImplementation"(project(":lego-flow-postgresql"))
         "testImplementation"(project(":lego-flow-ssh"))
+        "testImplementation"(project(":lego-flow-http2"))
+        "testImplementation"(project(":lego-flow-http3"))
         "testImplementation"(project(":lego-flow-telnet-base"))
         "testImplementation"(project(":lego-flow-telnet-negotiation"))
         "testImplementation"(project(":lego-flow-telnet-gateway"))
@@ -171,32 +188,43 @@ fun Project.setupInteropTestsModule() {
         "testImplementation"(project(":lego-flow-xterm"))
         "testImplementation"(project(":lego-flow-tn3270"))
         "testImplementation"(project(":lego-flow-tn5250"))
-        // P2/P3 protocol modules (P2: AMQP, NATS, XMPP; P3: STOMP, LDAP)
+        // P2/P3 protocol modules (P2: AMQP, NATS, XMPP, IMAP; P3: STOMP, LDAP, SYSLOG)
         "testImplementation"(project(":lego-flow-amqp"))
         "testImplementation"(project(":lego-flow-nats"))
         "testImplementation"(project(":lego-flow-xmpp"))
+        "testImplementation"(project(":lego-flow-imap"))
         "testImplementation"(project(":lego-flow-stomp"))
+        "testImplementation"(project(":lego-flow-syslog"))
         "testImplementation"(project(":lego-flow-dns"))
         "testImplementation"(project(":lego-flow-smtp"))
         "testImplementation"(project(":lego-flow-ftp"))
         "testImplementation"(project(":lego-flow-ldap"))
-        // Kafka and WAMP (present in Maven POM, missing from Gradle config)
+        // P2 media + RPC modules
+        "testImplementation"(project(":lego-flow-coap"))
+        "testImplementation"(project(":lego-flow-rtsp"))
+        "testImplementation"(project(":lego-flow-rtp"))
+        "testImplementation"(project(":lego-flow-sip"))
+        "testImplementation"(project(":lego-flow-grpc"))
+        // Kafka and WAMP
         "testImplementation"(project(":lego-flow-kafka"))
         "testImplementation"(project(":lego-flow-wamp"))
+        // External reference implementations (mirrors interop-tests/pom.xml)
+        "testImplementation"("org.apache.sshd:sshd-core:2.14.0")
+        "testImplementation"("org.apache.sshd:sshd-mina:2.14.0")
+        "testImplementation"("com.rabbitmq:amqp-client:5.22.0")
+        "testImplementation"("org.apache.qpid:proton-j:0.34.0")
+        // Required by MINA SSHD's generator host-key provider (in-process SSH server)
+        "testImplementation"("org.bouncycastle:bcprov-jdk18on:1.80")
         // SLF4J for interop test logging
         "testRuntimeOnly"("org.slf4j:slf4j-simple:$slf4jSimpleVersion")
     }
 
-    // Always compile interop test sources so they are discoverable (mirrors Maven behavior).
-    // Tests are skipped via Assumptions when no Docker services are available.
-    // Override with -PskipInteropTests=false to force execution (requires Docker).
-    // When -PskipInteropTests=true, interop tests are excluded from the test task.
+    // Excluded from the normal build unless explicitly enabled (see BUILD POLICY)
+    tasks.named("compileTestJava") { enabled = interopEnabled }
+
     // Filter by group: -Pinterop.group=interop-messaging-core
     tasks.withType<Test> {
-        // Skip interop tests when -PskipInteropTests=true
-        if (project.name == "interop-tests" && findProperty("skipInteropTests") == "true") {
-            enabled = false
-        }
+        enabled = interopEnabled
 
         // JUnit 5 tag filtering for interop groups
         val interopGroup = findProperty("interop.group")?.toString()
@@ -205,6 +233,11 @@ fun Project.setupInteropTestsModule() {
                 includeTags(interopGroup)
             }
         }
+
+        // Groups without tests yet (e.g. interop-kafka, interop-wamp) must not
+        // fail the build on "no tests discovered": -Pinterop.failIfNoTests=false
+        val failIfNoTests = findProperty("interop.failIfNoTests")?.toString() ?: "true"
+        filter { failOnNoDiscoveredTests = failIfNoTests.toBoolean() }
 
         // System properties for Docker targets (mirrors Maven failsafe plugin config)
         systemProperty("interop.nginx.host", findProperty("interop.nginx.host") ?: "localhost")

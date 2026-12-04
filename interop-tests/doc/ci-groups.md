@@ -1,91 +1,107 @@
 # CI Parallel Test Groups
 
-## Strategy
+## Build policy
 
-Tests are split into **4 parallel groups**, each identified by a JUnit `@Tag`
-and run in its own CI job (`.github/workflows/ci.yml`, `interoperability-tests`
-matrix). Each job starts **only the reference services its group owns** — and
-it does so from its **own compose file**, so groups never share (or intersect)
-Docker instances:
-
-| Group | Compose file | Services |
-|-------|--------------|----------|
-| `interop-messaging-core` | `docker-compose.core.yml`  | artemis, rabbitmq, mosquitto |
-| `interop-kafka`          | `docker-compose.kafka.yml` | kafka |
-| `interop-wamp`           | `docker-compose.wamp.yml`  | crossbar |
-| `interop-rest` (disabled)| *(own file when enabled)*  | nginx, redis, postgres, nats, xmpp, openldap, smtp, ftp, sshd, telnet, dns |
-
-A group is selected with `-Dinterop.group=<group>` — `interop-tests/pom.xml`
-maps it onto the surefire `<groups>` filter. When the property is set, an
-`interop-group` profile turns on `failIfNoTests` (a tag typo that matches
-zero tests fails the build instead of passing silently); pass
-`-Dinterop.failIfNoTests=false` to override (used for `interop-kafka` /
-`interop-wamp` until the Phase 6 composite tests land).
-
-## Group Definitions
-
-### Group 1: `interop-messaging-core`
-- MQTT — `MqttMosquittoInteropTest` (3), `MqttV5FeatureTest` (3)
-- STOMP — `StompInteropTest` (3)
-- AMQP 1.0 — `AmqpInteropTest` (6)
-- **Total: 15 tests**
-- **Containers: mosquitto, rabbitmq (STOMP 61613), artemis**
-
-### Group 2: `interop-kafka`
-- Kafka — composite tests (Phase 6: connect + ApiVersions + metadata → produce/fetch →
-  multi-partition streaming → transactions)
-- **Total: tests land in Phase 6**
-- **Containers: kafka (confluentinc/cp-kafka, single-node KRaft)**
-
-### Group 3: `interop-wamp`
-- WAMP — composite tests (Phase 6: HELLO/WELCOME + pub/sub → multi-realm →
-  distributed procedure executors → sharding)
-- **Total: tests land in Phase 6**
-- **Containers: crossbar (crossbario/crossbar, WAMP router; host 8081)**
-
-### Group 4: `interop-rest` — CI job disabled for now
-- NATS, XMPP, DNS, FTP, HTTP, LDAP, PostgreSQL, Redis, SMTP, SSH, Telnet,
-  Terminal (all **existing** tests, re-tagged)
-- **186 tests** — CI job disabled until proper rest interop is implemented
-  (deferred per user direction). The protocol→group composition of this group
-  is a **frozen decision** — Phase 5 only builds the infrastructure (tag, pom
-  selection, compose services) around it; the eventual re-shuffle of protocols
-  across groups is a separate decision.
-
-## Execution Commands
+`interop-tests` is **NOT part of the normal build**. A plain
+`./gradlew test` / `mvn test` never compiles or runs it. It is opt-in only:
 
 ```bash
-# Run all interop tests (all groups)
-mvn verify -pl interop-tests -am -DskipInteropTests=false
-
-# Run a single group
-mvn verify -pl interop-tests -am -DskipInteropTests=false -Dinterop.group=interop-messaging-core
-mvn verify -pl interop-tests -am -DskipInteropTests=false -Dinterop.group=interop-kafka -Dinterop.failIfNoTests=false
-mvn verify -pl interop-tests -am -DskipInteropTests=false -Dinterop.group=interop-wamp -Dinterop.failIfNoTests=false
+./gradlew :interop-tests:test -PskipInteropTests=false [flags]   # Gradle
+mvn verify -pl interop-tests -am -DskipInteropTests=false [flags] # Maven
 ```
 
-Each group's services come from its own compose file:
+On CI, interop tests run **only in dedicated jobs**
+(`interoperability-tests` and `ssh-interop` in `.github/workflows/ci.yml`),
+enabled by the `run-interop` PR label.
+
+## Groups
+
+Each group is a JUnit `@Tag`. Gradle maps `-Pinterop.group=<group>` onto a
+JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
+`<groups>` filter.
+
+| Group | CI job | Reference services | Scope |
+|-------|--------|--------------------|-------|
+| `interop-messaging-core` | `interoperability-tests` (active) | artemis, rabbitmq, mosquitto | MQTT, STOMP, AMQP 1.0 |
+| `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | composite tests pending |
+| `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | composite tests pending |
+| `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH — see below |
+| `interop-rest` | **no CI job — local-only** | nginx, redis, postgres, nats, xmpp, openldap, smtp, ftp, sshd, telnet, dns, ... | all remaining existing interop tests |
+
+`interop-kafka` / `interop-wamp` pass
+`-Pinterop.failIfNoTests=false` (Gradle) / `-Dinterop.failIfNoTests=false`
+(Maven) until the composite tests land. When no group flag is set, the
+default `failIfNoTests=true` makes a tag typo fail the build instead of
+passing silently.
+
+## SSH interop scope (`interop-ssh`)
+
+CI covers **lego-flow in both roles — client and server — against both
+reference stacks (OpenSSH, Apache MINA SSHD)**, in the dedicated
+`ssh-interop` job:
+
+| Cell | Client | Server | Test | Docker |
+|------|--------|--------|------|--------|
+| 1 | lego-flow `SshClient` | OpenSSH sshd 8.9p1 | `network/ssh` `SshOpenSshClientInteropTest` (30 tests) | yes — `interop-tests/docker/sshd` on port 2222 |
+| 2 | OpenSSH CLI `ssh` (runner binary, ed25519 pubkey auth) | lego-flow `SshServer` (in-process, port 0) | `SshOpenSshCliLegoServerTest` (4 tests) | no |
+| 3 | lego-flow `SshClient` | MINA SSHD server (in-process, port 0) | `SshLegoClientMinaServerTest` (4 tests) | no |
+| 4 | MINA SSHD client | lego-flow `SshServer` (in-process, port 0) | `SshMinaClientLegoServerTest` (5 tests) | no |
+
+The `interoperability-tests` job does **not** run SSH; the `ssh-interop` job
+starts the OpenSSH container (needed by cell 1), runs cell 1 via
+`./gradlew :network:ssh:test --tests "*SshOpenSshClientInteropTest"`, then
+cells 2-4 via `./gradlew :interop-tests:test -PskipInteropTests=false
+-Pinterop.group=interop-ssh`.
+
+### Local-only SSH verification (NOT in CI)
+
+Run these periodically (e.g. after touching `network/ssh` protocol code).
+They are **assumption-gated**: without the required reference they are
+skipped, never failed.
+
+| Combination | How to run | What it needs |
+|-------------|-----------|---------------|
+| MINA client ↔ OpenSSH (21 tests) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshOpenSShInteropTest"` | Docker OpenSSH on `interop.sshd.port` (default 2222): `docker compose -f interop-tests/docker-compose.core.yml up -d sshd` |
+| MINA client → OpenSSH, aes128-gcm forced (1 test) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshAesGcmInteropTest"` | same as above |
+| lego client ↔ lego server (in-process) | part of the normal build: `./gradlew :network:ssh:test` | nothing (in-process) |
+| OpenSSH CLI ↔ lego server, full cipher/kex matrix (48 cells) | `interop-tests/scripts/ssh-interop.sh` | Docker OpenSSH + local `ssh`/`ssh-keygen` |
+
+The frozen wire-format formulas these cells validate live in
+`network/ssh/FINDINGS.md` (FREEZE registry) — check it before re-testing.
+
+## Execution commands
 
 ```bash
-cd interop-tests
-docker compose -f docker-compose.core.yml up -d   # + ps / down
-docker compose -f docker-compose.kafka.yml up -d  # + ps / down
-docker compose -f docker-compose.wamp.yml up -d   # + ps / down
+# All interop tests (all groups) — local only
+./gradlew :interop-tests:test -PskipInteropTests=false
+
+# A single group
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-kafka -Pinterop.failIfNoTests=false
 ```
 
-## Service Isolation
+Broker services come from the per-group compose files
+(`docker-compose.core.yml`, `docker-compose.kafka.yml`,
+`docker-compose.wamp.yml` — each file contains exactly that group's
+services, so groups never share containers). The `interop-ssh` group needs
+no compose file of its own: cells 2-4 are in-process, and cell 1's OpenSSH
+container is the `interop-tests/docker/sshd` image used by the `ssh-interop`
+CI job (start it manually for local cell 1 runs).
 
-Isolation is at the **compose-file level**: each active group has a dedicated
-file containing only that group's services, so `up -d <file>` can never start
-another group's instances, and two groups can run on the same host without
-port conflicts.
+## Service isolation
 
-| Group                  | Compose file               | Containers                                  | Conflicts |
-|------------------------|----------------------------|---------------------------------------------|-----------|
-| interop-messaging-core | docker-compose.core.yml    | artemis-test, rabbitmq-test, mosquitto-test | None      |
-| interop-kafka          | docker-compose.kafka.yml   | kafka-test                                  | None      |
-| interop-wamp           | docker-compose.wamp.yml    | wamp-router-test                            | None      |
-| interop-rest (disabled)| (own file when enabled)    | (existing reference services)               | None      |
+Isolation is at the **compose-file level**: each active group has a
+dedicated file containing only that group's services, so `up -d <file>` can
+never start another group's instances, and two groups can run on the same
+host without port conflicts.
+
+| Group | Compose file | Containers |
+|-------|--------------|------------|
+| interop-messaging-core | docker-compose.core.yml | artemis-test, rabbitmq-test, mosquitto-test |
+| interop-kafka | docker-compose.kafka.yml | kafka-test |
+| interop-wamp | docker-compose.wamp.yml | wamp-router-test |
+| interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
-with nginx (8080) when the rest group is enabled.
+with nginx (8080).

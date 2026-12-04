@@ -57,8 +57,33 @@ jobs:
       # ── Compile + test with Gradle (with JaCoCo instrumentation) ───────────────
       # Note: --rerun-tasks removed to leverage Gradle build cache (4s vs 2m+)
       # Coverage gate generates reports from .exec files without re-running tests
-      - name: Compile and run unit tests
-        run: ./gradlew clean compileJava test -PskipInteropTests=true --parallel --no-daemon
+      #
+      # RETRY: Maven Central returns HTTP 429 (rate limiting) under load — a
+      # transient failure that aborts the whole build (seen in run
+      # 127880780880: bcprov/bcpkix/jackson/snakeyaml 429s). Retry with backoff
+      # ONLY when the rate-limit signature is present; any other failure fails
+      # immediately.
+      - name: Compile and run unit tests (retry on Maven Central 429)
+        run: |
+          set -o pipefail
+          attempt=1
+          max=3
+          while [ $attempt -le $max ]; do
+            echo "Build attempt $attempt of $max"
+            if ./gradlew clean compileJava test -PskipInteropTests=true --parallel --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
+              exit 0
+            fi
+            if grep -qE "status code 429|Too Many Requests|Could not resolve" "build-attempt-$attempt.log"; then
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
+              sleep 90
+              attempt=$((attempt + 1))
+            else
+              echo "Build failed without rate-limit signature; not retrying"
+              exit 1
+            fi
+          done
+          echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
+          exit 1
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -198,14 +223,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-caches-
 
-      - name: Run ${{ matrix.profile }} tests
-        run: ./gradlew -PskipInteropTests=true --parallel --no-daemon --rerun-tasks ${{ matrix.modules }}
+      # Same Maven Central HTTP 429 retry as the build job (see above).
+      - name: Run ${{ matrix.profile }} tests (retry on Maven Central 429)
+        run: |
+          set -o pipefail
+          attempt=1
+          max=3
+          while [ $attempt -le $max ]; do
+            echo "Build attempt $attempt of $max"
+            if ./gradlew -PskipInteropTests=true --parallel --no-daemon --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
+              exit 0
+            fi
+            if grep -qE "status code 429|Too Many Requests|Could not resolve" "build-attempt-$attempt.log"; then
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
+              sleep 90
+              attempt=$((attempt + 1))
+            else
+              echo "Build failed without rate-limit signature; not retrying"
+              exit 1
+            fi
+          done
+          echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
+          exit 1
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
   # ──────────────────────────────────────────────
-  # 4. Interoperability tests (Gradle + Docker Compose) — 4 groups, 3 active jobs
+  # 4. Interoperability tests (Gradle + Docker Compose) — 3 active jobs
   #    Each active group runs in its own job against the reference brokers its
   #    protocols need (see interop-tests/doc/ci-groups.md):
   #      interop-messaging-core: MQTT, STOMP, AMQP — mosquitto, rabbitmq, artemis
@@ -213,7 +258,8 @@ jobs:
   #      interop-wamp:           WAMP composite tests — crossbar (WAMP router)
   #    interop-rest has existing tests (re-tagged) but its CI job is disabled
   #    until proper rest interop is implemented (see the plan tracker).
-  #    kafka/wamp: failIfNoTests=false until the Phase 6 composite tests land.
+  #    SSH interop lives in the separate ssh-interop job below (4 cells).
+  #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
   # ──────────────────────────────────────────────
   interoperability-tests:
@@ -301,7 +347,7 @@ jobs:
           done
 
       - name: Run ${{ matrix.group }} interop tests (Gradle)
-        run: ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=${{ matrix.group }} --no-daemon
+        run: ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=${{ matrix.group }} -Pinterop.failIfNoTests=${{ matrix.failIfNoTests }} --no-daemon
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -311,12 +357,20 @@ jobs:
         run: cd interop-tests && docker compose -f ${{ matrix.file }} down --remove-orphans
 
   # ──────────────────────────────────────────────
-  # 5. SSH Interoperability tests (Gradle + Docker)
-  #    Tests lego-flow SSH client against OpenSSH and MINA servers.
+  # 5. SSH Interoperability tests — lego-flow in BOTH roles (4 CI cells):
+  #      cell 1: lego-flow client  -> OpenSSH sshd 8.9p1 (Docker, port 2222)
+  #               network/ssh SshOpenSshClientInteropTest (assumption-gated:
+  #               requires the OpenSSH container from the step below)
+  #      cells 2-4: interop-ssh tag in interop-tests (no Docker needed):
+  #        2: OpenSSH CLI client (runner ssh binary, pubkey auth) -> lego-flow server
+  #        3: lego-flow client -> MINA SSHD server (in-process, ephemeral port)
+  #        4: MINA SSHD client -> lego-flow server (in-process, ephemeral port)
+  #    All other SSH combinations (MINA<->OpenSSH, lego<->lego, full cipher/kex
+  #    matrix) are local-only periodic verification — see interop-tests/README.md.
   #    Enabled on PR only with 'run-interop' label (disabled by default).
   # ──────────────────────────────────────────────
   ssh-interop:
-    name: "SSH Interop"
+    name: "SSH Interop (lego-flow client + server)"
     runs-on: ubuntu-24.04
     needs: build
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
@@ -358,8 +412,14 @@ jobs:
             sleep 5
           done
 
-      - name: Run SSH interop tests (Gradle)
-        run: ./gradlew :network:ssh:test -PskipInteropTests=false --no-daemon
+      - name: Cell 1 - lego-flow client -> OpenSSH server (Docker)
+        run: ./gradlew :network:ssh:test --tests "ssg.legoflow.ssh.SshOpenSshClientInteropTest" --no-daemon
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Cells 2-4 - OpenSSH CLI/lego, lego/MINA, MINA/lego (no Docker)
+        run: ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh --no-daemon
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true

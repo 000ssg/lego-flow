@@ -23,7 +23,7 @@
     <properties>
         <skipInteropTests>true</skipInteropTests>
         <!-- Parallel interop group to run (see doc/ci-groups.md):
-             interop-messaging-core | interop-kafka | interop-wamp | interop-rest
+             interop-messaging-core | interop-kafka | interop-wamp | interop-ssh | interop-rest
              Unset = run everything (default: all groups). -->
         <interop.group/>
         <!-- Fail when a group is requested but matches no tests (typo guard). -->
@@ -90,6 +90,13 @@
             <groupId>org.apache.sshd</groupId>
             <artifactId>sshd-mina</artifactId>
             <version>2.14.0</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Required by MINA SSHD's generator host-key provider (in-process SSH server interop) -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.80</version>
             <scope>test</scope>
         </dependency>
         <dependency>

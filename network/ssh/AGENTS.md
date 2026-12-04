@@ -75,11 +75,34 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 
 ## Testing Practices
 
-- Unit tests for every crypto component: encrypt/decrypt roundtrip, property verification
+- Unit tests for every crypto component: encrypt/decrypt roundtrip, property verification, plus **golden vectors** pinned to captured OpenSSH bytes (round-trip tests alone cannot catch wire-layout bugs)
 - Key exchange tests: shared secret agreement between client/server instances
 - Codec tests: encode/decode roundtrip for transport and SFTP packets
 - Factory tests: algorithm creation, supported/unsupported checks
 - Config tests: builder defaults, custom values, immutability
 - SCP server tests: sink/source with actual file I/O via @TempDir
-- Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest`, which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
-- Test count: 856
+- Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest` (30 tests), which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
+- Test count: 874 (`./gradlew :network:ssh:test`)
+
+## Interop Scope
+
+CI (the `ssh-interop` job, `run-interop` label) covers lego-flow in **both
+roles** against both reference stacks: lego client → OpenSSH 8.9p1
+(`SshOpenSshClientInteropTest`), OpenSSH CLI → lego server, lego client →
+MINA server, MINA client → lego server (the latter three are the
+`interop-ssh` tag in `interop-tests`). All other SSH combinations are
+local-only periodic verification — the full command table lives in
+[`interop-tests/doc/ci-groups.md`](../../interop-tests/doc/ci-groups.md).
+
+## Frozen Wire-Format Registry (READ BEFORE CHANGING PROTOCOL CODE)
+
+Every proven protocol formula (AEAD padding, AES-GCM nonce, AES-CTR counter
+placement, chacha20-poly1305 nonce layout, KEX message numbers, KEXINIT
+padding, exec exit-status ordering, ...) is frozen in the FREEZE registry
+(`doc/plans/claude-fixes/WIP.md`, FREEZE-F1..F13); the canonical
+verified-fix list is [FINDINGS.md](FINDINGS.md).
+The earlier fix effort cycled because fixes were applied from unverified
+claims — the root causes and guardrails are documented in
+[`interop-tests/doc/CYCLING_PREVENTION.md`](../../interop-tests/doc/CYCLING_PREVENTION.md).
+Changing a frozen formula requires new capture evidence **and** a registry
+update.

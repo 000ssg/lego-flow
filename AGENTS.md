@@ -8,6 +8,8 @@ This document describes the development practices, patterns, and conventions use
 |-------|----------|-------------|
 | Test patterns & anti-patterns | [doc/AGENTS_test_patterns.md](doc/AGENTS_test_patterns.md) | Writing/fixing tests, CI failures |
 | Protocol accuracy rules | [doc/AGENTS_protocol_accuracy.md](doc/AGENTS_protocol_accuracy.md) | Protocol tests, wire format, interop debugging |
+| Interop groups & SSH scope | [interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md) | Interop tests, CI interop jobs |
+| SSH cycling prevention | [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md) | Before touching SSH protocol code |
 | AMQP module notes | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | AMQP-specific work |
 | MQTT module notes | [messaging/mqtt/AGENTS.md](messaging/mqtt/AGENTS.md) | MQTT-specific work |
 | STOMP module notes | [messaging/stomp/AGENTS.md](messaging/stomp/AGENTS.md) | STOMP-specific work |
@@ -122,6 +124,21 @@ mvn install -DskipTests -pl '!benchmarks'
 ./gradlew test
 ```
 
+### interop-tests Build Policy
+
+`interop-tests` is **NOT part of the normal build** — a plain `./gradlew test`
+/ `mvn test` never compiles or runs it. It runs only with explicit opt-in
+(`-PskipInteropTests=false` / `-DskipInteropTests=false`) and on CI only in
+dedicated jobs (`interoperability-tests`, `ssh-interop`), enabled by the
+`run-interop` PR label.
+
+**Dependency mirror rule**: the Gradle interop dependency list in the root
+`build.gradle.kts` (`setupInteropTestsModule`) must stay in sync with
+`interop-tests/pom.xml` — same lego modules, same external reference
+implementations. A stale Gradle list broke CI (run 127880780880: 100
+"cannot find symbol" errors). Adding an interop test against a new protocol
+requires updating **both** files.
+
 ### Verification Checklist
 - [ ] `mvn compile -DskipTests -pl '!benchmarks'` succeeds
 - [ ] `./gradlew test` succeeds
@@ -171,6 +188,34 @@ Every module MUST have all files. New modules without these are **non-compliant*
 
 > **Protocol accuracy rules**: See [doc/AGENTS_protocol_accuracy.md](doc/AGENTS_protocol_accuracy.md)
 > **Test patterns**: See [doc/AGENTS_test_patterns.md](doc/AGENTS_test_patterns.md)
+
+---
+
+## Protocol Fix Discipline (SSH lesson)
+
+The SSH interop effort cycled for weeks because fixes were applied from
+**unverified claims** (a fabricated "RFC 8701" citation, wrong GCM nonce
+formulae, conflicting tracking docs that told fixers not to re-evaluate).
+Guardrails, now mandatory for protocol work:
+
+1. **Evidence gate** — a protocol formula is applied only after verification
+   against (a) actual spec text, (b) the reference implementation's source,
+   and (c) live captures. "The docs say" is not evidence.
+2. **Frozen registry** — proven formulae are frozen in
+   `network/ssh/doc/plans/claude-fixes/WIP.md` (FREEZE-F1..F13) with the
+   canonical list in `network/ssh/FINDINGS.md`. Changing a frozen formula
+   requires new evidence **and** a registry update.
+3. **Single source of truth** — one tracking document per effort;
+   README/ARCHITECTURE/COMPLIANCE describe current state only; history
+   lives in `doc/REQUIREMENTS.md` (append-only).
+4. **External findings are hypotheses** — results from any other agent or
+   tool (including earlier sessions) must be re-derived before applying;
+   never cite a document number without opening it.
+5. **Round-trip tests are not proof** — encode→decode in the same codebase
+   passes even when the wire layout is wrong; pin golden vectors from
+   captured reference bytes.
+
+Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md)
 
 ---
 

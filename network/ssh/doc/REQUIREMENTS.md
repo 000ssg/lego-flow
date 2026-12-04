@@ -79,3 +79,39 @@ Run the complete SSH client/server interop matrix (lego-flow, OpenSSH 8.9p1, Apa
 - SFTP: 42 tests (packet types, status codes, file attributes, codec)
 - SCP: 7 tests (server sink/source, file I/O)
 - **Total: 319 tests, all passing**
+
+## Interop CI Scope + Doc Hygiene (2026-12-04)
+
+### Requirements
+- CI must cover lego-flow as client AND server against OpenSSH and MINA
+  (4 cells in the `ssh-interop` job); all other SSH combinations are
+  documented local-only periodic verification
+- Remove cycling-era tracking/analysis docs (conflicting claims, retracted
+  formulae) so only the current-state registry remains
+
+### Design Decisions
+- Cell 1 = this module's `SshOpenSshClientInteropTest` (30 tests,
+  assumption-gated), run by the `ssh-interop` CI job via
+  `./gradlew :network:ssh:test --tests "ssg.legoflow.ssh.SshOpenSshClientInteropTest"`
+- Cells 2-4 live in `interop-tests` (tag `interop-ssh`): OpenSSH CLI → lego
+  (pubkey, in-process server, port 0), lego → MINA (in-process), MINA → lego
+  (in-process)
+- Local-only: MINA↔OpenSSH (`SshOpenSShInteropTest` 21 + `SshAesGcmInteropTest`
+  1, both now assumption-gated), lego↔lego (in-process unit tests), 48-cell
+  matrix (`interop-tests/scripts/ssh-interop.sh`)
+- Deleted 10 cycling-era artifacts: REVIEW_DECISIONS.md,
+  SSH-REVIEW-DECISIONS.md, SSH_IMPLEMENTATION_ANALYSIS.md,
+  SSH_INTEROP_FAILURE_ANALYSIS.md, SSH_INTEROP_TEST_REPORT.md, WIP.md (root —
+  contained retracted 384-byte-padding and be32-GCM-nonce claims),
+  doc/MINA_CHACHA20_INTEROP_NOTES.md, doc/SSH_CHACHA20_INTEROP_FAILURE.md,
+  doc/WHY_REFERENCE_IMPLEMENTATIONS_WERE_REQUIRED.md, and the leaked
+  org/apache/sshd/common/signature/BuiltinSignatures.class
+- AGENTS.md updated: interop scope, freeze-registry pointer
+  (canonical registry `FINDINGS.md` + FREEZE registry in
+  `doc/plans/claude-fixes/WIP.md`), test count 874
+
+### Verification
+- `./gradlew :network:ssh:test` — 874 tests, 0 failures (cell 1 skipped
+  locally without the docker sshd; runs in CI where the container is up)
+- `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh`
+  — cells 2-4: 13/13 PASS

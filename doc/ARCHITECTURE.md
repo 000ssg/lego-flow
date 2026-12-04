@@ -538,13 +538,32 @@ JaCoCo is configured as an optional profile (`jacoco-coverage`) to avoid blockin
 
 ### Interoperability Test Infrastructure
 
-Docker Compose provides reference server implementations:
-- **nginx:alpine** — HTTP/1.1 reference server (port 8080)
-- **eclipse-mosquitto** — MQTT broker (port 1883)
-- **redis:7-alpine** — Redis in-memory store (port 6379)
-- **postgres:17-alpine** — PostgreSQL database (port 5432)
+The `interop-tests` module is **excluded from the normal build** (opt-in:
+`-PskipInteropTests=false` / `-DskipInteropTests=false`) and runs on CI only
+in dedicated jobs gated by the `run-interop` PR label. Its Gradle
+configuration in the root `build.gradle.kts` mirrors `interop-tests/pom.xml`
+(adding an interop test against a new module or reference library requires
+updating both).
 
-Service health checks wait for container readiness before test execution. Environment variables passed to Maven/Gradle configure target addresses.
+Tests are split into JUnit tag groups, each with its own Docker Compose file
+(so groups never share containers): `interop-messaging-core`
+(artemis/rabbitmq/mosquitto), `interop-kafka` (Kafka KRaft), `interop-wamp`
+(crossbar), and `interop-ssh`. `interop-rest` holds the remaining existing
+interop tests and has no CI job (local-only).
+
+The SSH scope (`ssh-interop` job) covers lego-flow in both roles against
+both reference stacks:
+
+| Cell | Client | Server |
+|------|--------|--------|
+| 1 | lego-flow | OpenSSH 8.9p1 (Docker, port 2222) |
+| 2 | OpenSSH CLI (pubkey) | lego-flow (in-process) |
+| 3 | lego-flow | Apache MINA SSHD (in-process) |
+| 4 | Apache MINA SSHD | lego-flow (in-process) |
+
+All other SSH combinations (MINA↔OpenSSH, the 48-cell cipher/kex matrix)
+are local-only periodic verification. Full command table:
+[interop-tests/doc/ci-groups.md](../interop-tests/doc/ci-groups.md).
 
 ### Benchmark Infrastructure
 

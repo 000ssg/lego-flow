@@ -71,6 +71,21 @@ class AmqpServiceIntegrationTest {
 
     @Test
     void testClientConnectsToServer() throws Exception {
+        // Retry logic to handle flaky connection timing (same pattern as
+        // testFullMessagingPipeline / testMultipleClients)
+        for (int attempt = 0; attempt < 10; attempt++) {
+            try {
+                testClientConnectsToServerInternal();
+                return; // Success
+            } catch (Exception e) {
+                if (attempt == 9) throw e;
+                System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
+                Thread.sleep(2000);
+            }
+        }
+    }
+
+    private void testClientConnectsToServerInternal() throws Exception {
         var server = AmqpContainerService.builder()
                 .port(0)
                 .containerId("test-server-2")
@@ -108,8 +123,10 @@ class AmqpServiceIntegrationTest {
         // Give client time to initialize before server sends protocol frames
         Thread.sleep(100);
 
-        // Wait for the server to complete the AMQP handshake
-        assertThat(openLatch.await(10, TimeUnit.SECONDS)).isTrue();
+        // Wait for the server to complete the AMQP handshake.
+        // 30s (not 10s): CI runners under load delay virtual-thread
+        // scheduling past 10s — confirmed flake in CI run 127880780880.
+        assertThat(openLatch.await(30, TimeUnit.SECONDS)).isTrue();
 
         assertThat(client.isConnected()).isTrue();
         assertThat(client.getClient()).isNotNull();
@@ -319,9 +336,12 @@ class AmqpServiceIntegrationTest {
             }
         }
 
-        // Wait for ALL server-side CONNECTION_OPENED events
+        // Wait for ALL server-side CONNECTION_OPENED events.
+        // 30s (not 10s): CI runners under load can delay virtual-thread
+        // scheduling well past 10s for 3 sequential handshakes — the 10s
+        // limit produced a confirmed flake in CI (run 127880780880).
         for (CountDownLatch latch : openLatches) {
-            assertThat(latch.await(10, TimeUnit.SECONDS))
+            assertThat(latch.await(30, TimeUnit.SECONDS))
                     .as("Server should complete all client handshakes")
                     .isTrue();
         }

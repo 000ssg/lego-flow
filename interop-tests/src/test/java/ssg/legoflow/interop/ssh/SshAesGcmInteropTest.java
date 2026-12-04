@@ -7,6 +7,8 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.cipher.BuiltinCiphers;
 import org.junit.jupiter.api.*;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -14,15 +16,13 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Gate test: forces the MINA client to negotiate <b>aes128-gcm@openssh.com</b> against
- * OpenSSH sshd, proving that aes128-gcm interop works in this environment.
+ * Gate test: forces the MINA client to negotiate <b>aes128-gcm@openssh.com</b>
+ * against OpenSSH sshd, proving that aes128-gcm interop works end-to-end.
  *
- * <p>Also serves as the reference for the AES-GCM nonce construction that lego-flow
- * must match (see network/ssh/doc/plans/claude-fixes/WIP.md): 12-byte IV verbatim,
- * last 8 bytes = big-endian packet counter, first packet uses the raw IV, counter
- * incremented after each packet.
- *
- * <p>Prerequisite: OpenSSH sshd on interop.sshd.port (default 2222).
+ * <p><b>Scope: local-only periodic verification — NOT part of CI.</b> Skipped
+ * (assumption) when no OpenSSH sshd is reachable on interop.sshd.port
+ * (default 2222). The AES-GCM nonce construction is frozen in
+ * {@code network/ssh/FINDINGS.md} (FREEZE registry).
  */
 @Tag("interop-rest")
 class SshAesGcmInteropTest {
@@ -32,10 +32,33 @@ class SshAesGcmInteropTest {
     private static final String SSHD_USER = System.getProperty("interop.sshd.user", "legoflow");
     private static final String SSHD_PASSWORD = System.getProperty("interop.sshd.password", "legoflow");
 
+    // Skip (assumption) when no OpenSSH sshd is reachable — local-only test
+    private static boolean sshdAvailable = false;
+
     private SshClient sshClient;
+
+    @BeforeAll
+    static void checkSshdAvailability() {
+        try (var socket = new java.net.Socket(SSHD_HOST, SSHD_PORT)) {
+            socket.setSoTimeout(3000);
+            java.io.InputStream in = socket.getInputStream();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            int b;
+            while ((b = in.read()) != '\n' && b != -1) {
+                baos.write(b);
+            }
+            String version = baos.toString(StandardCharsets.UTF_8);
+            sshdAvailable = version.startsWith("SSH-2.0-");
+        } catch (IOException e) {
+            sshdAvailable = false;
+        }
+    }
 
     @BeforeEach
     void setUp() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(sshdAvailable,
+                "OpenSSH server not available at " + SSHD_HOST + ":" + SSHD_PORT
+                        + " (local-only periodic test — start the Docker sshd to run it)");
         sshClient = SshClient.setUpDefaultClient();
         sshClient.setServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE);
         // Force aes128-gcm@openssh.com — the only cipher the client offers,
