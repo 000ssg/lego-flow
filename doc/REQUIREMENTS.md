@@ -1496,6 +1496,7 @@ isChachaNegotiated, stale "state[14]" comments).
   instability is observed
 - The 429 retry loop did NOT fire (gradle never exited, so the loop
   could not iterate)
+- Refined analysis in the 2026-12-04 addendum below
 
 ### Design Decisions
 - Deleted the two debug test classes (same category as the untracked
@@ -1534,3 +1535,41 @@ isChachaNegotiated, stale "state[14]" comments).
   probe turn every CI build red; the probe + assumeTrue pattern
   (`SshOpenSshLiveTest.isSshdAvailable()`) is the house style for the
   few legitimate live-ssh dev tests
+
+## 2026-12-04 (addendum): CI 127964976985 refined diagnosis — cold-cache run + CPU-heavy tail; build timeout raised
+
+### Refined Diagnosis
+- The 47-minute stall was a **one-time cold-cache penalty**, not a
+  Gradle deadlock. The 8b34fea8 build.gradle.kts change (interoptests
+  mirror) changed the `hashFiles('**/*.gradle.kts')` actions-cache key;
+  the prefix-fallback restore returned mostly dependency cache, so
+  nearly every test task ran FRESH on all three platforms (a normal
+  cache-warm run restores most test results FROM-CACHE and finishes in
+  2-3 minutes). On 2-vCPU runners with --parallel, the CPU-heavy tail
+  suites — :lego-flow-mysql:test (in-process server+client integration,
+  measured ~15+ minutes of multi-core CPU locally, sustained ~130% CPU)
+  above all — then take tens of minutes of wall time while the rest of
+  the output is silent, which reads as an eternal loop
+- The ssh debug test failures (removed above) compounded this: they made
+  the build red, so the slow tail ran on the failure path with no
+  progress output
+- Consequence: a 45-minute build-job timeout would have failed a
+  legitimate one-time cold run (this penalty recurs with every
+  build-script change)
+
+### Design Decisions
+- Build job `timeout-minutes` raised 45 → 90 to absorb one-time cold
+  runs; all other hardening (tight 429 retry, retry deadline, log
+  upload, --continue) unchanged
+
+### Verification
+- ci.yml YAML-validated
+
+### Knowledge Captured
+- Any edit to a `*.gradle.kts` file invalidates the CI actions-cache
+  key and forces a one-time near-cold full test run; expect a slow
+  (not hung) first run after build-script changes, and it returns to
+  the 2-3 minute warm state on the next run
+- :lego-flow-mysql:test is the heaviest test suite in the repo
+  (in-process MySQL server+client integration); it dominates the tail
+  of any --parallel cold run on small runners

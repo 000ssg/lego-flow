@@ -29,8 +29,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Hard backstop: the GitHub default is 360 minutes. A hung test or a
     # wedged Gradle run must surface as a clear timeout, not a 47-minute
-    # mystery (CI run 127964976985).
-    timeout-minutes: 45
+    # mystery (CI run 127964976985). 90 (not 45) because ANY build-script
+    # change invalidates the Gradle build-cache key and forces a one-time
+    # near-cold full test run, which on a 2-vCPU runner + --parallel takes
+    # well over 45 minutes (the CPU-heavy :lego-flow-mysql suite dominates
+    # the tail). Normal runs are cache-warm and take a few minutes.
+    timeout-minutes: 90
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-latest]
