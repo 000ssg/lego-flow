@@ -2084,3 +2084,72 @@ existed) — the watchdog below is what makes the next occurrence diagnosable.
 - `./gradlew :lego-flow-dns:test --rerun-tasks` — green (428 tests).
 - `mvn -B test -pl network/dns` — 428 tests, 0 failures, 4 skipped
   (assumption-gated, same as CI).
+
+## 2026-12-05: CI run 128551267005 — Coverage Gate failure (mqtt SessionExpiryTest race); DP/DF/service enforcement effort planned
+
+### Request
+- CI run 128551267005: the `Coverage Gate` job failed while every Build &
+  Test job (ubuntu/macos/windows) was green. Diagnose from the provided log
+  and account for it in the new DP/DF/service enforcement effort.
+
+### Diagnosis
+- The gate failed on `:lego-flow-mqtt:test`, not on any coverage threshold:
+  `SessionExpiryTest > testCleanSessionRemovedOnDisconnect()` —
+  `AssertionError` at `SessionExpiryTest.java:72` (363 tests completed,
+  1 failed). The same test passed in the ubuntu build job of the same run,
+  so this is a load-sensitive race exposed by the gate job's full-suite
+  run under JaCoCo instrumentation.
+- Race: the broker's `disconnectClient` removed the client from the
+  `connectedClients` registry (line 510) *before* dropping the clean session
+  from the `sessions` store (line 547). The test polled the registry, and —
+  ignoring the poll's boolean result (met vs timed out) — hard-asserted
+  session removal the instant after: a window in which the broker thread
+  (slowed by instrumentation + parallel CI load) had completed the registry
+  removal but not yet the session removal, plus a silent 3 s poll timeout
+  falling through into the same assert.
+
+### Fix
+- `MqttBroker.disconnectClient`: the clean session is now removed from the
+  session store *before* the connection leaves the registry, so an observer
+  that no longer sees the client must already see the settled session store;
+  both removals are conditional on the exact session/connection
+  (`remove(key, value)`), which also fixes a latent same-ID reconnect race
+  where a late disconnect of an old connection could drop the newer one.
+- `SessionExpiryTest.testCleanSessionRemovedOnDisconnect`: the ignored
+  `waitForCondition` result is replaced with asserted polling budgets
+  (`assertThatCondition`) for both the registry and the session store.
+- Rule of thumb recorded for the enforcement effort: the Coverage Gate job
+  runs the whole suite under JaCoCo, so any test that instant-asserts a
+  state transition right after a poll will eventually fail there — the
+  layered L1–L4 test model in the effort plan mandates latch/condition-based
+  verification.
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — BUILD SUCCESSFUL.
+- `SessionExpiryTest` stress: 25/25 `cleanTest`+`test` iterations green.
+
+### DP/DF/service enforcement effort (planned)
+- New effort to unify protocol implementations on the DP/DF/service
+  paradigm, keeping a direct-sockets variant only where a *measured*
+  performance/resource delta justifies it (negligible delta ⇒ service
+  branch becomes the sole implementation). Evaluation techniques and
+  results are documented as proof of decision (tagged
+  `TransportEvaluationTest` harness per module).
+- Plan: `doc/plans/enforce_dpdf/PLAN.md` (decision rule, A/B methodology,
+  L1–L4 layered-test model, 19 phases, documentation map, CI/coverage
+  considerations); execution/decisions tracked in
+  `doc/plans/enforce_dpdf/WIP.md`.
+- Survey (2026-12-05, src/main): 18 protocol modules carry direct
+  (blocking-socket) branches — ssh, dns, ldap, snmp, syslog, modbus, ftp,
+  telnet-gateway, mysql, postgresql, redis, smtp, imap, coap, upnp, rtsp,
+  sip, rtp — and no protocol module uses `Selector`/`SocketChannel`.
+  messaging/{amqp,kafka,stomp,nats,mqtt,xmpp,wamp}, web/*, rpc/*,
+  network/cluster/* are already service-only and serve as the pattern
+  reference.
+- Work is split one protocol per phase, starting with **network/ssh** as
+  the reference (latest fixed/reliable solution: 48/48 interop matrix,
+  frozen formulae FREEZE-F1..F13 in `network/ssh/FINDINGS.md`); phases 2–18
+  cover the remaining socket modules in risk order; phase 19 delivers the
+  root unifying document (`doc/DPDF_TRANSPORT.md`) and the separate,
+  substantiated effort summary (`doc/plans/enforce_dpdf/SUMMARY.md`), with
+  per-module info distributed into module AGENTS.md/ARCHITECTURE.md docs.
