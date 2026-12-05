@@ -477,7 +477,7 @@ The integration points differ enough that a shared module would add coupling wit
 - [modbus](../network/modbus/doc/ARCHITECTURE.md)
 - [ssh](../network/ssh/doc/ARCHITECTURE.md)
 - [ftp](../network/ftp/doc/ARCHITECTURE.md)
-- [terminals](../network/terminals/docs/plan.md) (plan)
+- [terminals](../network/terminals/README.md)
 - [terminals-base](../network/terminals/terminals-base/doc/ARCHITECTURE.md)
 - [vt52](../network/terminals/vt52/doc/ARCHITECTURE.md)
 - [vt100](../network/terminals/vt100/doc/ARCHITECTURE.md)

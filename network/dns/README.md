@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-25-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -105,16 +105,16 @@ DnsMessage response = doh.send(DnsMessage.query("example.com", RecordType.A));
 ## Package Structure
 
 ```
-ssg.legoflow.network.dns/
-├── protocol/          -- Wire format: DnsMessage, DnsHeader, DnsName, DnsCodec, DnsRecord,
+- ssg.legoflow.network.dns/
+    - protocol/ — Wire format: DnsMessage, DnsHeader, DnsName, DnsCodec, DnsRecord,
 |                         DnsQuestion, RecordType, RecordClass, OpCode, ResponseCode
-├── rdata/             -- Typed RDATA: sealed RData interface + 19 record type implementations
-│   └── dnssec/        -- DNSSEC utilities: DnssecValidator, TypeBitMaps
-├── server/            -- DNS server: DnsServer (UDP+TCP), DnsHandler, AuthoritativeZone, ZoneFile
-├── resolver/          -- Resolvers: DnsResolver interface, StubResolver, RecursiveResolver, DnsCache
-├── client/            -- Client: DnsClient (UDP+TCP, sync+async), DnsLookup (high-level convenience)
-├── transport/         -- Transports: UdpTransport, TcpTransport, DohTransport, DotTransport
-└── demo/              -- Demo applications: DnsServerDemo, ZoneManagementDemo
+    - rdata/ — Typed RDATA: sealed RData interface + 19 record type implementations
+    - dnssec/ — DNSSEC utilities: DnssecValidator, TypeBitMaps
+    - server/ — DNS server: DnsServer (UDP+TCP), DnsHandler, AuthoritativeZone, ZoneFile
+    - resolver/ — Resolvers: DnsResolver interface, StubResolver, RecursiveResolver, DnsCache
+    - client/ — Client: DnsClient (UDP+TCP, sync+async), DnsLookup (high-level convenience)
+    - transport/ — Transports: UdpTransport, TcpTransport, DohTransport, DotTransport
+    - demo/ — Demo applications: DnsServerDemo, ZoneManagementDemo
 ```
 
 ## Demo Applications
@@ -136,4 +136,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

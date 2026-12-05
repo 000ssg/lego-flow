@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-412-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
@@ -99,16 +99,16 @@ renderingControl.setMute(0, "Master", false);
 ## Package Structure
 
 ```
-ssg.legoflow.upnp/
-├── ssdp/              — SSDP discovery (M-SEARCH, NOTIFY, device advertisements)
-├── device/            — Device/service description model, UDN, device types
-├── soap/              — SOAP envelope construction, action invocation, fault handling
-├── gena/              — GENA event subscription and notification
-├── dlna/              — DLNA profiles, protocolInfo, media format negotiation
-├── mediaserver/       — Media server (ContentDirectory, ConnectionManager)
-├── mediarenderer/     — Media renderer (AVTransport, RenderingControl)
-├── controlpoint/      — Control point orchestration (discover, describe, invoke, subscribe)
-└── demo/              — Demo applications and examples
+- ssg.legoflow.upnp/
+    - ssdp/ — SSDP discovery (M-SEARCH, NOTIFY, device advertisements)
+    - device/ — Device/service description model, UDN, device types
+    - soap/ — SOAP envelope construction, action invocation, fault handling
+    - gena/ — GENA event subscription and notification
+    - dlna/ — DLNA profiles, protocolInfo, media format negotiation
+    - mediaserver/ — Media server (ContentDirectory, ConnectionManager)
+    - mediarenderer/ — Media renderer (AVTransport, RenderingControl)
+    - controlpoint/ — Control point orchestration (discover, describe, invoke, subscribe)
+    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
@@ -153,9 +153,9 @@ This module depends on:
 
 ---
 
-**Part of the [Lego Flow](../README.md) framework.**
+**Part of the [Lego Flow](README.md) framework.**
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](README.md) | [Root Architecture](doc/ARCHITECTURE.md)

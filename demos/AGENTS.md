@@ -1,7 +1,7 @@
 
 # demos — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -17,20 +17,20 @@ The `demos` module contains end-to-end integration demos exercising cross-module
 Demos are organized by protocol area using sub-packages that mirror the source module paths:
 
 ```
-demos/
-├── src/main/java/ssg/legoflow/
-│   ├── blocks/demo/              — blocks module demos
-│   ├── database/redis/demo/      — redis module demos
-│   ├── ftp/demo/                 — ftp module demos
-│   ├── network/
-│   │   ├── terminals/base/demo/  — terminals-base demos
-│   │   ├── terminals/vt52/demo/  — VT52 terminal demos
-│   │   ├── terminals/vt100/demo/ — VT100 terminal demos
-│   │   ├── terminals/...         — all terminal type demos
-│   │   ├── telnet/base/demo/     — telnet-base demos
-│   │   └── telnet/gateway/demo/  — telnet-gateway demos
-│   └── ...
-└── src/test/java/ssg/legoflow/   — mirrored test packages
+- demos/
+    - src/main/java/ssg/legoflow/
+    - blocks/demo/ — blocks module demos
+    - database/redis/demo/ — redis module demos
+    - ftp/demo/ — ftp module demos
+    - network/
+        - terminals/base/demo/ — terminals-base demos
+        - terminals/vt52/demo/ — VT52 terminal demos
+        - terminals/vt100/demo/ — VT100 terminal demos
+        - terminals/... — all terminal type demos
+        - telnet/base/demo/ — telnet-base demos
+        - telnet/gateway/demo/ — telnet-gateway demos
+    - ...
+    - src/test/java/ssg/legoflow/ — mirrored test packages
 ```
 
 ### Rules

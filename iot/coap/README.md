@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-157-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
@@ -82,16 +82,16 @@ client.put("/firmware", firmware, ContentFormat.APPLICATION_OCTET_STREAM);
 ## Package Structure
 
 ```
-ssg.legoflow.coap/
-├── server/            — CoAP server: resource registry, request dispatch, response building
-├── client/            — CoAP client: request construction, response handling, observe management
-├── message/           — Message model: CON/NON/ACK/RST types, options, codes, Message ID
-├── resource/          — Resource abstraction: URI paths, handlers, content format negotiation
-├── observe/           — Observe engine (RFC 7641): observer registry, notification delivery
-├── block/             — Blockwise transfer (RFC 7959): Block1/Block2 assembly, size negotiation
-├── discovery/         — Resource discovery: /.well-known/core, CoRE Link Format (RFC 6690)
-├── reliability/       — Retransmission, deduplication, congestion control
-└── demo/              — Demo applications and examples
+- ssg.legoflow.coap/
+    - server/ — CoAP server: resource registry, request dispatch, response building
+    - client/ — CoAP client: request construction, response handling, observe management
+    - message/ — Message model: CON/NON/ACK/RST types, options, codes, Message ID
+    - resource/ — Resource abstraction: URI paths, handlers, content format negotiation
+    - observe/ — Observe engine (RFC 7641): observer registry, notification delivery
+    - block/ — Blockwise transfer (RFC 7959): Block1/Block2 assembly, size negotiation
+    - discovery/ — Resource discovery: /.well-known/core, CoRE Link Format (RFC 6690)
+    - reliability/ — Retransmission, deduplication, congestion control
+    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
@@ -110,9 +110,9 @@ This module depends on:
 
 ---
 
-**Part of the [Lego Flow](../README.md) framework.**
+**Part of the [Lego Flow](README.md) framework.**
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](README.md) | [Root Architecture](doc/ARCHITECTURE.md)

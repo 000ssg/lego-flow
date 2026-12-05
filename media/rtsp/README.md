@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-203-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -67,12 +67,12 @@ InterleavedFrame decoded = InterleavedFrameCodec.decode(ByteBuffer.wrap(encoded)
 ## Package Structure
 
 ```
-ssg.legoflow.media.rtsp/
-├── protocol/          — Codec, request/response records, headers, methods, status codes, transport/range headers
-├── server/            — RTSP server, handler, session, stream controller, media source
-├── client/            — RTSP client, session tracking, setup result
-├── interleaved/       — RTP-over-TCP binary frame interleaving
-└── demo/              — Streaming server and client playback demos
+- ssg.legoflow.media.rtsp/
+    - protocol/ — Codec, request/response records, headers, methods, status codes, transport/range headers
+    - server/ — RTSP server, handler, session, stream controller, media source
+    - client/ — RTSP client, session tracking, setup result
+    - interleaved/ — RTP-over-TCP binary frame interleaving
+    - demo/ — Streaming server and client playback demos
 ```
 
 ## Demo Applications

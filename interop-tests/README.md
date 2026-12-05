@@ -61,7 +61,7 @@ absent):
 |-------------|----------|-------|
 | MINA client ↔ OpenSSH (21 tests) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshOpenSShInteropTest"` | Docker OpenSSH on 2222 |
 | MINA client → OpenSSH, aes128-gcm (1 test) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshAesGcmInteropTest"` | Docker OpenSSH on 2222 |
-| lego ↔ lego (in-process) | part of the normal build (`./gradlew :network:ssh:test`) | nothing |
+| lego ↔ lego (in-process) | part of the normal build (`./gradlew :lego-flow-ssh:test`) | nothing |
 | OpenSSH CLI ↔ lego server, 48-cell cipher/kex matrix | `./scripts/ssh-interop.sh` | Docker OpenSSH + local `ssh` |
 
 The frozen wire-format formulas these cells validate are documented in

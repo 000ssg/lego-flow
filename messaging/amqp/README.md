@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-282-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -111,20 +111,20 @@ var config = ClientConfig.builder()
 ## Package Structure
 
 ```
-ssg.legoflow.messaging.amqp/
-├── client/            — Client: connect, session, sender/receiver links, SASL
-├── client/service/    — AmqpClientService (DP/DF-based service wrapper)
-├── container/         — Container (server): accept, route, session/link management
-├── container/service/ — AmqpContainerService (DP/DF-based service wrapper)
-├── common/            — Constants, error conditions, connection state, exceptions, event listener
-├── delivery/          — Delivery tracking, delivery states (sealed), codec
-├── link/              — Sender and receiver links with credit-based flow control
-├── message/           — Message model (7 sections), message codec, header, properties
-├── sasl/              — SASL mechanisms (ANONYMOUS, PLAIN, EXTERNAL), authenticator
-├── session/           — Session multiplexing, flow control windows, link registry
-├── transport/         — Frame codec, performative codec, transport SPI, PipelineTransport
-├── types/             — AMQP type system (22 types), binary codec, descriptors
-└── demo/              — Demo applications and examples
+- ssg.legoflow.messaging.amqp/
+    - client/ — Client: connect, session, sender/receiver links, SASL
+    - client/service/ — AmqpClientService (DP/DF-based service wrapper)
+    - container/ — Container (server): accept, route, session/link management
+    - container/service/ — AmqpContainerService (DP/DF-based service wrapper)
+    - common/ — Constants, error conditions, connection state, exceptions, event listener
+    - delivery/ — Delivery tracking, delivery states (sealed), codec
+    - link/ — Sender and receiver links with credit-based flow control
+    - message/ — Message model (7 sections), message codec, header, properties
+    - sasl/ — SASL mechanisms (ANONYMOUS, PLAIN, EXTERNAL), authenticator
+    - session/ — Session multiplexing, flow control windows, link registry
+    - transport/ — Frame codec, performative codec, transport SPI, PipelineTransport
+    - types/ — AMQP type system (22 types), binary codec, descriptors
+    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
@@ -147,4 +147,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

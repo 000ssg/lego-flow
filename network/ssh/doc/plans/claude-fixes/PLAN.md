@@ -1,7 +1,7 @@
 # SSH Interop Compliance Fix — Plan
 
 > Companion to [WIP.md](WIP.md) (live progress/decisions). This is the static plan; WIP.md is the moving log.
-> Branch: `cleanup-protocols`. RFC library: [../rfcs/](../rfcs/).
+> Branch: `cleanup-protocols`. RFC library: [../rfcs/](../../rfcs/).
 
 ## 0. Why prior efforts cycled
 

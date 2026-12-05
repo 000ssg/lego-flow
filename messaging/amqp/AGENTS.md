@@ -1,6 +1,6 @@
 # messaging / amqp — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -95,16 +95,16 @@ The container's `handleConnection(AmqpTransport)` method is public, allowing dir
 
 ### AMQP-Specific Testing
 
-**`AmqpEventListener`** — fires at `CONNECTION_STARTED`, `CONNECTION_OPENED`, `SESSION_CREATED`, `LINK_ATTACHED`. Use `AmqpEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, connectionId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
+**`AmqpEventListener`** — fires at `CONNECTION_STARTED`, `CONNECTION_OPENED`, `SESSION_CREATED`, `LINK_ATTACHED`. Use `AmqpEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, connectionId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
 
-**In-memory transport** — `InMemoryTransport.createPair()` creates two linked transports. Use `AmqpContainer.handleConnection(transport)` to inject the server side. For in-process tests requiring two threads, run the server on a **platform thread** (`Thread.ofPlatform().start()`) to avoid carrier thread starvation on CI. (See [doc/AGENTS_test_patterns.md](../doc/AGENTS_test_patterns.md) §8-9.)
+**In-memory transport** — `InMemoryTransport.createPair()` creates two linked transports. Use `AmqpContainer.handleConnection(transport)` to inject the server side. For in-process tests requiring two threads, run the server on a **platform thread** (`Thread.ofPlatform().start()`) to avoid carrier thread starvation on CI. (See [doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md) §8-9.)
 
 **Load-flake protection in service integration tests** — `AmqpServiceIntegrationTest` retry loops must catch `Exception | AssertionError` (a failed latch assertion is an `Error`, so a `catch (Exception)` loop never retried a flaky assertion and failed the test on the first flaky attempt), and the `*Internal` methods must clean up server/clients in `try/finally` (a leaked server from a failed attempt pollutes the next retry). Client `.timeout(...)` must match the server-side latch budget (30 s) so a slow-but-alive handshake is not killed client-side while the server is still counting it.
 
-**Buffer clearing** — AMQP frame handlers reuse `ByteBuffer` instances. Always call `clear()` after reading before reusing the buffer for the next `readFully()` call. (See [doc/AGENTS_protocol_accuracy.md](../doc/AGENTS_protocol_accuracy.md) §10.)
+**Buffer clearing** — AMQP frame handlers reuse `ByteBuffer` instances. Always call `clear()` after reading before reusing the buffer for the next `readFully()` call. (See [doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md) §10.)
 
-> **General test patterns**: See [../doc/AGENTS_test_patterns.md](../doc/AGENTS_test_patterns.md)
-> **Protocol accuracy rules**: See [../doc/AGENTS_protocol_accuracy.md](../doc/AGENTS_protocol_accuracy.md)
+> **General test patterns**: See [../doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md)
+> **Protocol accuracy rules**: See [../doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md)
 
 ### AMQP Service Integration Tests
 

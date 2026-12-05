@@ -49,7 +49,7 @@ reference stacks (OpenSSH, Apache MINA SSHD)**, in the dedicated
 
 The `interoperability-tests` job does **not** run SSH; the `ssh-interop` job
 starts the OpenSSH container (needed by cell 1), runs cell 1 via
-`./gradlew :network:ssh:test --tests "*SshOpenSshClientInteropTest"`, then
+`./gradlew :lego-flow-ssh:test --tests "*SshOpenSshClientInteropTest"`, then
 cells 2-4 via `./gradlew :interop-tests:test -PskipInteropTests=false
 -Pinterop.group=interop-ssh`.
 
@@ -63,7 +63,7 @@ skipped, never failed.
 |-------------|-----------|---------------|
 | MINA client ↔ OpenSSH (21 tests) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshOpenSShInteropTest"` | Docker OpenSSH on `interop.sshd.port` (default 2222): `docker compose -f interop-tests/docker-compose.core.yml up -d sshd` |
 | MINA client → OpenSSH, aes128-gcm forced (1 test) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshAesGcmInteropTest"` | same as above |
-| lego client ↔ lego server (in-process) | part of the normal build: `./gradlew :network:ssh:test` | nothing (in-process) |
+| lego client ↔ lego server (in-process) | part of the normal build: `./gradlew :lego-flow-ssh:test` | nothing (in-process) |
 | OpenSSH CLI ↔ lego server, full cipher/kex matrix (48 cells) | `interop-tests/scripts/ssh-interop.sh` | Docker OpenSSH + local `ssh`/`ssh-keygen` |
 
 The frozen wire-format formulas these cells validate live in

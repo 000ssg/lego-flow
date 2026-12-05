@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-201-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -112,13 +112,13 @@ try (var server = new SmtpServer("localhost", 2525)) {
 ## Package Structure
 
 ```
-ssg.legoflow.email.smtp/
-├── protocol/          -- SMTP command/reply codec, ESMTP extensions, dot-stuffing, enhanced status codes
-├── auth/              -- SASL authentication: PLAIN, LOGIN, CRAM-MD5, XOAUTH2
-├── server/            -- SMTP server: session state machine, relay config, message store, handler
-├── client/            -- SMTP client: connection management, DATA/BDAT transfer, MessageSubmission
-├── dsn/               -- Delivery Status Notifications: report model and MIME generator
-└── demo/              -- Demo applications and examples
+- ssg.legoflow.email.smtp/
+    - protocol/ — SMTP command/reply codec, ESMTP extensions, dot-stuffing, enhanced status codes
+    - auth/ — SASL authentication: PLAIN, LOGIN, CRAM-MD5, XOAUTH2
+    - server/ — SMTP server: session state machine, relay config, message store, handler
+    - client/ — SMTP client: connection management, DATA/BDAT transfer, MessageSubmission
+    - dsn/ — Delivery Status Notifications: report model and MIME generator
+    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications

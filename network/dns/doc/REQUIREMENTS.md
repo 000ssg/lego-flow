@@ -153,7 +153,7 @@
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
-- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)
+- [Root README](../../README.md) | [Root Architecture](../../../doc/ARCHITECTURE.md)
 
 ---
 

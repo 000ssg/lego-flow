@@ -44,17 +44,17 @@ terminal.addEventListener(event -> {
 ## Architecture
 
 ```
-Terminal (interface)
-├── AbstractTerminal — escape parser, control chars, CSI, events
-│   ├── VT100Terminal — VT100 protocol + DEC private modes + SGR
-│   │   ├── VT200Terminal — video reverse, function keys
-│   │   │   └── VT400Terminal — 2-window, extended SGR, scroll history
-│   │   │       └── VT500Terminal — DEC charsets, window commands
-│   │   └── ANSITerminal — ANSI X3.64 (no DEC private)
-│   │       └── XTERMTerminal — 256/true color, mouse, bracketed paste
-│   └── VT52Terminal — independent, ESC+letter commands
-├── TerminalFactory — registry lookup by type string
-└── TerminalConfig — immutable configuration
+- Terminal (interface)
+    - AbstractTerminal — escape parser, control chars, CSI, events
+    - VT100Terminal — VT100 protocol + DEC private modes + SGR
+        - VT200Terminal — video reverse, function keys
+            - VT400Terminal — 2-window, extended SGR, scroll history
+                - VT500Terminal — DEC charsets, window commands
+        - ANSITerminal — ANSI X3.64 (no DEC private)
+            - XTERMTerminal — 256/true color, mouse, bracketed paste
+    - VT52Terminal — independent, ESC+letter commands
+    - TerminalFactory — registry lookup by type string
+    - TerminalConfig — immutable configuration
 ```
 
 ## Documentation

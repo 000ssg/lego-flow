@@ -178,30 +178,13 @@ TCP delivers an arbitrary byte stream, not message-aligned buffers. A single `re
 
 All ByteBuffer-based codecs in the HTTP module follow the same accumulator pattern (originally established by `Http2FrameCodec` in the http2 module):
 
-```
-┌─────────────────────────────────────────────┐
-│  Codec (ChunkedCodec / WebSocketFrameCodec  │
-│         / HttpProtocolCodec)                 │
-│                                              │
-│  ByteBuffer accumulator                      │
-│  ┌────────────────────────────┐              │
-│  │ leftover from previous call│              │
-│  └────────────────────────────┘              │
-│           │                                  │
-│           ▼                                  │
-│  combineWithAccumulator(newInput)            │
-│  ┌────────────────────────────────────┐      │
-│  │ accumulator bytes + new bytes      │      │
-│  └────────────────────────────────────┘      │
-│           │                                  │
-│           ▼                                  │
-│  Parse complete protocol units               │
-│  (chunks / frames / HTTP messages)           │
-│           │                                  │
-│           ▼                                  │
-│  Save remainder back into accumulator        │
-│  Return parsed units (or null if incomplete) │
-└─────────────────────────────────────────────┘
+```mermaid
+graph TD
+  A["Codec<br/>(ChunkedCodec / WebSocketFrameCodec / HttpProtocolCodec)"] --> B["ByteBuffer accumulator<br/>(leftover from previous call)"]
+  B --> C["combineWithAccumulator(newInput)<br/>(accumulator bytes + new bytes)"]
+  C --> D["Parse complete protocol units<br/>(chunks / frames / HTTP messages)"]
+  D --> E["Save remainder back into accumulator"]
+  E --> F["Return parsed units<br/>(or null if incomplete)"]
 ```
 
 Each codec provides three accumulator-related members:
@@ -241,7 +224,7 @@ Existing non-streaming methods (`parseRequest()`, `parseResponse()`, `decodeFram
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 

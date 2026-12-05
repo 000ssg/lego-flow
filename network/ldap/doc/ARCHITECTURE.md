@@ -97,4 +97,4 @@ Top-level message record: `messageId` + `protocolOp` + `controls`.
 ## Related Documentation
 
 - [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)

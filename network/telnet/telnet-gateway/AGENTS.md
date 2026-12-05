@@ -1,6 +1,6 @@
 # network / telnet / gateway — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 

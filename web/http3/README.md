@@ -10,33 +10,15 @@ Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                Http3Server / Http3Client                 │
-│            (entry points, connection accept)              │
-├─────────────────────────────────────────────────────────┤
-│                    Http3Connection                        │
-│     (stream dispatch, settings, GOAWAY, Alt-Svc)         │
-├───────────────────────┬─────────────────────────────────┤
-│  Http3StreamManager   │       Http3Feature               │
-│  (stream lifecycle,   │  (HttpFeatureCategory.HTTP3,     │
-│   request/response)   │   Alt-Svc discovery)             │
-├───────────────────────┴─────────────────────────────────┤
-│                 Http3RequestAdapter                       │
-│   (pseudo-header → HttpRequest → HttpRouter → response   │
-│    → HEADERS + DATA frames)                              │
-├─────────────────────────────────────────────────────────┤
-│              QpackEncoder / QpackDecoder                  │
-│   (static table, dynamic table, encoder/decoder streams) │
-├─────────────────────────────────────────────────────────┤
-│                   HTTP/3 Framing                         │
-│        (DATA, HEADERS, CANCEL_PUSH, SETTINGS,            │
-│         PUSH_PROMISE, GOAWAY, MAX_PUSH_ID)               │
-├─────────────────────────────────────────────────────────┤
-│                  QUIC Transport Layer                     │
-│     (connection, streams, packets, loss recovery,        │
-│      congestion control, 0-RTT, migration)               │
-└─────────────────────────────────────────────────────────┘
+```mermaid
+graph TD
+  A["Http3Server / Http3Client<br/>(entry points, connection accept)"] --> B["Http3Connection<br/>(stream dispatch, settings, GOAWAY, Alt-Svc)"]
+  B --> C["Http3StreamManager<br/>(stream lifecycle, request/response)"]
+  B --> D["Http3Feature<br/>(HttpFeatureCategory.HTTP3, Alt-Svc discovery)"]
+  C --> E["Http3RequestAdapter<br/>(pseudo-header → HttpRequest → HttpRouter →<br/>response → HEADERS + DATA frames)"]
+  E --> F["QpackEncoder / QpackDecoder<br/>(static table, dynamic table, encoder/decoder streams)"]
+  F --> G["HTTP/3 Framing<br/>(DATA, HEADERS, CANCEL_PUSH, SETTINGS,<br/>PUSH_PROMISE, GOAWAY, MAX_PUSH_ID)"]
+  G --> H["QUIC Transport Layer<br/>(connection, streams, packets, loss recovery,<br/>congestion control, 0-RTT, migration)"]
 ```
 
 ## Features
@@ -168,4 +150,4 @@ mvn test -pl http3
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-57-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -89,11 +89,11 @@ try (var client = new ModbusClient("localhost", 502, 1)) {
 ## Package Structure
 
 ```
-ssg.legoflow.network.modbus/
-├── protocol/          — Wire protocol: MBAP header, frame, codec, function codes, exceptions
-├── client/            — Client: ModbusClient (high-level), ModbusConnection (TCP socket)
-├── server/            — Server: ModbusServer (virtual threads), RequestHandler, DeviceMemory
-└── data/              — Data type records: Coil, DiscreteInput, Register, InputRegister
+- ssg.legoflow.network.modbus/
+    - protocol/ — Wire protocol: MBAP header, frame, codec, function codes, exceptions
+    - client/ — Client: ModbusClient (high-level), ModbusConnection (TCP socket)
+    - server/ — Server: ModbusServer (virtual threads), RequestHandler, DeviceMemory
+    - data/ — Data type records: Coil, DiscreteInput, Register, InputRegister
 ```
 
 ## Dependencies

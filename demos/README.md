@@ -2,7 +2,7 @@
 # Lego Flow Demos
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 
 End-to-end integration demos exercising cross-module scenarios in the Lego Flow framework.
 

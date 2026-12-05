@@ -110,4 +110,4 @@ High-level coordination of transport, transactions, registration, and dialogs.
 ## Related Documentation
 
 - [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)

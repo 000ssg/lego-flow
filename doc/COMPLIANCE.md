@@ -126,39 +126,31 @@ services.startAll();
 
 ## Architecture Diagram
 
-```
-┌─────────────────────────────────────────────────────┐
-│                  ServicesManager                     │
-│                                                      │
-│  ┌──────────────────┐   ┌──────────────────────┐    │
-│  │ Server Side      │   │ Client Side          │    │
-│  │ (19 protocols)   │   │ (15 protocols, 100%) │    │
-│  │                  │   │                      │    │
-│  │ DnsService       │   │ NatsService          │    │
-│  │ SmtpService      │   │ RedisClientService   │    │
-│  │ ImapService      │   │ SmtpClientService    │    │
-│  │ LdapService      │   │ ImapClientService    │    │
-│  │ MqttBroker       │   │ LdapClientService    │    │
-│  │ SyslogService    │   │ DnsClientService     │    │
-│  │ SshService       │   │ SshClientService     │    │
-│  │ FtpServer        │   │ StompClientService   │    │
-│  │ NatsServer       │   │ CoapClientService    │    │
-│  │ SnmpAgent        │   │ XmppClientService    │    │
-│  │ ModbusServer     │   │ AmqpClientService    │    │
-│  │ StompServer      │   │ MqttClientService    │    │
-│  │ PgServer         │   │ ModbusClientService  │    │
-│  │ MysqlServer      │   │ RtspClientService    │    │
-│  │ CoapServer       │   │ SipClientService     │    │
-│  │ RtspServer       │   │ FtpClientService     │    │
-│  │ SipServer        │   └──────────────────────┘    │
-│  │ XmppServer       │                               │
-│  │ AmqpContainer    │   ┌──────────────────────┐    │
-│  └──────────────────┘   │ Shared Pattern       │    │
-│                         │ DP/DF + ByteBuffer   │    │
-│                         │ Service Framework    │    │
-│                         └──────────────────────┘    │
-└─────────────────────────────────────────────────────┘
-```
+**ServicesManager** — server side (19 protocols) and client side (15 protocols, 100%):
+
+| Server Side | Client Side |
+|-------------|-------------|
+| DnsService | NatsService |
+| SmtpService | RedisClientService |
+| ImapService | SmtpClientService |
+| LdapService | ImapClientService |
+| MqttBroker | LdapClientService |
+| SyslogService | DnsClientService |
+| SshService | SshClientService |
+| FtpServer | StompClientService |
+| NatsServer | CoapClientService |
+| SnmpAgent | XmppClientService |
+| ModbusServer | AmqpClientService |
+| StompServer | MqttClientService |
+| PgServer | ModbusClientService |
+| MysqlServer | RtspClientService |
+| CoapServer | SipClientService |
+| RtspServer | FtpClientService |
+| SipServer | — |
+| XmppServer | — |
+| AmqpContainer | — |
+
+**Shared pattern (both sides):** DP/DF + ByteBuffer Service Framework.
 
 ---
 

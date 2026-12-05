@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 
 Aggregator module for network protocol implementations in the Lego Flow framework.
 
@@ -43,5 +43,5 @@ Aggregator module for network protocol implementations in the Lego Flow framewor
 mvn test -pl network/common,network/dns,network/ldap,network/snmp,network/syslog,network/modbus,network/ssh,network/ftp,network/cluster -am
 
 # Gradle
-./gradlew :network:dns:test :network:ssh:test
+./gradlew :lego-flow-dns:test :lego-flow-ssh:test
 ```

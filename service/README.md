@@ -195,5 +195,5 @@ mvn test -pl service -am
 
 ## Documentation
 
-- [Code Overview](doc/CODE_OVERVIEW.md) | [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)
-- [Root README](../README.md) | [Root Code Overview](../doc/CODE_OVERVIEW.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)
+- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)

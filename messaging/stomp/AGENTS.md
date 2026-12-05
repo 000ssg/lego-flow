@@ -1,6 +1,6 @@
 # messaging / stomp — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -90,7 +90,7 @@ Three transport implementations exist:
 ## Testing Practices
 
 - All non-TCP tests use `InMemoryStompTransport` (no network I/O)
-- `StompEventListener` — fires at `SESSION_CONNECTED`, `SESSION_DISCONNECTED`, `MESSAGE_DELIVERED`, `TRANSACTION_COMMITTED`, `TRANSACTION_ABORTED`. Use `StompEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, sessionId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
+- `StompEventListener` — fires at `SESSION_CONNECTED`, `SESSION_DISCONNECTED`, `MESSAGE_DELIVERED`, `TRANSACTION_COMMITTED`, `TRANSACTION_ABORTED`. Use `StompEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, sessionId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
 - Codec tests: encode/decode round-trips for all 16 commands, header escaping, binary body
 - Broker tests: pub/sub, ack modes (auto/client/client-individual), transactions, receipts, version negotiation
 - Client tests: connect, subscribe, send, transactions, disconnect
@@ -103,5 +103,5 @@ Three transport implementations exist:
   observes EOF promptly.
 - TCP adapter tests: full round-trip over real TCP sockets
 
-> **General test patterns**: See [../../../doc/AGENTS_test_patterns.md](../../../doc/AGENTS_test_patterns.md)
-> **Protocol accuracy rules**: See [../../../doc/AGENTS_protocol_accuracy.md](../../../doc/AGENTS_protocol_accuracy.md)
+> **General test patterns**: See [../../../doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md)
+> **Protocol accuracy rules**: See [../../../doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md)

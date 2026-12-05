@@ -1,6 +1,6 @@
 # ACL Module
 
-Module-specific conventions. See [root AGENTS.md](../../AGENTS.md).
+Module-specific conventions. See [root AGENTS.md](../AGENTS.md).
 
 ## Package Structure
 

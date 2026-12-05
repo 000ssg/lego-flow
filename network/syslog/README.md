@@ -50,24 +50,24 @@ collector.start(msg -> {
 ## Architecture
 
 ```
-ssg.legoflow.network.syslog
-├── protocol/
-│   ├── Facility          — 24 syslog facility codes
-│   ├── Severity          — 8 severity levels
-│   ├── StructuredData    — SD-ELEMENT with ID and params
-│   ├── SyslogMessage     — Complete RFC 5424 message record
-│   ├── SyslogCodec       — Encode/decode RFC 5424 format
-│   └── SyslogParseException
-├── transport/
-│   ├── FramingMode       — OCTET_COUNTING, NON_TRANSPARENT
-│   ├── UdpSender         — UDP datagram sender
-│   ├── UdpCollector      — UDP datagram receiver
-│   ├── TcpSender         — TCP stream sender
-│   ├── TcpCollector      — TCP stream receiver
-│   ├── TlsSender         — TLS encrypted sender
-│   └── TlsCollector      — TLS encrypted receiver
-├── SyslogSender          — High-level send API
-└── SyslogCollector       — High-level collect API
+- ssg.legoflow.network.syslog
+    - protocol/
+    - Facility — 24 syslog facility codes
+    - Severity — 8 severity levels
+    - StructuredData — SD-ELEMENT with ID and params
+    - SyslogMessage — Complete RFC 5424 message record
+    - SyslogCodec — Encode/decode RFC 5424 format
+    - SyslogParseException
+    - transport/
+    - FramingMode — OCTET_COUNTING, NON_TRANSPARENT
+    - UdpSender — UDP datagram sender
+    - UdpCollector — UDP datagram receiver
+    - TcpSender — TCP stream sender
+    - TcpCollector — TCP stream receiver
+    - TlsSender — TLS encrypted sender
+    - TlsCollector — TLS encrypted receiver
+    - SyslogSender — High-level send API
+    - SyslogCollector — High-level collect API
 ```
 
 ## Documentation

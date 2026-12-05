@@ -2,7 +2,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-1320-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
@@ -155,17 +155,17 @@ pair[1].close();
 ## Package Structure
 
 ```
-ssg.legoflow.messaging.kafka/
-├── auth/              -- SASL authentication: PlainSaslServer, ScramSha256Server, CredentialStore
-├── broker/            -- Headless broker core: KafkaBroker (handleConnection), ConsumerGroupCoordinator, PartitionLog, TransactionManager, ConfigManager, BrokerCluster, ReplicaManager, PartitionAssigner
-├── broker/storage/    -- Pluggable log storage: LogStorage, InMemoryLogStorage, MappedFileLogStorage, LogStorageFactory, StoredBatch
-├── client/            -- Headless clients: KafkaProducer, KafkaConsumer, KafkaAdminClient (transport-injecting constructors)
-├── codec/             -- Wire protocol codec: encode/decode for all 37 API types
-├── common/            -- Shared types: ApiKey (37 keys), KafkaErrors, TopicPartition, Node, Partitioner
-├── protocol/          -- Request/response records: 74 record classes (37 request + 37 response)
-├── record/            -- Record batch: RecordBatch (v2), Record, Header, Compression
-├── service/           -- TCP I/O layer: KafkaBrokerService, KafkaClientService + channel handlers
-└── transport/         -- Transport SPI: KafkaTransport, InMemoryKafkaTransport (tests), PipelineKafkaTransport (TCP)
+- ssg.legoflow.messaging.kafka/
+    - auth/ — SASL authentication: PlainSaslServer, ScramSha256Server, CredentialStore
+    - broker/ — Headless broker core: KafkaBroker (handleConnection), ConsumerGroupCoordinator, PartitionLog, TransactionManager, ConfigManager, BrokerCluster, ReplicaManager, PartitionAssigner
+    - broker/storage/ — Pluggable log storage: LogStorage, InMemoryLogStorage, MappedFileLogStorage, LogStorageFactory, StoredBatch
+    - client/ — Headless clients: KafkaProducer, KafkaConsumer, KafkaAdminClient (transport-injecting constructors)
+    - codec/ — Wire protocol codec: encode/decode for all 37 API types
+    - common/ — Shared types: ApiKey (37 keys), KafkaErrors, TopicPartition, Node, Partitioner
+    - protocol/ — Request/response records: 74 record classes (37 request + 37 response)
+    - record/ — Record batch: RecordBatch (v2), Record, Header, Compression
+    - service/ — TCP I/O layer: KafkaBrokerService, KafkaClientService + channel handlers
+    - transport/ — Transport SPI: KafkaTransport, InMemoryKafkaTransport (tests), PipelineKafkaTransport (TCP)
 ```
 
 ## Demo Applications
@@ -187,4 +187,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

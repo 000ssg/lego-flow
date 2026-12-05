@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-430-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-15015-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 A composable data processing framework for Java built on JDK 25, providing layered abstractions from low-level data blocks to high-level protocol implementations.
@@ -586,20 +586,18 @@ Multi-node clustering support for deploying Lego Flow services across multiple n
 | 7 | Cache coherence | Cross-node cache invalidation | ✅ Done |
 | 8 | Integration demos | End-to-end cluster scenarios | ✅ Done |
 
-See [Cluster Master Plan](network/cluster/doc/plan/master.md) for detailed phase breakdowns.
-
 ---
 
 <a id="documentation"></a>
 ## Documentation
 
-> Root documentation: [Code Overview](doc/CODE_OVERVIEW.md) | [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Protocol Implementation Guidelines](doc/PROTOCOL-GUIDELINES.md) | [DP/DF Compliance](doc/COMPARISON.md) | [Benchmark Comparison](doc/COMPARISON.md)
+> Root documentation: [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Protocol Implementation Guidelines](doc/PROTOCOL-GUIDELINES.md) | [DP/DF Compliance](doc/COMPARISON.md) | [Benchmark Comparison](doc/COMPARISON.md)
 
 ### Module Documentation
 
 #### Core
-- **blocks/** — [README](blocks/README.md) | [Code Overview](blocks/doc/CODE_OVERVIEW.md) | [Architecture](blocks/doc/ARCHITECTURE.md) | [Requirements](blocks/doc/REQUIREMENTS.md)
-- **service/** — [README](service/README.md) | [Code Overview](service/doc/CODE_OVERVIEW.md) | [Architecture](service/doc/ARCHITECTURE.md) | [Requirements](service/doc/REQUIREMENTS.md) | [Compliance](service/doc/COMPLIANCE.md)
+- **blocks/** — [README](blocks/README.md) | [Architecture](blocks/doc/ARCHITECTURE.md) | [Requirements](blocks/doc/REQUIREMENTS.md)
+- **service/** — [README](service/README.md) | [Architecture](service/doc/ARCHITECTURE.md) | [Requirements](service/doc/REQUIREMENTS.md) | [Compliance](service/doc/COMPLIANCE.md)
 
 #### Web (web/)
 - **http/** — [README](web/http/README.md) | [Architecture](web/http/doc/ARCHITECTURE.md) | [Requirements](web/http/doc/REQUIREMENTS.md) | [Compliance](web/http/doc/COMPLIANCE.md)
@@ -624,7 +622,7 @@ See [Cluster Master Plan](network/cluster/doc/plan/master.md) for detailed phase
 #### Messaging (messaging/)
 - **kafka/** — [README](messaging/kafka/README.md) | [Architecture](messaging/kafka/doc/ARCHITECTURE.md) | [Requirements](messaging/kafka/doc/REQUIREMENTS.md) | [Compliance](messaging/kafka/doc/COMPLIANCE.md)
 - **amqp/** — [README](messaging/amqp/README.md) | [Architecture](messaging/amqp/doc/ARCHITECTURE.md) | [Requirements](messaging/amqp/doc/REQUIREMENTS.md) | [Compliance](messaging/amqp/doc/COMPLIANCE.md)
-- **stomp/** — [README](messaging/stomp/README.md) | [Architecture](messaging/stomp/doc/ARCHITECTURE.md) | [Requirements](messaging/stomp/doc/REQUIREMENTS.md) | [Compliance](messaging/stomp/COMPLIANCE.md)
+- **stomp/** — [README](messaging/stomp/README.md) | [Architecture](messaging/stomp/doc/ARCHITECTURE.md) | [Requirements](messaging/stomp/doc/REQUIREMENTS.md) | [Compliance](messaging/stomp/doc/COMPLIANCE.md)
 - **nats/** — [README](messaging/nats/README.md) | [Architecture](messaging/nats/doc/ARCHITECTURE.md) | [Requirements](messaging/nats/doc/REQUIREMENTS.md) | [Compliance](messaging/nats/doc/COMPLIANCE.md)
 - **mqtt/** — [README](messaging/mqtt/README.md) | [Architecture](messaging/mqtt/doc/ARCHITECTURE.md) | [Requirements](messaging/mqtt/doc/REQUIREMENTS.md) | [Compliance](messaging/mqtt/doc/COMPLIANCE.md)
 - **xmpp/** — [README](messaging/xmpp/README.md) | [Architecture](messaging/xmpp/doc/ARCHITECTURE.md) | [Requirements](messaging/xmpp/doc/REQUIREMENTS.md) | [Compliance](messaging/xmpp/doc/COMPLIANCE.md)
@@ -678,7 +676,7 @@ See [Cluster Master Plan](network/cluster/doc/plan/master.md) for detailed phase
 ---
 
 
-> **Root documentation:** [Code Overview](doc/CODE_OVERVIEW.md) | [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Benchmark Comparison](doc/COMPARISON.md) | [Protocol Compliance](doc/COMPLIANCE.md) | [Performance Improvements](doc/PERFORMANCE_IMPROVEMENTS.md) | [Release Procedure](doc/RELEASE_PROCEDURE.md)
+> **Root documentation:** [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Benchmark Comparison](doc/COMPARISON.md) | [Protocol Compliance](doc/COMPLIANCE.md) | [Performance Improvements](doc/PERFORMANCE_IMPROVEMENTS.md) | [Release Procedure](doc/RELEASE_PROCEDURE.md)
 
 ---
 

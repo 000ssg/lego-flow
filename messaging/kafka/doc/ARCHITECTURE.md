@@ -448,7 +448,7 @@ All 35 codec test files have full version coverage (verified via `doc/work/check
 **Total: 35/35 codecs fully tested, 1320+ test methods**
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 

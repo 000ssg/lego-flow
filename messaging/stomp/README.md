@@ -7,33 +7,33 @@ A complete STOMP 1.2 implementation with transport-agnostic invariant core, TCP 
 The module follows the **invariant core + adapter** pattern (same as the WAMP module):
 
 ```
-ssg.legoflow.messaging.stomp/
-├── core/                           -- Transport-agnostic STOMP protocol
-│   ├── StompCommand.java           -- Enum of all 16 commands (client + server + heartbeat)
-│   ├── StompFrame.java             -- Immutable frame record (command, headers, body)
-│   ├── StompCodec.java             -- Frame parser/serializer with header escaping
-│   ├── StompHeaders.java           -- Case-sensitive header map with standard constants
-│   ├── StompSession.java           -- Session lifecycle (CONNECTING/CONNECTED/DISCONNECTING/DISCONNECTED)
-│   ├── StompBroker.java            -- Message broker: routing, subscriptions, transactions, receipts
-│   ├── StompClient.java            -- Client: connect, send, subscribe, ack/nack, transactions
-│   ├── StompTransaction.java       -- Transaction buffer (SEND/ACK/NACK held until COMMIT/ABORT)
-│   ├── HeartbeatMonitor.java       -- Heart-beat negotiation and monitoring
-│   ├── StompProtocolException.java -- Protocol violation exceptions
-│   └── transport/
-│       └── StompTransport.java     -- SPI interface for frame send/receive
-├── adapter/
-│   ├── tcp/
-│   │   ├── TcpStompTransport.java  -- StompTransport over raw TCP sockets
-│   │   ├── TcpStompServer.java     -- TCP server accepting STOMP connections
-│   │   └── TcpStompClient.java     -- TCP client connecting to STOMP broker
-│   └── websocket/
-│       ├── WebSocketStompTransport.java -- StompTransport over WebSocket text frames
-│       └── WebSocketStompHandler.java   -- HTTP upgrade handler for STOMP-over-WebSocket
-└── demo/
-    ├── InMemoryStompTransport.java  -- In-memory transport for testing
-    ├── SimplePubSubDemo.java        -- Basic publish/subscribe demo
-    ├── RequestReplyDemo.java        -- Request-reply pattern demo
-    └── TransactionalDemo.java       -- Transactional messaging demo
+- ssg.legoflow.messaging.stomp/
+    - core/ — Transport-agnostic STOMP protocol
+    - StompCommand.java — Enum of all 16 commands (client + server + heartbeat)
+    - StompFrame.java — Immutable frame record (command, headers, body)
+    - StompCodec.java — Frame parser/serializer with header escaping
+    - StompHeaders.java — Case-sensitive header map with standard constants
+    - StompSession.java — Session lifecycle (CONNECTING/CONNECTED/DISCONNECTING/DISCONNECTED)
+    - StompBroker.java — Message broker: routing, subscriptions, transactions, receipts
+    - StompClient.java — Client: connect, send, subscribe, ack/nack, transactions
+    - StompTransaction.java — Transaction buffer (SEND/ACK/NACK held until COMMIT/ABORT)
+    - HeartbeatMonitor.java — Heart-beat negotiation and monitoring
+    - StompProtocolException.java — Protocol violation exceptions
+    - transport/
+        - StompTransport.java — SPI interface for frame send/receive
+    - adapter/
+    - tcp/
+        - TcpStompTransport.java — StompTransport over raw TCP sockets
+        - TcpStompServer.java — TCP server accepting STOMP connections
+        - TcpStompClient.java — TCP client connecting to STOMP broker
+    - websocket/
+        - WebSocketStompTransport.java — StompTransport over WebSocket text frames
+        - WebSocketStompHandler.java — HTTP upgrade handler for STOMP-over-WebSocket
+    - demo/
+    - InMemoryStompTransport.java — In-memory transport for testing
+    - SimplePubSubDemo.java — Basic publish/subscribe demo
+    - RequestReplyDemo.java — Request-reply pattern demo
+    - TransactionalDemo.java — Transactional messaging demo
 ```
 
 ## Quick Start

@@ -22,7 +22,7 @@ This document describes the development practices, patterns, and conventions use
 
 **Lego Flow** is a composable data processing framework for Java built on JDK 25. It provides layered abstractions for building data-driven services: composable blocks (DP/DF), service orchestration, HTTP protocol, web services, and messaging protocol support.
 
-- **Total Tests**: 8582
+- **Total Tests**: 15015
 - **Categories**: 9 (web, iot, auth, messaging, rpc, database, email, network, media)
 - **Leaf Modules**: 42 (blocks, service + 40 protocol leaf modules)
 - **JDK**: 25
@@ -226,3 +226,4 @@ Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLI
 - `run-interop` label enables interop tests (disabled by default)
 - `run-windows` label enables Windows build (disabled by default)
 - Node.js 24 forced via `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`
+- Build jobs run with a 45-minute hang watchdog: it sends SIGQUIT to the Gradle java processes (thread dumps land in the build log and the failure artifact), then hard-kills them — a parked build fails with diagnostics instead of silently hitting the job timeout

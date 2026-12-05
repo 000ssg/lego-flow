@@ -1,6 +1,6 @@
 # auth / http-auth — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -12,11 +12,11 @@
 ## Module Structure
 
 ```
-http-auth/                    ← parent POM (packaging=pom)
-├── core/                     ← Authentication framework, sessions, JWT
-├── basic-digest/             ← HTTP Basic (RFC 7617) and Digest (RFC 7616)
-├── oauth/                    ← OAuth 2.0 (RFC 6749), Bearer (RFC 6750), PKCE (RFC 7636), OIDC, providers
-└── sso/                      ← SSO federation, reverse proxy SSO, SAML 2.0
+- http-auth/                    ← parent POM (packaging=pom)
+    - core/ — Authentication framework, sessions, JWT
+    - basic-digest/ — HTTP Basic (RFC 7617) and Digest (RFC 7616)
+    - oauth/ — OAuth 2.0 (RFC 6749), Bearer (RFC 6750), PKCE (RFC 7636), OIDC, providers
+    - sso/ — SSO federation, reverse proxy SSO, SAML 2.0
 ```
 
 ## Key Design Decisions

@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-204-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -107,17 +107,17 @@ try (var client = MysqlClient.connect("localhost", 3306, "root", "pass", null)) 
 ## Package Structure
 
 ```
-ssg.legoflow.database.mysql/
-├── protocol/          — Wire protocol: MysqlPacket framing, MysqlCodec, HandshakeV10,
-│                        OkPacket, ErrPacket, EofPacket, LengthEncodedInt/String,
-│                        CapabilityFlags, StatusFlags, ColumnType
-├── server/            — Server: MysqlServer, ClientSession, QueryExecutor,
-│                        InMemoryDatabase, ResultSetWriter, PreparedStatement, ColumnDefinition
-├── client/            — Client: MysqlClient, MysqlConnection, MysqlStatement,
-│                        MysqlPreparedStatement, MysqlResult, ConnectionAttributes
-├── auth/              — Authentication: AuthPlugin, MysqlNativePassword, CachingSha2Password,
-│                        AuthSwitchRequest
-└── common/            — Shared: Charset, MysqlError
+- ssg.legoflow.database.mysql/
+    - protocol/ — Wire protocol: MysqlPacket framing, MysqlCodec, HandshakeV10,
+        OkPacket, ErrPacket, EofPacket, LengthEncodedInt/String,
+        CapabilityFlags, StatusFlags, ColumnType
+    - server/ — Server: MysqlServer, ClientSession, QueryExecutor,
+        InMemoryDatabase, ResultSetWriter, PreparedStatement, ColumnDefinition
+    - client/ — Client: MysqlClient, MysqlConnection, MysqlStatement,
+        MysqlPreparedStatement, MysqlResult, ConnectionAttributes
+    - auth/ — Authentication: AuthPlugin, MysqlNativePassword, CachingSha2Password,
+        AuthSwitchRequest
+    - common/ — Shared: Charset, MysqlError
 ```
 
 ## Dependencies
@@ -133,4 +133,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

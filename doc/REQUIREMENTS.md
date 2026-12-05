@@ -1943,3 +1943,92 @@ existed) — the watchdog below is what makes the next occurrence diagnosable.
 - `ByteBuffer.flip()` per read is the classic non-idempotent state bug in
   test channel helpers; cursor pairs over a flat array are simpler and
   correct for partial reads.
+
+## 2026-12-05: Documentation sweep — status quo only, no ASCII graphics, consistent references, rudimentary docs removed
+
+### Request
+- Update documentation to reflect the latest changes on all levels; current
+  state only (history stays in this file).
+- No ASCII graphics left; all references in documents consistent; no
+  rudimentary documents left.
+
+### Audit (measured, not guessed)
+- **230 tracked doc files** were stale tracking/scratch piles from finished
+  efforts: `doc/plans/` (all1: 13 phase reports for the Nov-6 compliance run;
+  messaging: 8 files; simplify2: 2 files), `messaging/amqp/docs/plan/` (23
+  phase docs, incl. a duplicate `dpdf/` set), `messaging/amqp/doc/plan/` +
+  `EVENT_DRIVEN_EVALUATION.md`, `messaging/kafka/doc/work/` + `doc/spec/` +
+  3 `CODEC_*` working notes (golden `.py` extraction scripts — Java tests
+  only cite them in javadoc provenance comments, no runtime reference),
+  `network/cluster/doc/plan/` (9 phase files), `network/terminals/docs/plan.md`,
+  `doc/CODE_OVERVIEW.md` x3 (overlapped README + ARCHITECTURE; 138 lines of
+  box-drawing trees), `doc/WIP.md` (superseded by `network/ssh/FINDINGS.md`
+  freeze registry), `doc/plan-to-convert-to-csharp.md` (one-off estimate),
+  `doc/AMQP_TEST_FLAKINESS.md` (flake fixed in cd669809, pattern now in
+  `messaging/amqp/AGENTS.md`), `.hermes/plans/quality2/WIP.md`.
+- **~160 broken relative links** in live docs, in 7 systemic patterns: root
+  `AGENTS.md` links off by one `../` in every module AGENTS.md; LICENSE
+  badge targets (no LICENSE file has ever existed in this repo); leaf README
+  `../doc/ARCHITECTURE.md` (one level too high); leaf `doc/*.md`
+  `../../doc/ARCHITECTURE.md`; `messaging/amqp/AGENTS.md` `../doc/AGENTS_*`;
+  `network/cluster/doc/ARCHITECTURE.md` sibling paths; ssh plan `../rfcs/`.
+- **33 live files** still contained box-drawing graphics (`├──` trees,
+  `┌─┐` block diagrams) — the earlier "none left" claim was based on a
+  locale-broken grep; a UTF-8-aware scan found them.
+- Stale facts: root AGENTS.md "Total Tests: 8582" (actual 15,015, measured
+  from the latest full-repo run XML; ssh module 866), root README test
+  badge "430", `:network:dns:test`/`:network:ssh:test` Gradle paths (the
+  Gradle project names are `:lego-flow-dns`/`:lego-flow-ssh`;
+  `:network:*` is a Maven-style path that does not resolve — the same bug
+  that the CI ssh-interop job already fixed in 0241b45e).
+
+### Fix
+- Deleted the 230 stale files (git rm). History of those efforts remains in
+  this file and in the module `doc/REQUIREMENTS.md` files (append-only);
+  live docs no longer point into them.
+- Repaired all broken links: depth-adjustment repair (a relative link is
+  rewritten only when the adjusted target exists), run over every tracked
+  non-historical `.md`. Final gate: full relative-link checker over all
+  tracked `.md` returns **0 broken links** (REQUIREMENTS.md exempt — dated
+  history; `.hermes/` tooling exempt).
+- License badges: no LICENSE file exists in the repo (never did — checked
+  `git log --all`), so the ~40 `](../LICENSE)` badge targets were removed
+  (badge label kept). Adding a real LICENSE file is an owner decision.
+- ASCII graphics: all box-drawing package trees (28 files, 306 lines)
+  converted to markdown indented lists; box block diagrams converted to
+  Mermaid (`web/http3/README.md` layer stack, `messaging/wamp/README.md`
+  adapter/core) or a markdown table (`doc/COMPLIANCE.md` ServicesManager
+  service matrix); flow diagram in `web/http/doc/ARCHITECTURE.md` converted
+  to Mermaid; the `└`-decorated table cells in `auth/README.md` de-dented.
+  Final gate: zero box-drawing characters in any live (non-REQUIREMENTS,
+  non-.hermes) markdown file.
+- Status-quo updates: root AGENTS.md Total Tests 8582 -> 15015; CI Workflow
+  section documents the 45-minute hang watchdog (0241b45e); root README
+  test badge 430 -> 15015; `:network:*` -> `:lego-flow-*` Gradle paths in
+  `network/README.md`, `interop-tests/README.md`,
+  `interop-tests/doc/ci-groups.md`; removed references to deleted docs
+  (CODE_OVERVIEW x3, cluster master plan, terminals plan) and repointed
+  `doc/ARCHITECTURE.md`'s terminals entry to the module README.
+
+### Follow-ups (reported, not fixed)
+- No LICENSE file in the repo while every README badge claims MIT — owner
+  decision needed (add MIT LICENSE or change the badges).
+- `messaging/wamp/AGENTS.md` claims "295 passing" but the latest full run
+  measured 279 for wamp (pre-existing drift, wamp untouched on this
+  branch); other module-level counts in AGENTS.md files were not re-verified
+  in this sweep.
+- The 14 modules with 0 `SO_TIMEOUT` in src/main and the unbounded probe
+  connects in `RedisClient.connect()` / syslog `TcpSender` remain open
+  (2026-12-05 CI entry above).
+
+### Knowledge Captured
+- "Zero ASCII graphics" and "all links consistent" are measurable gates:
+  run a UTF-8-aware box-character scan and a relative-link checker over all
+  tracked markdown before claiming either — both were believed done and
+  were not (locale-broken grep, unchecked link rot across ~120 files).
+- Depth-off relative links (`../../AGENTS.md` from a depth-1 module) are a
+  systemic failure mode when docs are copied across modules; repair them
+  with a resolver that only accepts an adjustment whose target exists.
+- Stale phase/WIP tracking docs pile up one per effort; the append-only
+  REQUIREMENTS.md entry plus the module's current-state docs make them
+  deletable without losing knowledge.

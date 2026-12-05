@@ -47,20 +47,20 @@ WAMP protocol implementation with a two-layer architecture: transport-agnostic i
 
 ## Architecture
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│                     WebSocket Adapter                        │  adapter.websocket package
-│  WampWebSocketHandler  — HTTP Upgrade, wamp.2.json           │
-│  WampWebSocketFilter   — ENCODE/DECODE (AbstractDataFilter)  │
-│  WebSocketWampTransport — bidirectional frame wiring         │
-│                           onFrame / injectFrame / tryReceive │
-│  WebSocketWampService  — session lifecycle, virtual threads  │
-├──────────────────────────────────────────────────────────────┤
-│                      Invariant Core                          │  core package
-│  Messages ─ Sessions ─ Router ─ Realms                      │
-│  Caller ─ Callee ─ Publisher ─ Subscriber                   │
-│  WampTransport SPI ─ InMemoryTransport (testing)            │
-└──────────────────────────────────────────────────────────────┘
+```mermaid
+graph TD
+  subgraph Adapter["WebSocket Adapter — adapter.websocket package"]
+    AH["WampWebSocketHandler — HTTP Upgrade, wamp.2.json"]
+    AF["WampWebSocketFilter — ENCODE/DECODE (AbstractDataFilter)"]
+    AT["WebSocketWampTransport — bidirectional frame wiring<br/>(onFrame / injectFrame / tryReceive)"]
+    AS["WebSocketWampService — session lifecycle, virtual threads"]
+  end
+  subgraph Core["Invariant Core — core package"]
+    C1["Messages — Sessions — Router — Realms"]
+    C2["Caller — Callee — Publisher — Subscriber"]
+    C3["WampTransport SPI — InMemoryTransport (testing)"]
+  end
+  Adapter --> Core
 ```
 
 The **core** layer contains pure WAMP protocol logic with no transport dependency. The **adapter** layer bridges the core to WebSocket: `WampWebSocketHandler` negotiates the `wamp.2.json` subprotocol during HTTP Upgrade; `WampWebSocketFilter` handles ENCODE/DECODE of WAMP JSON in WebSocket frames; `WebSocketWampTransport` provides bidirectional wiring with test hooks (`injectFrame`, `tryReceive`); `WebSocketWampService` drives the session lifecycle on virtual threads. New transports can be added by implementing the `WampTransport` SPI.
@@ -131,4 +131,4 @@ mvn test -pl wamp
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

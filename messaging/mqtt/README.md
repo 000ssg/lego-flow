@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-193-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
@@ -84,15 +84,15 @@ client.publish("home/thermostat/status", "online".getBytes(), QoS.AT_LEAST_ONCE,
 ## Package Structure
 
 ```
-ssg.legoflow.mqtt/
-├── broker/            — Broker implementation: client registry, session store, topic tree routing
-├── client/            — Client implementation: connect, subscribe, publish, auto-reconnect
-├── codec/             — Packet codec: encode/decode all 15 MQTT control packet types
-├── qos/               — QoS state machines: QoS 0/1/2 delivery flows, inflight tracking
-├── session/           — Session management: persistent/clean sessions, message queuing
-├── topic/             — Topic engine: topic tree, wildcard matching (+, #), retained messages
-├── will/              — Last Will and Testament: will message storage and delivery
-└── demo/              — Demo applications and examples
+- ssg.legoflow.mqtt/
+    - broker/ — Broker implementation: client registry, session store, topic tree routing
+    - client/ — Client implementation: connect, subscribe, publish, auto-reconnect
+    - codec/ — Packet codec: encode/decode all 15 MQTT control packet types
+    - qos/ — QoS state machines: QoS 0/1/2 delivery flows, inflight tracking
+    - session/ — Session management: persistent/clean sessions, message queuing
+    - topic/ — Topic engine: topic tree, wildcard matching (+, #), retained messages
+    - will/ — Last Will and Testament: will message storage and delivery
+    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
@@ -116,4 +116,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

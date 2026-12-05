@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-300-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -106,13 +106,13 @@ try (PgClient client = PgClient.connect("127.0.0.1", 5432, "mydb", "myuser", nul
 ## Package Structure
 
 ```
-ssg.legoflow.database.postgresql/
-├── auth/              — Authentication: PgAuthenticator, CleartextAuth, Md5Auth, ScramSha256
-├── client/            — Client: PgClient, PgConnection, PgStatement, PgResult, PgCopyStream
-├── common/            — Shared types: PgSeverity, SqlState
-├── protocol/          — Wire protocol: PgMessage, FrontendMessage, BackendMessage, PgCodec, PgType, TransactionStatus
-├── server/            — Server: PgServer, ClientSession, QueryExecutor, InMemoryDatabase, NotificationManager
-└── demo/              — Demo application: PostgreSqlDemo
+- ssg.legoflow.database.postgresql/
+    - auth/ — Authentication: PgAuthenticator, CleartextAuth, Md5Auth, ScramSha256
+    - client/ — Client: PgClient, PgConnection, PgStatement, PgResult, PgCopyStream
+    - common/ — Shared types: PgSeverity, SqlState
+    - protocol/ — Wire protocol: PgMessage, FrontendMessage, BackendMessage, PgCodec, PgType, TransactionStatus
+    - server/ — Server: PgServer, ClientSession, QueryExecutor, InMemoryDatabase, NotificationManager
+    - demo/ — Demo application: PostgreSqlDemo
 ```
 
 ## Demo Application
@@ -137,4 +137,4 @@ This module has no external PostgreSQL driver dependencies. It implements the wi
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

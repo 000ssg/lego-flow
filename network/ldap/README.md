@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-90-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -91,14 +91,14 @@ var results = client.search("dc=example,dc=com",
 ## Package Structure
 
 ```
-ssg.legoflow.network.ldap/
-├── codec/             — BER encoder/decoder for LDAP messages, filter BER codec
-├── protocol/          — All 17 operation records, LdapMessage, LdapResult, result codes, attributes
-├── dn/                — Distinguished name parsing per RFC 4514
-├── filter/            — Search filter sealed hierarchy and parser per RFC 4515
-├── control/           — LDAP controls (paged results, sort)
-├── client/            — LDAP client operations (bind, search, modify, add, delete, compare, extended)
-└── server/            — LDAP server, directory backend interface, in-memory backend
+- ssg.legoflow.network.ldap/
+    - codec/ — BER encoder/decoder for LDAP messages, filter BER codec
+    - protocol/ — All 17 operation records, LdapMessage, LdapResult, result codes, attributes
+    - dn/ — Distinguished name parsing per RFC 4514
+    - filter/ — Search filter sealed hierarchy and parser per RFC 4515
+    - control/ — LDAP controls (paged results, sort)
+    - client/ — LDAP client operations (bind, search, modify, add, delete, compare, extended)
+    - server/ — LDAP server, directory backend interface, in-memory backend
 ```
 
 ## Dependencies

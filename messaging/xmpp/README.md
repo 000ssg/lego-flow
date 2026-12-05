@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-283-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
@@ -103,22 +103,22 @@ client.iot().controlSet("actuator@example.com",
 ## Package Structure
 
 ```
-ssg.legoflow.xmpp/
-├── stream/            — XML stream lifecycle: open, features, close, error handling
-├── auth/              — SASL authentication (PLAIN, SCRAM-SHA-1/256), TLS negotiation
-├── stanza/            — Stanza model: message, presence, iq with type/from/to/id
-├── roster/            — Roster management: contact list, subscription states, groups
-├── presence/          — Presence engine: show, status, priority, directed presence
-├── muc/               — Multi-User Chat (XEP-0045): rooms, occupants, room messages
-├── pubsub/            — Publish-Subscribe (XEP-0060): nodes, items, subscriptions
-├── iot/               — IoT extensions: sensor data (XEP-0323), control (XEP-0325), discovery (XEP-0347)
-├── sm/                — Stream Management (XEP-0198): acks, resumption, unacknowledged stanza queue
-├── transport/         — XmppTransport SPI: InMemoryXmppTransport (tests/demos), PipelineXmppTransport (production)
-├── client/            — XmppClient (transport-injected), XmppClientConfig, listeners
-│   └── service/       — XmppClientService / XmppClientChannelHandler (DP/DF, real TCP)
-├── server/            — XmppServer (headless, handleConnection(XmppTransport))
-│   └── service/       — XmppServerService / XmppServerChannelHandler (DP/DF, real TCP)
-└── demo/              — Demo applications and examples
+- ssg.legoflow.xmpp/
+    - stream/ — XML stream lifecycle: open, features, close, error handling
+    - auth/ — SASL authentication (PLAIN, SCRAM-SHA-1/256), TLS negotiation
+    - stanza/ — Stanza model: message, presence, iq with type/from/to/id
+    - roster/ — Roster management: contact list, subscription states, groups
+    - presence/ — Presence engine: show, status, priority, directed presence
+    - muc/ — Multi-User Chat (XEP-0045): rooms, occupants, room messages
+    - pubsub/ — Publish-Subscribe (XEP-0060): nodes, items, subscriptions
+    - iot/ — IoT extensions: sensor data (XEP-0323), control (XEP-0325), discovery (XEP-0347)
+    - sm/ — Stream Management (XEP-0198): acks, resumption, unacknowledged stanza queue
+    - transport/ — XmppTransport SPI: InMemoryXmppTransport (tests/demos), PipelineXmppTransport (production)
+    - client/ — XmppClient (transport-injected), XmppClientConfig, listeners
+    - service/ — XmppClientService / XmppClientChannelHandler (DP/DF, real TCP)
+    - server/ — XmppServer (headless, handleConnection(XmppTransport))
+    - service/ — XmppServerService / XmppServerChannelHandler (DP/DF, real TCP)
+    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
@@ -142,4 +142,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)
