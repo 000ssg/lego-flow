@@ -27,9 +27,52 @@ Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vt
   - ✅ Coverage-gate issue diagnosed + fixed (D-1)
   - ✅ Survey of direct-socket usage across all protocol modules (PLAN.md §6; 18 modules with socket branches, 0 `Selector`/`SocketChannel` users)
   - ✅ PLAN.md + WIP.md written
-- ⬜ **Phase 1 — network/ssh** (reference module)
-  - ⬜ 1.1 characterize: `SshClient`/`SshServer` socket core vs `SshClientService`/`SshService` wrapper; map what a transport extraction touches (KEX/transport thread, channel streams)
-  - ⬜ 1.2 extract: injectable byte-stream SPI under the ssh core; socket branch rewired to it; regression = ssh suite + interop cells (4 lego cells)
+- 🟦 **Phase 1 — network/ssh** (reference module)
+  - ✅ 1.1 characterize (2026-12-05) — findings:
+    - **Socket branch (production, interop-verified)**: `SshClient.connect` does
+      `new Socket()` + bounded connect (`config.connectTimeout`) + `setSoTimeout`
+      → `new SshTransport(socket, false)`; version exchange → KEXINIT → KEX →
+      service request; post-auth virtual reader thread for connection-layer
+      packets. `SshServer`: `new ServerSocket()` → accept loop on virtual
+      executor → `new SshTransport(accepted, true)` per connection.
+    - **`SshTransport` (976 lines)**: I/O is exclusively via
+      `InputStream in / OutputStream out` (lines 48–49, 99–100) — the socket
+      only provides streams + close. All framing/MAC/cipher/KEX state (and the
+      frozen surface FREEZE-F1..F13) lives in this class.
+    - **Service branch as-is is a wrapper, not a DataChannel branch**:
+      `SshClientService` (84 l) wraps `SshClient`; `SshService` (314 l) creates
+      its *own* `new SshTransport(socket, false)` (line 66) + `SshChannelHandler`
+      — a lifecycle facade, still raw-socket underneath.
+    - **Dead SPI infra since 0.3.0**: `transport.spi.SshTransport extends
+      ByteTransport`; `PipelineSshTransport(DataChannel)`; `InMemorySshTransport`
+      (pair) — referenced only by `InMemorySshTransportTest`. The extraction
+      seam was prepared but never wired.
+    - **Blast radius**: 10 files reference the concrete `SshTransport`
+      (client, server, `SshConnection`, six channel classes, `SshService`).
+    - **Service-module support present**: `TransportStreamAdapter`
+      (socket→streams, 0.3.0), `PipelineByteTransport`/`DataChannel`/
+      `ServerDataChannel` for the buffer path; **no DataChannel→stream bridge
+      yet** (to be added).
+    - **Extraction options**:
+      - **A (buffer SPI)**: `SshTransport` implements `spi.SshTransport`, read
+        path rewritten to accumulate `ByteTransport` chunks until a complete
+        packet. Highest paradigm fidelity (real DataChannel service branch,
+        in-memory tests with chunked TCP semantics) but touches the frozen
+        framing path.
+      - **B (stream seam)**: `SshTransport` takes `(InputStream in,
+        OutputStream out, AutoCloseable closeable)` instead of a `Socket`.
+        Zero changes to framing code; socket branch rewired to pass socket
+        streams; service branch = new DataChannel-backed blocking streams on
+        virtual threads — the service module explicitly endorses
+        blocking-on-virtual-threads for its sync API (service CLAUDE.md).
+      - **Recommendation: B as the extraction step**; the A/B evaluation
+        (1.4) then measures whether the stream seam itself is a perf problem —
+        if so, Option A becomes the follow-up optimization *with* the
+        measurement as its evidence.
+  - ⬜ 1.2 extract (Option B): streams constructor on `SshTransport`; socket
+    branch rewired; regression = full ssh suite (866 tests) + interop cells
+    (4 lego cells; `SshOpenSshClientInteropTest` is assumption-gated on
+    live sshd 2222 per memory)
   - ⬜ 1.3 build: service branch as real `DataChannel` pipeline (not just a wrapper) — `SshClientChannelHandler`/server counterpart mirroring the mqtt pattern
   - ⬜ 1.4 evaluate: `TransportEvaluationTest` (bulk channel transfer + small-reply workload), A/B per PLAN.md §4
   - ⬜ 1.5 decide + apply per §2 (D-…)
