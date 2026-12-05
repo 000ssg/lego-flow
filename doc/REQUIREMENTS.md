@@ -2289,3 +2289,50 @@ measurement table; harness stays in the suite tagged `transport-eval`.
 - Phase 1 (ssh) is complete; phases 2–18 proceed with the calibrated
   methodology; the ssh numbers set the expectation: expect the service
   branch to pay a per-hop decoupling cost, decide per the rule per module.
+
+## 2026-12-05: enforce_dpdf Phase 2.1 — network/dns characterization
+
+### Context
+Phase 2 of the DP/DF/service enforcement effort (`doc/plans/enforce_dpdf/`):
+characterize the dns module's transport branches before adapting it.
+
+### Findings
+- **Socket branch is the only branch.** `UdpTransport` (per-query
+  `DatagramChannel`, deadline-loop receive, transaction-ID matched per
+  RFC 1035 §4.1), `TcpTransport` (per-query `Socket`, 2-byte length prefix,
+  one request/response per connection), `DohTransport` (JDK `HttpClient`),
+  `DotTransport` (per-query `SSLSocket`), `DnsServer` (bound `DatagramChannel`
+  + `ServerSocket`, virtual-thread loops, truncation → TC, SERVFAIL not
+  silence). `DnsClient` = UDP first, TCP fallback on TC; `DnsLookup` wraps it.
+- **Service classes are wrappers** (same shape as ssh's pre-1.2 state):
+  `client/DnsClientService` creates a raw-socket `DnsClient` and fires
+  callbacks; `service/DnsService` wraps `DnsServer` (server mode) or does
+  nothing (client mode); the channel handlers never wire DataChannel bytes
+  into the query path. No DataChannel lifecycle exists yet.
+- **Service-module UDP support already exists**: `UdpDataChannel`,
+  `DatagramHandler`, `DatagramPacketInfo`, `ChannelPipeline.fireDatagram`;
+  `ServiceGroup` dispatches UDP correctly. This resolves risk R-2 for dns.
+- **Latent service-module bug (D-9)**: `SelectableChannelManager`'s UDP
+  dispatch reads the datagram via `channel.read()` (discarding the sender)
+  and fires `fireRead`, whose `DatagramHandler.onRead` default calls
+  `receiveDatagram()` again — delivering the *next* queued datagram and
+  losing the first, or losing a single datagram entirely. Dormant path
+  (all in-repo users go through `ServiceGroup`); fix scheduled in 2.2 with
+  regression tests.
+- **Latent D-5 in dns SPI**: `InMemoryDnsTransport.createPair()` uses the
+  two-shared-queue pattern (potential multi-chunk reordering); fix scheduled.
+- **Blast radius**: 3 wrapper classes + 2 channel handlers rewired,
+  `DnsServer` core split into an external-injection surface (`DnsResponseSink`
+  + shared TCP framing helper), 1 service-module dispatch fix, 1 SPI pair
+  fix. `DnsTransport` SPI is an empty marker (no DNS-specific methods).
+
+### Plan (sub-steps, each independently committable)
+2.2 service: `SelectableChannelManager` UDP dispatch fix (D-9) +
+`DatagramHandler.onRead` no double-receive; 2.3 dns: `DnsServer` core split +
+real `DnsClientService`/`DnsServerService` branches (UDP via `UdpDataChannel`
++ `DatagramHandler`, TCP via `PipelineByteTransport` + stream adapter);
+2.4 `TransportEvaluationTest` (A: `DnsClient`+`DnsServer`, B: service
+classes; small queries + TC→TCP fallback batch); 2.5 decide per PLAN.md §2;
+2.6 layered tests + module docs.
+
+See WIP.md Phase 2.1 for the full characterization.

@@ -144,7 +144,106 @@ Workload: 300×256 B + 30×64 KB stdin-echo channel exchanges per run;
       `network/ssh/doc/ARCHITECTURE.md` (Transport Branches section with
       Mermaid + decision cite), `service/AGENTS.md` (channel-transport
       invariants incl. D-4/D-5/D-7/D-8).
-- ⬜ **Phase 2 — network/dns** (Udp/TcpTransport, DnsServer)
+- 🟦 **Phase 2 — network/dns** (Udp/TcpTransport, DnsServer)
+  - ✅ 2.1 characterize (2026-12-05) — findings:
+    - **Socket branch (only branch, all production paths)**:
+      - `UdpTransport` — per-instance `DatagramChannel` (blocking, `SO_TIMEOUT`);
+        `send()` = send + deadline-loop receive, **transaction-ID matched**
+        (RFC 1035 §4.1 — stray datagrams ignored, a delayed response must not
+        cost the whole budget; pinned in dns AGENTS.md). A fresh channel is
+        opened **per query** (`DnsClient.query` try-with-resources).
+      - `TcpTransport` — per-query `new Socket()` (bounded connect, `SO_TIMEOUT`),
+        2-byte BE length prefix, one request/response per connection
+        (one-shot connection — the current, lockstep-maintained behavior).
+      - `DohTransport` — JDK `HttpClient` (RFC 8484, POST+GET); no module-owned
+        socket. `DotTransport` — per-query `SSLSocket` (bounded connect +
+        handshake, same framing as TCP).
+      - `DnsServer` — dual transport in one class: bound `DatagramChannel`
+        + blocking-receive loop on a virtual thread; bound `ServerSocket` +
+        accept loop on a virtual thread; per-query virtual executor;
+        truncation → TC response (zero A/NS/AR records); **SERVFAIL instead of
+        silence** on handler failure (CI 128510470262 lesson, pinned).
+      - `DnsClient` — UDP first, TCP fallback on TC flag; `DnsLookup` wraps the
+        client (A/AAAA/MX/SRV/TXT/PTR convenience).
+    - **Service branch is a wrapper, not a DataChannel branch** (same shape as
+      ssh's pre-1.2 state):
+      - `client/DnsClientService` — `doConnect` creates `new DnsClient`
+        (raw sockets inside); inbound ByteBuffer → decode → `client.query` →
+        callback. `createChannelHandler()` exists but the handler never wires
+        DataChannel bytes into the query path (onRead feeds the same callback;
+        onWrite no-op). **No DataChannel lifecycle at all.**
+      - `service/DnsService` (legacy 0.3.0) — SERVER mode wraps `new DnsServer`
+        (raw sockets); CLIENT mode is a no-op `doConnect`; in/out data only
+        fire decoded-message callbacks.
+      - `channel/DnsChannelHandler` (legacy) — echo handler on the deprecated
+        0.1.0 surface (top-level `ssg.legoflow.network.dns.DnsMessage` +
+        `codec.DnsCodec`, alongside the real `protocol/` package).
+      - `service/DnsChannelHandler` — routing only (`sendData` → submit).
+      - `PipelineDnsTransport` (5-line subclass of `PipelineByteTransport`),
+        `InMemoryDnsTransport` — legacy 0.3.0 SPI pair; **`InMemoryDnsTransport.createPair()`
+        has the D-5 two-queue defect** (two shared queues — potential
+        multi-chunk reordering); `DnsTransport` SPI is an empty marker
+        (extends `ByteTransport`, no methods).
+    - **Service-module support**:
+      - `UdpDataChannel` **exists** (non-blocking `DatagramChannel`;
+        `registerWith(Selector)`; `sendTo`/`receiveDatagram` with sender;
+        connected-UDP mode; `maxPacketSize`) — **R-2 is resolved for dns**:
+        no new service-module UDP channel needed.
+      - `DatagramHandler`/`DatagramPacketInfo` + `ChannelPipeline.fireDatagram`
+        exist; `ServiceGroup` (multi-selector loop) already dispatches UDP
+        correctly (`receiveDatagram` + `fireDatagram` on the processing pool).
+      - **`SelectableChannelManager`'s UDP path is broken** (D-9 candidate):
+        `dispatchKey` reads via `channel.read(buf)` — consumes a datagram,
+        discards the sender — then `fireRead`; the `DatagramHandler.onRead`
+        default calls `receiveDatagram()` **again** → on a two-queuing burst it
+        delivers datagram #2 and loses #1, on a single datagram it loses it
+        entirely (null). `ChannelPipeline.fireDatagram`'s javadoc documents
+        exactly this double-read issue. Dormant: every in-repo `UdpDataChannel`
+        user (upnp `SsdpService`, demos) goes through `ServiceGroup`, so the
+        fix touches an unused path — zero blast radius, new tests verify it.
+      - `ServerDataChannel` is TCP-only — DNS server TCP goes through it;
+        DNS server UDP = plain `UdpDataChannel` via `registerChannel`
+        (the manager already handles `UdpDataChannel` at registration).
+    - **Blast radius**: 3 wrapper classes to rewire (`DnsClientService`,
+      `service/DnsService`, two channel handlers), 1 legacy SPI pair
+      (D-5 fix), 1 service-module dispatch fix (D-9), `DnsServer` core split
+      (UDP handler + TCP framing) into an external-injection surface so the
+      service branch drives the identical core — mirroring ssh 1.2/1.3.
+    - **Service-branch design**:
+      - **D-9 (service module)**: `SelectableChannelManager.dispatchKey` UDP
+        branch → drain all queued datagrams via `receiveDatagram()` and
+        `fireDatagram` on the processing pool (mirror `ServiceGroup`);
+        `DatagramHandler.onRead` default no longer double-receives
+        (`UdpDataChannel` → no-op; documented path is `onDatagram`).
+        Regression: two back-to-back datagrams both delivered, in order,
+        with correct senders.
+      - **`DnsServer` core split**: `DnsResponseSink { send(byte[], SocketAddress) }`
+        as the UDP send seam; `handleUdpQuery(data, sender, sink)` = count →
+        decode → handle (SERVFAIL on error) → truncate-to-TC → encode → sink
+        (identical logic, both branches); TCP: length-prefix framing extracted
+        to a shared helper, core = one request/response per connection.
+        Socket branch passes sinks over its own channels; service branch over
+        `UdpDataChannel.sendTo` / `PipelineByteTransport` + stream adapter.
+      - **`DnsClientService` (real branch)**: bound `UdpDataChannel` +
+        `registerChannel` with a `DatagramHandler`; `query()` = `sendTo` +
+        ID-matched response with per-query deadline (lockstep with
+        `UdpTransport` semantics); TCP fallback = `TcpDataChannel` →
+        `PipelineByteTransport` → `ByteTransportStreamAdapter` → shared
+        framing helper.
+      - **`DnsServerService`**: bound `UdpDataChannel` at the bind address;
+        `onDatagram` → `DnsServer.handleUdpQuery(..., sink→sendTo)`; TCP:
+        `ServerDataChannel` accept → `PipelineByteTransport` + stream adapter
+        → shared framing helper.
+      - Legacy `service/DnsService` rewired to the pipeline (ssh 1.3 pattern).
+      - `InMemoryDnsTransport.createPair()` → four queues (D-5).
+    - **Evaluation design (2.4)**: `TransportEvaluationTest` in
+      `network/dns` — workload = many small queries (A record, ~60 B
+      round trips) + a batch of responses > 512 B forcing the TC→TCP
+      fallback (multi-record zone); branch A = `DnsClient`+`DnsServer`,
+      branch B = `DnsClientService`+`DnsServerService`, identical zone
+      handler; `EVAL dns <branch> <metric> <value> <unit>` lines; the
+      per-query-channel-opening cost of branch A vs the single bound channel
+      of branch B is the expected differentiator.
 - ⬜ **Phase 3 — network/syslog** (4 transport classes; bound `TcpSender` connect while in)
 - ⬜ **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)
 - ⬜ **Phase 5 — network/ldap**
