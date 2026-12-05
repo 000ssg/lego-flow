@@ -87,7 +87,7 @@ class StompServerServiceTest {
                     throw new RuntimeException(e);
                 }
                 System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
-                Thread.sleep(2000);
+                Thread.sleep(500);
             }
         }
     }

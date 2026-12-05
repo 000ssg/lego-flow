@@ -154,13 +154,16 @@ class PipelineByteTransportRingBufferTest {
     @Test
     @DisplayName("Rapid send/receive cycling")
     void testRapidSendReceiveCycling() throws Exception {
+        // Buffer is sized to the message on purpose: receiveWithTimeout waits
+        // for "buffer full OR deadline", so an oversized buffer here would make
+        // each of the 100 iterations burn the full 1 s timeout (~100 s test).
         int iterations = 100;
         for (int i = 0; i < iterations; i++) {
             byte[] data = ("message-" + i).getBytes();
             transport.send(ByteBuffer.wrap(data));
             transport.onRead(channel, transport.getOutboundQueue());
 
-            ByteBuffer received = ByteBuffer.allocate(20);
+            ByteBuffer received = ByteBuffer.allocate(data.length);
             int n = transport.receiveWithTimeout(received, 1, TimeUnit.SECONDS);
             assertThat(n).isEqualTo(data.length)
                 .as("Iteration " + i + " failed");
@@ -195,29 +198,37 @@ class PipelineByteTransportRingBufferTest {
 
     /**
      * Simple test channel that stores data internally.
+     *
+     * <p>Append cursor + read cursor over a flat array: the previous
+     * implementation called {@code flip()} on every read, which is not
+     * idempotent — a partial read followed by a second read swapped
+     * position/limit and corrupted the unread bytes.
      */
     private static class TestDataChannel implements DataChannel {
-        private final ByteBuffer internalBuffer = ByteBuffer.allocate(65536);
+        private final byte[] internal = new byte[65536];
+        private int size;
+        private int readPos;
         private volatile boolean open = true;
 
         public void putData(byte[] data) {
-            synchronized (internalBuffer) {
-                internalBuffer.put(data);
+            synchronized (internal) {
+                System.arraycopy(data, 0, internal, size, data.length);
+                size += data.length;
             }
         }
 
         @Override
         public int read(ByteBuffer dst) {
-            synchronized (internalBuffer) {
-                internalBuffer.flip();
-                int remaining = internalBuffer.remaining();
-                if (remaining == 0) {
-                    internalBuffer.compact();
+            synchronized (internal) {
+                int toRead = Math.min(size - readPos, dst.remaining());
+                if (toRead <= 0) {
                     return 0;
                 }
-                int toRead = Math.min(remaining, dst.remaining());
-                for (int i = 0; i < toRead; i++) {
-                    dst.put(internalBuffer.get());
+                dst.put(internal, readPos, toRead);
+                readPos += toRead;
+                if (readPos == size) {
+                    readPos = 0;
+                    size = 0;
                 }
                 return toRead;
             }
@@ -225,9 +236,11 @@ class PipelineByteTransportRingBufferTest {
 
         @Override
         public int write(ByteBuffer src) {
-            synchronized (internalBuffer) {
-                internalBuffer.put(src);
-                return src.remaining();
+            synchronized (internal) {
+                int n = src.remaining();
+                src.get(internal, size, n);
+                size += n;
+                return n;
             }
         }
 

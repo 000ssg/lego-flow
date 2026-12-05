@@ -1876,3 +1876,70 @@ existed) — the watchdog below is what makes the next occurrence diagnosable.
 - Load-dependent parked waits (the stomp 5 s-cycle retry, the mysql yield
   spin) only surface in the full-repo parallel tail on small 2-vCPU
   runners; a fast local green and a 4-vCPU windows green are not proof.
+
+## 2026-12-05: Unit tests duration optimization — no multi-minute unit tests (ring-buffer 107 s test, retry multipliers, sleep floors)
+
+### Request
+- There should be no long-running unit tests at all: a test taking several
+  minutes must be decomposed or re-designed. Apply to the risky ones.
+
+### Audit (measured from the latest full-repo run, per-class wall time)
+- `PipelineByteTransportRingBufferTest` (service) — **107 s**; a single
+  test case, "Rapid send/receive cycling", at **100.8 s**.
+- `AmqpServiceIntegrationTest` — 41 s; retry loops of **10 attempts** with
+  2 s backoff in all three TCP tests: worst case ~320 s per test.
+- `StompServerServiceTest` — 30.3 s (one attempt consuming the 30 s
+  handshake budget under full parallel load; 3 attempts, 2 s backoff).
+- `NatsServiceIntegrationTest` — 15.3 s, single attempt, no retry
+  multiplier: bounded, left as-is.
+- `Thread.sleep` census over all test code: **no test file has more than a
+  few seconds of literal sleep floor** — the durations come from
+  latch/budget design, not sleeps.
+
+### Root Causes
+- **Ring buffer test**: `PipelineByteTransportRingBufferTest.testRapidSend
+  ReceiveCycling` allocated a 20-byte receive buffer for 10-11-byte
+  messages. `receiveWithTimeout` waits for "buffer full OR deadline": after
+  fetching the message the second `tryAcquire` burned the full 1 s timeout
+  per iteration — 100 iterations x 1 s = 100 s. The transport contract is
+  correct for exactly-sized frame reads; the test forced the slow path.
+- **`TestDataChannel` (same file) latent bug**: `read()` called
+  `ByteBuffer.flip()` on every invocation, which is not idempotent — a
+  partial read followed by a second read swapped position/limit and would
+  have corrupted unread bytes.
+- **amqp/stomp retry multipliers**: 10 attempts (amqp) x 30 s budget + 2 s
+  backoff = multi-minute worst case per test; the multiplier hides
+  structural defects past attempt 3 instead of failing loudly.
+
+### Fix
+- `PipelineByteTransportRingBufferTest`: receive buffer sized to the
+  message (fast path: `peek() >= remaining` -> immediate fetch); documented
+  the buffer-full-OR-deadline contract in the test. `TestDataChannel`
+  rewritten as an append cursor + read cursor over a flat array (no
+  `flip()`), removing the corruption bug.
+- `AmqpServiceIntegrationTest`: 10 -> 3 attempts and 2 s -> 0.5 s backoff
+  in all three retry loops; retry policy + worst-case wall time (~95 s)
+  documented in the class javadoc.
+- `StompServerServiceTest`: 2 s -> 0.5 s retry backoff (3 attempts kept).
+
+### Before / After (full-repo `./gradlew test --rerun-tasks`, full parallel load)
+| | Before | After |
+|---|---|---|
+| Ring buffer class wall | 107.0 s (1 test: 100.8 s) | **6.2 s** |
+| amqp class wall (typical attempt) | 41.0 s | 26.4 s |
+| amqp worst case per test | ~320 s (10 x 32 s) | ~95 s (3 x 31.5 s) |
+| stomp worst case per test | ~96 s | ~92 s |
+| Full run (15,015 tests) | 2 m 26 s | **1 m 15 s**, 249/249 green |
+
+### Knowledge Captured
+- `receiveWithTimeout`-style "fill the buffer or wait the deadline"
+  contracts turn an oversized receive buffer into a full-timeout wait per
+  call — size test buffers to the message or the test multiplies the
+  timeout by its iteration count.
+- A retry multiplier is a wall-time multiplier: retries x (budget +
+  backoff) is the real test duration to reason about, not the happy path.
+  3 attempts + fast backoff absorbs transient load flake; anything more
+  masks structural defects.
+- `ByteBuffer.flip()` per read is the classic non-idempotent state bug in
+  test channel helpers; cursor pairs over a flat array are simpler and
+  correct for partial reads.

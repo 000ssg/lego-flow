@@ -25,6 +25,13 @@ import static org.assertj.core.api.Assertions.*;
  * for protocol-layer tests. The AMQP protocol handshake is synchronous, so
  * in-memory transport avoids the race condition between async server handling
  * and synchronous client reads.
+ *
+ * <p>Retry policy: transient load-induced flake (virtual-thread scheduling
+ * latency under the full-repo parallel run) is retried with 3 attempts and a
+ * 0.5 s backoff; the per-attempt 30 s handshake budget is the load cover
+ * (a healthy attempt under that load measured ~22 s). Worst-case wall time
+ * per test is ~95 s. A test needing more than 3 attempts has a structural
+ * defect, not a transient flake — it must fail loudly.
  */
 class AmqpServiceIntegrationTest {
 
@@ -75,17 +82,17 @@ class AmqpServiceIntegrationTest {
         // testFullMessagingPipeline / testMultipleClients). AssertionError is
         // retried too — a flaky assertion must not fail the test on the
         // first flaky attempt.
-        for (int attempt = 0; attempt < 10; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 testClientConnectsToServerInternal();
                 return; // Success
             } catch (Exception | AssertionError e) {
-                if (attempt == 9) {
+                if (attempt == 2) {
                     if (e instanceof AssertionError ae) throw ae;
                     throw new RuntimeException(e);
                 }
                 System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
-                Thread.sleep(2000);
+                Thread.sleep(500);
             }
         }
     }
@@ -186,17 +193,17 @@ class AmqpServiceIntegrationTest {
         // Retry logic to handle flaky connection timing. AssertionError is
         // retried too — a flaky assertion must not fail the test on the
         // first flaky attempt.
-        for (int attempt = 0; attempt < 10; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 testFullMessagingPipelineInternal();
                 return; // Success
             } catch (Exception | AssertionError e) {
-                if (attempt == 9) {
+                if (attempt == 2) {
                     if (e instanceof AssertionError ae) throw ae;
                     throw new RuntimeException(e);
                 }
                 System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
-                Thread.sleep(2000);
+                Thread.sleep(500);
             }
         }
     }
@@ -289,17 +296,17 @@ class AmqpServiceIntegrationTest {
         // retried too — the 30 s handshake-latch assertion below used to
         // fail the test on the first flaky attempt (a failed assertion is
         // not an Exception, so the retry loop never saw it).
-        for (int attempt = 0; attempt < 10; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 testMultipleClientsInternal();
                 return; // Success
             } catch (Exception | AssertionError e) {
-                if (attempt == 9) {
+                if (attempt == 2) {
                     if (e instanceof AssertionError ae) throw ae;
                     throw new RuntimeException(e);
                 }
                 System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
-                Thread.sleep(2000);
+                Thread.sleep(500);
             }
         }
     }
