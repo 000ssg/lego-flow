@@ -40,10 +40,13 @@ public final class SshService extends AbstractService<ByteBuffer, ByteBuffer> {
     private final byte[] password;
     
     private volatile SshTransport transport;
-    
+
+    /** Pipeline transport of the DP/DF/service branch (after connect). */
+    private volatile ssg.legoflow.service.channel.PipelineByteTransport pipeline;
+
     /** Handler for data received from SSH channels. */
     private volatile java.util.function.Consumer<ByteBuffer> channelDataHandler;
-    
+
     /** Callback for when an SSH session becomes ready. */
     private volatile java.util.function.Consumer<SshService> sessionReadyCallback;
 
@@ -59,16 +62,33 @@ public final class SshService extends AbstractService<ByteBuffer, ByteBuffer> {
     @Override
     protected void doConnect(ServiceContext ctx) {
         try {
-            // Create the SSH transport layer using a socket
-            var socket = new java.net.Socket();
-            socket.connect(new java.net.InetSocketAddress(host, port));
-            
-            this.transport = new SshTransport(socket, false);
-            
+            // DP/DF/service branch: the service owns a non-blocking channel,
+            // driven by the channel manager's selector; the protocol core
+            // runs over a stream view of the pipeline transport.
+            var socketChannel = java.nio.channels.SocketChannel.open();
+            socketChannel.configureBlocking(false);
+            var dataChannel = new ssg.legoflow.service.channel.TcpDataChannel(socketChannel);
+            var pipeline = new ssg.legoflow.service.channel.PipelineByteTransport(dataChannel);
+            this.pipeline = pipeline;
+
+            var handler = new SshChannelHandler(this);
+            var latch = new java.util.concurrent.CountDownLatch(1);
+            handler.setConnectLatch(latch);
+            ctx.registerChannel(this, dataChannel, handler);
+
+            socketChannel.connect(new java.net.InetSocketAddress(host, port));
+            if (!latch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                throw new IOException("SSH connection timeout: " + host + ":" + port);
+            }
+
+            var streams = new ssg.legoflow.service.channel.ByteTransportStreamAdapter(pipeline, 10_000);
+            this.transport = new SshTransport(
+                    streams.getInputStream(), streams.getOutputStream(), streams, false);
+
             // Perform key exchange and authentication
             doHandshake();
             authenticate();
-            
+
         } catch (Exception e) {
             throw new RuntimeException("SSH connection failed: " + host + ":" + port, e);
         }
@@ -82,9 +102,17 @@ public final class SshService extends AbstractService<ByteBuffer, ByteBuffer> {
             }
         } catch (IOException e) {
             // Log but don't fail on disconnect cleanup
-        } finally {
-            transitionTo(ProcessorState.STOPPED);
         }
+        var p = pipeline;
+        if (p != null) {
+            try { p.close(); } catch (Exception ignored) {}
+        }
+        transitionTo(ProcessorState.STOPPED);
+    }
+
+    /** Returns the pipeline transport of the service branch (after connect). */
+    public ssg.legoflow.service.channel.PipelineByteTransport getPipeline() {
+        return pipeline;
     }
 
     /**

@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.ArrayDeque;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,8 +19,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>Ring buffer: one writer ({@link #onRead}), one reader ({@link #receiveWithTimeout}).
  * <p>Outbound queue: {@link #send} enqueues and wakes the selector for OP_WRITE; the actual
- * write happens on the selector thread in {@link #onWrite} — never write the channel from
- * the calling thread.
+ * write happens in {@link #onWrite} — never write the channel from the calling thread.
+ *
+ * <p><b>Single-writer discipline:</b> the manager may dispatch concurrent {@code fireWrite}
+ * events (one task per writable event), so {@link #onWrite} drains under a lock and a
+ * partially written buffer is re-inserted at the <b>head</b> of the queue. Both guarantees
+ * keep the on-the-wire byte stream exactly FIFO even when drains overlap and the socket
+ * accepts only part of a buffer.
  *
  * <p>One instance per connection.
  *
@@ -41,8 +46,9 @@ public class PipelineByteTransport implements ByteTransport {
     /** Protected so subclasses can override receiveWithTimeout with their own semantics. */
     protected final Semaphore available = new Semaphore(0);
 
-    // Outbound queue
-    private final LinkedBlockingQueue<ByteBuffer> outboundQueue = new LinkedBlockingQueue<>();
+    // Outbound queue — guarded by writeLock; head-ordered FIFO.
+    private final Object writeLock = new Object();
+    private final ArrayDeque<ByteBuffer> outboundQueue = new ArrayDeque<>();
     private final AtomicBoolean open = new AtomicBoolean(true);
 
     public PipelineByteTransport(DataChannel channel) {
@@ -118,23 +124,30 @@ public class PipelineByteTransport implements ByteTransport {
 
     /** Called by the pipeline when the channel is writable. */
     public void onWrite(DataChannel ch) {
-        if (!open.get()) return;
-        ByteBuffer buf;
-        while ((buf = outboundQueue.poll()) != null) {
-            if (!buf.hasRemaining()) continue;
-            try {
-                channel.write(buf);
-            } catch (IOException e) {
-                LOG.warn("Outbound flush failed", e);
-                close();
-                return;
+        synchronized (writeLock) {
+            if (!open.get()) return;
+            ByteBuffer buf = outboundQueue.pollFirst();
+            while (buf != null) {
+                if (buf.hasRemaining()) {
+                    try {
+                        channel.write(buf);
+                    } catch (IOException e) {
+                        LOG.warn("Outbound flush failed", e);
+                        close();
+                        return;
+                    }
+                    if (buf.hasRemaining()) {
+                        // Partial write — the socket accepted only part of the buffer.
+                        // Re-insert at the HEAD so the next drain continues this buffer
+                        // before anything queued behind it (FIFO byte order on the wire).
+                        outboundQueue.addFirst(buf);
+                        break;
+                    }
+                }
+                buf = outboundQueue.pollFirst();
             }
-            if (buf.hasRemaining()) {
-                outboundQueue.offer(buf);
-                break;
-            }
+            registerOps();
         }
-        registerOps();
     }
 
     private void registerOps() {
@@ -142,7 +155,11 @@ public class PipelineByteTransport implements ByteTransport {
         if (key == null) return;
         try {
             int ops = SelectionKey.OP_READ;
-            if (!outboundQueue.isEmpty()) ops |= SelectionKey.OP_WRITE;
+            boolean hasPending;
+            synchronized (writeLock) {
+                hasPending = !outboundQueue.isEmpty();
+            }
+            if (hasPending) ops |= SelectionKey.OP_WRITE;
             key.interestOps(ops);
         } catch (Exception e) {
             LOG.debug("Failed to update interest ops", e);
@@ -160,7 +177,9 @@ public class PipelineByteTransport implements ByteTransport {
         var dup = data.duplicate();
         dup.position(pos);
         dup.limit(lim);
-        outboundQueue.offer(dup);
+        synchronized (writeLock) {
+            outboundQueue.addLast(dup);
+        }
         data.position(lim);
         registerOps();
     }
@@ -206,7 +225,9 @@ public class PipelineByteTransport implements ByteTransport {
     @Override
     public void close() {
         if (!open.compareAndSet(true, false)) return;
-        outboundQueue.clear();
+        synchronized (writeLock) {
+            outboundQueue.clear();
+        }
         try {
             channel.close();
         } catch (IOException e) {
@@ -229,11 +250,15 @@ public class PipelineByteTransport implements ByteTransport {
      * to poll until the transport has drained its queue.
      */
     public int getOutboundQueueSize() {
-        return outboundQueue.size();
+        synchronized (writeLock) {
+            return outboundQueue.size();
+        }
     }
 
     /** Exposed for testing — dequeues the first buffer from the outbound queue. */
     public ByteBuffer getOutboundQueue() {
-        return outboundQueue.poll();
+        synchronized (writeLock) {
+            return outboundQueue.pollFirst();
+        }
     }
 }

@@ -177,6 +177,46 @@ public final class SshServer implements AutoCloseable {
     }
 
     /**
+     * Starts connection handling WITHOUT binding a socket — the
+     * DP/DF/service branch, where the service channel manager accepts
+     * connections and hands each over through
+     * {@link #handleExternalConnection(SshTransport, int)}.
+     *
+     * @throws IllegalStateException if the host key or authenticator is not set
+     */
+    public void startExternalAccept() {
+        if (hostKey == null) {
+            throw new IllegalStateException("Host key not set");
+        }
+        if (authContext == null) {
+            throw new IllegalStateException("Authenticator not set");
+        }
+        if (!running.compareAndSet(false, true)) {
+            throw new IllegalStateException("Server already running");
+        }
+        executor = Executors.newVirtualThreadPerTaskExecutor();
+        LOG.info("SSH server started (external accept)");
+    }
+
+    /**
+     * Handles a connection accepted externally (service branch). Reserves a
+     * connection slot — the connection is refused when the server is stopped
+     * or at capacity — and runs the protocol on the server's virtual-thread
+     * executor.
+     *
+     * @param transport the established transport (server role)
+     * @param connId    the connection identifier
+     */
+    public void handleExternalConnection(SshTransport transport, int connId) {
+        if (!running.get() || connectionCount.incrementAndGet() > config.maxConcurrentConnections()) {
+            connectionCount.decrementAndGet();
+            try { transport.close(); } catch (IOException ignored) {}
+            return;
+        }
+        executor.submit(() -> handleConnection(transport, connId));
+    }
+
+    /**
      * Returns whether the server is running.
      *
      * @return true if running
@@ -248,6 +288,36 @@ public final class SshServer implements AutoCloseable {
     private void handleConnection(Socket clientSocket, int connId) {
         try {
             SshTransport transport = new SshTransport(clientSocket, true);
+            try {
+                handleConnection(transport, connId);
+            } finally {
+                try { clientSocket.close(); } catch (IOException ignored) {}
+            }
+        } catch (IOException e) {
+            connections.remove(connId);
+            connectionCount.decrementAndGet();
+            try { clientSocket.close(); } catch (IOException ignored) {}
+            LOG.error("Error creating transport for connection {}", connId, e);
+        }
+    }
+
+    /**
+     * Handles a connection over an already-established transport — the
+     * DP/DF/service branch, where the channel is owned by the service
+     * channel manager and the bytes arrive through a stream view of the
+     * pipeline transport. Runs the identical protocol path as the socket
+     * branch (version exchange, KEX, authentication, connection protocol)
+     * on the calling (virtual) thread.
+     *
+     * <p>The caller must have reserved a connection slot (the accept loop
+     * in the socket branch, {@link #handleExternalConnection(SshTransport, int)}
+     * in the service branch); this method releases the slot on exit.
+     *
+     * @param transport the established transport (server role)
+     * @param connId    the connection identifier
+     */
+    public void handleConnection(SshTransport transport, int connId) {
+        try {
             connections.put(connId, transport);
 
             // Version exchange
@@ -344,7 +414,7 @@ public final class SshServer implements AutoCloseable {
         } finally {
             connections.remove(connId);
             connectionCount.decrementAndGet();
-            try { clientSocket.close(); } catch (IOException ignored) {}
+            try { transport.close(); } catch (IOException ignored) {}
         }
     }
 

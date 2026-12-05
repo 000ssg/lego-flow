@@ -40,10 +40,41 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 | `agent` | SSH agent: in-memory agent (SshAgent), agent protocol messages (SshAgentMessage), codec (SshAgentCodec), agent forwarding channel (AgentForwardingChannel) |
 | `connection` | Connection layer: session/direct-tcpip/forwarded/x11 channels, window management, global requests, X11ForwardingConfig |
 | `client` | Client API: SshClient, SshClientConfig (builder pattern) |
+| `client.service` | Service-branch client: SshClientService, SshClientChannelHandler |
 | `server` | Server API: SshServer, SshServerConfig, ShellFactory, CommandFactory, ForwardingFilter |
+| `server.service` | Service-branch server: SshServerService, SshServerServiceHandler |
 | `sftp` | SFTP subsystem: packet types, codec, file attributes, client, server |
 | `scp` | SCP protocol: file upload/download, directory upload |
 | `demo` | Demo applications: simple connect, terminal, port forwarding, SCP, SFTP, server |
+
+## Transport Branches (DP/DF/service effort)
+
+Both branches share the identical protocol core (`SshTransport` +
+`SshClient`/`SshServer`); only where the bytes come from differs:
+
+- **Socket branch** (direct, blocking): `SshClient.connect(host, port)` →
+  `new Socket()` → `new SshTransport(socket, false)`. `SshServer.bind` →
+  `ServerSocket` accept loop → `new SshTransport(accepted, true)`.
+  Interop-verified surface (48/48 matrix, frozen formulae FREEZE-F1..F13).
+- **Service branch** (DP/DF/service): the service owns the socket lifecycle —
+  non-blocking `SocketChannel`/`ServerSocketChannel` driven by the service
+  channel manager's selector → `PipelineByteTransport` (ring buffer) →
+  `ByteTransportStreamAdapter` (service module) exposes the transport as
+  blocking streams → the same `SshTransport(in, out, closeable, isServer)`
+  constructor. Client: `SshClientService` + `SshClientChannelHandler`;
+  server: `SshServerService` + `SshServerServiceHandler` over `SshServer`'s
+  external-accept surface (`startExternalAccept` /
+  `handleExternalConnection` — no server-owned socket). Protocol code never
+  touches `SocketChannel`/`Selector`.
+- The stream seam's timeout/EOF contract mirrors socket `SO_TIMEOUT`
+  (`read` throws `SocketTimeoutException` while open; `-1` only on close),
+  so stream-based protocol code treats both branches identically.
+- Keep the branches in lockstep: protocol fixes land in the shared core;
+  branch-specific changes belong in the `*.service` classes and channel
+  handlers only.
+- E2E tests (self-started in-process counterpart over loopback TCP with the
+  production selector): `SshClientServiceEndToEndTest`,
+  `SshServerServiceTest`.
 
 ## SSH-Specific Coding Conventions
 

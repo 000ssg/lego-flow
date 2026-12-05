@@ -43,6 +43,38 @@ The service module defines a clear contract between the transport layer and prot
 
 This contract is documented in the Javadoc of `ProcessingThread` (class-level) and `SelectableChannelManager.dispatchKey()`.
 
+## Channel Transports (`channel` package)
+
+Protocol cores plug into the service layer through `ByteTransport`:
+
+- `PipelineByteTransport` — the production TCP transport. Owns no sockets; the
+  `SelectableChannelManager` selector drives the `DataChannel`. Inbound: ring
+  buffer (one writer via `onRead`, one reader via `receiveWithTimeout`).
+  Outbound: `send()` enqueues + re-arms `OP_WRITE`; the drain happens in
+  `onWrite`.
+- `InMemoryByteTransport` — connected pair for tests without sockets.
+  `createPair()` uses **four distinct queues** (one per direction); do not
+  re-share a queue between a transport's outbound and the peer's inbound —
+  with async delivery the delivery thread would poll and re-offer the same
+  queue and reorder multi-chunk streams (WIP.md D-5).
+- `ByteTransportStreamAdapter` — `java.io` stream view of any `ByteTransport`
+  for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
+  `SocketTimeoutException` on timeout-while-open and returns `-1` only once
+  closed — mirrors `SO_TIMEOUT` so stream-based protocol code treats both
+  transport branches identically.
+
+**Outbound write-ordering invariant** (WIP.md D-4): the manager dispatches
+one `fireWrite` task per writable event (concurrent drains are possible), so
+`PipelineByteTransport.onWrite` drains under a lock and re-inserts a
+partially written buffer at the **head** of the queue. The on-the-wire byte
+stream is exactly FIFO. Do not "simplify" the lock or re-queue at the tail —
+the ssh server-branch E2E flake (peer stream desync,
+`Invalid chacha20-poly1305 packet length`) was caused by exactly that.
+Regression tests: `PipelineByteTransportWriteOrderingTest`.
+
+`receiveWithTimeout` returns `-1` for **both** timeout and EOF; callers
+distinguish via `isOpen()` (documented on `ByteTransport`).
+
 ## Dependencies
 - blocks (core DP/DF framework)
 - slf4j-api (logging)

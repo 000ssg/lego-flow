@@ -13,6 +13,8 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-1 | 2026-12-05 | Coverage Gate failure (CI 128551267005) is a test race, not a coverage regression: `SessionExpiryTest.testCleanSessionRemovedOnDisconnect` polled the connected-client registry and hard-asserted session removal the instant after, racing the broker's two-step removal; also the poll's `waitForCondition` return value (met / timed out) was ignored. Fixed: broker now removes the clean session *before* leaving the registry, both removals conditional on the exact conn/session (same-ID reconnect safe); test polls both states with asserted budgets. Verified: mqtt suite green (Gradle) + 25/25 stress runs of the test. | `/tmp/ci-128551267005` logs (job 5, line ~520); `messaging/mqtt/.../MqttBroker.java` `disconnectClient`; `messaging/mqtt/.../SessionExpiryTest.java` |
 | D-2 | 2026-12-05 | Direct-socket branch is "reasonable" only on measured perf/resource grounds (thresholds in PLAN.md §2); negligible delta ⇒ service branch becomes the sole implementation. | owner directive 2026-12-05 |
 | D-3 | 2026-12-05 | Evaluation harness = tagged `TransportEvaluationTest` per module, runs in the normal suite, greppable `EVAL` lines, excludable by tag if CI budget demands. | PLAN.md §4 |
+| D-4 | 2026-12-05 | The ssh server-branch E2E flake (~1 in 4 runs: client reader thread dying with `Invalid chacha20-poly1305 packet length: 1628572853`) is a **service-module write-path bug, not an SSH protocol bug**: `SelectableChannelManager` dispatches one `fireWrite` task per writable event to `processingPool`, so `PipelineByteTransport.onWrite` drains ran concurrently; a non-blocking socket write that returns a partial count was re-queued at the **tail** of the outbound queue, so bytes of one packet landed after bytes of the next — stream desync on the wire. Fix: `onWrite` drains under a lock; partially written buffers are re-inserted at the **head** (FIFO byte order is a transport invariant now). Pinned by `PipelineByteTransportWriteOrderingTest` (deterministic partial-write FIFO + concurrent-drain ordering + close semantics). | client reader-thread debug log on a failing run; `service/.../channel/PipelineByteTransport.java`; verification: E2E 20/20 (was failing on ~1/4 runs pre-fix), 352 service tests, 870 ssh tests |
+| D-5 | 2026-12-05 | `InMemoryByteTransport.createPair()` wired the pair with two shared queues, so a transport's `outbound` **was** the peer's `inbound`; with async (DEFAULT) semantics the delivery thread polled and re-offered the same queue, rotating it under readers and reordering multi-chunk streams (deterministic: `chunk0-chunk2-chunk3-chunk4-chunk1`). Fixed: four distinct queues, one per direction. The same two-queue pattern is replicated in the six legacy 0.3.0 SPI subclasses (`InMemory{Dns,Ftp,Ldap,Ssh,Syslog}Transport`, amqp `InMemoryTransport`) — latent there too; each is addressed in its module's phase / legacy-SPI removal rather than a cross-module patch. | `ByteTransportStreamAdapterTest.testOrderingPreserved` (failed 5/5 pre-fix, green post-fix); `service/.../channel/InMemoryByteTransport.java` |
 
 ## Measurement tables
 
@@ -69,11 +71,38 @@ Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vt
         (1.4) then measures whether the stream seam itself is a perf problem —
         if so, Option A becomes the follow-up optimization *with* the
         measurement as its evidence.
-  - ⬜ 1.2 extract (Option B): streams constructor on `SshTransport`; socket
-    branch rewired; regression = full ssh suite (866 tests) + interop cells
-    (4 lego cells; `SshOpenSshClientInteropTest` is assumption-gated on
-    live sshd 2222 per memory)
-  - ⬜ 1.3 build: service branch as real `DataChannel` pipeline (not just a wrapper) — `SshClientChannelHandler`/server counterpart mirroring the mqtt pattern
+  - ✅ 1.2 extract (Option B) (2026-12-05, aa45c83a): `SshTransport` takes
+    `(InputStream, OutputStream, AutoCloseable, isServer)`; socket branch passes
+    socket streams + the socket as closeable (SO_TIMEOUT 10 s semantics kept —
+    the stream seam's timeout/EOF contract mirrors it: `read` throws
+    `SocketTimeoutException` while open, `-1` only on close). `SshClient` gained
+    `connect(SshTransport)` as the shared handshake path. Behavior-preserving:
+    full ssh suite green, frozen surface untouched.
+  - ✅ 1.3 build: service branch as real `DataChannel` pipeline (2026-12-05):
+    - `ByteTransportStreamAdapter` (service module): stream view of any
+      `ByteTransport`; the seam a stream-oriented protocol core plugs into the
+      service branch. 9 in-memory tests.
+    - **Client branch**: `SshClientService` — non-blocking `SocketChannel` →
+      `TcpDataChannel` → `PipelineByteTransport` → stream adapter →
+      `SshClient.connect(transport)`. Selector drives read/write via
+      `SshClientChannelHandler`. E2E vs in-process socket-branch `SshServer`
+      (connect/KEX/auth/exec): green, 5/5 stress.
+    - **Server branch**: `SshServerService` + `SshServerServiceHandler` —
+      `ServerSocketChannel` → `registerServerChannel`; per accepted channel a
+      `PipelineByteTransport` → stream adapter → `SshServer`'s new external-
+      accept surface (`startExternalAccept`/`handleExternalConnection` — no
+      server-owned socket; protocol core is the identical socket-branch code).
+      E2E vs raw-socket `SshClient`: green.
+    - **Flake hunt (D-4, D-5)**: the first server-E2E version failed ~1 in 4
+      runs — peer stream desync (`Invalid chacha20-poly1305 packet length`).
+      Root cause was in the service module (concurrent `onWrite` drains +
+      tail-requeue of partially written buffers), not in the SSH code; second
+      latent bug in `InMemoryByteTransport.createPair()` queue wiring. Both
+      fixed in `service`, regression tests added (D-4, D-5).
+    - Legacy `SshService`/`SshChannelHandler` (client facade) rewired to the
+      same pipeline (no more private `SshTransport` on a raw socket).
+    - Verification: service branch E2E 20/20; service suite 352 tests; ssh
+      suite 870 tests; full-repo `./gradlew test` green.
   - ⬜ 1.4 evaluate: `TransportEvaluationTest` (bulk channel transfer + small-reply workload), A/B per PLAN.md §4
   - ⬜ 1.5 decide + apply per §2 (D-…)
   - ⬜ 1.6 L1–L4 tests for every branch that stays; `network/ssh/AGENTS.md` + `doc/ARCHITECTURE.md` "Transport" section; REQUIREMENTS entry; commit

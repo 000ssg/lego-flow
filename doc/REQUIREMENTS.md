@@ -2153,3 +2153,68 @@ existed) — the watchdog below is what makes the next occurrence diagnosable.
   root unifying document (`doc/DPDF_TRANSPORT.md`) and the separate,
   substantiated effort summary (`doc/plans/enforce_dpdf/SUMMARY.md`), with
   per-module info distributed into module AGENTS.md/ARCHITECTURE.md docs.
+
+## 2026-12-05: enforce_dpdf Phase 1.3 — ssh service branch built; two service-module transport bugs found and fixed
+
+### Request
+Continue the DP/DF/service enforcement effort (PLAN.md / WIP.md): build the
+ssh **service branch** as a real `DataChannel` pipeline — client and server —
+not a wrapper around a raw socket, with layered tests for the branch.
+
+### Diagnosis
+While bringing the new server-branch E2E test (raw-socket `SshClient`
+served by `SshServerService`) to green, it failed ~1 in 4 runs: the client's
+background reader thread died with `Invalid chacha20-poly1305 packet length:
+1628572853` — a desynchronized on-the-wire byte stream. Root cause analysis
+(evidence: debug-logged failing run) located two **service-module** bugs,
+neither in the SSH protocol code:
+1. **`PipelineByteTransport` outbound interleaving (D-4)** — the manager
+   dispatches one `fireWrite` task per writable event to `processingPool`,
+   so `onWrite` drains ran concurrently; a non-blocking socket write that
+   returned a partial count was re-queued at the **tail** of the outbound
+   queue, so bytes of one packet landed after bytes of the next.
+2. **`InMemoryByteTransport.createPair()` queue wiring (D-5)** — the pair was
+   built from two shared queues, so a transport's `outbound` was the peer's
+   `inbound`; with async (DEFAULT) semantics the delivery thread polled and
+   re-offered the same queue, rotating it under readers and reordering
+   multi-chunk streams (deterministic reproduction in
+   `ByteTransportStreamAdapterTest.testOrderingPreserved`).
+
+### Fix
+- `service`: `PipelineByteTransport` — `onWrite` drains under a lock;
+  partially written buffers are re-inserted at the **head**; the outbound
+  queue is a lock-guarded FIFO (`ArrayDeque`). FIFO byte order on the wire
+  is now a transport invariant regardless of dispatch concurrency.
+  Regression tests: `PipelineByteTransportWriteOrderingTest` (deterministic
+  partial-write FIFO, concurrent-drain byte ordering, close semantics).
+- `service`: `InMemoryByteTransport.createPair()` — four distinct queues,
+  one per direction. (The same two-queue pattern remains in the six legacy
+  0.3.0 SPI subclasses; deferred to each module's phase / legacy-SPI
+  removal — WIP.md D-5.)
+- `network/ssh`: service branch — `ByteTransportStreamAdapter` (service
+  module) bridges `ByteTransport` to the stream seam of `SshTransport`;
+  `SshClientService` (client: non-blocking `SocketChannel` →
+  `TcpDataChannel` → `PipelineByteTransport` → streams → `SshClient.connect`);
+  `SshServerService` + `SshServerServiceHandler` (server: `ServerSocketChannel`
+  → per-accepted-channel pipeline → `SshServer` external-accept surface —
+  the protocol core is the identical socket-branch code); legacy
+  `SshService`/`SshChannelHandler` rewired to the same pipeline.
+- E2E tests (self-started in-process counterpart, no external hosts):
+  `SshClientServiceEndToEndTest`, `SshServerServiceTest` — connect, KEX,
+  password auth, exec output over loopback TCP with the production
+  `SelectableChannelManager` selector.
+
+### Verification
+- Server-branch E2E: **20/20** green post-fix (failed ~1 in 4 pre-fix).
+- `./gradlew :lego-flow-service:test` — 352 tests green (incl. the 3 new
+  ordering regression tests, 9 adapter tests).
+- `./gradlew :lego-flow-ssh:test` — 870 tests green (frozen surface intact).
+- Full-repo `./gradlew test` — BUILD SUCCESSFUL.
+
+### Notes
+- WIP.md decisions D-4/D-5 record the flake root cause + evidence; Phase 1
+  continues with 1.4 (A/B evaluation, `TransportEvaluationTest`).
+- The same `PipelineByteTransport` fix protects every service-branch
+  consumer (mqtt, coap, dns/ftp/ldap legacy SPI, ssh) — the concurrency
+  invariant is now owned by the transport, not by whichever thread the
+  manager happens to dispatch `fireWrite` on.

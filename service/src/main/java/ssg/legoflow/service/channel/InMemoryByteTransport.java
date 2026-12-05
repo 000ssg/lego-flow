@@ -47,10 +47,17 @@ public class InMemoryByteTransport implements ByteTransport {
      * @return two connected transports
      */
     public static InMemoryByteTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemoryByteTransport(q1, q2);
-        var b = new InMemoryByteTransport(q2, q1);
+        // Four distinct queues — one per direction. Sharing a queue between a
+        // transport's outbound and the peer's inbound (the old two-queue
+        // wiring) made the async delivery thread poll and re-offer the same
+        // queue it was delivering to, rotating it under a concurrent reader
+        // and reordering bytes.
+        var aIn = new LinkedBlockingQueue<ByteBuffer>();
+        var aOut = new LinkedBlockingQueue<ByteBuffer>();
+        var bIn = new LinkedBlockingQueue<ByteBuffer>();
+        var bOut = new LinkedBlockingQueue<ByteBuffer>();
+        var a = new InMemoryByteTransport(aIn, aOut);
+        var b = new InMemoryByteTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryByteTransport[]{a, b};

@@ -31,10 +31,11 @@ import java.nio.ByteBuffer;
 public final class SshChannelHandler implements ChannelHandler {
 
     private static final int DEFAULT_BUFFER_SIZE = 8192;
-    
+
     private final SshService sshService;
     private volatile ByteBuffer inboundBuffer;
     private volatile boolean initialized;
+    private volatile java.util.concurrent.CountDownLatch connectLatch;
 
     /**
      * Creates a new handler for the given SSH service.
@@ -46,10 +47,22 @@ public final class SshChannelHandler implements ChannelHandler {
         this.inboundBuffer = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE);
     }
 
+    /** Sets the latch completed when the TCP connect finishes. */
+    void setConnectLatch(java.util.concurrent.CountDownLatch latch) {
+        this.connectLatch = latch;
+    }
+
     @Override
     public void onRead(DataChannel channel, ByteBuffer data) {
         if (data == null || !data.hasRemaining()) return;
-        
+
+        // DP/DF/service branch: the pipeline ring buffer feeds the protocol
+        // thread's stream view.
+        var pipeline = sshService.getPipeline();
+        if (pipeline != null) {
+            pipeline.onRead(channel, data);
+            return;
+        }
         try {
             // Feed inbound data to the SSH service
             sshService.consume(sshService.getServiceContext(), data);
@@ -61,24 +74,22 @@ public final class SshChannelHandler implements ChannelHandler {
     @Override
     public void onWrite(DataChannel channel) {
         if (!initialized) return;
-        
-        try {
-            // The SSH service will handle sending through its transport
-            // This callback signals that the channel is writable
-        } catch (Exception e) {
-            onError(channel, e);
+
+        var pipeline = sshService.getPipeline();
+        if (pipeline != null) {
+            // Outbound bytes are flushed by the selector thread
+            pipeline.onWrite(channel);
         }
+        // The SSH service sends through its transport; this callback
+        // signals that the channel is writable.
     }
 
     @Override
     public void onConnect(DataChannel channel) {
         if (!initialized) {
-            try {
-                // The SSH service connection is managed externally
-                // This just marks that the underlying channel is connected
-                initialized = true;
-            } catch (Exception e) {
-                onError(channel, e);
+            initialized = true;
+            if (connectLatch != null) {
+                connectLatch.countDown();
             }
         }
     }
