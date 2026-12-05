@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import ssg.legoflow.ssh.kex.KexInit;
 
 import java.io.*;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -20,7 +21,11 @@ public class SshOpenSshLiveTest {
     private static final int PORT = 2222;
 
     private static boolean isSshdAvailable() {
-        try (Socket socket = new Socket(HOST, PORT)) {
+        try (Socket socket = new Socket()) {
+            // Bounded connect: new Socket(HOST, PORT) has no connect timeout —
+            // on a host where the port is blackholed (not refused) the probe
+            // blocks for the OS TCP timeout before the test can skip.
+            socket.connect(new InetSocketAddress(HOST, PORT), 2000);
             socket.setSoTimeout(2000);
             return true;
         } catch (Exception e) {

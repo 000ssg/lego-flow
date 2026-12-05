@@ -91,15 +91,37 @@ jobs:
           max=3
           start=$(date +%s)
           deadline=2400
+          # HANG WATCHDOG (CI run 128228847605): :lego-flow-ssh:test went silent on
+          # ubuntu-24.04 + macos-latest for 87 minutes until the 90m job timeout
+          # killed the job with no diagnostics. A hung Gradle/test-worker JVM now
+          # gets SIGQUIT after 45 minutes (HotSpot prints a full thread dump to
+          # stderr, which lands in build-attempt-N.log and the failure artifact),
+          # then a hard kill — so a hung step fails BEFORE the job timeout and the
+          # parked line is identifiable from the run page.
+          # pkill -f "[G]radle" matches the launcher, single-use daemon, and test
+          # workers (GradleWrapperMain/DaemonBinary/GradleWorkerMain, ~/.gradle in
+          # args); the bracket trick keeps it from matching our own command line.
+          watchdog() {
+            sleep 2700
+            echo "WATCHDOG: 45 minutes without build completion - dumping threads of all Gradle java processes"
+            pkill -QUIT -f "[G]radle" 2>/dev/null || true
+            sleep 45
+            echo "WATCHDOG: hard-killing Gradle java processes"
+            pkill -9 -f "[G]radle" 2>/dev/null || true
+          }
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
               echo "ERROR: build retry deadline (40m) exceeded; aborting"
               exit 1
             fi
             echo "Build attempt $attempt of $max"
+            watchdog &
+            watchpid=$!
             if ./gradlew clean compileJava test -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
+              kill $watchpid 2>/dev/null || true
               exit 0
             fi
+            kill $watchpid 2>/dev/null || true
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
               echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
               sleep 90
@@ -471,7 +493,9 @@ jobs:
           done
 
       - name: Cell 1 - lego-flow client -> OpenSSH server (Docker)
-        run: ./gradlew :network:ssh:test --tests "ssg.legoflow.ssh.SshOpenSshClientInteropTest" --no-daemon
+        # Gradle project is :lego-flow-ssh (settings.gradle.kts maps it to
+        # network/ssh) — :network:ssh is a Maven-style path that does not resolve.
+        run: ./gradlew :lego-flow-ssh:test --tests "ssg.legoflow.ssh.SshOpenSshClientInteropTest" --no-daemon
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true

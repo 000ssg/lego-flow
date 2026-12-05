@@ -82,7 +82,9 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 - Config tests: builder defaults, custom values, immutability
 - SCP server tests: sink/source with actual file I/O via @TempDir
 - Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest` (30 tests), which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
-- Test count: 874 (`./gradlew :network:ssh:test`)
+- Test count: 866 (`./gradlew :lego-flow-ssh:test` — the Gradle project is
+  `lego-flow-ssh`, mapped to `network/ssh` in settings.gradle.kts; `:network:ssh`
+  is a Maven-style path that does not resolve in Gradle)
 
 ## Interop Scope
 

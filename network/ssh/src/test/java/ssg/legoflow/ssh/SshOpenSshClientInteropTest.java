@@ -13,6 +13,7 @@ import ssg.legoflow.ssh.hostkey.SshKeyPair;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -62,7 +63,11 @@ class SshOpenSshClientInteropTest {
 
     @BeforeAll
     static void checkSshdAvailability() throws IOException {
-        try (Socket socket = new Socket(SSHD_HOST, SSHD_PORT)) {
+        try (Socket socket = new Socket()) {
+            // Bounded connect: new Socket(HOST, PORT) has no connect timeout —
+            // on a host where the port is blackholed (not refused) the probe
+            // blocks for the OS TCP timeout before the suite can skip.
+            socket.connect(new InetSocketAddress(SSHD_HOST, SSHD_PORT), 3000);
             socket.setSoTimeout(3000);
             java.io.InputStream in = socket.getInputStream();
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();

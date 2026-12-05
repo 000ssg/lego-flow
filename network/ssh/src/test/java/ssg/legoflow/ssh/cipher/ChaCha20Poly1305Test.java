@@ -12,9 +12,10 @@ import org.junit.jupiter.api.Test;
 /**
  * Tests for ChaCha20-Poly1305 cipher.
  *
- * <p>All algorithm-level vectors are the OFFICIAL RFC 8439 test vectors,
- * independently verified with a Python reference implementation
- * (see tmp-chacha-compare/rfc_verify.py). No fabricated values.
+ * <p>All algorithm-level vectors are the OFFICIAL RFC 8439 test vectors.
+ * No fabricated values. The wire-format nonce layout is pinned by
+ * {@code ChaCha20Poly1305GoldenTest} against captured OpenSSH 8.9p1 bytes
+ * (frozen registry: {@code network/ssh/FINDINGS.md}, F12).
  *
  * @since 0.1.0
  */

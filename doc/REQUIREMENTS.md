@@ -1753,3 +1753,126 @@ isChachaNegotiated, stale "state[14]" comments).
 - Docs: messaging/AGENTS.md (amqp test files 18 → 19), amqp AGENTS.md
   (test count 399 + load-flake protection rules), stomp AGENTS.md
   (bounded handshake)
+
+## 2026-12-05: CI run 128228847605 — 87-minute :lego-flow-ssh:test hang on ubuntu+macos; debug capture tests removed, hang watchdog added, interop task path fixed
+
+### Request
+- CI run 128228847605: two of the three Build & Test jobs failed while one
+  succeeded; diagnose and fix.
+
+### Diagnosis (from the run logs)
+- **ubuntu-24.04** (`build` matrix job): the build started 20:21, every test
+  task through the trailing batch (xterm, web-services, stomp, wamp, upnp,
+  xmpp, ssh) started by 20:23:52 — a normal cache-warm ~2.8-minute tail.
+  `:lego-flow-ssh:test`, the last task to start, never completed: 87 minutes
+  of silence until the job was killed by `timeout-minutes: 90`
+  ("##[error]The operation was canceled." at 21:51:01).
+- **windows-latest** (opt-in job, 4 vCPU): `BUILD SUCCESSFUL in 4m 30s` —
+  `:lego-flow-ssh:test` started 20:23:56 and the whole build finished
+  20:25:31, i.e. the same suite runs in ~1.5 minutes there. ~87 minutes vs
+  ~1.5 minutes is a parked wait, not slowness.
+- **macos-latest** (second `build` matrix job): failed per the run page; no
+  log in the archive. Same job, same suite, same failure class.
+- No test failures anywhere in the logs: the suite runs with zero failures
+  and then (on ubuntu/macos) never finishes — a parked wait or a test worker
+  that cannot exit, not a failing assertion.
+- The 40-minute retry deadline in the build step never fired: it is only
+  evaluated between attempts, and attempt 1's Gradle process never exited.
+- Side observation: `Protocol Tests (messaging-only)` failed once
+  (`:lego-flow-acl:compileJava FAILED`) and passed on the second attempt —
+  the existing retry path absorbed it.
+
+### What was in the suite (removed)
+The tail of the November SSH debugging wave was still part of the normal
+build — three debug *capture* test classes with no meaningful assertions,
+raw sockets without SO_TIMEOUT, and unbounded subprocess waits:
+- `SshKexdhInitCaptureTest` — mock server + raw client socket with no
+  SO_TIMEOUT on either side; 0 assertions (prints only).
+- `SshWireDumpComprehensiveTest` — 0 assertions; hard-coded developer path
+  (`/Users/sergey.sidorov/.../capture_ssh_proxy.py`, a file not in the repo);
+  unbounded `ssh.waitFor()`; unbounded read of the proxy's output stream;
+  the old `.hermes/plans/quality2/WIP.md` already recorded "(2 tests —
+  timeouts)".
+- `SshWireCaptureTest` — PassThroughConnection + `ssh` subprocess capture;
+  both tests early-return on CI (no sshd at 2222) so their two assertions
+  never run there; unbounded `new Socket(host, port)` probe connect.
+The earlier wave of the same classes was removed in 515b3d06
+(SshKexInitByteComparisonTest, SshServerConnectivityTest) with real coverage
+retained: `SshOpenSshClientInteropTest` (30 tests, CI cell 1), golden
+vectors, codec round-trips — the frozen registry (FINDINGS.md) pins the wire
+layouts these captures were probing.
+The exact parked line is not recoverable from the logs (no thread dump
+existed) — the watchdog below is what makes the next occurrence diagnosable.
+
+### Fix
+- **Removed** the three debug capture classes (6 tests) from
+  `network/ssh/src/test`. Suite count 874 → 866 (0 failures; 33 live tests
+  skipped without an sshd at 2222).
+- **ci.yml `build` job — hang watchdog**: after 45 minutes without build
+  completion, `pkill -QUIT -f "[G]radle"` (HotSpot prints a full thread dump
+  to stderr → `build-attempt-N.log` → the `build-logs-<os>` failure
+  artifact), 45 s later `pkill -9`. A hung step now fails in ~45:45 — with a
+  diagnosable dump — instead of dying silently at the 90-minute job timeout.
+  The bracket trick keeps `pkill -f` from matching the watchdog's own
+  command line. (Windows job left without the watchdog: opt-in, 4 vCPU,
+  never hung; a PowerShell equivalent is a second code path to maintain.)
+- **ci.yml `ssh-interop` job — task path fix**: `:network:ssh:test` →
+  `:lego-flow-ssh:test`. The Gradle project is `lego-flow-ssh` (mapped to
+  `network/ssh` in settings.gradle.kts); `:network:ssh` is a Maven-style
+  path that fails fast ("project 'network' not found") — cell 1 (lego client
+  → OpenSSH) could never have run as written.
+- **Bounded the live-sshd probes** (test plumbing only, no frozen wire
+  code): `SshOpenSshLiveTest.isSshdAvailable()` and
+  `SshOpenSshClientInteropTest.checkSshdAvailability()` used
+  `new Socket(HOST, PORT)` — no connect timeout; on a host where the port is
+  blackholed rather than refused the probe blocks for the OS TCP timeout.
+  Now `socket.connect(addr, 2000/3000)`.
+- **Docs**: `network/ssh/AGENTS.md` build command `:network:ssh:test` →
+  `:lego-flow-ssh:test` + measured test count 866.
+- **Same commit** — `tmp-chacha-compare/` scratch directory removed (14
+  tracked files incl. 3 committed `.class` binaries from the November chacha
+  debugging); `ChaCha20Poly1305Test` javadoc now points at the golden test +
+  FINDINGS.md F12 as the verification record.
+
+### Findings (reported, not fixed here)
+- **Latent silent-peer parks (14 modules, 0 SO_TIMEOUT in src/main)**:
+  postgresql, redis, modbus, telnet, upnp, kafka, mqtt, nats, wamp, xmpp,
+  http, http2, http3, grpc. Their clients block in read-until-protocol-unit
+  loops (e.g. `PgClient`/`PgConnection` message loops, `ImapConnection`
+  line loop, `RespParser.readLine`) on streams without SO_TIMEOUT — a
+  silent-but-alive peer parks the read indefinitely (the pre-fix mysql
+  class). None has hung in an observed run (peers are in-process and
+  responsive); the new CI watchdog makes any future occurrence
+  diagnosable. Follow-up: apply the bounded-read pattern per module
+  (mysql `DEFAULT_MAX_READ_WAIT_MS` / stomp `receiveBy(deadline)` shape).
+- **Unbounded probe connects in src/main**: `RedisClient.connect()` and
+  syslog `TcpSender` use `new Socket(host, port)` (no connect timeout; OS
+  caps a blackholed connect at ~2 min). Same treatment as the ssh probes
+  above when the modules are next touched.
+- `Protocol Tests (messaging-only)` first attempt in this run failed at
+  `:lego-flow-acl:compileJava` and passed on retry — the existing retry
+  path absorbed it; no action needed.
+
+### Verification
+- `:lego-flow-ssh:test` — 866 tests / 0 failures / 0 errors / 33 skipped
+  (no sshd at 2222, same condition as the CI build jobs)
+- ci.yml YAML-validated; watchdog pattern: `pkill -f "[G]radle"` matches
+  GradleWrapperMain / DaemonBinary / GradleWorkerMain and `~/.gradle` args,
+  not the watchdog shell
+- Full-repo `./gradlew test` — 249/249 tasks green (ssh re-run fresh; the
+  rest up-to-date from the 2026-12-04 13,260/0/0 run)
+
+### Knowledge Captured
+- A wall-clock deadline checked between retry attempts cannot bound a hung
+  attempt: the Gradle process runs past it and the job timeout kills the
+  step with no diagnostics. A hung child needs a process-level watchdog
+  (SIGQUIT for the thread dump, then SIGKILL), not a shell deadline.
+- A GitHub `timeout-minutes` cancellation is a diagnostic dead end: the log
+  ends with "The operation was canceled", zero test output, no thread
+  dump. Fail the step yourself, earlier, with the dump captured.
+- Gradle project name ≠ directory path: `settings.gradle.kts` maps
+  `lego-flow-ssh` → `network/ssh`; a `:network:ssh:test` in a CI step fails
+  fast, silently skipping the work it was meant to run.
+- Load-dependent parked waits (the stomp 5 s-cycle retry, the mysql yield
+  spin) only surface in the full-repo parallel tail on small 2-vCPU
+  runners; a fast local green and a 4-vCPU windows green are not proof.
