@@ -7,9 +7,11 @@ import java.nio.ByteBuffer;
  * A specialized {@link ChannelHandler} for datagram-oriented communication.
  *
  * <p>Provides callbacks for datagram receipt and send completion in addition
- * to the standard channel handler events. Default implementations of
- * {@link #onRead(DataChannel, ByteBuffer)} and {@link #onWrite(DataChannel)}
- * delegate to the datagram-specific methods when the channel is a {@link UdpDataChannel}.
+ * to the standard channel handler events. Received datagrams arrive via
+ * {@link #onDatagram(DataChannel, DatagramPacketInfo)} — the channel managers
+ * dispatch a readable event on a {@link UdpDataChannel} as
+ * {@code fireDatagram} (preserving the sender address); {@code onRead} is a
+ * no-op for datagram channels (WIP.md D-9).
  *
  * @since 0.1.0
  */
@@ -34,12 +36,12 @@ public interface DatagramHandler extends ChannelHandler {
     void onSendComplete(DataChannel channel, SocketAddress target);
 
     /**
-     * Default read handler that delegates to {@link #onDatagram(DataChannel, DatagramPacketInfo)}
-     * when the channel is a {@link UdpDataChannel}.
+     * Default read handler: no-op.
      *
-     * <p>If the channel is a {@code UdpDataChannel}, this method calls
-     * {@link UdpDataChannel#receiveDatagram()} and forwards the result to
-     * {@link #onDatagram(DataChannel, DatagramPacketInfo)}. Otherwise, this is a no-op.
+     * <p>Received datagrams are delivered via
+     * {@link #onDatagram(DataChannel, DatagramPacketInfo)} ({@code fireDatagram});
+     * the channel managers never feed a {@link UdpDataChannel}'s read buffer
+     * through {@code onRead}.
      *
      * @param channel the data channel that is readable
      * @param data    the read data buffer
@@ -47,16 +49,11 @@ public interface DatagramHandler extends ChannelHandler {
      */
     @Override
     default void onRead(DataChannel channel, ByteBuffer data) {
-        if (channel instanceof UdpDataChannel udpChannel) {
-            try {
-                var packet = udpChannel.receiveDatagram();
-                if (packet != null) {
-                    onDatagram(channel, packet);
-                }
-            } catch (Exception e) {
-                onError(channel, e);
-            }
-        }
+        // Datagrams arrive via onDatagram (fireDatagram) — see class javadoc.
+        // A default that called receiveDatagram() here would consume the NEXT
+        // queued datagram (the one the manager already read being lost), or
+        // drop a single queued datagram when the channel is momentarily empty
+        // (WIP.md D-9).
     }
 
     /**

@@ -2336,3 +2336,50 @@ classes; small queries + TC→TCP fallback batch); 2.5 decide per PLAN.md §2;
 2.6 layered tests + module docs.
 
 See WIP.md Phase 2.1 for the full characterization.
+
+## 2026-12-06: enforce_dpdf Phase 2.2 — service UDP datagram dispatch fixed (D-9)
+
+### Context
+The dns service branch needs selector-driven datagram delivery with sender
+addresses. The service module's UDP support existed (`UdpChannelManager`,
+`UdpDataChannel`, `DatagramHandler`, `fireDatagram`; `ServiceGroup` already
+dispatched correctly), but the `SelectableChannelManager` event loop — the
+manager protocol service branches use via the service context — had a broken
+UDP path.
+
+### Bugs found
+1. **Double-read datagram loss**: `SelectableChannelManager.dispatchKey`
+   read the datagram with a stream `read()` (discarding the sender) and fired
+   `fireRead`; the `DatagramHandler.onRead` default then called
+   `receiveDatagram()` a second time — two queued datagrams: the second was
+   delivered, the first lost; one queued: lost entirely. Dormant because all
+   in-repo `UdpDataChannel` users go through `ServiceGroup`, and the
+   pre-existing `UdpChannelManagerTest` drives dispatch manually rather than
+   through the running event loop.
+2. **Ordering race** (found while fixing #1): the selector fires one
+   readable event per queued datagram, so overlapping drain tasks delivered
+   packets in arbitrary order (`expected "a" but was "b"` under full-suite
+   load).
+
+### Fix
+- `SelectableChannelManager.processUdpRead(SelectionKey, DataChannel,
+  ChannelPipeline)` — new protected hook, called from `dispatchKey` for
+  `UdpDataChannel`: drains **all** queued datagrams on the processing pool;
+  the drain runs under the **channel monitor** and delivery is **inline**
+  within the single locked task — the per-channel datagram stream is exactly
+  FIFO.
+- `UdpChannelManager` overrides the hook with the same discipline on its own
+  `datagramPool`; its old per-packet async `dispatchDatagram` re-submission
+  (which could interleave deliveries) is now the manual dispatch path only.
+- `DatagramHandler.onRead` default: no-op (datagrams arrive via
+  `onDatagram`; a default `receiveDatagram()` call would consume the wrong
+  datagram).
+
+### Verification
+- `UdpEventLoopDispatchTest` (new): single datagram + two-datagram burst
+  (in order, sender preserved), through the RUNNING event loop, for both
+  `SelectableChannelManager` and `UdpChannelManager`.
+- 25/25 stress runs of the dispatch tests; full `:lego-flow-service:test`
+  357 tests green.
+
+See WIP.md D-9 + Phase 2.2.

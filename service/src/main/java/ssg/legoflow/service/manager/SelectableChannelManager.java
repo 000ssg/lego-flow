@@ -243,6 +243,17 @@ public class SelectableChannelManager extends AbstractServicesManager {
      *       is the consumption contract (the handler advances {@code position} as it consumes).</li>
      * </ol>
      *
+     * <h2>UDP (datagram) contract</h2>
+     * <p>A readable event on a {@link UdpDataChannel} is handled by
+     * {@link #processUdpRead}: every datagram queued on the channel is drained
+     * via {@code receiveDatagram()} — preserving the sender address — and each
+     * is fired as {@code fireDatagram} on the processing pool. A stream
+     * {@code read()} + {@code fireRead} would discard the sender and hand the
+     * payload to {@code onRead}, whose {@code DatagramHandler} default then
+     * called {@code receiveDatagram()} a second time: with two queued datagrams
+     * it delivered the second and lost the first, and with one queued it lost
+     * it entirely (WIP.md D-9).</p>
+     *
      * <h2>Responsibility separation</h2>
      * <p>TCP lifecycle (finishConnect, reads, EOF detection, key cancellation) belongs here.
      * TCP EOF is a <b>transport error</b>: {@code fireDisconnect} is fired so the handler can
@@ -319,9 +330,13 @@ public class SelectableChannelManager extends AbstractServicesManager {
                         try { channel.close(); } catch (IOException ignored) {}
                         pipeline.fireDisconnect(channel);
                     }
+                } else if (channel instanceof UdpDataChannel) {
+                    // Datagram semantics — preserved sender address, all queued
+                    // datagrams drained, each fired as fireDatagram (WIP.md D-9).
+                    processUdpRead(key, channel, pipeline);
                 } else {
-                    // Non-TCP (e.g. UDP): fresh buffer per read — datagram boundary semantics,
-                    // no remainder carried across cycles.
+                    // Other non-TCP channel types: stream read of one buffer per
+                    // cycle, no remainder carried across cycles.
                     var buf = ByteBuffer.allocate(bufferSize);
                     try {
                         int n = channel.read(buf);
@@ -357,6 +372,46 @@ public class SelectableChannelManager extends AbstractServicesManager {
             LOG.debug("CancelledKeyException during dispatch for {}", channel);
         }
     }
+    /**
+     * Handles a readable event on a datagram channel: drains every datagram
+     * currently queued on the channel and fires each as a
+     * {@code fireDatagram} event, preserving the sender address.
+     *
+     * <p>Runs on the processing pool — {@code onDatagram} handlers do
+     * protocol work. The selector may fire a readable event per queued
+     * datagram, so several drain tasks can overlap; the drain therefore runs
+     * under the channel monitor, and delivery happens inline within the
+     * single task that holds it. Both properties keep the per-channel
+     * datagram stream exactly FIFO: an overlapping task waits for the lock,
+     * then finds the queue already drained.
+     *
+     * <p>Subclasses may override to route the dispatch through their own
+     * pool — but must keep the same lock-and-inline-delivery discipline.
+     *
+     * @param key      the selection key that fired (checked for validity during the drain)
+     * @param channel  the datagram channel; must be a {@link UdpDataChannel}
+     * @param pipeline the channel's handler pipeline
+     */
+    protected void processUdpRead(SelectionKey key, DataChannel channel, ChannelPipeline pipeline) {
+        processingPool.submit(() -> {
+            if (!(channel instanceof UdpDataChannel udp)) return;
+            synchronized (channel) {
+                try {
+                    while (key.isValid()) {
+                        var packet = udp.receiveDatagram();
+                        if (packet == null) return;
+                        pipeline.fireDatagram(udp, packet);
+                    }
+                } catch (IOException e) {
+                    LOG.debug("Datagram channel error on {}: {}", channel, e.getMessage());
+                    if (key.isValid()) key.cancel();
+                    try { channel.close(); } catch (IOException ignored) {}
+                    pipeline.fireDisconnect(channel);
+                }
+            }
+        });
+    }
+
     private void handleAccept(ServerChannelRegistration srvReg) {
         try {
             var clientChannel = srvReg.serverChannel().accept();
