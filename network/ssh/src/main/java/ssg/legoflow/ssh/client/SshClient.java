@@ -70,11 +70,25 @@ public final class SshClient implements AutoCloseable {
                 (int) config.connectTimeout().toMillis());
         socket.setSoTimeout((int) config.connectTimeout().toMillis());
 
-        transport = new SshTransport(socket, false);
+        connect(new SshTransport(socket, false));
+    }
+
+    /**
+     * Connects over an already-established transport — e.g. streams backed
+     * by a service-managed {@code DataChannel} (DP/DF/service branch).
+     * Performs the same version exchange, key exchange, and service
+     * request as the socket branch; only where the bytes come from differs.
+     *
+     * @param transport the established transport (client role)
+     * @throws IOException if the exchange fails
+     */
+    public void connect(SshTransport transport) throws IOException {
+        transport = Objects.requireNonNull(transport, "transport");
+        this.transport = transport;
 
         // Version exchange
         SshVersion remoteVersion = transport.exchangeVersions();
-        LOG.info("Connected to {} ({})", host, remoteVersion);
+        LOG.info("Connected ({})", remoteVersion);
 
         // Send KEXINIT with normal padding (finding #5: KEXINIT uses normal padding).
         // The algorithm lists come from the client config so users can pin

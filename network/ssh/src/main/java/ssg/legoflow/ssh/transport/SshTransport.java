@@ -44,7 +44,8 @@ public final class SshTransport implements AutoCloseable {
     private static final byte MSG_KEX_REPLY_STRICT_VARIANT = 34;
     private static final byte MSG_NEWKEYS = 21;
 
-    private final Socket socket;
+    /** Underlying transport handle, closed with this transport (socket, channel, ...). */
+    private final AutoCloseable handle;
     private final InputStream in;
     private final OutputStream out;
     private final SshTransportCodec codec;
@@ -93,11 +94,34 @@ public final class SshTransport implements AutoCloseable {
      * Creates a new SSH transport layer over an existing socket.
      */
     public SshTransport(Socket socket, boolean isServer) throws IOException {
-        this.socket = Objects.requireNonNull(socket, "socket");
-        socket.setTcpNoDelay(true);
-        socket.setSoTimeout(10000);
-        this.in = socket.getInputStream();
-        this.out = socket.getOutputStream();
+        Socket s = Objects.requireNonNull(socket, "socket");
+        s.setTcpNoDelay(true);
+        s.setSoTimeout(10000);
+        this.in = s.getInputStream();
+        this.out = s.getOutputStream();
+        this.handle = s;
+        this.codec = new SshTransportCodec();
+        this.isServer = isServer;
+        this.localVersion = SshVersion.defaultVersion();
+    }
+
+    /**
+     * Creates a new SSH transport layer over pre-existing byte streams —
+     * e.g. streams backed by a service-managed {@code DataChannel}
+     * (DP/DF/service branch). The protocol core is identical to the
+     * socket branch; only where the bytes come from differs.
+     *
+     * @param in        input stream (socket or channel-backed)
+     * @param out       output stream (socket or channel-backed)
+     * @param closeable closed when this transport closes; {@code null} if
+     *                  the streams own their lifecycle
+     * @param isServer  {@code true} for the server role
+     */
+    public SshTransport(InputStream in, OutputStream out, AutoCloseable closeable,
+                        boolean isServer) {
+        this.in = Objects.requireNonNull(in, "in");
+        this.out = Objects.requireNonNull(out, "out");
+        this.handle = closeable;
         this.codec = new SshTransportCodec();
         this.isServer = isServer;
         this.localVersion = SshVersion.defaultVersion();
@@ -917,7 +941,10 @@ public final class SshTransport implements AutoCloseable {
     @Override
     public void close() throws IOException {
         if (closed.compareAndSet(false, true)) {
-            try { socket.close(); } catch (IOException e) { LOG.debug("Error closing socket", e); }
+            if (handle != null) {
+                try { handle.close(); }
+                catch (Exception e) { LOG.debug("Error closing transport handle", e); }
+            }
         }
     }
 
