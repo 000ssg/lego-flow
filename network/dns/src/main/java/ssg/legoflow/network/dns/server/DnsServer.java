@@ -187,11 +187,28 @@ public final class DnsServer implements AutoCloseable {
     }
 
     private void handleUdpQuery(byte[] data, SocketAddress sender) {
+        DnsMessage response;
         try {
             queriesReceived.incrementAndGet();
             DnsMessage query = DnsCodec.decode(data);
-            DnsMessage response = handler.handle(query, sender);
+            response = handler.handle(query, sender);
+        } catch (Exception e) {
+            // Never go silent — RFC 1035 requires a server that cannot
+            // process a query to still answer (SERVFAIL). Silence makes the
+            // client burn its entire query budget waiting (observed in CI
+            // 128510470262: macos DnsLookupTest timed out on an in-process
+            // loopback query).
+            LOG.error("Error handling UDP query from {}", sender, e);
+            int id = data.length >= 2 ? ((data[0] & 0xFF) << 8) | (data[1] & 0xFF) : 0;
+            response = DnsMessage.builder()
+                    .id(id)
+                    .qr(true)
+                    .ra(true)
+                    .rCode(ResponseCode.SERVFAIL)
+                    .build();
+        }
 
+        try {
             byte[] responseData = DnsCodec.encode(response);
 
             // Check truncation for UDP
@@ -208,8 +225,8 @@ public final class DnsServer implements AutoCloseable {
 
             udpChannel.send(ByteBuffer.wrap(responseData), sender);
             responsesSent.incrementAndGet();
-        } catch (Exception e) {
-            LOG.error("Error handling UDP query from {}", sender, e);
+        } catch (IOException e) {
+            LOG.error("Error sending UDP response to {}", sender, e);
         }
     }
 

@@ -104,8 +104,11 @@ class DnsLookupTest {
 
     @Test
     void testResolveNonexistentDomainReturnsEmpty() throws IOException {
+        // Name outside every configured zone: the server answers REFUSED
+        // (an authoritative server never goes silent — RFC 1035), so the
+        // lookup must complete within the 5 s query budget with no A
+        // records, not time out waiting for a response.
         var addresses = lookup.resolveA("nonexistent.invalid.");
-        // With our server, this should return SERVFAIL or empty
-        assertThat(addresses).isNotNull();
+        assertThat(addresses).isEmpty();
     }
 }

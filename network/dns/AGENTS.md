@@ -79,4 +79,11 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - Unit tests for record type enum: value round-trip, unknown type handling
 - All tests use JUnit 5 with AssertJ
 - Parameterized tests for round-trip parsing and enum coverage
-- Test count: 25
+- **Bounded DNS round-trips** — `UdpTransport.send` receives in a loop
+  until the query deadline and matches the response by transaction ID
+  (RFC 1035 §4.1); a load-delayed datagram must not cost the whole budget
+  in one blocked receive, and a stray datagram is never accepted as the
+  answer. `DnsServer` answers SERVFAIL instead of going silent when query
+  handling fails (CI 128510470262: a macos build timed out on an
+  in-process loopback query).
+- Test count: 428

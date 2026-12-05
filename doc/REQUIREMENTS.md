@@ -2032,3 +2032,55 @@ existed) — the watchdog below is what makes the next occurrence diagnosable.
 - Stale phase/WIP tracking docs pile up one per effort; the append-only
   REQUIREMENTS.md entry plus the module's current-state docs make them
   deletable without losing knowledge.
+
+## 2026-12-05: CI run 128510470262 — macos-only `:lego-flow-dns:test` failure (DnsLookupTest timeout); bounded DNS round-trips
+
+### Request
+- CI run 128510470262: `Build & Test (macos-latest)` failed; ubuntu-24.04
+  and windows-latest build jobs green, protocol-test jobs green.
+
+### Diagnosis
+- Failure: `DnsLookupTest > testResolveNonexistentDomainReturnsEmpty` —
+  `java.util.concurrent.TimeoutException` (428 tests completed, 1 failed,
+  4 skipped). The test queries `nonexistent.invalid.` against the class's
+  own in-process `DnsServer` on loopback; the handler path is
+  deterministic (zone walk-up -> REFUSED response), so the timeout means
+  the response datagram did not reach the client within the 5 s query
+  budget on the 2-vCPU macos runner under full CI load.
+- Two structural weaknesses in the DNS stack made a single load-delayed
+  datagram a hard failure:
+  - `UdpTransport.send` performed ONE blocking `channel.receive` (SO_TIMEOUT
+    = whole budget) with no validation: a response delayed past the single
+    receive window failed the query, and a stray datagram on the ephemeral
+    port would have been accepted as the answer.
+  - `DnsServer.handleUdpQuery` caught every handler exception and logged it
+    without responding — silence, which RFC 1035 forbids (a server that
+    cannot process a query must answer) and which makes the client burn
+    its full budget waiting.
+- Local repro attempt: 25/25 runs of the class green on a developer macOS
+  machine — the flake is rare and load-correlated (same class as the
+  amqp/stomp scheduling-latency flakes fixed on this branch), so the fix
+  bounds both failure modes instead of chasing the trigger.
+- The test's assertion was also weak (`isNotNull()` on a list — passes
+  even on the wrong result).
+
+### Fix
+- `UdpTransport.send`: receive in a loop until the query deadline
+  (per-receive SO_TIMEOUT = remaining budget), validate the response by
+  transaction ID (RFC 1035 section 4.1); stray datagrams are logged and
+  skipped, undecodable datagrams are skipped; total wait bounded to the
+  configured timeout (SocketTimeoutException on expiry, same as before).
+- `DnsServer.handleUdpQuery`: on decode/handler failure the server now
+  answers SERVFAIL (query ID recovered from the raw header), so a client
+  never waits out its budget on a silent server; send failure is logged
+  separately.
+- `DnsLookupTest.testResolveNonexistentDomainReturnsEmpty`: asserts the
+  documented behavior — the server answers REFUSED for a name outside
+  every configured zone, so the lookup returns empty within the budget.
+- `network/dns/AGENTS.md`: bounded-round-trip note added; stale "Test
+  count: 25" corrected to 428 (measured).
+
+### Verification
+- `./gradlew :lego-flow-dns:test --rerun-tasks` — green (428 tests).
+- `mvn -B test -pl network/dns` — 428 tests, 0 failures, 4 skipped
+  (assumption-gated, same as CI).
