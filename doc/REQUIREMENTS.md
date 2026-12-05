@@ -2218,3 +2218,74 @@ neither in the SSH protocol code:
   consumer (mqtt, coap, dns/ftp/ldap legacy SPI, ssh) — the concurrency
   invariant is now owned by the transport, not by whichever thread the
   manager happens to dispatch `fireWrite` on.
+
+## 2026-12-05: enforce_dpdf Phase 1.4–1.6 — ssh A/B evaluation; keep-both decision; two more service-transport fixes
+
+### Request
+Complete the ssh reference phase of the DP/DF/service enforcement effort:
+measure socket branch (A) vs service branch (B) per the plan's decision
+rule, decide, document the L1–L4 tests for every branch that stays, and
+update module docs + WIP.md + REQUIREMENTS.md.
+
+### Diagnosis
+Building the A/B harness (`TransportEvaluationTest`, tag
+`transport-eval`) and running it exposed two further service-module
+transport bugs, both visible only under the bulk-transfer workload
+(300×256 B + 30×64 KB stdin-echo exchanges):
+1. **Selector never woken on OP_WRITE arm (D-7)** — `PipelineByteTransport.
+   send()` armed `OP_WRITE` via `key.interestOps()`, which is not an I/O
+   event; the manager's `select(50 ms)` timeout was the only wake, adding
+   ~50 ms to every outbound round trip (service branch measured 3.0 ex/s,
+   p50 343 ms — 258× slower than socket). The class contract ("send()
+   enqueues and wakes the selector") was unimplemented.
+2. **Fixed 64 KB inbound ring dropped bytes (D-8)** — `add()` silently
+   dropped an overflow chunk (2×32 KB SSH channel-data burst while the
+   protocol thread was busy with the per-command pipe handoff) →
+   `ChaCha20-Poly1305: tag verification failed` → dead connection.
+
+### Fix
+- `service` `PipelineByteTransport`:
+  - `registerOps()` calls `key.selector().wakeup()` when it arms OP_WRITE.
+  - Inbound buffer is now **growable** (compact + double on demand, 4 MB
+    cap = one SSH window plus headroom); only a cap-exceeding burst is
+    dropped, with a loud WARN. Regression:
+    `PipelineByteTransportRingBufferTest.testBurstLargerThanInitialBuffer`.
+- `network/ssh` `TransportEvaluationTest` — the A/B harness: identical
+  workload through both branches over loopback, 20 warmup + 5 measured
+  runs (larger sample per PLAN §2 after the first 3×110 measurement
+  landed within 2× of the threshold), `EVAL ssh <branch> <metric>
+  <value> <unit>` lines in the test log.
+
+### Measurement (local mac, Darwin 25.6, 2026-12-05)
+| branch | throughput (ex/s, median) | p50 (ms) | p99 (ms) |
+|--------|---------------------------|----------|----------|
+| socket (A) | 880.39 (runs 699–902) | 0.25 | 10.60 |
+| service (B) | 742.29 (runs 656–747) | 0.35 | 11.59 |
+
+Δ throughput: **−15.7%** (sustained) — above the 10% keep-both threshold.
+Δ p99: +9.3% — under threshold. vthread/os-thread deltas ≈ 0.
+
+### Decision (D-6)
+**ssh keeps both transport branches** — the direct-socket variant is the
+"reasonable" alternative under the owner's rule (performance/resource
+delta is the only justification, and it is measured and non-negligible):
+the service branch's per-hop ring+semaphore cost (~0.1 ms/hop) shows up
+as 15.7% lower throughput on the small-message workload, while its p99
+cost is ~1 ms. The unified DP/DF/service design is the framework's
+direction; the socket branch stays as the low-latency option for
+crypto-heavy small-message workloads. Evidence: WIP.md D-6 +
+measurement table; harness stays in the suite tagged `transport-eval`.
+
+### Verification
+- `:lego-flow-service:test` green (incl. growable-buffer regression).
+- `TransportEvaluationTest` green, both branches, full-byte verification
+  of every 64 KB round trip.
+- `:lego-flow-ssh:test` green.
+
+### Notes
+- The D-7 wakeup fix and D-8 growable buffer benefit every
+  `PipelineByteTransport` consumer (mqtt, coap, dns/ftp/ldap legacy SPI)
+  — the full-repo suite is re-run as the regression gate.
+- Phase 1 (ssh) is complete; phases 2–18 proceed with the calibrated
+  methodology; the ssh numbers set the expectation: expect the service
+  branch to pay a per-hop decoupling cost, decide per the rule per module.

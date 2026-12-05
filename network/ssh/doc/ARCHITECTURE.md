@@ -21,7 +21,7 @@ graph TD
 - `SshMessageType`: Enum with all message type codes (1-100)
 - `SshPacket`: Sealed interface with 30 inner record types for exhaustive pattern matching
 - `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers. Padding alignment follows the negotiated cipher: non-AEAD uses the RFC 4253 `(4 + packet_length) % block_size == 0` rule; AEAD ciphers align `packet_length` itself to the block size (OpenSSH `packet.c`: `need = packlen` when AAD is present), i.e. `packet_length % 16 == 0` for AES-GCM. Legacy (length-encrypted) packets are sized by `headerPacketLength(firstBlock)`: a throwaway probe cipher initialized from the LIVE decode cipher's current counter position (`BaseCtr.currentIv()`), not the base IV — from the second packet on the peer's counter has already advanced
-- `SshTransport`: Full transport over Socket with cipher/MAC/compression layers, ReentrantLock thread safety
+- `SshTransport`: Full transport over blocking streams (`InputStream`/`OutputStream` + `AutoCloseable`) with cipher/MAC/compression layers, ReentrantLock thread safety — transport-agnostic: the socket branch passes socket streams, the service branch passes the `ByteTransportStreamAdapter` over the service pipeline
 
 ### Key Exchange (`kex`)
 - `KexAlgorithm`: Interface with init(), localPublicValue(), computeSharedSecret(), computeExchangeHash()
@@ -70,6 +70,45 @@ graph TD
 - `ScpClient`: Upload/download files and directories via session channels
 - `ScpServer`: Sink (receive) and source (send) handlers
 
+## Transport Branches
+
+The protocol core (`SshTransport` + `SshClient`/`SshServer`) is transport-
+agnostic and is driven by two branches:
+
+```mermaid
+graph LR
+    subgraph Socket branch
+        S1[Socket / ServerSocket] --> S2[SshTransport in/out streams]
+    end
+    subgraph Service branch
+        C1[SocketChannel / ServerSocketChannel<br/>non-blocking, selector-driven] --> C2[TcpDataChannel / ServerDataChannel]
+        C2 --> C3[PipelineByteTransport ring buffer]
+        C3 --> C4[ByteTransportStreamAdapter<br/>blocking stream view]
+        C4 --> C5[SshTransport in/out streams]
+    end
+    S2 --> P[Protocol core: KEX, auth, connection, channels]
+    C5 --> P
+```
+
+- **Socket branch**: `SshClient.connect(host, port)` / `SshServer.bind` —
+  direct blocking sockets. The interop-verified surface (48/48 matrix;
+  frozen formulae FREEZE-F1..F13).
+- **Service branch**: `SshClientService` / `SshServerService` — the service
+  owns the socket lifecycle; the selector drives the channel into the
+  pipeline ring buffer; the adapter exposes it as blocking streams on
+  virtual threads. `SshServer`'s external-accept surface
+  (`startExternalAccept`/`handleExternalConnection`) is used so the server
+  owns no socket.
+
+**Both branches are kept** (enforce_dpdf decision, PLAN.md §2 rule): on the
+A/B evaluation workload (300×256 B + 30×64 KB stdin-echo exchanges per run,
+5 runs, local mac 2026-12-05) the service branch measured 15.7% lower
+throughput (742 vs 880 exchanges/s median) and +0.99 ms p99 latency — the
+per-hop ring+semaphore cost of the decoupled pipeline. The delta exceeds
+the 10% keep-both threshold, so the direct-socket branch is a justified
+alternative; evidence and the measurement harness (`TransportEvaluationTest`,
+tag `transport-eval`) live in `doc/plans/enforce_dpdf/WIP.md`.
+
 ## Design Patterns
 
 - **Sealed interfaces**: SshPacket (30 permits), SftpPacket (25 permits), AuthResult (3 permits)
@@ -103,4 +142,4 @@ graph TD
 
 ---
 
-**Last Updated**: 2026-12-04
+**Last Updated**: 2026-12-05

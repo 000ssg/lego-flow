@@ -15,13 +15,29 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-3 | 2026-12-05 | Evaluation harness = tagged `TransportEvaluationTest` per module, runs in the normal suite, greppable `EVAL` lines, excludable by tag if CI budget demands. | PLAN.md §4 |
 | D-4 | 2026-12-05 | The ssh server-branch E2E flake (~1 in 4 runs: client reader thread dying with `Invalid chacha20-poly1305 packet length: 1628572853`) is a **service-module write-path bug, not an SSH protocol bug**: `SelectableChannelManager` dispatches one `fireWrite` task per writable event to `processingPool`, so `PipelineByteTransport.onWrite` drains ran concurrently; a non-blocking socket write that returns a partial count was re-queued at the **tail** of the outbound queue, so bytes of one packet landed after bytes of the next — stream desync on the wire. Fix: `onWrite` drains under a lock; partially written buffers are re-inserted at the **head** (FIFO byte order is a transport invariant now). Pinned by `PipelineByteTransportWriteOrderingTest` (deterministic partial-write FIFO + concurrent-drain ordering + close semantics). | client reader-thread debug log on a failing run; `service/.../channel/PipelineByteTransport.java`; verification: E2E 20/20 (was failing on ~1/4 runs pre-fix), 352 service tests, 870 ssh tests |
 | D-5 | 2026-12-05 | `InMemoryByteTransport.createPair()` wired the pair with two shared queues, so a transport's `outbound` **was** the peer's `inbound`; with async (DEFAULT) semantics the delivery thread polled and re-offered the same queue, rotating it under readers and reordering multi-chunk streams (deterministic: `chunk0-chunk2-chunk3-chunk4-chunk1`). Fixed: four distinct queues, one per direction. The same two-queue pattern is replicated in the six legacy 0.3.0 SPI subclasses (`InMemory{Dns,Ftp,Ldap,Ssh,Syslog}Transport`, amqp `InMemoryTransport`) — latent there too; each is addressed in its module's phase / legacy-SPI removal rather than a cross-module patch. | `ByteTransportStreamAdapterTest.testOrderingPreserved` (failed 5/5 pre-fix, green post-fix); `service/.../channel/InMemoryByteTransport.java` |
+| D-6 | 2026-12-05 | **ssh keeps BOTH transport branches** (PLAN.md §2 rule, keep-both): A/B evaluation — workload = 300×256 B + 30×64 KB stdin-echo channel exchanges per run, 5 measured runs + 20 warmup, loopback, local mac (Darwin 25.6): **socket 880.39 ex/s median (runs 699.01–902.49), service 742.29 ex/s median (runs 656.31–747.18) — Δ 15.7% > 10%, sustained**; p50 0.25 → 0.35 ms; p99 10.60 → 11.59 ms (+9.3%, under threshold); vthreads/os-threads deltas ≈ 0 both branches. The service branch's per-hop ring+semaphore cost (~0.1 ms/hop on this machine) is real but small in absolute terms; the user's rule — keep the socket variant only where a measured perf/resource delta justifies it — is met. First measurement (3 runs × 110 ex) showed only 5.9% Δ; per PLAN §2 (near-threshold ⇒ larger sample) re-measured with 5×330, which widened it past the threshold. | `TransportEvaluationTest` (tag `transport-eval`, in `network/ssh`); EVAL lines in test XML system-out; machine: local mac |
+| D-7 | 2026-12-05 | `PipelineByteTransport.send()` armed `OP_WRITE` via `key.interestOps()` but **never woke the blocked selector** (an interest-set change is not an I/O event) — the manager's `select(50 ms)` timeout was the only wake, adding ~50 ms to every outbound round trip. The class contract ("send() enqueues and wakes the selector") was unimplemented. Fixed: `registerOps()` calls `key.selector().wakeup()` when it arms OP_WRITE. Measured effect (ssh eval): service branch p50 343 ms → 0.41 ms, throughput 3.0 → ~742 ex/s. Benefits every pipeline-transport consumer (mqtt, coap, legacy SPI). | ssh `TransportEvaluationTest` before/after; `service/.../channel/PipelineByteTransport.java` |
+| D-8 | 2026-12-05 | The fixed 64 KB inbound ring in `PipelineByteTransport` **silently dropped** bytes when a burst exceeded it (`add` overflow path): ssh's 2×32 KB channel-data burst overflowed while the protocol thread was busy with the per-command pipe handoff → silent drop → `ChaCha20-Poly1305: tag verification failed` → dead connection. Fixed: the inbound buffer is now **growable** (compact + double on demand, 4 MB cap — one SSH window plus headroom; only a cap-exceeding burst is dropped, with a loud WARN). Regression: `PipelineByteTransportRingBufferTest.testBurstLargerThanInitialBuffer`. | eval stall `Buffer overflow: 32792 + 32796 > 65536` in debug-logged failing run; `service/.../channel/PipelineByteTransport.java` |
 
 ## Measurement tables
 
 Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vthreads | os_threads | heap_delta`
-(One row-set per A/B pair. Filled in Phase 1+.)
+(One row-set per A/B pair. Medians across runs; per-run spreads in the
+decision evidence. heap_delta = used-heap delta over the measured run,
+noisy (GC) — trend only.)
 
-*pending — Phase 1 (ssh) first*
+### ssh (2026-12-05, branch state = Phase 1.4 commit, machine: local mac / Darwin 25.6)
+
+Workload: 300×256 B + 30×64 KB stdin-echo channel exchanges per run;
+20 warmup exchanges; 5 measured runs.
+
+| branch | throughput (ex/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB, noisy) |
+|--------|-------------------|----------|----------|------------|--------------|--------------------|
+| socket (A) | **880.39** (699.01–902.49) | 0.25 | 10.60 | 0–5 | 0–5 | −183…+222 |
+| service (B) | **742.29** (656.31–747.18) | 0.35 | 11.59 | 0–1 | 0–1 | −168…+145 |
+
+Δ throughput B vs A: **−15.7%** (keep-both threshold: >10% sustained).
+**Decision D-6: keep both branches.**
 
 ## Phase checklist
 
@@ -103,9 +119,31 @@ Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vt
       same pipeline (no more private `SshTransport` on a raw socket).
     - Verification: service branch E2E 20/20; service suite 352 tests; ssh
       suite 870 tests; full-repo `./gradlew test` green.
-  - ⬜ 1.4 evaluate: `TransportEvaluationTest` (bulk channel transfer + small-reply workload), A/B per PLAN.md §4
-  - ⬜ 1.5 decide + apply per §2 (D-…)
-  - ⬜ 1.6 L1–L4 tests for every branch that stays; `network/ssh/AGENTS.md` + `doc/ARCHITECTURE.md` "Transport" section; REQUIREMENTS entry; commit
+  - ✅ 1.4 evaluate (2026-12-05): `TransportEvaluationTest`
+    (`network/ssh/.../ssh/TransportEvaluationTest.java`, tag
+    `transport-eval`, greppable `EVAL ssh <branch> <metric> <value> <unit>`
+    lines, runs in the normal suite). The first service-branch run exposed
+    two more service-module bugs — D-7 (selector never woken on OP_WRITE
+    arm: +~50 ms per round trip) and D-8 (fixed 64 KB inbound ring dropped
+    2×32 KB bursts: crypto desync) — fixed in `service`, regression tests
+    added. Post-fix A/B numbers in the measurement table above.
+  - ✅ 1.5 decide (D-6): **keep both branches** — measured 15.7% sustained
+    throughput delta (> 10% threshold) on the small-message workload;
+    p99 delta 9.3% (under threshold); resource deltas ≈ 0.
+  - ✅ 1.6 tests + docs:
+    - L1 codec: existing ssh codec/golden-vector suite (870 tests, frozen
+      surface intact).
+    - L2 core: in-memory-transport protocol tests (existing suite).
+    - L3 transport adapter: socket branch — `SshIntegrationTest` (loopback
+      self-started server); service branch — `SshClientServiceEndToEndTest`
+      + `SshServerServiceTest` (loopback, production selector).
+    - L4 service integration: `SshClientServiceTest` (lifecycle,
+      handler-before-connect fails fast), `SshServerServiceTest` (builder
+      validation, serve), `TransportEvaluationTest` (workload).
+    - Docs: `network/ssh/AGENTS.md` (transport branches),
+      `network/ssh/doc/ARCHITECTURE.md` (Transport Branches section with
+      Mermaid + decision cite), `service/AGENTS.md` (channel-transport
+      invariants incl. D-4/D-5/D-7/D-8).
 - ⬜ **Phase 2 — network/dns** (Udp/TcpTransport, DnsServer)
 - ⬜ **Phase 3 — network/syslog** (4 transport classes; bound `TcpSender` connect while in)
 - ⬜ **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)

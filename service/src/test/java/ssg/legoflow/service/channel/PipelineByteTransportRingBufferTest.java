@@ -152,6 +152,38 @@ class PipelineByteTransportRingBufferTest {
     }
 
     @Test
+    @DisplayName("Burst larger than the initial buffer is not dropped (grows)")
+    void testBurstLargerThanInitialBuffer() {
+        // Two 35 KB chunks (like two 32 KB SSH channel-data packets) exceed
+        // the 64 KB initial buffer once a prior chunk is still queued behind
+        // a busy consumer. The old fixed ring silently dropped the second
+        // chunk — silent data loss that desynchronized the peer's crypto.
+        byte[] first = new byte[35_000];
+        byte[] second = new byte[35_000];
+        for (int i = 0; i < first.length; i++) {
+            first[i] = (byte) (i % 251);
+            second[i] = (byte) ((i + 12345) % 251);
+        }
+
+        transport.onRead(channel, ByteBuffer.wrap(first));
+        transport.onRead(channel, ByteBuffer.wrap(second));
+        assertThat(transport.peek()).isEqualTo(70_000);
+
+        var all = ByteBuffer.allocate(70_000);
+        while (all.hasRemaining()) {
+            int n = transport.receiveWithTimeout(all, 1, TimeUnit.SECONDS);
+            assertThat(n).isPositive();
+        }
+        all.flip();
+        var expected = new byte[70_000];
+        System.arraycopy(first, 0, expected, 0, first.length);
+        System.arraycopy(second, 0, expected, first.length, second.length);
+        var actual = new byte[70_000];
+        all.get(actual);
+        assertThat(actual).isEqualTo(expected);
+    }
+
+    @Test
     @DisplayName("Rapid send/receive cycling")
     void testRapidSendReceiveCycling() throws Exception {
         // Buffer is sized to the message on purpose: receiveWithTimeout waits

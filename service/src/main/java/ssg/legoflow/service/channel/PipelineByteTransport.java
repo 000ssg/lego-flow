@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * registered, and driven by the {@code SelectableChannelManager} selector thread, and this
  * class only moves bytes between that channel and the protocol core.
  *
- * <p>Ring buffer: one writer ({@link #onRead}), one reader ({@link #receiveWithTimeout}).
+ * <p>Inbound buffer (growable, see {@link #add}): one writer ({@link #onRead}),
+ * one reader ({@link #receiveWithTimeout}).
  * <p>Outbound queue: {@link #send} enqueues and wakes the selector for OP_WRITE; the actual
  * write happens in {@link #onWrite} — never write the channel from the calling thread.
  *
@@ -34,14 +35,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class PipelineByteTransport implements ByteTransport {
 
     private static final Logger LOG = LoggerFactory.getLogger(PipelineByteTransport.class);
+    /** Initial inbound buffer; grows as bursts demand (see {@link #add}). */
     private static final int BUFFER_SIZE = 65536;
+    /** Growth cap: one SSH connection-layer window (2 MB) plus headroom.
+     *  A burst past this means a stalled or abusive peer, not a workload. */
+    private static final int MAX_INBOUND = 4 * 1024 * 1024;
 
     private final DataChannel channel;
 
-    // Ring buffer state
-    private final byte[] buffer = new byte[BUFFER_SIZE];
+    // Inbound buffer (growable, contiguous): data is buffer[start, start+count).
+    // One writer ({@link #onRead}/{@link #add}), one reader ({@link #fetch}).
+    // Both run under the monitor, so the layout is plain.
+    private byte[] buffer = new byte[BUFFER_SIZE];
     private int start;
-    private int end;
     private volatile int count;
     /** Protected so subclasses can override receiveWithTimeout with their own semantics. */
     protected final Semaphore available = new Semaphore(0);
@@ -63,58 +69,63 @@ public class PipelineByteTransport implements ByteTransport {
         if (n > 0) available.release(1);
     }
 
+    /**
+     * Appends all remaining bytes of {@code src}. Grows the buffer (double,
+     * compacting first) when the burst does not fit — a protocol consumer
+     * that is briefly busy (e.g. SSH's per-command pipe handoff) must not
+     * lose wire bytes: the selector keeps reading while the protocol thread
+     * is blocked, and a fixed 64 KB ring overflowed on a 2×32 KB SSH burst
+     * (silent drop → crypto desync → dead connection). Only a burst past
+     * the {@link #MAX_INBOUND} cap is dropped, with a loud warning.
+     *
+     * @return the number of bytes appended (all of them, unless at the cap)
+     */
     public synchronized int add(ByteBuffer src) {
         int n = src.remaining();
         if (n == 0) return 0;
 
-        if (count + n > buffer.length) {
-            if (count > 0) {
-                // Compact: move all data to the beginning of the buffer
-                // Handle both contiguous and wrapped cases correctly
-                if (start <= end) {
-                    // Contiguous: data is in [start, end)
-                    System.arraycopy(buffer, start, buffer, 0, count);
-                } else {
-                    // Wrapped: data is in [start, buffer.length) and [0, end)
-                    int firstPart = buffer.length - start;
-                    int secondPart = end;
-                    // Copy first part
-                    System.arraycopy(buffer, start, buffer, 0, firstPart);
-                    // Copy second part
-                    System.arraycopy(buffer, 0, buffer, firstPart, secondPart);
-                }
-                end = count;
+        if (count + n > MAX_INBOUND) {
+            LOG.warn("Inbound buffer cap exceeded: {} + {} > {} — dropping {} bytes",
+                    count, n, MAX_INBOUND, n);
+            return 0;
+        }
+        if (start + n > buffer.length - count) {
+            // Not enough room at the tail: compact to the front, then grow.
+            if (start > 0) {
+                System.arraycopy(buffer, start, buffer, 0, count);
                 start = 0;
             }
-            if (count + n > buffer.length) {
-                LOG.warn("Buffer overflow: {} + {} > {} — dropping {} bytes",
-                        count, n, buffer.length, n);
-                return 0;
+            if (n > buffer.length - count) {
+                int newLen = buffer.length;
+                while (newLen < count + n) {
+                    newLen *= 2;
+                }
+                buffer = java.util.Arrays.copyOf(buffer, newLen);
             }
         }
-
-        int first = Math.min(n, buffer.length - end);
-        src.get(buffer, end, first);
-        end = (end + first) % buffer.length;
-        if (first < n) {
-            src.get(buffer, 0, n - first);
-            end = n - first;
-        }
+        src.get(buffer, start + count, n);
         count += n;
         return n;
     }
 
+    /**
+     * Reads up to {@code dst.remaining()} bytes into {@code dst}.
+     *
+     * @return the number of bytes read
+     */
     public synchronized int fetch(ByteBuffer dst) {
         if (count == 0) return 0;
         int n = Math.min(count, dst.remaining());
-
-        int first = Math.min(n, buffer.length - start);
-        dst.put(buffer, start, first);
-        if (first < n) {
-            dst.put(buffer, 0, n - first);
-        }
-        start = (start + n) % buffer.length;
+        dst.put(buffer, start, n);
+        start += n;
         count -= n;
+        if (count == 0) {
+            start = 0; // fully drained — reset for the next add
+        } else if (start > buffer.length / 2) {
+            // Reclaim the front half so growth stays infrequent.
+            System.arraycopy(buffer, start, buffer, 0, count);
+            start = 0;
+        }
         return n;
     }
 
@@ -160,7 +171,18 @@ public class PipelineByteTransport implements ByteTransport {
                 hasPending = !outboundQueue.isEmpty();
             }
             if (hasPending) ops |= SelectionKey.OP_WRITE;
+            int prev = key.interestOps();
             key.interestOps(ops);
+            if ((prev & SelectionKey.OP_WRITE) == 0
+                    && (ops & SelectionKey.OP_WRITE) != 0) {
+                // OP_WRITE interest just armed. A select() blocked in another
+                // thread does NOT notice an interest-set change on its own —
+                // it would sit out the full select timeout (observed: ~50 ms
+                // added to every exchange round trip). Wake the selector so
+                // the flush is dispatched immediately (the class contract:
+                // send() "enqueues and wakes the selector for OP_WRITE").
+                key.selector().wakeup();
+            }
         } catch (Exception e) {
             LOG.debug("Failed to update interest ops", e);
         }
