@@ -10,8 +10,9 @@ RFC 5424 structured syslog protocol implementation with UDP (RFC 5426), TCP (RFC
 - UDP transport: one message per datagram
 - TCP transport: octet counting and non-transparent framing
 - TLS transport: encrypted syslog over TLS with octet counting
+- Two transport branches over one shared codec/framing core: the direct-socket branch (`SyslogSender`/`SyslogCollector`) and the DP/DF/service branch (`SyslogSenderService`/`SyslogCollectorService`, manager-driven channels, bounded-on-both-ways) — A/B measured, both kept (enforce_dpdf D-15)
 - High-level SyslogSender and SyslogCollector APIs
-- Virtual threads for concurrent connection handling
+- Virtual threads for concurrent connection handling (socket branch); selector-driven channels (service branch)
 
 ## Quick Start
 

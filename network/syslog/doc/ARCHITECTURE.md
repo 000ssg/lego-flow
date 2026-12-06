@@ -200,9 +200,16 @@ graph TD
   accepts clients on the `ServerDataChannel` and drives them with the
   service pipeline; one `SyslogFrameDecoder` per client; teardown
   unregisters the server channel and closes tracked clients.
-- Branch disposition (keep both / service-only) is decided by the A/B
-  evaluation (WIP.md, Phase 3.5) — until then both branches are the
-  supported API.
+- **Decision (D-15, keep both)** — A/B eval (2000 small + 200 ~1 KB
+  messages per run, 5 runs, identical receiver): throughput median
+  567,345 (socket) vs 136,299 msg/s (service, −75.98% sustained),
+  p99 0.01 vs 0.17 ms, delivery-confirmed drain 1.90 vs 0.85 ms,
+  resource deltas ≈ 0 — past the keep-both threshold, so both branches
+  stay: socket = high-rate alternative, service = the unified,
+  bounded-on-both-ways default. Measured numbers: WIP.md Phase 3.5.
+- **TLS** — currently the socket branch's route (RFC 5425); the
+  service branch picks it up in 3.7 as a shared TLS DF on the byte
+  pipeline (WIP.md R-4).
 
 ## RFC 5424 Message Structure
 

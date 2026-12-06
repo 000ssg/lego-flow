@@ -2697,3 +2697,46 @@ a core both branches feed.
 - `:lego-flow-syslog:test` 149 green (1 skipped — D-13c).
 
 See WIP.md Phase 3.4.
+
+## 2026-12-06: enforce_dpdf Phase 3.5–3.6 — syslog A/B evaluation + decision D-15 (keep both)
+
+### Context
+Phase 3 of the enforce_dpdf effort closes: measure the two real transport
+branches of the syslog module (3.3 sender, 3.4 collector) on an identical
+workload and apply the PLAN.md §2 decision rule.
+
+### Change
+- **Evaluation** — new `TransportEvaluationTest` (tag `transport-eval`):
+  one long-lived loopback TCP connection per branch, 2000 small (~110 B)
+  + 200 bulk (~1 KB) messages per run, 5 runs, 100 warmup. The receiver
+  is identical in both branches (the socket-branch `TcpCollector`), so
+  receiver cost cancels. Two clocks: p50/p99 until `send()` returns
+  (asymmetric by design — kernel handoff vs enqueue), and `drain` until
+  the receiver confirms the last message (delivery-confirmed).
+- **Result** — throughput medians 567,345 (socket) vs 136,299 msg/s
+  (service), delta −75.98% sustained in every run (> 10% keep-both
+  threshold); p50 0.00 ms both; p99 0.01 vs 0.17 ms (0.16 ms absolute);
+  drain 1.90 vs 0.85 ms (service lower); thread/heap deltas converge to
+  0 after the service mount.
+- **Decision D-15: keep both branches** — the socket branch is the
+  high-rate alternative; the service branch is the unified,
+  bounded-on-both-ways default (a socket-branch write cannot be bounded
+  on this platform — D-13c — a stalled collector pins the caller).
+- **Capability gap (R-4)** — the service branch has no TLS variant
+  (RFC 5425) yet. Per the owner (2026-12-06) this is closed the DP/DF
+  way: TLS is a **data filter on the byte pipeline** (an `SSLEngine`
+  wrap/unwrap between the protocol handler and the `ByteTransport`),
+  implemented once in the `service` module as a shared DF with a builder
+  option per protocol service — not a new channel type. First consumer:
+  syslog 3.7. Until it lands, the socket branch is the TLS route.
+- **Platform defect (D-13d)** — the eval run exposed a javac
+  25.0.3-tem bug: capturing a `for`-loop variable in a lambda in the loop
+  body is rejected although JLS 4.12.2 says the pattern is legal. Worked
+  around with final copies; discipline noted for all further phases.
+
+### Verification
+- `:lego-flow-syslog:test` 151 green (1 skipped — D-13c).
+- EVAL lines (machine-greppable) in the test XML system-out; medians +
+  per-run table in WIP.md Phase 3.5.
+
+See WIP.md D-15, R-4, D-13d.

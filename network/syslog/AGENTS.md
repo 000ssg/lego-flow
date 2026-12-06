@@ -84,6 +84,8 @@ The `syslog` module implements the RFC 5424 structured syslog protocol. It provi
 - Integration tests: SyslogSender and SyslogCollector with loopback transport
 - Parse exception tests: error messages and cause chaining
 - All tests use loopback transport (no external syslog server required)
-- Service-branch tests (enforce_dpdf Phase 3): L3/L4 loopback interop **across branches** — service sender ↔ socket collectors, socket senders ↔ service collector (both framing modes, multi-client isolation, bad-message tolerance); the A/B evaluation runs under the `transport-eval` tag, not in the normal suite
+- Service-branch tests (enforce_dpdf Phase 3): L3/L4 loopback interop **across branches** — service sender ↔ socket collectors, socket senders ↔ service collector (both framing modes, multi-client isolation, bad-message tolerance); the A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`) measures both branches on an identical one-way telemetry workload and publishes `EVAL syslog ...` lines
 - Deadline discipline: `SenderDeadlineTest` bounds connect/handshake; one test is `@Disabled` with the D-13c platform evidence (JDK 25 / Darwin 25.6 blocking write ignores `SO_TIMEOUT`) — the service branch is the bounded path; re-derive before re-enabling
-- Test count: 149
+- **Transport strategy (D-15)**: both branches kept — the measured throughput delta (−75.98% sustained) exceeds the keep-both threshold, and the service branch is the only bounded-on-both-ways variant (D-13c). TLS is the socket branch's route until 3.7 lands the shared TLS DF (R-4)
+- **JDK 25.0.3-tem gotcha (D-13d)**: javac rejects capturing a `for`-loop variable in a lambda in the loop body (legal Java per JLS 4.12.2) — copy loop variables to a `final` local before capturing them
+- Test count: 151
