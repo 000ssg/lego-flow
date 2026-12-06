@@ -75,4 +75,21 @@ public interface ByteTransport {
      * @return true if open
      */
     boolean isOpen();
+
+    /**
+     * Returns whether the inbound stream has reached end-of-data: the peer
+     * closed the connection cleanly (or the transport was closed). Once true,
+     * all bytes buffered so far are still deliverable, but no more will come —
+     * a {@code receiveWithTimeout} call that drains the buffer returns -1
+     * immediately instead of waiting out the timeout.
+     *
+     * <p>Defaults to {@code false} — transports without a distinct end-of-data
+     * state (in-memory pairs, WebSocket) treat close as the only terminal.
+     *
+     * @return true when no further inbound data will arrive
+     * @since 0.3.0
+     */
+    default boolean hasReachedEof() {
+        return false;
+    }
 }

@@ -49,6 +49,10 @@ public class PipelineByteTransport implements ByteTransport {
     private byte[] buffer = new byte[BUFFER_SIZE];
     private int start;
     private volatile int count;
+    /** Latched at end-of-data (peer closed cleanly, or {@link #close()}).
+     *  Buffered bytes stay deliverable until drained; afterwards receives
+     *  return -1 immediately instead of burning the timeout. */
+    private final AtomicBoolean eof = new AtomicBoolean(false);
     /** Protected so subclasses can override receiveWithTimeout with their own semantics. */
     protected final Semaphore available = new Semaphore(0);
 
@@ -225,6 +229,13 @@ public class PipelineByteTransport implements ByteTransport {
                 continue;
             }
 
+            // End of data with the buffer drained: true EOF, return immediately
+            // (a peer that closed after sending must not cost the full timeout —
+            // observed with DNS-over-TCP, where the server closes right after
+            // the response and the reader would otherwise wait out the deadline
+            // before seeing the -1).
+            if (count == 0 && eof.get()) return fetched > 0 ? fetched : -1;
+
             // Wait for more data
             try {
                 if (!available.tryAcquire(1, remainingMs, TimeUnit.MILLISECONDS)) {
@@ -244,9 +255,41 @@ public class PipelineByteTransport implements ByteTransport {
         return fetched;
     }
 
+    /**
+     * Latches end-of-data: the peer closed the connection cleanly, so no
+     * further inbound bytes will arrive. Bytes already in the inbound buffer
+     * stay deliverable; once drained, {@link #receiveWithTimeout} returns -1
+     * immediately instead of waiting out the timeout. Wakes a reader parked
+     * in the wait so it can finish promptly.
+     *
+     * <p>Call this from the channel handler's disconnect/error path for
+     * protocols where a peer-initiated close is a normal exchange terminator
+     * (e.g. DNS-over-TCP: one request/response per connection, server closes
+     * after the response). For protocols where a mid-stream close is a defect,
+     * keep calling {@link #close()} — which also latches EOF, so a reader
+     * blocked on a dead transport fails fast on the next call instead of
+     * burning its deadline.
+     *
+     * @since 0.3.0
+     */
+    public void markEof() {
+        if (eof.compareAndSet(false, true)) {
+            // Wake a reader parked in tryAcquire: it fetches 0 (false positive),
+            // loops, and returns -1 at the eof check above.
+            available.release(1);
+        }
+    }
+
+    @Override
+    public boolean hasReachedEof() {
+        return eof.get();
+    }
+
     @Override
     public void close() {
         if (!open.compareAndSet(true, false)) return;
+        eof.set(true);
+        available.release(1); // wake a reader parked in tryAcquire
         synchronized (writeLock) {
             outboundQueue.clear();
         }

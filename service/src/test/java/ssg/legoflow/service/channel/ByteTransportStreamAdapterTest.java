@@ -127,6 +127,23 @@ class ByteTransportStreamAdapterTest {
     }
 
     @Test
+    void testZeroLengthReadReturnsZero() throws Exception {
+        var transports = pair();
+        var adapter = new ByteTransportStreamAdapter(transports[0], 200);
+        var in = adapter.getInputStream();
+        var probe = new byte[0];
+
+        // InputStream contract: read(b, off, 0) is a no-op returning 0 —
+        // JDK 25's InputStream.readNBytes performs exactly this probe read
+        // after its final data read; it must never surface as a timeout.
+        assertThat(in.read(probe, 0, 0)).isEqualTo(0);
+        transports[1].send(ByteBuffer.wrap("x".getBytes(StandardCharsets.UTF_8)));
+        assertThat(in.read(probe, 0, 0)).isEqualTo(0);
+        adapter.close();
+        assertThat(in.read(probe, 0, 0)).isEqualTo(0);
+    }
+
+    @Test
     void testNonPositiveTimeoutRejected() {
         var transports = pair();
         assertThatThrownBy(() -> new ByteTransportStreamAdapter(transports[0], 0))

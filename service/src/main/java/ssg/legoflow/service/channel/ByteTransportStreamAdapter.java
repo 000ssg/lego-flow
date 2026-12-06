@@ -19,10 +19,14 @@ import java.util.concurrent.TimeUnit;
  * design).
  *
  * <p><b>Timeout/EOF contract:</b> {@code read} throws
- * {@link SocketTimeoutException} when the transport times out while still
- * open, and returns {@code -1} only once the transport is closed —
- * mirroring a socket stream with {@code SO_TIMEOUT}, so stream-based
- * protocol code treats both branches identically.
+ * {@link SocketTimeoutException} when the transport times out while the
+ * stream can still deliver data, and returns {@code -1} on true EOF
+ * — the transport closed, or the peer closed cleanly
+ * ({@link ByteTransport#hasReachedEof()}) with all buffered bytes already
+ * delivered. This mirrors a socket stream with {@code SO_TIMEOUT}, so
+ * stream-based protocol code treats both transport branches identically
+ * — including protocols where the peer closes after the final message
+ * (e.g. DNS-over-TCP).
  *
  * @since 0.3.0
  */
@@ -81,15 +85,26 @@ public final class ByteTransportStreamAdapter implements AutoCloseable {
 
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
+            // InputStream contract: a zero-length read is a no-op returning 0,
+            // never an error. JDK 25's InputStream.readNBytes probes exactly
+            // this (a trailing read(b, off, 0) after the final data read);
+            // treating the 0 it gets back as "timed out while open" made every
+            // readNBytes-based protocol read (e.g. DNS-over-TCP framing) throw
+            // SocketTimeoutException after successfully delivering the data.
+            if (len == 0) {
+                return 0;
+            }
             if (!transport.isOpen()) {
                 return -1;
             }
             var buf = ByteBuffer.wrap(b, off, len);
             int n = transport.receiveWithTimeout(buf, timeoutMillis, TimeUnit.MILLISECONDS);
             if (n <= 0) {
-                // -1 means timed out OR EOF; the ByteTransport contract
-                // distinguishes the two via isOpen().
-                if (transport.isOpen()) {
+                // -1 means timed out OR EOF. Timeout-while-open is an error
+                // (a silent peer must not look like EOF); a closed transport
+                // or a cleanly ended stream (peer closed, buffered data
+                // delivered) is true EOF.
+                if (transport.isOpen() && !transport.hasReachedEof()) {
                     throw new SocketTimeoutException(
                             "Stream read timed out after " + timeoutMillis + " ms");
                 }

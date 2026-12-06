@@ -2383,3 +2383,57 @@ UDP path.
   357 tests green.
 
 See WIP.md D-9 + Phase 2.2.
+
+## 2026-12-06: enforce_dpdf Phase 2.3b — DnsClientService real service branch; transport EOF + zero-length probe fixes (D-10, D-11)
+
+### Context
+`DnsClientService` was a wrapper around the raw-socket `DnsClient` (the
+"service" class opened sockets itself). This step makes it a real
+DP/DF/service branch: a manager-driven bound `UdpDataChannel` with a
+`DatagramHandler` (the D-9 dispatch path), ID-matched responses
+(RFC 1035 §4.1), and a per-fallback `PipelineByteTransport` TCP
+connection for truncated (TC) responses — the same shared framing as the
+socket branch (`DnsTcpFraming`).
+
+### Bugs found and fixed (service module, benefit all pipeline-transport users)
+1. **D-10 — peer close after the final message looked like a timeout.**
+   DNS-over-TCP: one request/response per connection, server closes after
+   the response. Manager EOF → `fireDisconnect` → handler `close()` set
+   `open=false` and discarded the bytes already in the inbound ring (proven
+   by transport logs: 996-byte response buffered, then closed on the
+   selector thread); the blocked reader burned the full 5 s timeout, or
+   hit EOF before the data. Additionally, `close()` could not wake a reader
+   parked in `tryAcquire` at all. Fixed: explicit end-of-data state —
+   `markEof()` (handler disconnect/error path for protocols where a peer
+   close is a normal terminator), `close()` also latches and now wakes
+   parked readers; `receiveWithTimeout` returns -1 immediately once the
+   ring is drained and EOF is latched; `ByteTransport.hasReachedEof()`
+   (default `false`); the stream adapter throws `SocketTimeoutException`
+   only while data can still arrive and returns -1 on true EOF.
+2. **D-11 — adapter violated the InputStream zero-length-read contract,
+   and JDK 25 depends on it.** JDK 25 `InputStream.readNBytes(int)`
+   (verified via bytecode) performs a trailing probe `read(b, off, 0)`
+   after the final data read; the adapter passed it through
+   `receiveWithTimeout` (returns 0) and misclassified the 0 as a timeout
+   while open — throwing `SocketTimeoutException` after the data had been
+   delivered. Whether the probe threw or exited cleanly depended on whether
+   EOF had latched first — the observed timing-dependent failure. Fixed:
+   `len == 0` returns 0; EOF discrimination via `hasReachedEof()`. Affects
+   every `readNBytes`-based protocol read on the service branch.
+3. **`DnsServer` ephemeral-port fix.** With a port-0 bind request, UDP and
+   TCP each bound to the *original* address and got *different*
+   kernel-assigned ports; the TCP listener was unreachable through
+   `boundAddress()`. TCP now binds to the address/port UDP actually got.
+
+### Verification
+- `PipelineByteTransportEofTest` (new, service): drain-then-EOF,
+  JDK-`readNBytes` framing over an EOF stream, zero-length probe, blocked
+  reader woken well before its deadline.
+- `ByteTransportStreamAdapterTest` + zero-length case.
+- `DnsClientServiceEndToEndTest` (new, dns): service client vs
+  self-started socket-branch server — UDP happy path, TC→TCP fallback
+  (60-record zone forcing truncation), fail-fast before connect. 3/3,
+  10/10 stability runs (was failing on every run pre-fix).
+- `:lego-flow-service:test` 362 green; `:lego-flow-dns:test` 431 green.
+
+See WIP.md D-10, D-11 + Phase 2.3b.

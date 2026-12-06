@@ -100,17 +100,22 @@ public final class DnsServer implements AutoCloseable {
 
         executor = Executors.newVirtualThreadPerTaskExecutor();
 
-        // Start UDP
+        // Start UDP first, then pin TCP to the port UDP actually got: with a
+        // port-0 request each bind to the original address would land on a
+        // DIFFERENT kernel-assigned ephemeral port, leaving the TCP listener
+        // unreachable through boundAddress() (observed: client TCP fallback
+        // connect-refused against a self-started test server).
         udpChannel = DatagramChannel.open();
         udpChannel.bind(bindAddress);
-        LOG.info("DNS server listening on UDP {}", bindAddress);
+        var bound = (InetSocketAddress) udpChannel.getLocalAddress();
+        LOG.info("DNS server listening on UDP {}", bound);
 
         udpThread = Thread.ofVirtual().name("dns-udp").start(this::udpLoop);
 
-        // Start TCP
+        // Start TCP on the same port (wildcard preserved when the request was wildcard)
         tcpSocket = new ServerSocket();
-        tcpSocket.bind(bindAddress);
-        LOG.info("DNS server listening on TCP {}", bindAddress);
+        tcpSocket.bind(new InetSocketAddress(bound.getAddress(), bound.getPort()));
+        LOG.info("DNS server listening on TCP {}", bound);
 
         tcpThread = Thread.ofVirtual().name("dns-tcp").start(this::tcpLoop);
     }
