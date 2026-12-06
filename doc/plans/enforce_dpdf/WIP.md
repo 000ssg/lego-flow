@@ -625,14 +625,38 @@ cannot absorb a 60 ms tail on 1 % of lookups.
       Service-branch FTPS (mid-stream TLS insert on the control pipeline) is
       a recorded follow-up (same shape as the STARTTLS protocols — xmpp/smtp/
       imap — pending the xLib record-probe cherry-pick), not part of 4.x.
-  - ⬜ 4.2 transport SPI repair (package fix, D-5 four-queue, drop the
-    duplicate stream adapter, real `InMemoryFtpTransportTest`)
-  - ⬜ 4.3 `DataConnection` SPI evolve (`void open()`, `listenPort()`;
-    listener binds in ctor; socket impls) + `FtpClient` core extraction
-    (control stream + addresses + data-connection source via `FtpTransport`)
-  - ⬜ 4.4 server core extraction (`FtpControlLoop`; handler socket params →
-    `InetAddress`)
-  - ⬜ 4.5 manager auxiliary-channel registration (+ tests)
+  - ✅ 4.2 transport SPI repair (2026-12-06, d3efd57b): package typo fixed
+    (`ssg.legoflow.ftp.transport`), `InMemoryFtpTransport.createPair()` on
+    the D-5 four-queue pattern, `FtpTransportStreamAdapter` deleted (broken
+    5 s timeout ≡ EOF; the service module's `ByteTransportStreamAdapter`
+    is the single stream view), `FtpTransport` = `ByteTransport` +
+    `localAddress()/remoteAddress()`, real `InMemoryFtpTransportTest`
+  - ✅ 4.3 `DataConnection` SPI evolve + socket impls + `FtpClient` core
+    (2026-12-06, 877e9d52): `DataConnection.open()` = connect or accept
+    (listener binds in the CONSTRUCTOR — `localPort()` advertiseable
+    immediately, fixes the active-mode TOCTOU rebind race);
+    `DataConnectionSource` (four directions) + `SocketDataConnectionSource`;
+    `FtpClient` core on `ByteTransportStreamAdapter(control, soTimeout)`
+    streams with `connect()` (socket branch, `SocketFtpTransport`) and
+    `attach(transport, source)` (service-branch seam, built in 4.6);
+    FTPS upgrade stays socket-branch (recorded follow-up, R-4 shape)
+  - ✅ 4.4 server core extraction (2026-12-06, afeeb42b): `FtpControlLoop`
+    — transport-agnostic greeting/command dispatch/data-transfer loop;
+    `FtpCommandHandler` socket params → `InetAddress controlLocalAddress`
+    + `DataConnectionSource` (5-arg ctor); `FtpServer.handleClient` reduced
+    to streams + loop
+  - ✅ 4.5 manager auxiliary-channel registration (2026-12-06):
+    `SelectableChannelManager.registerAuxiliaryChannel(owner, ch, handler)` /
+    `registerAuxiliaryServerChannel(owner, ch)` (+ unregisters) — per-transfer
+    channels ride the owner service's pipeline without occupying the 1:1
+    primary slots (`channelsByService`/`serverChannelsByService` untouched;
+    dispatch is per-SelectionKey via `key.attachment()`); auxiliaries
+    tracked in sets, torn down before the primary in `close()` (the primary
+    unregister removes the shared pipeline entry). Handler added AFTER the
+    auxiliary registration (it creates the pipeline entry).
+    `AuxiliaryChannelTest`: connectable auxiliary (primary slots stay null),
+    server auxiliary (accepted channel fired on the owner pipeline, ≠
+    listener), two simultaneous auxiliaries
   - ⬜ 4.6 service branch: `FtpClientService`/`FtpServerService` rebuilt on
     the core + auxiliary data channels
   - ⬜ 4.7 cross-branch E2E (both directions + service↔service; passive and
