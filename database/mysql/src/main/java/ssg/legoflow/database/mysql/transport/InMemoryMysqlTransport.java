@@ -22,13 +22,22 @@ public final class InMemoryMysqlTransport extends InMemoryByteTransport implemen
     /**
      * Creates a connected pair of in-memory transports.
      *
+     * <p>Four distinct queues — one per direction. Sharing a queue between
+     * a transport's outbound and the peer's inbound (the old two-queue
+     * wiring) makes the async delivery thread poll and re-offer the same
+     * queue it is delivering to, rotating it under a concurrent reader and
+     * reordering chunks (enforce_dpdf D-5; the generic base's
+     * {@code createPair} carries the same fix).
+     *
      * @return an array of two connected transports [client, server]
      */
     public static InMemoryMysqlTransport[] createPair() {
-        BlockingQueue<ByteBuffer> q1 = new LinkedBlockingQueue<>();
-        BlockingQueue<ByteBuffer> q2 = new LinkedBlockingQueue<>();
-        InMemoryMysqlTransport a = new InMemoryMysqlTransport(q1, q2);
-        InMemoryMysqlTransport b = new InMemoryMysqlTransport(q2, q1);
+        BlockingQueue<ByteBuffer> aIn = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> aOut = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> bIn = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> bOut = new LinkedBlockingQueue<>();
+        InMemoryMysqlTransport a = new InMemoryMysqlTransport(aIn, aOut);
+        InMemoryMysqlTransport b = new InMemoryMysqlTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryMysqlTransport[]{a, b};

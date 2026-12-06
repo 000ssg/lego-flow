@@ -29,6 +29,9 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-14 | 2026-12-06 | **dns keeps BOTH transport branches** (PLAN.md §2 rule, keep-both) — the delta is the largest of the effort so far: **throughput socket 11643.96 vs service 186.37 q/s median (−98.4%)** and **p99 0.21 ms vs 60.79 ms (≈289×)** on the eval workload (1000 small A queries + 100 60-record answers forcing TC→TCP per run, 5 runs, loopback, local mac Darwin 25.6). p50 is comparable (0.07 vs 0.08 ms) — the service branch's median path is fine; its tail is the manager's 50 ms `select()` poll plus per-fallback TCP setup, which a latency-sensitive resolver (DNS is the protocol where a slow lookup poisons every dependent connection) cannot absorb. Resource deltas ≈ 0 (both branches: vthreads/os-threads Δ 0, heap deltas GC-noise). The socket branch is also the one with the RFC 1035 §4.1 transaction-ID-matched bounded round trip — kept as the high-rate/low-latency alternative; the service branch remains the unified default. | `TransportEvaluationTest` (tag `transport-eval`, `network/dns`); EVAL lines in test XML system-out (3 clean full runs, medians in the dns measurement table below) |
 | D-15 | 2026-12-06 | **syslog keeps BOTH transport branches** (PLAN.md §2 rule — the keep-both condition is met on throughput). A/B eval (`TransportEvaluationTest`, tag `transport-eval`: one long-lived loopback TCP connection, 2000 small + 200 ~1 KB bulk messages per run, 5 runs, 100 warmup; identical receiver in both branches — the socket-branch `TcpCollector`): throughput medians **567,345 (socket) vs 136,299 msg/s (service)** — delta **−75.98%** median, sustained in every run (r1 −48.6% … r3 −75.9% … r5 −59.3%) — far past the 10% keep-both threshold. p50 0.00 ms on both; p99 0.01 vs 0.17 ms (17× but 0.16 ms absolute — both sub-millisecond); delivery-confirmed drain 1.90 vs 0.85 ms (the service branch's tail is actually lower); thread/heap deltas converge to 0 after the service mount (r1: vthreads/os 8, r3–r5: 0; heap deltas GC-noise on both). The delta is real but sits at rates no telemetry workload reaches (both branches are orders of magnitude above a busy logging rate), and the service branch carries the decisive capability the socket branch lacks: **bounding on both ways** — a socket-branch write cannot be bounded on this platform (D-13c), so a stalled collector pins the application's thread indefinitely. **Capability gap, tracked as R-4**: the service branch has no TLS variant (RFC 5425) yet — to be closed the DP/DF way (owner correction 2026-12-06): TLS is a **data filter on the byte pipeline** (an `SSLEngine` wrap/unwrap between the protocol handler and the `ByteTransport`, handshake driven by the same read/write events), implemented ONCE in the `service` module as a shared DF and exposed as a builder option per protocol service — not a new channel type. First consumer: syslog 3.7. Until it lands, the socket branch is the TLS route. Decision: keep both — socket branch is the high-rate alternative (and, for now, the TLS route); the service branch is the unified, bounded default. | `TransportEvaluationTest` (tag `transport-eval`, `network/syslog`); EVAL lines in the test XML system-out (median + per-run table in the Phase 3.5 entry below) |
 
+| D-16 | 2026-12-06 | **The manager's accept path is NOT ordered with the first read — handlers must create per-client state idempotently.** `SelectableChannelManager.handleAccept` runs on the connection pool and registers the accepted client with `OP_READ` *before* firing `onConnect`; the client's first bytes are usually already buffered at accept time, so the selector thread can dispatch the first `fireRead` before `onConnect` finishes creating per-client state. Observed live (syslog TLS collector, sequence-numbered traces): the client hello was fed to the plain frame decoder as ciphertext — `tlsTransports`/`decoders` empty at first read, `onConnect`'s puts landing before or after depending on run (the window is the millisecond-scale `SslByteFilter` construction inside `onConnect`); plain collectors hide the race because their `computeIfAbsent` self-heals. A manager-level fix (fire `onConnect` before registering the key) fixed syslog but **broke the DNS server service branch deterministically**: `DnsServerServiceHandler.onConnect` runs the whole TCP exchange inline (blocking read on the pool thread) and its first `send()` relies on the key already being registered to arm `OP_WRITE` — unregistered, the write is never dispatched, the D-12 flush times out, the response is discarded ("Connection closed before message length"; `TransportEvaluationTest` bulk TCP queries failed the same way). Resolution: the manager keeps its order (registration before `fireConnect` — a de-facto contract the DNS handler depends on); **service-branch handlers create per-client state through the map's `computeIfAbsent` from BOTH `onConnect` and the first `onRead`**, so whichever event wins the race, the state exists exactly once (applied to the syslog TLS handler; the same discipline applies to any per-client state in any service-branch handler). The identical latent shape exists on the connectable branch (`interestOps(READ|WRITE)` before `fireConnect`) — benign for request/response protocols (a response cannot precede the query the `onConnect`-era code sends) and unobserved; not "fixed" in the manager for the same DNS reason. | sequence-numbered handler traces across runs (connect→read and read→connect orderings, empty maps, ciphertext-in-frame-decoder WARNs); DNS E2E failure after the manager reorder, green after the handler-side fix; `network/syslog/.../SyslogCollectorChannelHandler.java` (idempotent `ensureTlsTransport`), `network/dns/.../DnsServerServiceHandler.java` (the ordering dependency) |
+| D-17 | 2026-12-06 | **Two defects in the new TLS DF, both caught only by E2E — (a) an arrow-case `break` spun `decrypt` forever; (b) the transport's `send` enqueued plaintext unencrypted.** (a) In `SslByteFilter.decrypt` the `while (!engine.isInboundDone())` loop handled `BUFFER_UNDERFLOW` with `case ... -> { break; }` — in an arrow switch `break` exits the **switch**, not the loop: an incomplete record (any read smaller than a TLS record — e.g. the L1 test feeding one byte at a time) re-entered `unwrap` on the same data forever (100% CPU test worker, the whole suite parked). Fixed with a labeled `decrypt_loop` break. (b) `SslPipelineByteTransport.send` called `super.send(data)` directly — enqueuing **plaintext** on a TLS socket; the filter's `encrypt` was never invoked on the send path. The L1 suite drives the filter directly (correct in isolation), so the transport-level wiring bug was invisible until the cross-branch E2E (service sender → socket collector: server aborted on the unencrypted application data; service↔service: message never arrived). Fixed: `send` wraps through `filter.encrypt` and queues the record buffers in order. Lesson (recorded for later phases): a filter needs L1 tests **and** E2E through the transport — the transport's send/read edge is where the filter is actually wired, and "the filter is correct" does not imply "the transport uses the filter". | hung `:lego-flow-service:test` worker (101% CPU, `ps`-identified) + one-byte-at-a-time L1 repro; E2E failure modes (socket `TlsCollector` receiving nothing; service↔service latch timeouts with completed handshakes); `service/.../channel/SslByteFilter.java`, `SslPipelineByteTransport.java` |
+
 ## Measurement tables
 
 Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vthreads | os_threads | heap_delta`
@@ -386,11 +389,82 @@ cannot absorb a 60 ms tail on 1 % of lookups.
     entry. Capability gap (no service-branch TLS) tracked as **R-4** —
     closed in 3.7 the DP/DF way: TLS as a shared DF on the byte
     pipeline (owner correction: not a channel type).
-  - 🟦 3.7 TLS as a DF on the byte pipeline (R-4): one shared
-    `SSLEngine` wrap/unwrap filter in the `service` module, handshake
-    driven by the existing read/write events; builder option on the
-    syslog sender/collector services; cross-branch E2E (service TLS ↔
-    socket-branch `TlsCollector`/`TlsSender`).
+  - ✅ 3.7 TLS as a DF on the byte pipeline (R-4 CLOSED, 2026-12-06):
+    one shared `SSLEngine` wrap/unwrap filter in the `service` module,
+    handshake driven by the existing read/write events; builder option
+    on the syslog sender/collector services; cross-branch E2E (service
+    TLS ↔ socket-branch `TlsCollector`/`TlsSender`).
+    - **`SslByteFilter`** (service `channel` package): the DP/DF form of
+      TLS — a stateful wrap/unwrap transform between a byte producer
+      and a byte consumer, not a channel type. One instance per
+      connection; `encrypt` (outbound), `decrypt` (inbound, partial
+      records accumulate across calls), `drainWrap` (handshake output
+      produced on the inbound side). The engine's `HandshakeStatus` pump
+      (NEED_TASK → `getDelegatedTask()` loop with a stuck-guard,
+      NEED_WRAP → wrap) runs inside those calls, i.e. the handshake is
+      driven by the same read/write events that drive the connection.
+      Platform-API record (evidence-gated per the SSH lesson): verified
+      against JDK 25 `javap` + Oracle javadoc before coding —
+      `SSLEngineResult.Status` has exactly four constants; `FINISHED`
+      appears only in wrap/unwrap results, never in
+      `getHandshakeStatus()` (the filter latches completion itself);
+      SunJSSE `createSSLEngine` defaults to **server** mode regardless
+      of overload (the filter pins the mode explicitly); the engine
+      requires destination capacity ≥ session buffer sizes (16709/16704
+      on TLS 1.3 — above a naive 16 KiB scratch, sized in the
+      constructor and grown on `BUFFER_OVERFLOW`). This resolved a
+      "the JDK looks corrupted" scare (three JDK builds probed
+      identically; the javadoc confirmed the classic contract — the
+      assumed new API did not exist).
+    - **`SslPipelineByteTransport`**: the production pipeline with the
+      filter at the edges — the ring holds **plaintext**; `send` wraps
+      before enqueueing (gated until handshake completion), `onRead`
+      unwraps before the bytes enter the ring and queues the engine's
+      handshake output onto the client's outbound path.
+      `sendHandshakeOutput` carries the client hello (queueable before
+      the send gate opens); `flushHandshake` gates connects; the
+      handshake flip wakes readers parked in `receiveWithTimeout`.
+    - **L1** (`service` `SslByteFilterTest`, 5 tests): in-memory
+      client/server handshake between two filters, application data
+      both directions, ciphertext split one byte per read, corrupted
+      handshake surfaces a latched (sticky) failure. Test fixture
+      `TestSsl` = embedded self-signed EC P-256 key pair + permissive
+      trust manager (loopback only).
+    - **Syslog wiring**: `SyslogSenderService.Builder.ssl(SSLContext)`
+      (TCP branch → `SslPipelineByteTransport`, connect gated on
+      `flushHandshake(5s)`), `SyslogCollectorService.Builder.ssl(...)`
+      (per accepted client: one filter + transport, idempotent
+      creation — D-16); non-TLS clients keep the direct path.
+    - **Cross-branch E2E** (`syslog SyslogTlsServiceTest`, 3 tests,
+      same embedded key on both sides): service sender ↔ socket
+      `TlsCollector`, socket `TlsSender` ↔ service collector, and the
+      fully DP/DF loop (service sender ↔ service collector).
+    - **Findings**: D-16 (accept path not ordered with the first read;
+      handler-side idempotent state; a manager-level reorder broke the
+      DNS server service branch and was reverted) and D-17 (the
+      filter's UNDERFLOW spin + the transport's unencrypted `send` —
+      both E2E-caught, L1-green).
+    - **Provenance (owner direction 2026-12-06)**: the xLib reference
+      (`xLib/.../ssl/SSL_IO.java` + `SSLSocketChannel`) validated the
+      design before implementation — result-FINISHED latch,
+      partial-record accumulation, delegated-task pump, duplicate
+      `NEED_TASK` guard; architectural delta documented (xLib re-drives
+      the engine per I/O event from a blocking channel wrapper; the
+      filter drains per call on the event already in hand). The
+      in-repo `xmpp` `TlsHandler` was assessed and is **not
+      generalizable** (single-record wrap/unwrap loses partial records,
+      client-only, completion check on `getHandshakeStatus() ==
+      FINISHED` which the platform never returns) — it is a
+      replacement candidate in the xmpp phase, migrated TO this
+      filter. Cherry-pick candidate noted: the xLib
+      `isSSLHandshake`/`isSSLData` record-type probes for STARTTLS
+      protocols (xmpp, smtp, imap phases).
+    - Regression status: full `./gradlew test` green (2026-12-06);
+      syslog 154 tests (18 files), service suite incl. 5 new L1 tests.
+      (En route: the full run exposed the pre-existing two-queue
+      `InMemoryMysqlTransport`/`InMemorySyslogTransport` D-5 defect —
+      fixed in this commit; the pattern remains in 15 legacy pairs,
+      deferred to their module phases per D-5.)
   - ✅ 3.5 sender A/B evaluation (2026-12-06): `TransportEvaluationTest`
     (tag `transport-eval`) — identical one-way telemetry workload through
     both sender branches: one long-lived loopback TCP connection,
@@ -510,14 +584,12 @@ cannot absorb a 60 ms tail on 1 % of lookups.
 - **R-3** — evaluation under local-mac vs CI-ubuntu runners can differ;
   decisions cite the machine; a borderline decision (within 2× of a threshold)
   is re-measured on the CI runner before acting.
-- **R-4** — **No service-branch TLS form yet** (ssh, dns, syslog have
-  TCP + UDP; the socket branches of ssh/dns/syslog carry TLS — RFC 5425
-  for syslog). Per the owner (2026-12-06) this is NOT a channel-type
-  gap: TLS is a **DF on the byte pipeline** — an `SSLEngine` wrap/unwrap
-  filter between the protocol handler and the `ByteTransport`, handshake
-  driven by the same read/write events the selector already delivers.
-  Fix = one shared TLS DF in the `service` module + a builder option per
-  protocol service (`SyslogSenderService/CollectorService` first, in
-  syslog 3.7; ssh/dns pick it up in their phases). Until it lands the
-  socket branch is each module's TLS route; it does not change the
-  keep-both decisions already made.
+- **R-4** — **CLOSED 2026-12-06 (3.7)** — the service-branch TLS form
+  exists: `SslByteFilter` + `SslPipelineByteTransport` in the `service`
+  module (TLS as a DF on the byte pipeline, per the owner's 2026-12-06
+  correction — not a channel type) with a builder option per protocol
+  service (`SyslogSenderService/CollectorService` first; proven by
+  cross-branch E2E in both directions + a full DP/DF loop). Remaining
+  pickup: ssh/dns (and the other socket-branch-TLS protocols) adopt the
+  shared DF in their phases — an adoption step, not a design step; the
+  keep-both decisions already made are unchanged.

@@ -2740,3 +2740,58 @@ workload and apply the PLAN.md §2 decision rule.
   per-run table in WIP.md Phase 3.5.
 
 See WIP.md D-15, R-4, D-13d.
+
+## 2026-12-06: enforce_dpdf Phase 3.7 — TLS as a shared DF on the byte pipeline (R-4 closed)
+
+### Context
+R-4 (from Phase 3.5–3.6): the service branch had no TLS form. Per the
+owner's 2026-12-06 correction, TLS is a **data filter** on the byte
+pipeline — an `SSLEngine` wrap/unwrap transform — implemented once in
+the `service` module and exposed as a builder option per protocol
+service, not a new channel type. First consumer: syslog (RFC 5425).
+The xLib `SSL_IO`/`SSLSocketChannel` design was checked first (per
+owner direction) and validated the approach; the in-repo xmpp
+`TlsHandler` was assessed and found not generalizable (replaced in the
+xmpp phase).
+
+### Change
+- **`service` module** — `SslByteFilter` (stateful SSLEngine
+  wrap/unwrap: plaintext `encrypt`, ciphertext `decrypt` with
+  partial-record accumulation, `drainWrap` for handshake output;
+  HandshakeStatus pump driven by the existing read/write events;
+  completion latched from the result — `FINISHED` never appears in
+  `getHandshakeStatus()` on this platform; failure latched sticky) and
+  `SslPipelineByteTransport` (plaintext ring, ciphertext at the socket
+  edge; send gated until handshake, `sendHandshakeOutput` for the
+  client hello, `flushHandshake` for connect gating, handshake flip
+  wakes parked readers).
+- **syslog** — `SyslogSenderService.Builder.ssl(SSLContext)` and
+  `SyslogCollectorService.Builder.ssl(SSLContext)` (RFC 5425 on the
+  service branch); per accepted client one filter + transport with
+  idempotent creation (D-16); non-TLS clients keep the direct path.
+  `InMemorySyslogTransport.createPair` fixed to the four-queue wiring
+  (D-5 defect, exposed by the full-suite run).
+- **mysql** — `InMemoryMysqlTransport.createPair` fixed the same way
+  (the same D-5 defect; `MysqlTransportStreamAdapterTest` was
+  reordering chunks under the two-queue async delivery).
+- **Findings** — D-16: the manager's accept path is not ordered with
+  the first read; a manager-level reorder fixed syslog but broke the
+  DNS server service branch (its inline exchange needs the key
+  registered at first send) and was reverted — handlers create
+  per-client state idempotently instead. D-17: the filter's
+  `BUFFER_UNDERFLOW` arrow-case `break` exited the switch (infinite
+  spin on incomplete records) and the transport's `send` enqueued
+  plaintext unencrypted — both caught only by E2E, both fixed.
+
+### Verification
+- `service` L1: `SslByteFilterTest` (5 tests) — in-memory handshake,
+  application data both directions, one-byte ciphertext splitting,
+  corrupted-handshake failure surfacing, sticky failure.
+- `syslog` cross-branch E2E: `SyslogTlsServiceTest` (3 tests) —
+  service sender ↔ socket `TlsCollector`, socket `TlsSender` ↔
+  service collector, service ↔ service; embedded self-signed EC
+  P-256 key on both sides.
+- `:lego-flow-syslog:test` 154 green; `:lego-flow-mysql:test` 335
+  green; full `./gradlew test` green (2026-12-06).
+
+See WIP.md Phase 3.7, D-16, D-17, R-4 (closed).

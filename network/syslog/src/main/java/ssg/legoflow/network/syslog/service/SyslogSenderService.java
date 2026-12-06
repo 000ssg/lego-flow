@@ -16,8 +16,11 @@ import ssg.legoflow.service.channel.DataChannel;
 import ssg.legoflow.service.channel.DatagramHandler;
 import ssg.legoflow.service.channel.DatagramPacketInfo;
 import ssg.legoflow.service.channel.PipelineByteTransport;
+import ssg.legoflow.service.channel.SslByteFilter;
+import ssg.legoflow.service.channel.SslPipelineByteTransport;
 import ssg.legoflow.service.channel.TcpDataChannel;
 import ssg.legoflow.service.channel.UdpDataChannel;
+import javax.net.ssl.SSLContext;
 import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetSocketAddress;
@@ -47,6 +50,14 @@ import java.util.function.Consumer;
  *   <li><b>UDP</b> — bound {@link UdpDataChannel} (RFC 5426, one
  *       datagram per message, unframed), channel family matched to the
  *       resolved target (WIP.md D-13b).</li>
+ *   <li><b>TLS</b> (RFC 5425, TCP only) — a {@code Builder.ssl(SSLContext)}
+ *       swaps the pipeline for a {@link SslPipelineByteTransport}: the
+ *       shared TLS data filter ({@link SslByteFilter}, enforce_dpdf R-4)
+ *       wraps at the send edge and unwraps at the read edge, the
+ *       handshake is driven by the same selector read/write events, and
+ *       the connect gates on {@code flushHandshake(5s)} so a peer that
+ *       never completes the handshake fails the connect instead of
+ *       hanging it.</li>
  * </ul>
  *
  * <p>Both branches frame through the shared {@link SyslogFraming} helper
@@ -72,6 +83,8 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
 
     private final TransportMode mode;
     private final FramingMode framingMode;
+    /** TLS (RFC 5425) on the TCP branch; null for plain TCP. */
+    private final SSLContext sslContext;
 
     private volatile TcpDataChannel tcpChannel;
     private volatile PipelineByteTransport pipeline;
@@ -92,6 +105,7 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
         this.port = builder.port;
         this.mode = builder.mode;
         this.framingMode = builder.framingMode;
+        this.sslContext = builder.sslContext;
     }
 
     @Override
@@ -116,7 +130,23 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
                 var socketChannel = SocketChannel.open();
                 socketChannel.configureBlocking(false);
                 var dataChannel = new TcpDataChannel(socketChannel);
-                var pipeline = new PipelineByteTransport(dataChannel);
+                PipelineByteTransport pipeline;
+                if (sslContext != null) {
+                    // TLS (RFC 5425): the shared TLS data filter (R-4)
+                    // layered on the byte pipeline — plaintext ring,
+                    // ciphertext at the socket edge.
+                    var filter = new SslByteFilter(
+                            sslContext.createSSLEngine(host, port), true);
+                    var tls = new SslPipelineByteTransport(dataChannel, filter);
+                    pipeline = tls;
+                    // Client hello — queue it before the send gate opens
+                    // (send() throws pre-handshake by contract).
+                    for (var buf : filter.drainWrap()) {
+                        tls.sendHandshakeOutput(buf);
+                    }
+                } else {
+                    pipeline = new PipelineByteTransport(dataChannel);
+                }
                 this.pipeline = pipeline;
                 this.tcpChannel = dataChannel;
 
@@ -129,13 +159,26 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
                 // peer fails the connect instead of hanging the caller.
                 socketChannel.connect(new InetSocketAddress(host, port));
                 if (!latch.await(CONNECT_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                    if (pipeline.isOpen()) pipeline.close();
                     throw new RuntimeException(
                             "syslog connect timeout after " + CONNECT_WAIT_MS + " ms: " + host + ":" + port);
                 }
                 var error = handler.takeConnectError();
                 if (error != null) {
+                    if (pipeline.isOpen()) pipeline.close();
                     throw new RuntimeException(
                             "syslog connect failed: " + host + ":" + port, error);
+                }
+                if (pipeline instanceof SslPipelineByteTransport tls) {
+                    // Handshake must complete over the wire — a peer that
+                    // connects but never finishes (wrong protocol, MITM)
+                    // fails the connect instead of hanging the caller.
+                    if (!tls.flushHandshake(5, TimeUnit.SECONDS)) {
+                        tls.close();
+                        var f = tls.filter().failure();
+                        throw new RuntimeException(
+                                "syslog TLS handshake failed: " + host + ":" + port, f);
+                    }
                 }
             }
         } catch (RuntimeException e) {
@@ -274,6 +317,7 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
         private final int port;
         private TransportMode mode = TransportMode.TCP;
         private FramingMode framingMode = FramingMode.OCTET_COUNTING;
+        private SSLContext sslContext;
         private String name = "syslog-sender";
         private List<String> dependencies = List.of();
         private int priority = 100;
@@ -282,6 +326,13 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
         public Builder mode(TransportMode m) { this.mode = m; return this; }
         /** TCP framing mode (RFC 6587); ignored in UDP mode (unframed). */
         public Builder framingMode(FramingMode f) { this.framingMode = f; return this; }
+        /**
+         * TLS (RFC 5425) over the TCP branch: one shared
+         * {@code SslByteFilter} per connection (enforce_dpdf R-4); the
+         * ring holds plaintext, the socket carries ciphertext. Ignored
+         * in UDP mode.
+         */
+        public Builder ssl(SSLContext context) { this.sslContext = context; return this; }
         public Builder name(String n) { this.name = n; return this; }
         public Builder dependencies(String... d) { this.dependencies = List.of(d); return this; }
         public Builder priority(int p) { this.priority = p; return this; }

@@ -18,10 +18,18 @@ public final class InMemorySyslogTransport extends InMemoryByteTransport impleme
     }
 
     public static InMemorySyslogTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemorySyslogTransport(q1, q2);
-        var b = new InMemorySyslogTransport(q2, q1);
+        // Four distinct queues — one per direction. Sharing a queue between
+        // a transport's outbound and the peer's inbound (the old two-queue
+        // wiring) makes the async delivery thread poll and re-offer the same
+        // queue it is delivering to, rotating it under a concurrent reader
+        // and reordering chunks (enforce_dpdf D-5; the generic base's
+        // createPair carries the same fix).
+        var aIn = new LinkedBlockingQueue<ByteBuffer>();
+        var aOut = new LinkedBlockingQueue<ByteBuffer>();
+        var bIn = new LinkedBlockingQueue<ByteBuffer>();
+        var bOut = new LinkedBlockingQueue<ByteBuffer>();
+        var a = new InMemorySyslogTransport(aIn, aOut);
+        var b = new InMemorySyslogTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemorySyslogTransport[]{a, b};

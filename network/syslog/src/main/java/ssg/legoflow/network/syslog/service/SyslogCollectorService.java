@@ -13,8 +13,12 @@ import ssg.legoflow.service.channel.ChannelHandler;
 import ssg.legoflow.service.channel.DataChannel;
 import ssg.legoflow.service.channel.DatagramHandler;
 import ssg.legoflow.service.channel.DatagramPacketInfo;
+import ssg.legoflow.service.channel.PipelineByteTransport;
 import ssg.legoflow.service.channel.ServerDataChannel;
+import ssg.legoflow.service.channel.SslByteFilter;
+import ssg.legoflow.service.channel.SslPipelineByteTransport;
 import ssg.legoflow.service.channel.UdpDataChannel;
+import javax.net.ssl.SSLContext;
 import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetSocketAddress;
@@ -48,6 +52,13 @@ import java.util.function.Consumer;
  *       to the resolved bind address (a dual-stack wildcard socket loses
  *       single-stack loopback datagrams on JDK 25 / Darwin 25.6 —
  *       WIP.md D-13b); the default bind is IPv4 {@code 0.0.0.0}.</li>
+ *   <li><b>TLS</b> (RFC 5425, TCP only) — a {@code Builder.ssl(SSLContext)}
+ *       gives every accepted client its own {@link SslPipelineByteTransport}
+ *       (one shared {@link SslByteFilter} per connection, enforce_dpdf
+ *       R-4): the selector read events feed the filter, the plaintext
+ *       comes back out through the ring and the shared frame decoder.
+ *       Non-TLS clients on a non-TLS collector keep the direct path —
+ *       the filter only exists when the builder asked for it.</li>
  * </ul>
  *
  * <p>Delivery threads: TCP messages are delivered on the selector
@@ -63,6 +74,8 @@ public final class SyslogCollectorService extends AbstractService<ByteBuffer, By
     private final int port;
     private final InetSocketAddress bindAddress;
     private final TransportMode mode;
+    /** TLS (RFC 5425) on the TCP branch; null for plain TCP. */
+    private final SSLContext sslContext;
 
     private volatile Consumer<SyslogMessage> messageHandler;
     private volatile ServerDataChannel serverChannel;
@@ -83,6 +96,12 @@ public final class SyslogCollectorService extends AbstractService<ByteBuffer, By
         this.port = builder.port;
         this.bindAddress = builder.bindAddress;
         this.mode = builder.mode;
+        this.sslContext = builder.sslContext;
+    }
+
+    /** TLS context (for the channel handler); null when plain TCP. */
+    SSLContext sslContext() {
+        return sslContext;
     }
 
     @Override
@@ -250,6 +269,7 @@ public final class SyslogCollectorService extends AbstractService<ByteBuffer, By
         private final int port;
         private InetSocketAddress bindAddress;
         private TransportMode mode = TransportMode.TCP;
+        private SSLContext sslContext;
         private String name = "syslog-collector";
         private List<String> dependencies = List.of();
         private int priority = 100;
@@ -258,6 +278,13 @@ public final class SyslogCollectorService extends AbstractService<ByteBuffer, By
         /** Bind address; defaults to wildcard for the port (IPv4 in UDP mode). */
         public Builder bindAddress(InetSocketAddress address) { this.bindAddress = address; return this; }
         public Builder mode(TransportMode m) { this.mode = m; return this; }
+        /**
+         * TLS (RFC 5425) over the TCP branch: every accepted client
+         * gets its own {@code SslByteFilter} (enforce_dpdf R-4); the
+         * plaintext ring feeds the shared frame decoder. Ignored in UDP
+         * mode.
+         */
+        public Builder ssl(SSLContext context) { this.sslContext = context; return this; }
         public Builder name(String n) { this.name = n; return this; }
         public Builder dependencies(String... d) { this.dependencies = List.of(d); return this; }
         public Builder priority(int p) { this.priority = p; return this; }

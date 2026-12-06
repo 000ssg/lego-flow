@@ -67,6 +67,28 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once
   closed — mirrors `SO_TIMEOUT` so stream-based protocol code treats both
   transport branches identically.
+- `SslByteFilter` — the shared TLS **data filter** (enforce_dpdf R-4,
+  closed in Phase 3.7): a stateful `SSLEngine` wrap/unwrap transform
+  between a byte producer and a byte consumer — TLS as a DF, not a
+  channel type. `encrypt`/`decrypt`/`drainWrap`; partial records
+  accumulate across `decrypt` calls; the handshake is driven by the
+  same read/write events (the HandshakeStatus pump runs inside those
+  calls); completion latched from the wrap/unwrap result — `FINISHED`
+  never appears in `getHandshakeStatus()` on this platform (verified
+  against the JDK 25 javadoc); the engine mode is pinned explicitly
+  (SunJSSE defaults engines to server mode); scratch is sized from the
+  session buffer sizes (16 KiB is too small for TLS 1.3). One instance
+  per connection; every public method is synchronized (the engine is
+  not thread-safe). Failures latch; subsequent calls throw — do not hide.
+- `SslPipelineByteTransport` — `PipelineByteTransport` with the filter
+  at the edges: the ring holds **plaintext**, ciphertext crosses the
+  socket. `send` wraps before enqueueing and throws pre-handshake
+  (application data before the handshake is a programming error);
+  `sendHandshakeOutput` carries the client hello (queueable before the
+  send gate opens); `onRead` unwraps before the ring and queues the
+  engine's handshake output onto the outbound path; `flushHandshake`
+  gates connects; the handshake flip wakes readers parked in
+  `receiveWithTimeout`.
 
 **Outbound write-ordering invariant** (WIP.md D-4): the manager dispatches
 one `fireWrite` task per writable event (concurrent drains are possible), so
