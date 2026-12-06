@@ -7,6 +7,23 @@
 - RFC 3659 — Extensions to FTP
 - RFC 4217 — Securing FTP with TLS
 
+## Transport Branches
+
+The matrix below covers the shared protocol core. Both transport branches
+(direct socket; DP/DF/service on the channel manager's pipeline) drive
+that core and are verified against each other:
+
+- `FtpServiceBranchE2ETest` — cross-branch, both directions +
+  service↔service, passive + active: login, LIST, 256 KiB STOR/RETR
+  round trip, MLSD, DELE, NLST (RFC 959 §4.1/§4.2/§4.3 data channel
+  semantics across the branch boundary).
+- `TransportEvaluationTest` (tag `transport-eval`) — A/B measurement
+  behind the keep-both-branches decision (throughput, p50/p99,
+  threads, heap).
+- The RFC 4217 rows apply to the direct-socket branch's `FtpsHandler`
+  (control-channel upgrade); the service branch serves plain FTP until
+  the mid-stream TLS data filter lands.
+
 ## Compliance Matrix
 
 ### RFC 959 — File Transfer Protocol

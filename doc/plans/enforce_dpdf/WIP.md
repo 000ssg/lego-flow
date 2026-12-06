@@ -32,6 +32,10 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-16 | 2026-12-06 | **The manager's accept path is NOT ordered with the first read — handlers must create per-client state idempotently.** `SelectableChannelManager.handleAccept` runs on the connection pool and registers the accepted client with `OP_READ` *before* firing `onConnect`; the client's first bytes are usually already buffered at accept time, so the selector thread can dispatch the first `fireRead` before `onConnect` finishes creating per-client state. Observed live (syslog TLS collector, sequence-numbered traces): the client hello was fed to the plain frame decoder as ciphertext — `tlsTransports`/`decoders` empty at first read, `onConnect`'s puts landing before or after depending on run (the window is the millisecond-scale `SslByteFilter` construction inside `onConnect`); plain collectors hide the race because their `computeIfAbsent` self-heals. A manager-level fix (fire `onConnect` before registering the key) fixed syslog but **broke the DNS server service branch deterministically**: `DnsServerServiceHandler.onConnect` runs the whole TCP exchange inline (blocking read on the pool thread) and its first `send()` relies on the key already being registered to arm `OP_WRITE` — unregistered, the write is never dispatched, the D-12 flush times out, the response is discarded ("Connection closed before message length"; `TransportEvaluationTest` bulk TCP queries failed the same way). Resolution: the manager keeps its order (registration before `fireConnect` — a de-facto contract the DNS handler depends on); **service-branch handlers create per-client state through the map's `computeIfAbsent` from BOTH `onConnect` and the first `onRead`**, so whichever event wins the race, the state exists exactly once (applied to the syslog TLS handler; the same discipline applies to any per-client state in any service-branch handler). The identical latent shape exists on the connectable branch (`interestOps(READ|WRITE)` before `fireConnect`) — benign for request/response protocols (a response cannot precede the query the `onConnect`-era code sends) and unobserved; not "fixed" in the manager for the same DNS reason. | sequence-numbered handler traces across runs (connect→read and read→connect orderings, empty maps, ciphertext-in-frame-decoder WARNs); DNS E2E failure after the manager reorder, green after the handler-side fix; `network/syslog/.../SyslogCollectorChannelHandler.java` (idempotent `ensureTlsTransport`), `network/dns/.../DnsServerServiceHandler.java` (the ordering dependency) |
 | D-17 | 2026-12-06 | **Two defects in the new TLS DF, both caught only by E2E — (a) an arrow-case `break` spun `decrypt` forever; (b) the transport's `send` enqueued plaintext unencrypted.** (a) In `SslByteFilter.decrypt` the `while (!engine.isInboundDone())` loop handled `BUFFER_UNDERFLOW` with `case ... -> { break; }` — in an arrow switch `break` exits the **switch**, not the loop: an incomplete record (any read smaller than a TLS record — e.g. the L1 test feeding one byte at a time) re-entered `unwrap` on the same data forever (100% CPU test worker, the whole suite parked). Fixed with a labeled `decrypt_loop` break. (b) `SslPipelineByteTransport.send` called `super.send(data)` directly — enqueuing **plaintext** on a TLS socket; the filter's `encrypt` was never invoked on the send path. The L1 suite drives the filter directly (correct in isolation), so the transport-level wiring bug was invisible until the cross-branch E2E (service sender → socket collector: server aborted on the unencrypted application data; service↔service: message never arrived). Fixed: `send` wraps through `filter.encrypt` and queues the record buffers in order. Lesson (recorded for later phases): a filter needs L1 tests **and** E2E through the transport — the transport's send/read edge is where the filter is actually wired, and "the filter is correct" does not imply "the transport uses the filter". | hung `:lego-flow-service:test` worker (101% CPU, `ps`-identified) + one-byte-at-a-time L1 repro; E2E failure modes (socket `TlsCollector` receiving nothing; service↔service latch timeouts with completed handshakes); `service/.../channel/SslByteFilter.java`, `SslPipelineByteTransport.java` |
 
+| D-18 | 2026-12-06 | **`PipelineByteTransport.receiveWithTimeout` violated socket read semantics: it filled the requested buffer or waited out the whole timeout.** The loop only returned on (a) full buffer, (b) deadline, or (c) drained-ring-with-EOF — so a line reader (BufferedReader asks for 8192) that got a complete 35-byte FTP reply (`331 … CRLF`) with the connection still open held the line in the ring and parked until the 30 s soTimeout — every control exchange on a persistent connection burned its full read timeout (observed live: `onRead n=35 → fetched n=35 ringNow=0`, then silence until the SOTE killed the login). One-shot protocols that close after the response (DNS-over-TCP) masked the defect via the EOF shortcut; request/response protocols on persistent connections (FTP, SMTP, IMAP — every later phase) hit it. Fixed: after a fetch, if the ring is drained, return the short read immediately (legal per `InputStream`; the caller's next `read()` blocks while the ring is empty — exactly `Socket.read()` + `SO_TIMEOUT`). Bulk fills are unchanged (fast path returns a full buffer when the ring can fill it). Contract documented on `ByteTransport.receiveWithTimeout`; pinned by `PipelineByteTransportShortReadTest` (5 tests: prompt short read, bulk fill, park-then-wake on the second read, full `readLine` exchange, timeout-while-empty still -1/SOTE). Regression: service 381, ssh 872, dns 442, syslog 154, ftp 542 green. | live trace of the FTP login (35-byte reply delivered, reader parked to the 30 s deadline, no PASS sent); `service/.../channel/PipelineByteTransport.java`, `ByteTransport.java`; `service/.../channel/PipelineByteTransportShortReadTest.java` |
+| D-19 | 2026-12-06 | **A pipeline fires every event at every handler — control-side handlers on a dual-channel pipeline must be bound to their channel(s).** FTP's service pipeline carries the control channel *and* every per-transfer data channel (auxiliaries, Phase 4.5). The 4.6 draft left both control-side handlers unbound: the client's `FtpClientChannelHandler.onRead` fed *every* read on the pipeline into the **control** transport (the LIST output line landed in the control ring — stale reply line at QUIT in passive mode, immediate `parseReplyCode` failure in active), and the server's `FtpServerServiceHandler.ensureState` created a full control state (transport + session + a control loop that **sends the 220 greeting**) for *every* channel — accepted data clients got a rogue loop that greeted the data connection (a socket client read "220 … ready" off a RETR stream; another accepted data client crashed its state and saw 0 bytes). Fixed with channel-identity discipline: `FtpClientChannelHandler` guards on its one bound control channel (`setControlChannel`, identity compare); `FtpServerServiceHandler` skips `FtpServiceDataHandler.isDataChannel(ch)` (bridge installed, or local port still holding a pending accept — the accepted socket inherits the listener's bound port, which also covers the D-16 read-before-connect race); the data handler sits **first** in the server pipeline so its bridge/pending state exists before the control handler classifies. All six cross-branch E2E went red→green on this fix. Discipline for every later dual-channel protocol phase: **one handler per channel role, never a role per pipeline**. | E2E failure signatures (control ring receiving `-rw-r--r-- …` data lines; data connection receiving the 220 greeting); `network/ftp/.../service/FtpServiceDataHandler.java` (`isDataChannel`), `client/service/FtpClientChannelHandler.java`, `server/FtpServerServiceHandler.java`; `FtpServiceBranchE2ETest` 6/6 |
+| D-20 | 2026-12-06 | **ftp keeps BOTH transport branches** (PLAN.md §2 rule, keep-both): A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`: 300 NLST round trips — each a control command + a short-lived passive data connection — plus 10×256 KiB STOR uploads per run; 5 measured runs + 21 warmup; loopback, local mac Darwin 25.6; identical socket-branch `FtpServer` peer in both branches): **throughput socket 5341.68 (runs 3631.09–5536.02) vs service 432.99 (405.88–446.62) exchanges/s — Δ −91.9%, sustained in every run (−88.4% … −92.2%)** — far past the 10% keep-both threshold. p50 0.18 → 0.36 ms (2×, sub-millisecond both); **p99 0.30 → 60.75 ms (≈200×)** — the service branch's tail is the manager's 50 ms `select()` poll paid on *every* exchange, because FTP opens a fresh auxiliary data channel per transfer (the dual-channel cost this phase's mapping introduces). Resource deltas ≈ 0 (both branches vthreads/os-threads Δ 0 after r1; heap deltas GC-noise). FTP is the protocol of the effort where the service branch's per-transfer channel setup dominates (ssh/dns/syslog pay per *hop* or per *fallback*, ftp pays per *exchange*). Decision: keep both — the socket branch is the high-rate alternative; the service branch is the unified DP/DF default (and the bounded-on-both-ways path, D-13c). Service-branch FTPS remains the R-4 follow-up (mid-stream TLS insert via the shared TLS data filter). | `TransportEvaluationTest` (tag `transport-eval`, `network/ftp`); EVAL lines in test XML system-out (median + per-run table in the ftp measurement table below); commit 19a56f67 |
+
 ## Measurement tables
 
 Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vthreads | os_threads | heap_delta`
@@ -70,6 +74,29 @@ dual-stack wildcard lost a response within the first ~600 queries).
 **Decision D-14: keep both branches** — service p99 tail = the
 manager's 50 ms select poll + per-fallback TCP setup; a resolver
 cannot absorb a 60 ms tail on 1 % of lookups.
+
+### ftp (2026-12-06, branch state = 19a56f67, machine: local mac / Darwin 25.6)
+
+Workload: 300 NLST round trips (each a control command + a short-lived
+passive data connection — the dual-channel exchange) + 10×256 KiB STOR
+uploads per run; 21 warmup; 5 measured runs. Identical socket-branch
+`FtpServer` peer in both branches (server cost cancels). FTP is the
+protocol where the service branch pays the auxiliary-channel cost per
+*exchange* (a fresh data channel per transfer), not per hop.
+
+| branch | throughput (ex/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB, noisy) |
+|--------|-------------------|----------|----------|------------|--------------|--------------------|
+| socket (A) | **5341.68** (3631.09–5536.02) | 0.18 | 0.30 | 0 | 0 | +21.6…+22.0 |
+| service (B) | **432.99** (405.88–446.62) | 0.36 | 60.75 | 0 (r1: 3) | 0 (r1: 3) | −183…+46 |
+
+Δ throughput B vs A: **−91.9%** (sustained: r1 −88.4% … r5 −92.2%);
+Δ p99 B vs A: 60.75 / 0.30 ms ≈ **200×** (keep-both threshold: >10%
+sustained — met on throughput alone).
+**Decision D-20: keep both branches** — the service branch's p99 tail is
+the manager's 50 ms select poll paid on every transfer's auxiliary
+channel setup; the delta sits at exchange rates (thousands/s) a real FTP
+session (a few transfers per minute) never approaches, and the service
+branch remains the unified DP/DF default (bounded on both ways, D-13c).
 
 ## Phase checklist
 
@@ -657,12 +684,24 @@ cannot absorb a 60 ms tail on 1 % of lookups.
     `AuxiliaryChannelTest`: connectable auxiliary (primary slots stay null),
     server auxiliary (accepted channel fired on the owner pipeline, ≠
     listener), two simultaneous auxiliaries
-  - ⬜ 4.6 service branch: `FtpClientService`/`FtpServerService` rebuilt on
-    the core + auxiliary data channels
-  - ⬜ 4.7 cross-branch E2E (both directions + service↔service; passive and
-    active; LIST/RETR/STOR/MLSD; ASCII/BINARY) + in-memory L2 core tests
-  - ⬜ 4.8 A/B evaluation + decision + docs (AGENTS/ARCHITECTURE/COMPLIANCE,
-    module + root) + commit
+  - ✅ 4.6 service branch (2026-12-06): `FtpClientService`/`FtpServerService`
+    rebuilt on the core + auxiliary data channels — `FtpServiceDataHandler`
+    (connect-side bridge + listener-side pending accept keyed by bound
+    port), `ServiceDataConnection` (connect/listener kinds; D-12
+    flush-before-close; auxiliaries torn down before the primary),
+    `ServiceDataConnectionSource` (four directions), `FtpServerServiceHandler`
+    (D-16 idempotent per-client state, control loop on a virtual thread per
+    client, flush-before-close on stop)
+  - ✅ 4.7 cross-branch E2E (2026-12-06): `FtpServiceBranchE2ETest` 6/6 —
+    service client ↔ socket server, socket client ↔ service server,
+    service ↔ service; passive + active; login/LIST/256 KiB STOR+RETR
+    round trip/MLSD/DELE/NLST. Two E2E-only defects fixed (D-18 short
+    read, D-19 channel-identity discipline). In-memory L2 core coverage
+    = the existing L1/L2 suite (542 green) driving the same
+    transport-agnostic core through `InMemoryFtpTransport` pairs
+  - ✅ 4.8 A/B evaluation + decision D-20 (keep both) + docs (module
+    ARCHITECTURE/COMPLIANCE/REQUIREMENTS + root REQUIREMENTS + CLAUDE.md
+    counts) + commits (4.6+4.7: 19a56f67; 4.8: this entry's commit)
 - ⬜ **Phase 5 — network/ldap**
 - ⬜ **Phase 6 — network/snmp** (manager is socket-only today)
 - ⬜ **Phase 7 — network/modbus**

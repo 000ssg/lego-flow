@@ -100,7 +100,17 @@ the ssh server-branch E2E flake (peer stream desync,
 Regression tests: `PipelineByteTransportWriteOrderingTest`.
 
 `receiveWithTimeout` returns `-1` for **both** timeout and EOF; callers
-distinguish via `isOpen()` (documented on `ByteTransport`).
+distinguish via `isOpen()` (documented on `ByteTransport`). It returns a
+**short read** as soon as the inbound ring drains after delivering data —
+`Socket.read()` + `SO_TIMEOUT` semantics; it does NOT wait for the
+requested buffer to fill. Line-based protocols on persistent connections
+(FTP replies, SMTP/IMAP) depend on this: a reader must loop on `read()`
+and treat a timeout-while-open as `SocketTimeoutException`, never EOF
+(enforce_dpdf Phase 4 — the fill-to-full loop parked an FTP reader 30 s
+holding a complete reply line; `PipelineByteTransportShortReadTest`
+pins the contract). Dual-channel pipelines (FTP, and later dual-channel
+protocols): control-side handlers are bound to their channel(s) — the
+pipeline fires every event at every handler.
 
 ## Dependencies
 - blocks (core DP/DF framework)

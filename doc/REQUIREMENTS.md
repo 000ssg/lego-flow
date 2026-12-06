@@ -2795,3 +2795,66 @@ xmpp phase).
   green; full `./gradlew test` green (2026-12-06).
 
 See WIP.md Phase 3.7, D-16, D-17, R-4 (closed).
+
+## 2026-12-06: enforce_dpdf Phase 4 — network/ftp dual-channel service branch + decision D-20 (keep both)
+
+### Context
+FTP is the dual-channel protocol (RFC 959): a long-lived control
+connection plus a short-lived data connection per transfer. Phase 4
+defines the dual-stream mapping the later dual-channel protocols reuse:
+*control* = the service's primary channel slot; *data* = an auxiliary
+channel per transfer on the owner service's pipeline (manager
+`registerAuxiliaryChannel`/`registerAuxiliaryServerChannel`, Phase 4.5).
+The pre-phase "service" classes were shells wrapping the socket
+implementations; the phase rebuilds them as the real service branch.
+
+### Change
+- **4.2–4.5** (d3efd57b, 877e9d52, afeeb42b, 7b31d9f8) — transport SPI
+  repair (package typo, D-5 four-queue in-memory pair, dead stream
+  adapter removed in favor of the service module's shared
+  `ByteTransportStreamAdapter`); `DataConnection`/`DataConnectionSource`
+  SPI (listener binds in the constructor — fixes the active-mode
+  TOCTOU rebind race); `FtpControlLoop` extraction — the
+  transport-agnostic server core shared by both branches; manager
+  auxiliary-channel registration without touching the 1:1 primary
+  slots (teardown auxiliaries-before-primary).
+- **4.6** (19a56f67) — `FtpClientService`/`FtpServerService` rebuilt:
+  control channel on the primary slot, per-transfer data channels
+  through `ServiceDataConnectionSource` + the shared
+  `FtpServiceDataHandler` (connect-side bridge, listener-side pending
+  accept keyed by the listener's bound port — the accepted socket
+  inherits it); `ServiceDataConnection` (connect/listener kinds,
+  D-12 flush-before-close); `FtpServerServiceHandler` (D-16 idempotent
+  per-client state, control loop on a virtual thread per client).
+- **4.7** (19a56f67) — channel-identity discipline (D-19): the
+  pipeline fires every event at every handler, so control-side
+  handlers are bound to their channel(s) — `FtpClientChannelHandler`
+  guards on its one control channel, `FtpServerServiceHandler` skips
+  `FtpServiceDataHandler.isDataChannel(ch)` (data handler first in the
+  pipeline). E2E-only defects fixed: D-18 — `PipelineByteTransport.
+  receiveWithTimeout` filled the requested buffer or waited out the
+  whole timeout (a 35-byte reply line held the reader to the 30 s
+  soTimeout; now returns a short read when the ring drains — socket
+  `read()` + `SO_TIMEOUT` semantics; contract on `ByteTransport`,
+  pinned by `PipelineByteTransportShortReadTest`); D-19 — unbound
+  control handlers fed LIST data into the control ring and gave
+  accepted data clients a rogue control loop that greeted the data
+  connection.
+- **4.8** — A/B evaluation + **decision D-20: keep both branches** —
+  throughput socket 5341.68 vs service 432.99 exchanges/s (Δ −91.9%,
+  sustained), p99 0.30 vs 60.75 ms (the manager's 50 ms select poll
+  paid per transfer's auxiliary channel), resource deltas ≈ 0.
+  Socket branch = high-rate alternative; service branch = the unified
+  DP/DF default. Service-branch FTPS remains the R-4 follow-up.
+
+### Verification
+- `FtpServiceBranchE2ETest` 6/6 — service client ↔ socket server,
+  socket client ↔ service server, service ↔ service; passive +
+  active; login/LIST/256 KiB STOR+RETR round trip/MLSD/DELE/NLST.
+- `TransportEvaluationTest` (tag `transport-eval`) 2/2 — 5 measured
+  runs per branch; EVAL lines in the test XML system-out (D-20
+  evidence, table in WIP.md).
+- Shared-code regression: `service` 381, `ssh` 872, `dns` 442,
+  `syslog` 154, `ftp` 542 (was 386 pre-effort) — all green.
+
+See WIP.md Phase 4, D-18, D-19, D-20, and the ftp measurement table.

@@ -40,3 +40,44 @@
 - Filesystem: local (with chroot enforcement), in-memory operations
 - Demos: all demos run as functional tests
 - Integration: client-server workflows, concurrent clients, file integrity
+
+## 2026-12-06: enforce_dpdf Phase 4 — transport-agnostic core, dual-channel service branch, A/B decision
+
+### Request
+Unify the module on the DP/DF/service paradigm (enforce_dpdf effort):
+keep the direct-socket branch only where a measured performance/resource
+delta justifies it; provide layered tests for both transport branches.
+
+### Change
+- Transport SPI repair: package typo fixed, `InMemoryFtpTransport` on the
+  four-queue pair, dead `FtpTransportStreamAdapter` removed (the service
+  module's `ByteTransportStreamAdapter` is the single stream view)
+- `DataConnection`/`DataConnectionSource` SPI: the listener binds in the
+  constructor (`localPort()` advertiseable immediately — fixes the
+  active-mode TOCTOU rebind race); socket implementations unchanged on
+  the wire
+- `FtpControlLoop` extraction: the transport-agnostic server core
+  (greeting, command dispatch, data transfers) shared by both branches
+- Manager auxiliary-channel registration: per-transfer data channels ride
+  the owner service's pipeline without occupying the 1:1 primary slots
+- Service branch: `FtpClientService`/`FtpServerService` rebuilt —
+  control channel on the primary slot, `FtpServiceDataHandler` +
+  `ServiceDataConnectionSource` for per-transfer auxiliary data channels
+  (connect-side bridge; listener-side pending accept keyed by bound
+  port), `FtpServerServiceHandler` with idempotent per-client state
+- Channel-identity discipline: control-side handlers bound to their
+  channel(s) — the pipeline fires every event at every handler
+- Cross-branch E2E: `FtpServiceBranchE2ETest` (6 tests, both directions +
+  service↔service, passive + active)
+- A/B evaluation: `TransportEvaluationTest` (tag `transport-eval`) —
+  socket 5341.68 vs service 432.99 exchanges/s (Δ −91.9%), p99 0.30 vs
+  60.75 ms, resource deltas ≈ 0 → **decision: keep both branches**
+  (socket = high-rate alternative, service = unified default)
+- Service-branch FTPS recorded as the follow-up via the service module's
+  shared TLS data filter (mid-stream control-pipeline insert)
+
+### Verification
+- `:lego-flow-ftp:test` 542 green (37 test files; was 386 tests /
+  27 files pre-effort)
+- Shared-code regression (service transport short-read fix): service 381,
+  ssh 872, dns 442, syslog 154 green

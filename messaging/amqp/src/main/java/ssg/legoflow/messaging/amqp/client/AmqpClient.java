@@ -327,14 +327,25 @@ public final class AmqpClient implements AutoCloseable {
 
         long deadline = System.currentTimeMillis() + unit.toMillis(timeout);
 
-        // Read frame size (4 bytes)
+        // Read frame size (4 bytes). The transport returns a SHORT READ as
+        // soon as its ring drains (Socket.read() semantics — the caller
+        // loops), so read in a loop until the size buffer is full or the
+        // deadline expires.
         ByteBuffer sizeBuf = ByteBuffer.allocate(4);
         long remainingMs = deadline - System.currentTimeMillis();
         if (remainingMs <= 0) return false;
-        int read = transport.receiveWithTimeout(sizeBuf, remainingMs, TimeUnit.MILLISECONDS);
-        if (read < 4) {
-            LOG.debug("pollFrame: size read only {} bytes, timeout", read);
-            return false;
+        while (sizeBuf.hasRemaining()) {
+            remainingMs = deadline - System.currentTimeMillis();
+            if (remainingMs <= 0) {
+                LOG.debug("pollFrame: size read only {} bytes, timeout", sizeBuf.position());
+                return false;
+            }
+            int read = transport.receiveWithTimeout(sizeBuf, remainingMs, TimeUnit.MILLISECONDS);
+            if (read < 0 && !transport.isOpen()) {
+                return false;
+            }
+            // read < 0 while open = silent peer — loop until the deadline
+            // (a timeout is not EOF, same discipline as readFully).
         }
         sizeBuf.flip();
         int size = sizeBuf.getInt();
@@ -342,14 +353,21 @@ public final class AmqpClient implements AutoCloseable {
 
         if (size < AmqpConstants.FRAME_HEADER_SIZE) return false;
 
-        // Read frame body
+        // Read frame body — same short-read loop.
         remainingMs = deadline - System.currentTimeMillis();
         if (remainingMs <= 0) return false;
 
         ByteBuffer bodyBuf = ByteBuffer.allocate(size - 4);
-        read = transport.receiveWithTimeout(bodyBuf, remainingMs, TimeUnit.MILLISECONDS);
-        if (read < (size - 4)) {
-            LOG.debug("pollFrame: body read only {}/{} bytes, timeout", read, size - 4);
+        while (bodyBuf.hasRemaining()) {
+            remainingMs = deadline - System.currentTimeMillis();
+            if (remainingMs <= 0) break;
+            int read = transport.receiveWithTimeout(bodyBuf, remainingMs, TimeUnit.MILLISECONDS);
+            if (read < 0 && !transport.isOpen()) {
+                return false;
+            }
+        }
+        if (bodyBuf.hasRemaining()) {
+            LOG.debug("pollFrame: body read only {}/{} bytes, timeout", bodyBuf.position(), size - 4);
             return false;
         }
         bodyBuf.flip();

@@ -243,3 +243,33 @@
 | Files created/modified | 6 |
 | Lines added/removed | ~250 / ~30 |
 | Tests added | 6 (total service: 230, total upnp: 418) |
+
+## Commit: Channel Transport — Short-Read Semantics in PipelineByteTransport (2026-12-06)
+
+### Context
+enforce_dpdf Phase 4 (network/ftp) surfaced a read-contract defect in the
+production transport: `receiveWithTimeout` only returned on (a) full
+buffer, (b) deadline, or (c) drained-ring-with-EOF — so a line reader
+requesting 8192 bytes that received a complete 35-byte reply on a
+persistent connection held the data in the ring and parked until the 30 s
+timeout (every FTP control exchange burned its read timeout). One-shot
+protocols that close after the response (DNS-over-TCP) masked the defect
+via the EOF shortcut; request/response protocols on persistent
+connections (FTP, and the later SMTP/IMAP phases) hit it.
+
+### Change
+- `PipelineByteTransport.receiveWithTimeout`: after a fetch, if the ring
+  is drained, return the short read immediately — `Socket.read()` +
+  `SO_TIMEOUT` semantics. The caller's next `read()` blocks while the
+  ring is empty; bulk fills are unchanged (the fast path still returns a
+  full buffer when the ring can fill it).
+- `ByteTransport.receiveWithTimeout` javadoc: short reads are the norm —
+  stream callers must loop and treat timeout-while-open as a
+  `SocketTimeoutException`, never EOF.
+
+### Test Coverage
+- `PipelineByteTransportShortReadTest` (5 tests): prompt short read, bulk
+  fill, park-then-wake on the second read, full `BufferedReader.readLine`
+  exchange over a persistent stream, timeout-while-empty still -1 (raw)
+  / `SocketTimeoutException` (adapter).
+- Regression: service 381, ssh 872, dns 442, syslog 154, ftp 542 green.

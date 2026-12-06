@@ -29,6 +29,8 @@ The `ftp` module implements FTP (RFC 959) and FTPS (RFC 4217) protocols from scr
 | `security` | FTPS/TLS configuration, handshake handler, implicit/explicit modes |
 | `client` | FTP client, LIST parser (Unix/Windows), MLSD parser (RFC 3659) |
 | `server` | FTP server, session management, command handler, filesystem implementations |
+| `service` | DP/DF/service branch: `FtpClientService`/`FtpServerService`, auxiliary data-channel plumbing (`FtpServiceDataHandler`, `ServiceDataConnection{,Source}`) |
+| `transport` | Transport SPI (`FtpTransport` = `ByteTransport` + address view, in-memory pair) |
 | `demo` | Example applications: client, server, FTPS, file transfer, virtual FS |
 
 ## FTP-Specific Coding Conventions
@@ -71,4 +73,10 @@ The `ftp` module implements FTP (RFC 959) and FTPS (RFC 4217) protocols from scr
 - Client-server integration tests: full workflows with real TCP connections
 - Demo functional tests: each demo runs against a local server
 - All tests use loopback transport (no external FTP server required)
-- Test count: 386
+- Cross-branch E2E (`FtpServiceBranchE2ETest`): both branch directions +
+  service↔service, passive + active — the dual-channel mapping (control =
+  primary slot, data = auxiliary channel per transfer) is wire-verified
+  across the branch boundary
+- A/B transport evaluation (`TransportEvaluationTest`, tag
+  `transport-eval`): greppable `EVAL ftp ...` lines; excludable by tag
+- Test count: 542
