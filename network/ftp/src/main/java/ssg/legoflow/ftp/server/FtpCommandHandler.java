@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.*;
 import java.net.InetAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,23 +28,28 @@ public final class FtpCommandHandler {
     private final FtpFileSystem fileSystem;
     private final FtpAuthenticator authenticator;
     private final FtpServerConfig config;
-    private volatile PassiveDataConnection passiveDataConn;
+    /** Supplies the per-transfer data connections (dual channel, enforce_dpdf Phase 4). */
+    private final DataConnectionSource dataConnections;
+    private volatile DataConnection passiveDataConn;
     private final Map<String, Function<String, FtpReply>> optionHandlers = new ConcurrentHashMap<>();
 
     /**
      * Creates a command handler for a session.
      *
-     * @param session       the client session
-     * @param fileSystem    the virtual filesystem
-     * @param authenticator the authenticator
-     * @param config        the server configuration
+     * @param session         the client session
+     * @param fileSystem      the virtual filesystem
+     * @param authenticator   the authenticator
+     * @param config          the server configuration
+     * @param dataConnections supplies the per-transfer data connections
      */
     public FtpCommandHandler(FtpSession session, FtpFileSystem fileSystem,
-                             FtpAuthenticator authenticator, FtpServerConfig config) {
+                             FtpAuthenticator authenticator, FtpServerConfig config,
+                             DataConnectionSource dataConnections) {
         this.session = Objects.requireNonNull(session);
         this.fileSystem = Objects.requireNonNull(fileSystem);
         this.authenticator = Objects.requireNonNull(authenticator);
         this.config = Objects.requireNonNull(config);
+        this.dataConnections = Objects.requireNonNull(dataConnections);
 
         // Register default OPTS handlers
         registerOption("UTF8", arg -> FtpReply.of(FtpReplyCode.COMMAND_OK, "UTF8 set to ON"));
@@ -87,12 +91,13 @@ public final class FtpCommandHandler {
     /**
      * Handles an FTP command and returns the reply.
      *
-     * @param command  the FTP command
-     * @param argument the command argument (may be {@code null})
-     * @param socket   the client control socket (for data connections)
+     * @param command               the FTP command
+     * @param argument              the command argument (may be {@code null})
+     * @param controlLocalAddress   the local address of the control channel
+     *                              (advertised in the PASV/EPSV reply)
      * @return the reply to send
      */
-    public FtpReply handle(FtpCommand command, String argument, Socket socket) {
+    public FtpReply handle(FtpCommand command, String argument, InetAddress controlLocalAddress) {
         LOG.debug("Handling {} {}", command, argument);
 
         // Commands allowed before authentication
@@ -109,7 +114,7 @@ public final class FtpCommandHandler {
                 if (!session.isAuthenticated()) {
                     yield FtpReply.of(FtpReplyCode.NOT_LOGGED_IN);
                 }
-                yield handleAuthenticated(command, argument, socket);
+                yield handleAuthenticated(command, argument, controlLocalAddress);
             }
         };
     }
@@ -117,13 +122,11 @@ public final class FtpCommandHandler {
     /**
      * Opens a data connection and performs a transfer.
      *
-     * @param socket    the control socket
-     * @param sendData  the data to send (for LIST, NLST, MLSD)
-     * @param outWriter the control channel writer
+     * @param sendData the data to send (for LIST, NLST, MLSD)
      * @throws IOException if the transfer fails
      */
-    public void performDataTransfer(Socket socket, String sendData, OutputStream outWriter) throws IOException {
-        DataConnection dataConn = getDataConnection(socket);
+    public void performDataTransfer(String sendData) throws IOException {
+        DataConnection dataConn = getDataConnection();
         try {
             dataConn.open();
             OutputStream out = dataConn.getOutputStream();
@@ -138,15 +141,13 @@ public final class FtpCommandHandler {
     /**
      * Opens a data connection for file retrieval.
      *
-     * @param socket the control socket
-     * @param path   the file path
-     * @param outWriter control channel writer
+     * @param path the file path
      * @throws IOException if the transfer fails
      */
-    public void performRetrieve(Socket socket, String path, OutputStream outWriter) throws IOException {
+    public void performRetrieve(String path) throws IOException {
         String resolved = session.resolvePath(path);
         long offset = session.consumeRestartOffset();
-        DataConnection dataConn = getDataConnection(socket);
+        DataConnection dataConn = getDataConnection();
         try {
             dataConn.open();
             DataTransfer transfer = new DataTransfer(session.transferType());
@@ -166,16 +167,14 @@ public final class FtpCommandHandler {
     /**
      * Opens a data connection for file storage.
      *
-     * @param socket the control socket
      * @param path   the file path
      * @param append whether to append
-     * @param outWriter control channel writer
      * @throws IOException if the transfer fails
      */
-    public void performStore(Socket socket, String path, boolean append, OutputStream outWriter) throws IOException {
+    public void performStore(String path, boolean append) throws IOException {
         String resolved = session.resolvePath(path);
         long offset = session.consumeRestartOffset();
-        DataConnection dataConn = getDataConnection(socket);
+        DataConnection dataConn = getDataConnection();
         try {
             dataConn.open();
             DataTransfer transfer = new DataTransfer(session.transferType());
@@ -259,7 +258,7 @@ public final class FtpCommandHandler {
                         "SIZE MDTM SYST FEAT OPTS NOOP STAT HELP SITE ABOR AUTH PBSZ PROT REIN");
     }
 
-    private FtpReply handleAuthenticated(FtpCommand command, String argument, Socket socket) {
+    private FtpReply handleAuthenticated(FtpCommand command, String argument, InetAddress controlLocalAddress) {
         try {
             return switch (command) {
                 case CWD -> handleCwd(argument);
@@ -271,8 +270,8 @@ public final class FtpCommandHandler {
                 case RNFR -> handleRnfr(argument);
                 case RNTO -> handleRnto(argument);
                 case TYPE -> handleType(argument);
-                case PASV -> handlePasv(socket);
-                case EPSV -> handleEpsv(socket);
+                case PASV -> handlePasv(controlLocalAddress);
+                case EPSV -> handleEpsv(controlLocalAddress);
                 case PORT -> handlePort(argument);
                 case EPRT -> handleEprt(argument);
                 case LIST -> handleList(argument);
@@ -379,24 +378,26 @@ public final class FtpCommandHandler {
         }
     }
 
-    private FtpReply handlePasv(Socket socket) throws IOException {
+    private FtpReply handlePasv(InetAddress controlLocalAddress) throws IOException {
         closePassiveConnection();
-        InetAddress addr = socket.getLocalAddress();
+        InetAddress addr = controlLocalAddress;
         int portToUse = config.passivePortMin() > 0 ? config.passivePortMin() : 0;
-        passiveDataConn = DataConnectionFactory.createPassiveServer(addr, portToUse);
-        int actualPort = passiveDataConn.listen();
+        passiveDataConn = dataConnections.passiveServer(addr, portToUse);
+        // The listener binds in the constructor — localPort() is the
+        // actual (possibly ephemeral) port to advertise.
+        int actualPort = passiveDataConn.localPort();
         session.setDataMode(FtpSession.DataMode.PASSIVE);
         String pasvReply = PassiveDataConnection.formatPasvReply(addr, actualPort);
         return FtpReply.of(FtpReplyCode.ENTERING_PASSIVE_MODE,
                 "Entering Passive Mode " + pasvReply);
     }
 
-    private FtpReply handleEpsv(Socket socket) throws IOException {
+    private FtpReply handleEpsv(InetAddress controlLocalAddress) throws IOException {
         closePassiveConnection();
-        InetAddress addr = socket.getLocalAddress();
+        InetAddress addr = controlLocalAddress;
         int portToUse = config.passivePortMin() > 0 ? config.passivePortMin() : 0;
-        passiveDataConn = DataConnectionFactory.createPassiveServer(addr, portToUse);
-        int actualPort = passiveDataConn.listen();
+        passiveDataConn = dataConnections.passiveServer(addr, portToUse);
+        int actualPort = passiveDataConn.localPort();
         session.setDataMode(FtpSession.DataMode.PASSIVE);
         return FtpReply.of(FtpReplyCode.ENTERING_EXTENDED_PASSIVE_MODE,
                 "Entering Extended Passive Mode (|||" + actualPort + "|)");
@@ -614,19 +615,20 @@ public final class FtpCommandHandler {
     /**
      * Gets the current data connection based on session mode.
      *
-     * @param controlSocket the control socket
      * @return the data connection
      * @throws IOException if the connection cannot be opened
      */
-    public DataConnection getDataConnection(Socket controlSocket) throws IOException {
+    public DataConnection getDataConnection() throws IOException {
         if (session.dataMode() == FtpSession.DataMode.PASSIVE) {
             if (passiveDataConn == null) {
                 throw new IOException("No passive data connection prepared");
             }
             return passiveDataConn;
         } else {
-            return DataConnectionFactory.createActiveServer(
-                    session.dataAddress(), session.dataPort());
+            if (session.dataAddress() == null) {
+                throw new IOException("No PORT/EPRT received for active mode");
+            }
+            return dataConnections.activeServer(session.dataAddress(), session.dataPort());
         }
     }
 
@@ -696,7 +698,7 @@ public final class FtpCommandHandler {
      *
      * @return the passive data connection
      */
-    public PassiveDataConnection getPassiveDataConnection() {
+    public DataConnection getPassiveDataConnection() {
         return passiveDataConn;
     }
 

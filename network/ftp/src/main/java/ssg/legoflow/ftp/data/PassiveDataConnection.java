@@ -16,14 +16,20 @@ import java.util.Objects;
  * <p>In passive mode (PASV/EPSV), the server opens a listening port and
  * communicates it to the client. The client then connects to that port.
  *
- * <p>On the server side, this class listens for an incoming client connection.
- * On the client side, this class connects to the server's specified address/port.
+ * <p>On the server side, the listener is bound in the constructor —
+ * {@link #localPort()} is valid immediately so the port can be advertised
+ * in the PASV/EPSV reply before the client connects; {@link #open()} then
+ * blocks until the client connects (accept). On the client side,
+ * {@link #open()} connects to the server's specified address/port.
  *
  * @since 0.1.0
  */
 public final class PassiveDataConnection implements DataConnection {
 
     private static final Logger LOG = LoggerFactory.getLogger(PassiveDataConnection.class);
+
+    private static final long ACCEPT_TIMEOUT_MS = 30_000;
+    private static final long CONNECT_TIMEOUT_MS = 10_000;
 
     private final InetAddress address;
     private final int port;
@@ -38,32 +44,48 @@ public final class PassiveDataConnection implements DataConnection {
      * @param port       the port (0 for ephemeral on server side, server's data port on client side)
      * @param serverSide {@code true} if this is the server side (listens for client),
      *                   {@code false} if client side (connects to server)
+     * @throws java.io.UncheckedIOException if the server-side listener cannot be bound
      */
     public PassiveDataConnection(InetAddress address, int port, boolean serverSide) {
         this.address = Objects.requireNonNull(address, "address");
         this.port = port;
         this.serverSide = serverSide;
+        if (serverSide) {
+            // Listener binds at construction: localPort() must be available
+            // before the peer connects (the PASV reply carries it).
+            try {
+                serverSocket = new ServerSocket(port, 1, address);
+                serverSocket.setSoTimeout((int) ACCEPT_TIMEOUT_MS);
+                LOG.debug("Passive mode: server listening on {}:{}",
+                        address.getHostAddress(), serverSocket.getLocalPort());
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException("Cannot bind passive data listener", e);
+            }
+        }
     }
 
     @Override
-    public Socket open() throws IOException {
+    public void open() throws IOException {
         if (serverSide) {
             if (serverSocket == null) {
-                // Server opens a listening socket, client will connect
-                serverSocket = new ServerSocket(port, 1, address);
-                serverSocket.setSoTimeout(30_000);
-                LOG.debug("Passive mode: server listening on {}:{}",
-                        address.getHostAddress(), serverSocket.getLocalPort());
+                throw new IOException("Server socket not initialized");
             }
             socket = serverSocket.accept();
             LOG.debug("Passive mode: client connected from {}", socket.getRemoteSocketAddress());
         } else {
             // Client connects to the server's passive port
             socket = new Socket();
-            socket.connect(new InetSocketAddress(address, port), 10_000);
+            socket.connect(new InetSocketAddress(address, port), (int) CONNECT_TIMEOUT_MS);
             LOG.debug("Passive mode: client connected to server at {}:{}", address.getHostAddress(), port);
         }
-        return socket;
+    }
+
+    @Override
+    public int localPort() {
+        if (serverSide && serverSocket != null) {
+            return serverSocket.getLocalPort();
+        }
+        return port;
     }
 
     @Override
@@ -81,53 +103,6 @@ public final class PassiveDataConnection implements DataConnection {
     @Override
     public boolean isOpen() {
         return socket != null && !socket.isClosed();
-    }
-
-    /**
-     * Returns the local port of the listening socket (server side only).
-     * Must be called after the server socket is created.
-     *
-     * @return the local port, or the configured port if not yet listening
-     */
-    public int getLocalPort() {
-        if (serverSocket != null) {
-            return serverSocket.getLocalPort();
-        }
-        return port;
-    }
-
-    /**
-     * Creates the server socket without accepting a connection.
-     * Useful for the server to determine the port before sending the PASV reply.
-     *
-     * @return the local port number
-     * @throws IOException if the socket cannot be created
-     */
-    public int listen() throws IOException {
-        if (!serverSide) {
-            throw new IOException("listen() is only for server side");
-        }
-        serverSocket = new ServerSocket(port, 1, address);
-        serverSocket.setSoTimeout(30_000);
-        LOG.debug("Passive mode: server listening on {}:{}",
-                address.getHostAddress(), serverSocket.getLocalPort());
-        return serverSocket.getLocalPort();
-    }
-
-    /**
-     * Accepts an incoming connection on the server socket.
-     * Must be called after {@link #listen()}.
-     *
-     * @return the connected socket
-     * @throws IOException if accept fails
-     */
-    public Socket accept() throws IOException {
-        if (serverSocket == null) {
-            throw new IOException("Server socket not initialized; call listen() first");
-        }
-        socket = serverSocket.accept();
-        LOG.debug("Passive mode: client connected from {}", socket.getRemoteSocketAddress());
-        return socket;
     }
 
     /**

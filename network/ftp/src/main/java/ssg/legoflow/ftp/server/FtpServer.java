@@ -1,5 +1,6 @@
 package ssg.legoflow.ftp.server;
 
+import ssg.legoflow.ftp.data.SocketDataConnectionSource;
 import ssg.legoflow.ftp.protocol.*;
 import ssg.legoflow.ftp.security.FtpsHandler;
 import ssg.legoflow.ftp.security.FtpsMode;
@@ -220,7 +221,8 @@ public final class FtpServer implements AutoCloseable {
             FtpReply greeting = FtpReply.of(FtpReplyCode.SERVICE_READY, config.serverName() + " ready");
             FtpProtocolCodec.writeReply(writer, greeting);
 
-            FtpCommandHandler handler = new FtpCommandHandler(session, fileSystem, authenticator, config);
+            FtpCommandHandler handler = new FtpCommandHandler(session, fileSystem, authenticator, config,
+                    new SocketDataConnectionSource());
 
             // Command loop
             String line;
@@ -240,12 +242,12 @@ public final class FtpServer implements AutoCloseable {
                     continue;
                 }
 
-                FtpReply reply = handler.handle(command, argument, clientSocket);
+                FtpReply reply = handler.handle(command, argument, activeSocket.getLocalAddress());
                 FtpProtocolCodec.writeReply(writer, reply);
 
                 // Handle data transfer commands
                 if (reply.code() == 150 || reply.code() == 125) {
-                    handleDataCommand(command, argument, handler, clientSocket, writer, session);
+                    handleDataCommand(command, argument, handler, session, writer);
                 }
 
                 if (command == FtpCommand.QUIT) {
@@ -264,26 +266,26 @@ public final class FtpServer implements AutoCloseable {
     }
 
     private void handleDataCommand(FtpCommand command, String argument,
-                                   FtpCommandHandler handler, Socket clientSocket,
-                                   OutputStream writer, FtpSession session) {
+                                   FtpCommandHandler handler, FtpSession session,
+                                   OutputStream writer) {
         try {
             switch (command) {
                 case LIST -> {
                     String listData = handler.generateListOutput(argument);
-                    handler.performDataTransfer(clientSocket, listData, writer);
+                    handler.performDataTransfer(listData);
                 }
                 case NLST -> {
                     String nlstData = handler.generateNlstOutput(argument);
-                    handler.performDataTransfer(clientSocket, nlstData, writer);
+                    handler.performDataTransfer(nlstData);
                 }
                 case MLSD -> {
                     String mlsdData = handler.generateMlsdOutput(argument);
-                    handler.performDataTransfer(clientSocket, mlsdData, writer);
+                    handler.performDataTransfer(mlsdData);
                 }
-                case RETR -> handler.performRetrieve(clientSocket, argument, writer);
-                case STOR -> handler.performStore(clientSocket, argument, false, writer);
-                case STOU -> handler.performStore(clientSocket, java.util.UUID.randomUUID().toString(), false, writer);
-                case APPE -> handler.performStore(clientSocket, argument, true, writer);
+                case RETR -> handler.performRetrieve(argument);
+                case STOR -> handler.performStore(argument, false);
+                case STOU -> handler.performStore(java.util.UUID.randomUUID().toString(), false);
+                case APPE -> handler.performStore(argument, true);
                 default -> { /* no data transfer */ }
             }
             FtpProtocolCodec.writeReply(writer,

@@ -2,6 +2,7 @@ package ssg.legoflow.ftp.transport;
 
 import ssg.legoflow.service.channel.InMemoryByteTransport;
 
+import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -15,6 +16,18 @@ public final class InMemoryFtpTransport extends InMemoryByteTransport implements
 
     public InMemoryFtpTransport(BlockingQueue<ByteBuffer> inbound, BlockingQueue<ByteBuffer> outbound) {
         super(inbound, outbound);
+    }
+
+    /** In-memory pairs stand in for loopback. */
+    @Override
+    public InetAddress localAddress() {
+        return InetAddress.getLoopbackAddress();
+    }
+
+    /** In-memory pairs stand in for loopback. */
+    @Override
+    public InetAddress remoteAddress() {
+        return InetAddress.getLoopbackAddress();
     }
 
     /**
