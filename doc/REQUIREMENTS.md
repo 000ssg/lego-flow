@@ -2437,3 +2437,49 @@ socket branch (`DnsTcpFraming`).
 - `:lego-flow-service:test` 362 green; `:lego-flow-dns:test` 431 green.
 
 See WIP.md D-10, D-11 + Phase 2.3b.
+
+## 2026-12-06: enforce_dpdf Phase 2.3c — DnsServerService real service branch; outbound drain-before-close (D-12)
+
+### Context
+The last of the DNS branch classes without a real DP/DF/service
+implementation: the server. `DnsServerService` now owns the socket
+lifecycle — a manager-driven bound `UdpDataChannel` (datagrams answered
+through `DnsServer.handleUdpQuery` with a sink over the channel) and a
+`ServerDataChannel` accept path (OP_ACCEPT). Each accepted TCP
+connection gets a per-connection `PipelineByteTransport` exposed through
+a `ByteTransportStreamAdapter` and handed to the same branch-agnostic
+`DnsServer.handleTcpExchange` the socket branch uses — only where the
+bytes come from differs. UDP and TCP are pinned to one kernel-assigned
+port (port-0 request), mirroring `DnsServer.start()`.
+
+### Bug found and fixed (service module, benefit all pipeline-transport users)
+**D-12 — a one-shot close after the final write must drain the outbound
+queue first.** `PipelineByteTransport.send()` is enqueue-only; the actual
+socket write happens in `onWrite`, dispatched by the selector thread. The
+server handler's teardown closed the transport immediately after the
+exchange, and `close()` **clears the outbound queue** — the untruncated
+answer was silently discarded before reaching the wire (server-side
+exchange provably completed; the client saw a bare EOF). Fix:
+`PipelineByteTransport.flush(timeout, unit)` blocks until the queue is
+fully drained (a `drained` semaphore released by `onWrite` after each
+drain and by `close()`); the handler flushes before removing the
+channel→transport map entry and closing. Ordering matters: the drain path
+resolves the transport through the handler's map, so removing the entry
+before flushing makes the selector fire writable forever on a channel
+whose handler resolves to null (observed: 871,538 futile writable
+dispatches in one run; the client timed out). The handler also dropped a
+premature `streams.close()` in the exchange path (closing the transport
+there is the same class of bug). Applies to every one-shot
+service-branch server that answers-then-closes (CoAP/RTSP later).
+
+### Verification
+- `PipelineByteTransportFlushTest` (new, service, 4 tests): flush waits
+  for the selector-side drain, immediate on empty queue, timeout when the
+  write is never dispatched, partial-drain requeue at the head.
+- `DnsServerServiceEndToEndTest` (new, dns): service client vs service
+  server — UDP happy path, TC→TCP fallback through the manager-driven
+  accept path, REFUSED zone miss. 3/3, 10/10 stability runs (was failing
+  on every run pre-fix).
+- `:lego-flow-service:test` 366 green; `:lego-flow-dns:test` 434 green.
+
+See WIP.md D-12 + Phase 2.3c.

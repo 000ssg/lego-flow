@@ -60,6 +60,9 @@ public class PipelineByteTransport implements ByteTransport {
     private final Object writeLock = new Object();
     private final ArrayDeque<ByteBuffer> outboundQueue = new ArrayDeque<>();
     private final AtomicBoolean open = new AtomicBoolean(true);
+    /** Wakes {@link #flush} when the outbound queue finishes draining
+     *  (or the transport is closed while a flusher is parked). */
+    private final Semaphore drained = new Semaphore(0);
 
     public PipelineByteTransport(DataChannel channel) {
         this.channel = channel;
@@ -160,6 +163,11 @@ public class PipelineByteTransport implements ByteTransport {
                     }
                 }
                 buf = outboundQueue.pollFirst();
+            }
+            if (outboundQueue.isEmpty()) {
+                // Wake a flusher parked in flush(): every queued byte has
+                // been handed to the socket.
+                drained.release();
             }
             registerOps();
         }
@@ -272,6 +280,51 @@ public class PipelineByteTransport implements ByteTransport {
      *
      * @since 0.3.0
      */
+    /**
+     * Blocks until every queued byte has been handed to the socket (the
+     * outbound queue fully drained by {@link #onWrite}), or the timeout
+     * expires.
+     *
+     * <p>{@link #send} is enqueue-only — the selector thread performs the
+     * actual write asynchronously. A caller that closes the connection
+     * right after its final write (DNS-over-TCP: the server answers, then
+     * closes the one-shot connection) MUST flush first: {@link #close()}
+     * clears the queue, so closing with bytes still queued silently
+     * discards the peer's last message (observed: the DNS TCP-fallback
+     * client receiving a bare EOF instead of the untruncated answer).
+     *
+     * @param timeout maximum time to wait for the drain
+     * @param unit    time unit of the timeout argument
+     * @return {@code true} if the queue fully drained while the transport
+     *         stayed open; {@code false} on timeout, or if the transport
+     *         was closed with bytes still queued (they were discarded)
+     */
+    public boolean flush(long timeout, TimeUnit unit) {
+        long deadline = System.currentTimeMillis() + unit.toMillis(timeout);
+        while (true) {
+            synchronized (writeLock) {
+                if (outboundQueue.isEmpty()) {
+                    return open.get(); // drained and open: fully on the wire
+                }
+            }
+            if (!open.get()) {
+                return false; // closed with bytes still queued — discarded
+            }
+            long remainingMs = deadline - System.currentTimeMillis();
+            if (remainingMs <= 0) {
+                return false;
+            }
+            try {
+                if (!drained.tryAcquire(1, remainingMs, TimeUnit.MILLISECONDS)) {
+                    return false;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
     public void markEof() {
         if (eof.compareAndSet(false, true)) {
             // Wake a reader parked in tryAcquire: it fetches 0 (false positive),
@@ -293,6 +346,7 @@ public class PipelineByteTransport implements ByteTransport {
         synchronized (writeLock) {
             outboundQueue.clear();
         }
+        drained.release(); // wake a flusher parked in flush — it sees closed
         try {
             channel.close();
         } catch (IOException e) {

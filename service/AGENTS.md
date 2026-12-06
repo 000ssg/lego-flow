@@ -51,7 +51,12 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `SelectableChannelManager` selector drives the `DataChannel`. Inbound: ring
   buffer (one writer via `onRead`, one reader via `receiveWithTimeout`).
   Outbound: `send()` enqueues + re-arms `OP_WRITE`; the drain happens in
-  `onWrite`.
+  `onWrite` — **asynchronously**. A one-shot connection that closes right
+  after its final message must call `flush(timeout)` (blocks until the
+  queue is fully written to the socket) before `close()`: `close()` clears
+  the queue and discards unflushed bytes (WIP.md D-12). The drain resolves
+  its transport through the handler's channel→transport map, so the map
+  entry must outlive the flush (flush → remove → close).
 - `InMemoryByteTransport` — connected pair for tests without sockets.
   `createPair()` uses **four distinct queues** (one per direction); do not
   re-share a queue between a transport's outbound and the peer's inbound —

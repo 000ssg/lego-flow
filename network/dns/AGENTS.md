@@ -18,6 +18,8 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 - `AuthoritativeZone` — zone with SOA, record storage indexed by name+type, wildcard lookup, CNAME chasing
 - `ZoneFile` — BIND-format zone file parser ($ORIGIN, $TTL, multi-line parentheses)
 - `DnsClient` — UDP-first client with TCP fallback on truncation; sync + async
+- `DnsClientService` — DP/DF/service branch client: manager-driven bound UDP channel + TC→TCP fallback over `PipelineByteTransport`
+- `DnsServerService` — DP/DF/service branch server: manager-driven bound UDP + accept path, per-connection `PipelineByteTransport` into the shared `DnsServer` core
 - `DnsLookup` — high-level convenience: resolveA, resolveAAAA, lookupMx, lookupSrv, lookupTxt, reverseLookup
 - `DnsResolver` — resolver interface with `StubResolver` (forwarding+caching) and `RecursiveResolver` (iterative from root hints)
 - `DnsCache` — TTL-based cache with ConcurrentHashMap, automatic expiry, TTL adjustment on read
@@ -31,9 +33,9 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 | `protocol` | Wire format: `DnsMessage`, `DnsHeader` (12-byte record), `DnsName` (case-insensitive, compression-aware), `DnsRecord`, `DnsQuestion`, `DnsCodec` (encode/decode with name compression), `RecordType` (19 types), `RecordClass`, `OpCode`, `ResponseCode`, `DnsFormatException` |
 | `rdata` | Typed RDATA: `RData` sealed interface + `ARecord`, `AaaaRecord`, `NsRecord`, `CnameRecord`, `PtrRecord`, `MxRecord`, `SoaRecord`, `TxtRecord`, `SrvRecord`, `NaptrRecord`, `CaaRecord`, `OptRecord` (EDNS0), `DnskeyRecord`, `RrsigRecord`, `DsRecord`, `NsecRecord`, `Nsec3Record`, `Nsec3ParamRecord`, `RawRData` |
 | `rdata.dnssec` | DNSSEC utilities: `DnssecValidator` (RRSIG + DS verification), `TypeBitMaps` (NSEC/NSEC3 bitmap encode/decode) |
-| `server` | DNS server: `DnsServer` (UDP+TCP dual transport, virtual threads), `DnsHandler` (functional query handler), `AuthoritativeZone` (zone storage, lookup, wildcard, CNAME, NXDOMAIN), `ZoneFile` (BIND zone parser) |
+| `server` | DNS server: `DnsServer` (UDP+TCP dual transport, virtual threads), `DnsServerService`/`DnsServerServiceHandler` (DP/DF/service branch), `DnsHandler` (functional query handler), `AuthoritativeZone` (zone storage, lookup, wildcard, CNAME, NXDOMAIN), `ZoneFile` (BIND zone parser) |
 | `resolver` | Resolvers: `DnsResolver` interface, `StubResolver` (forwarding with caching), `RecursiveResolver` (iterative from root hints, referral following), `DnsCache` (TTL-based, thread-safe) |
-| `client` | Client: `DnsClient` (UDP-first with TCP fallback, sync+async), `DnsLookup` (high-level A/AAAA/MX/SRV/TXT/PTR convenience) |
+| `client` | Client: `DnsClient` (UDP-first with TCP fallback, sync+async), `DnsClientService` (DP/DF/service branch), `DnsLookup` (high-level A/AAAA/MX/SRV/TXT/PTR convenience) |
 | `transport` | Transport layers: `UdpTransport` (RFC 1035), `TcpTransport` (2-byte length prefix), `DohTransport` (RFC 8484, POST+GET), `DotTransport` (RFC 7858, TLS on port 853) |
 | `demo` | Demo applications: `DnsServerDemo`, `ZoneManagementDemo` |
 
@@ -86,4 +88,4 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   answer. `DnsServer` answers SERVFAIL instead of going silent when query
   handling fails (CI 128510470262: a macos build timed out on an
   in-process loopback query).
-- Test count: 428
+- Test count: 434
