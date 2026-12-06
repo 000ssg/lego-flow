@@ -248,6 +248,16 @@ public class PipelineByteTransport implements ByteTransport {
                 continue;
             }
 
+            // Short read — socket semantics: this call already delivered bytes
+            // and the ring is now drained, so return what we have. The caller
+            // (e.g. BufferedReader) invokes read() again; that call blocks
+            // while the ring is empty. Waiting here until the requested buffer
+            // FILLS would stall line-based protocols on a persistent
+            // connection (an FTP reply line costs the full soTimeout per
+            // readLine) — Socket.read() returns as soon as data is available,
+            // and this mirrors it.
+            if (fetched > 0 && count == 0) return fetched;
+
             // End of data with the buffer drained: true EOF, return immediately
             // (a peer that closed after sending must not cost the full timeout —
             // observed with DNS-over-TCP, where the server closes right after

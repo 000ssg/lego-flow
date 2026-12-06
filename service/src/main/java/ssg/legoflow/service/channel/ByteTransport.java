@@ -57,6 +57,13 @@ public interface ByteTransport {
      * expired with nothing to read. Callers that must distinguish the two (a silent peer
      * must not look like EOF) should check {@link #isOpen()} on -1.
      *
+     * <p><b>Short reads are the norm, not an anomaly</b> — mirroring
+     * {@code Socket.read()} with {@code SO_TIMEOUT}: the call returns as soon as
+     * any data is available, it does NOT wait until the requested buffer fills.
+     * Stream callers must loop (which {@link java.io.InputStream}-style wrappers
+     * such as {@link ByteTransportStreamAdapter} do) and treat a timeout-while-open
+     * as a {@code SocketTimeoutException}, never as EOF.
+     *
      * @param buffer  the buffer to read into
      * @param timeout how long to wait
      * @param unit    timeout unit
