@@ -2650,3 +2650,50 @@ socket lifecycle, driven by the channel manager's selector.
 - `:lego-flow-syslog:test` 141 green (1 skipped — D-13c).
 
 See WIP.md Phase 3.3.
+
+## 2026-12-06: enforce_dpdf Phase 3.4 — syslog service-branch collector + shared framing core
+
+### Context
+The syslog service package had a decorative `SyslogService` (no transport)
+and no service-branch collector. The socket-branch collectors owned their
+own accept loops and per-connection framing parsers. Phase 3.4 makes the
+collector a real DP/DF/service branch and extracts the framing parser into
+a core both branches feed.
+
+### Change
+- **Shared core** — new `SyslogFrameDecoder`: incremental RFC 6587 stream
+  parser. Auto-detects octet counting vs non-transparent from the first
+  byte (the method is fixed per connection per RFC 6587); handles
+  arbitrary chunk splitting at every boundary; consumes the input buffer
+  (the manager's position-as-consumption read contract). Socket branch:
+  `TcpCollector` now feeds it chunked `InputStream` reads (was byte-at-a-
+  time); a malformed octet header now closes only that connection instead
+  of silently killing its virtual thread. Service branch: the selector
+  read events feed it, one decoder instance per accepted client.
+- **`SyslogCollectorService`** — TCP: bound non-blocking
+  `ServerSocketChannel` → `ServerDataChannel` → `registerServerChannel`;
+  the channel manager accepts each client on the same selector and drives
+  it through the service pipeline. UDP: bound `UdpDataChannel` with the
+  channel family matched to the resolved bind address (default IPv4
+  `0.0.0.0` — WIP.md D-13b), one datagram = one unframed message
+  (RFC 5426). Teardown unregisters the server channel and closes tracked
+  client channels.
+- **Legacy removal** — `SyslogService` + `SyslogChannelHandler` removed:
+  a decorative adapter with no transport (doConnect only transitioned
+  state, no main-source references); superseded by
+  `SyslogSenderService`/`SyslogCollectorService`.
+- **Bug found by the new L1 tests** — a zero-length octet-counting frame
+  (`"0<SP>"`) left the parser stuck (the byte after the delimiter was
+  consumed as payload); fixed and pinned in `SyslogFrameDecoderTest`.
+
+### Verification
+- `SyslogCollectorServiceTest` (12 tests): lifecycle + cross-branch
+  L3/L4 loopback interop — socket-branch `TcpSender` against the service
+  collector in both framing modes, multi-client decoder isolation,
+  bad-message-dropped-connection-survives, socket-branch `UdpSender`
+  against the service UDP collector, DP/DF consume path.
+- `SyslogFrameDecoderTest` (7 L1 tests): auto-detection, splitting at
+  every framing boundary, zero-length frames, malformed headers, reset.
+- `:lego-flow-syslog:test` 149 green (1 skipped — D-13c).
+
+See WIP.md Phase 3.4.

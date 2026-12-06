@@ -378,6 +378,35 @@ cannot absorb a 60 ms tail on 1 % of lookups.
       is the *dangerous* variant for a logging path (unbounded
       connect/write — a stall hangs the application's thread; the service
       branch gives a bounded pipeline + "throw errors, don't hide").
+  - ✅ 3.4 service-branch collector (2026-12-06): `SyslogCollectorService`
+    is a real branch. **Shared core extracted**: `SyslogFrameDecoder` —
+    incremental RFC 6587 stream parser (auto-detects octet counting vs
+    non-transparent from the first byte, RFC 6587 fixes the method per
+    connection; arbitrary chunk splitting; consumes the buffer = the
+    manager's read contract). Both branches now feed the same state
+    machine: socket-branch `TcpCollector` feeds chunked `InputStream`
+    reads (replacing byte-at-a-time reads; a malformed octet header now
+    closes only that connection — before it silently killed the
+    virtual thread), the service branch feeds selector read events.
+    **TCP**: bound non-blocking `ServerSocketChannel` → `ServerDataChannel`
+    → `ctx.registerServerChannel`; the manager accepts each client on the
+    same selector and fires the service pipeline — per-client
+    `SyslogFrameDecoder` (no frame leakage between connections);
+    teardown unregisters the server channel and closes tracked clients.
+    **UDP**: bound `UdpDataChannel`, family matched to the resolved bind
+    address (default IPv4 `0.0.0.0` — D-13b), `onDatagram` per
+    datagram (D-9 discipline in the manager). **L1 test caught a real
+    decoder bug**: a zero-length octet-counting frame (`"0<SP>"`) left
+    the parser stuck (next byte consumed as payload) — fixed + pinned.
+    **Legacy `SyslogService` removed**: decorative adapter with no
+    transport (doConnect only transitioned state, no main-source
+    references) — superseded by the two real branches; its 11
+    builder-shape tests went with it. Regression: `SyslogCollectorServiceTest`
+    (12 tests: lifecycle + cross-branch L3/L4 loopback — socket-branch
+    `TcpSender` ↔ service collector in both framing modes, multi-client
+    isolation, bad-message-dropped-connection-survives, socket-branch
+    `UdpSender` ↔ service UDP collector, DP/DF consume);
+    `SyslogFrameDecoderTest` (7 L1 tests). syslog 149 green (1 skipped).
   - ✅ 3.3 service-branch sender (2026-12-06): `SyslogSenderService` is a
     real branch — TCP: non-blocking `SocketChannel` → `TcpDataChannel` →
     `PipelineByteTransport` (enqueue-only sends, selector writes,
@@ -411,9 +440,7 @@ cannot absorb a 60 ms tail on 1 % of lookups.
       connect(timeout) → handshake); 3.3 real service-branch sender
       (see 3.2 outcome: the write path turns out to be unboundable on
       this platform — D-13c); 3.4 service-branch collector
-      (TCP over `PipelineByteTransport` + shared framing core; UDP over a
-      family-matched `UdpDataChannel`); 3.4 service-branch collector
-      (shared `handleConnection` core, manager-driven accept path, UDP via
+      (shared framing core, manager-driven accept path, UDP via
       `onDatagram`); 3.5 sender A/B evaluation; 3.6 decision + layered
       tests + docs.
 - ⬜ **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)

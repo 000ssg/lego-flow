@@ -30,9 +30,11 @@ graph TD
     ROOT["ssg.legoflow.network.syslog"]
     PROTO["protocol"]
     TRANS["transport"]
+    SVC["service"]
 
     ROOT --> PROTO
     ROOT --> TRANS
+    ROOT --> SVC
 
     ROOT --- SS["SyslogSender<br/>(sealed Transport interface,<br/>UDP/TCP/TLS factory methods)"]
     ROOT --- SC["SyslogCollector<br/>(Builder, aggregates UDP+TCP)"]
@@ -45,12 +47,17 @@ graph TD
     PROTO --- SPE["SyslogParseException"]
 
     TRANS --- FM["FramingMode<br/>(OCTET_COUNTING,<br/>NON_TRANSPARENT)"]
+    TRANS --- FR["SyslogFraming<br/>(outbound framing, shared)"]
+    TRANS --- FD["SyslogFrameDecoder<br/>(inbound framing, shared)"]
     TRANS --- US["UdpSender"]
     TRANS --- UC["UdpCollector"]
     TRANS --- TS["TcpSender"]
     TRANS --- TC["TcpCollector"]
     TRANS --- TLS["TlsSender"]
     TRANS --- TLC["TlsCollector"]
+
+    SVC --- SSS["SyslogSenderService<br/>(PipelineByteTransport / UdpDataChannel)"]
+    SVC --- SCS["SyslogCollectorService<br/>(ServerDataChannel accept / UdpDataChannel)"]
 ```
 
 ## Message Encoding/Decoding Flow
@@ -109,14 +116,14 @@ graph TD
 
 `SyslogSender` uses a sealed `Transport` interface with three permitted record implementations. This ensures exhaustive matching and type safety at compile time.
 
-### TCP Framing Auto-Detection (Collector)
+### TCP Framing Auto-Detection (Shared Core)
 
 ```mermaid
 flowchart TD
-    READ["Read first byte"]
+    READ["Feed chunk (arbitrary split)"]
     CHECK{"First byte<br/>is digit?"}
-    OC["Octet Counting:<br/>read length prefix,<br/>then read N bytes"]
-    NT["Non-Transparent:<br/>read until LF delimiter"]
+    OC["Octet Counting:<br/>length prefix up to SP,<br/>then exactly N bytes"]
+    NT["Non-Transparent:<br/>accumulate until LF"]
     DECODE["SyslogCodec.decode(text)"]
 
     READ --> CHECK
@@ -126,7 +133,14 @@ flowchart TD
     NT --> DECODE
 ```
 
-The `TcpCollector` auto-detects framing mode per message by inspecting the first byte. This allows a single collector to handle connections from senders using either framing method.
+Framing is parsed by the shared `SyslogFrameDecoder` — an incremental
+state machine fed by **both** transport branches (socket branch: chunked
+`InputStream` reads in `TcpCollector`; service branch: selector read
+events in `SyslogCollectorService`). The mode is auto-detected from the
+first byte per connection (RFC 6587 fixes it per connection), so a single
+collector handles senders using either framing method. Outbound framing
+is equally shared: `SyslogFraming.frame` is used by the socket-branch
+`TcpSender` and the service-branch sender alike.
 
 ### Collector Thread Model
 
@@ -146,6 +160,49 @@ graph TD
     TLA --> TLC1["Virtual thread:<br/>syslog-tls-client<br/>(per connection)"]
     TLA --> TLC2["Virtual thread:<br/>syslog-tls-client<br/>(per connection)"]
 ```
+
+## Transport Branches (DP/DF/service)
+
+Every role exists in two transport branches over one shared core —
+enforce_dpdf Phase 3 (decision + measurements: `doc/plans/enforce_dpdf/`):
+
+```mermaid
+graph TD
+    subgraph SOCKET["Socket branch (transport.*)"]
+        SS["TcpSender / UdpSender<br/>(blocking sockets,<br/>bounded connect)"]
+        SC["TcpCollector / UdpCollector<br/>(virtual-thread accept + per-connection loops)"]
+    end
+    subgraph SVC["DP/DF/service branch (service.*)"]
+        SSS["SyslogSenderService<br/>TCP: PipelineByteTransport (enqueue-only sends,<br/>selector writes, re-queue on backpressure)<br/>UDP: bound UdpDataChannel"]
+        SCS["SyslogCollectorService<br/>TCP: ServerDataChannel, manager accepts + drives clients<br/>UDP: UdpDataChannel onDatagram"]
+    end
+    CORE["Shared core<br/>SyslogCodec (RFC 5424) +<br/>SyslogFraming (out) + SyslogFrameDecoder (in)"]
+
+    SS --> CORE
+    SC --> CORE
+    SSS --> CORE
+    SCS --> CORE
+```
+
+- **Same bytes, different plumbing** — both branches encode with
+  `SyslogCodec`, frame with `SyslogFraming`, and deframe with
+  `SyslogFrameDecoder`; only the byte source/sink differs.
+- **Bounding** — on JDK 25 / Darwin 25.6 the socket branch's blocking
+  *write* cannot be bounded (`SO_TIMEOUT` is ignored — WIP.md D-13c);
+  the service branch's queued non-blocking writes never pin the caller,
+  so it is the bounded-on-both-ways variant. The socket branch is
+  connect-bounded (bounded `connect`, `SO_TIMEOUT` bounds reads).
+- **UDP family matching** — service-branch UDP channels are opened with
+  the channel family matched to the resolved address (default IPv4
+  `0.0.0.0` for the collector); a dual-stack wildcard socket loses
+  single-stack loopback datagrams on this platform (WIP.md D-13b).
+- **Service-branch collector lifecycle** — the manager's selector
+  accepts clients on the `ServerDataChannel` and drives them with the
+  service pipeline; one `SyslogFrameDecoder` per client; teardown
+  unregisters the server channel and closes tracked clients.
+- Branch disposition (keep both / service-only) is decided by the A/B
+  evaluation (WIP.md, Phase 3.5) — until then both branches are the
+  supported API.
 
 ## RFC 5424 Message Structure
 
@@ -177,8 +234,9 @@ graph LR
 - **Sealed interface for transports**: compile-time exhaustive transport handling in `SyslogSender`
 - **Builder pattern**: both `SyslogMessage` and `SyslogCollector` use builders for flexible construction
 - **Virtual threads**: all collectors use `Thread.ofVirtual()` for lightweight concurrent connection handling
-- **Auto-detection over configuration**: `TcpCollector` auto-detects framing mode rather than requiring it as a parameter
+- **Auto-detection over configuration**: framing mode is auto-detected (first byte) rather than required as a parameter
 - **Consumer-based handler**: collectors deliver messages via `Consumer<SyslogMessage>` for simple integration
+- **Two branches, one core**: socket and DP/DF/service branches share the codec and framing helpers; the service branch is the bounded-on-both-ways variant on this platform (WIP.md D-13c)
 
 ---
 
@@ -189,4 +247,4 @@ graph LR
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-06
