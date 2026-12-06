@@ -1,4 +1,4 @@
-package ssg.legoflow.network.ftp.transport;
+package ssg.legoflow.ftp.transport;
 
 import ssg.legoflow.service.channel.InMemoryByteTransport;
 
@@ -19,12 +19,23 @@ public final class InMemoryFtpTransport extends InMemoryByteTransport implements
 
     /**
      * Creates a connected pair of in-memory transports.
+     *
+     * <p>Four distinct queues — one per direction. Sharing a queue between
+     * a transport's outbound and the peer's inbound (the old two-queue
+     * wiring) makes the async delivery thread poll and re-offer the same
+     * queue it is delivering to, rotating it under a concurrent reader and
+     * reordering chunks (enforce_dpdf D-5; the generic base's
+     * {@code createPair} carries the same fix).
+     *
+     * @return an array of two connected transports [client, server]
      */
     public static InMemoryFtpTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemoryFtpTransport(q1, q2);
-        var b = new InMemoryFtpTransport(q2, q1);
+        BlockingQueue<ByteBuffer> aIn = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> aOut = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> bIn = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> bOut = new LinkedBlockingQueue<>();
+        InMemoryFtpTransport a = new InMemoryFtpTransport(aIn, aOut);
+        InMemoryFtpTransport b = new InMemoryFtpTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryFtpTransport[]{a, b};

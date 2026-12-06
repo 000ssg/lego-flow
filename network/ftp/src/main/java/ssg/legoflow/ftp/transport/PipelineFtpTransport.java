@@ -1,4 +1,4 @@
-package ssg.legoflow.network.ftp.transport;
+package ssg.legoflow.ftp.transport;
 
 import ssg.legoflow.service.channel.DataChannel;
 import ssg.legoflow.service.channel.PipelineByteTransport;

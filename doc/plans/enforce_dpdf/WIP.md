@@ -551,7 +551,94 @@ cannot absorb a 60 ms tail on 1 % of lookups.
       (shared framing core, manager-driven accept path, UDP via
       `onDatagram`); 3.5 sender A/B evaluation; 3.6 decision + layered
       tests + docs.
-- ⬜ **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)
+- 🟦 **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)
+  - **4.1 characterize** (2026-12-06, complete):
+    - Core/branch split (measured, `src/main`): the protocol core is already
+      largely transport-agnostic — `FtpProtocolCodec` operates on
+      `BufferedReader`/`OutputStream` (line-based, CRLF), `FtpSession` is pure
+      state, `FtpCommandHandler` is command logic whose *only* socket touch is
+      `socket.getLocalAddress()` for the PASV/EPSV reply address (its
+      `Socket` parameters in `handle`/`perform*`/`getDataConnection` are
+      otherwise vestigial — `getDataConnection(Socket)` never reads the
+      parameter). What is socket-coupled: `FtpClient` (owns the control
+      `Socket` + `BufferedReader`; EPSV needs `getInetAddress()`, active PORT
+      needs `getLocalAddress()`), `FtpServer` (accept loop + per-client
+      stream loop in `handleClient`), the `data.*` connections (raw
+      `Socket`/`ServerSocket`), `FtpsHandler` (socket upgrade).
+    - **The existing "service" classes are shells, not a branch**:
+      `FtpClientService.doConnect` = `new FtpClient().connect(host, port)`
+      (wraps the socket client; `createChannelHandler`'s handler only forwards
+      `consume()` to a callback and is never registered with a manager);
+      `FtpServerService.doConnect` = `new FtpServer(FtpServerConfig.defaults())`
+      (ignores even its own builder — no host/port/fs in the builder at all).
+      No `DataChannel`, no manager, no pipeline anywhere. Phase 4 builds the
+      real service branch (the syslog pattern).
+    - **Transport SPI is dead code with a package typo**:
+      `FtpTransport`/`FtpTransportStreamAdapter`/`InMemoryFtpTransport`/
+      `PipelineFtpTransport` declare package `ssg.legoflow.network.ftp.transport`
+      while living in directory `ssg/legoflow/ftp/transport` (compiles only
+      because the build passes files explicitly; classes land in the wrong
+      tree). Nothing outside the package references them;
+      `InMemoryFtpTransportTest` tests the generic `InMemoryTransport`, not
+      them. `InMemoryFtpTransport.createPair()` has the D-5 two-queue pattern
+      (15 legacy pairs list). `FtpTransportStreamAdapter` has the broken read
+      contract (returns -1 on 5 s timeout indistinguishable from EOF; the
+      service module already ships the correct `ByteTransportStreamAdapter` —
+      the ftp copy is removed, not fixed).
+    - **Latent socket-branch bug (active mode)**: `FtpClient.openActiveDataConnection`
+      binds a throwaway `ServerSocket(0)` to learn an ephemeral port, closes
+      it, sends PORT, and later `ActiveDataConnection.open()` re-binds that
+      freed port — a TOCTOU race (another process can take the port; the bind
+      can fail). The transport-agnostic SPI fixes it: the listening connection
+      binds once (constructor) and exposes `localListenPort()`, `open()` =
+      accept. Passive mode has the correct shape already (`PassiveDataConnection.listen()`).
+    - **Manager constraint**: `SelectableChannelManager` maps service →
+      *one* channel (`channelsByService`) and service → *one* server channel
+      (`serverChannelsByService`). FTP's dual-channel protocol needs, per
+      transfer, a *second* channel (passive: listener; active: connectable)
+      in addition to the control channel — and a service-branch *server*
+      serves N clients, each with its own data channel. Dispatch itself is
+      per-`SelectionKey` (key attachment → `ChannelRegistration`), so the
+      1:1 maps are lookups, not the dispatch mechanism. **Design (defines the
+      dual-stream mapping, reusable by later dual-channel protocols):
+      auxiliary channel registration** — `registerAuxiliaryChannel(owner, ch,
+      handler)` / `registerAuxiliaryServerChannel(owner, ch)` register
+      per-transfer channels against the *owner service's pipeline* (handlers
+      route by channel identity, the D-16 per-client-map pattern) without
+      touching the 1:1 primary maps; tracked in sets for teardown. Data
+      channels are short-lived and serialized per control connection (FTP is
+      strictly request/response: the next transfer cannot start before the
+      226 close reply), so one auxiliary pair per transfer, open → use →
+      unregister.
+    - **Dual-channel mapping (the pattern this phase defines)**:
+      *control* = the service's primary channel (client: connectable
+      `TcpDataChannel` + `PipelineFtpTransport`; server: `ServerDataChannel`,
+      one pipeline, per-client state via channel-id maps). *data* = an
+      auxiliary channel per transfer: passive → listener
+      (`ServerDataChannel`, ephemeral, advertised in the 227/PASV reply,
+      accepted by the manager's accept path when the peer connects); active →
+      connectable `TcpDataChannel`. Both drive a per-connection
+      `PipelineByteTransport` whose stream view
+      (`ByteTransportStreamAdapter`, the service-module shared one) feeds the
+      same `DataTransfer`/`FtpProtocolCodec` core the socket branch uses.
+    - FTPS: the socket branch keeps `FtpsHandler` (control upgrade).
+      Service-branch FTPS (mid-stream TLS insert on the control pipeline) is
+      a recorded follow-up (same shape as the STARTTLS protocols — xmpp/smtp/
+      imap — pending the xLib record-probe cherry-pick), not part of 4.x.
+  - ⬜ 4.2 transport SPI repair (package fix, D-5 four-queue, drop the
+    duplicate stream adapter, real `InMemoryFtpTransportTest`)
+  - ⬜ 4.3 `DataConnection` SPI evolve (`void open()`, `listenPort()`;
+    listener binds in ctor; socket impls) + `FtpClient` core extraction
+    (control stream + addresses + data-connection source via `FtpTransport`)
+  - ⬜ 4.4 server core extraction (`FtpControlLoop`; handler socket params →
+    `InetAddress`)
+  - ⬜ 4.5 manager auxiliary-channel registration (+ tests)
+  - ⬜ 4.6 service branch: `FtpClientService`/`FtpServerService` rebuilt on
+    the core + auxiliary data channels
+  - ⬜ 4.7 cross-branch E2E (both directions + service↔service; passive and
+    active; LIST/RETR/STOR/MLSD; ASCII/BINARY) + in-memory L2 core tests
+  - ⬜ 4.8 A/B evaluation + decision + docs (AGENTS/ARCHITECTURE/COMPLIANCE,
+    module + root) + commit
 - ⬜ **Phase 5 — network/ldap**
 - ⬜ **Phase 6 — network/snmp** (manager is socket-only today)
 - ⬜ **Phase 7 — network/modbus**
