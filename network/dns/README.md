@@ -36,6 +36,7 @@ DNS Server (authoritative query handling)
 - **Stub resolver** -- forwarding queries to upstream with TTL-based caching
 - **Recursive resolver** -- iterative resolution from root hints, follows NS referrals, glue record extraction
 - **DNS client** -- UDP-first with TCP fallback on truncation, sync + async (CompletableFuture)
+- **DP/DF/service branch** -- `DnsClientService` + `DnsServerService`: manager-driven datagram/TCP channels over the same protocol core as the socket branch (transport-branch A/B decision in `doc/plans/enforce_dpdf/WIP.md`)
 - **High-level lookup** -- resolveA, resolveAAAA, lookupMx, lookupSrv, lookupTxt, reverseLookup (PTR)
 - **DNS-over-HTTPS** (RFC 8484) -- POST (binary) and GET (base64url) methods via java.net.http
 - **DNS-over-TLS** (RFC 7858) -- TLS on port 853 with configurable SSLContext

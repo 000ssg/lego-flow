@@ -98,7 +98,13 @@ public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuff
 
             // The service owns the socket: non-blocking datagram channel,
             // driven by the channel manager's selector.
-            var raw = DatagramChannel.open();
+            // Family matched to the resolved target: a dual-stack wildcard
+            // socket carrying single-stack loopback traffic loses response
+            // datagrams on JDK 25 / Darwin 25.6 (WIP.md 2.4).
+            var raw = DatagramChannel.open(
+                    server.getAddress() instanceof java.net.Inet6Address
+                            ? java.net.StandardProtocolFamily.INET6
+                            : java.net.StandardProtocolFamily.INET);
             var udp = new UdpDataChannel(raw);
             udp.bind(new InetSocketAddress(0)); // wildcard, ephemeral port
             this.udpChannel = udp;

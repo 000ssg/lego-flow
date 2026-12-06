@@ -63,6 +63,11 @@ public class PipelineByteTransport implements ByteTransport {
     /** Wakes {@link #flush} when the outbound queue finishes draining
      *  (or the transport is closed while a flusher is parked). */
     private final Semaphore drained = new Semaphore(0);
+    /** Every byte sent so far has been handed to the socket (queue empty
+     *  after a full drain — or nothing was ever sent). Written under
+     *  {@code writeLock}; NOT touched by {@link #close()}, which clears
+     *  the queue — so "empty because close() discarded it" stays false. */
+    private volatile boolean allOnWire = true;
 
     public PipelineByteTransport(DataChannel channel) {
         this.channel = channel;
@@ -159,15 +164,20 @@ public class PipelineByteTransport implements ByteTransport {
                         // Re-insert at the HEAD so the next drain continues this buffer
                         // before anything queued behind it (FIFO byte order on the wire).
                         outboundQueue.addFirst(buf);
+                        allOnWire = false;
                         break;
                     }
                 }
                 buf = outboundQueue.pollFirst();
             }
             if (outboundQueue.isEmpty()) {
-                // Wake a flusher parked in flush(): every queued byte has
-                // been handed to the socket.
+                // Every queued byte has been handed to the socket — record
+                // it (the flush-before-close contract, WIP D-12) and wake a
+                // parked flusher.
+                allOnWire = true;
                 drained.release();
+            } else {
+                allOnWire = false;
             }
             registerOps();
         }
@@ -213,6 +223,7 @@ public class PipelineByteTransport implements ByteTransport {
         dup.limit(lim);
         synchronized (writeLock) {
             outboundQueue.addLast(dup);
+            allOnWire = false;
         }
         data.position(lim);
         registerOps();
@@ -295,16 +306,20 @@ public class PipelineByteTransport implements ByteTransport {
      *
      * @param timeout maximum time to wait for the drain
      * @param unit    time unit of the timeout argument
-     * @return {@code true} if the queue fully drained while the transport
-     *         stayed open; {@code false} on timeout, or if the transport
-     *         was closed with bytes still queued (they were discarded)
+     * @return {@code true} if every byte sent so far has been handed to
+     *         the socket — queue empty after a full drain, or nothing was
+     *         ever sent; a peer close landing between the last drain and
+     *         this check (the benign one-shot teardown: the client read
+     *         the full response, then closed) is still a success;
+     *         {@code false} on timeout, or if the transport was closed
+     *         with bytes still queued (they were discarded)
      */
     public boolean flush(long timeout, TimeUnit unit) {
         long deadline = System.currentTimeMillis() + unit.toMillis(timeout);
         while (true) {
             synchronized (writeLock) {
                 if (outboundQueue.isEmpty()) {
-                    return open.get(); // drained and open: fully on the wire
+                    return allOnWire;
                 }
             }
             if (!open.get()) {

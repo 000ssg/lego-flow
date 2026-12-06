@@ -1,9 +1,11 @@
 package ssg.legoflow.network.dns.transport;
 
 import org.junit.jupiter.api.Test;
+import ssg.legoflow.service.channel.ByteTransportStreamAdapter;
 import ssg.legoflow.service.channel.InMemoryByteTransport.TcpSemantics;
 import ssg.legoflow.service.channel.InMemoryTransport;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.*;
 
 /**
@@ -69,6 +71,37 @@ class InMemoryDnsTransportTest {
         var pair = InMemoryTransport.createPair();
         pair[0].close();
         pair[0].send(ByteBuffer.wrap(new byte[]{1}));
+    }
+
+    @Test
+    void testDnsPairMultiChunkOrderingUnderAsyncDelivery() throws Exception {
+        // D-5 regression: InMemoryDnsTransport.createPair() used the old
+        // two-queue wiring (a.outbound == b.inbound), so the async delivery
+        // thread polled and re-offered the SAME queue it was delivering to,
+        // rotating it under a concurrent reader and reordering the stream.
+        // The fix is four distinct queues (mirrors the service-module
+        // InMemoryByteTransport.createPair fix).
+        var pair = InMemoryDnsTransport.createPair();
+        var in = new ByteTransportStreamAdapter(pair[1], 5000).getInputStream();
+
+        var messages = new String[5];
+        for (int i = 0; i < 5; i++) {
+            // > 256 B (the DEFAULT chunk size) — each message spans
+            // multiple delivery chunks.
+            messages[i] = ("chunk" + i + "-").repeat(100);
+            pair[0].send(ByteBuffer.wrap(messages[i].getBytes(StandardCharsets.UTF_8)));
+        }
+
+        var sb = new StringBuilder();
+        var buf = new byte[messages[0].length()];
+        for (int i = 0; i < 5; i++) {
+            int n = 0;
+            while (n < buf.length) {
+                n += in.read(buf, n, buf.length - n);
+            }
+            sb.append(new String(buf, StandardCharsets.UTF_8));
+        }
+        assertThat(sb.toString()).isEqualTo(String.join("", messages));
     }
 
     @Test

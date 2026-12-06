@@ -197,6 +197,14 @@ The service module supports UDP-based communication alongside the existing TCP/N
 - **DatagramPacketInfo** — metadata record carrying source/destination address and port for each datagram
 - **UdpChannelManager** — manages UDP channels with virtual-thread receive loops, analogous to SelectableChannelManager for TCP
 
+**UDP platform discipline** (enforce_dpdf D-13, JDK 25 / Darwin 25.6): bounded
+UDP round trips are driven by `Selector.select(remaining)` against
+non-blocking channels — blocking-mode UDP `receive` ignores `SO_TIMEOUT` on
+this platform. Client UDP channels open with the protocol family of the
+resolved target; a dual-stack wildcard socket carrying single-stack traffic
+intermittently loses response datagrams there. Applies to every UDP protocol
+module (dns today; coap/upnp/rtp in their phases).
+
 ## WAMP Architecture
 
 Two-layer design:

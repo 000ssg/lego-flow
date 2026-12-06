@@ -50,7 +50,7 @@ lego-flow (root)
 | Module | Test Files |
 |--------|------------|
 | common | 9 |
-| dns | 39 |
+| dns | 40 |
 | ldap | 19 |
 | snmp | 23 |
 | syslog | 13 |

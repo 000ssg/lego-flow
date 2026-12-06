@@ -18,10 +18,17 @@ public final class InMemoryDnsTransport extends InMemoryByteTransport implements
     }
 
     public static InMemoryDnsTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemoryDnsTransport(q1, q2);
-        var b = new InMemoryDnsTransport(q2, q1);
+        // Four distinct queues — one per direction. Sharing a queue
+        // between a transport's outbound and the peer's inbound (the old
+        // two-queue wiring) made the async delivery thread poll and
+        // re-offer the same queue it was delivering to, rotating it under
+        // a concurrent reader and reordering the stream (service WIP D-5).
+        var aIn = new LinkedBlockingQueue<ByteBuffer>();
+        var aOut = new LinkedBlockingQueue<ByteBuffer>();
+        var bIn = new LinkedBlockingQueue<ByteBuffer>();
+        var bOut = new LinkedBlockingQueue<ByteBuffer>();
+        var a = new InMemoryDnsTransport(aIn, aOut);
+        var b = new InMemoryDnsTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryDnsTransport[]{a, b};

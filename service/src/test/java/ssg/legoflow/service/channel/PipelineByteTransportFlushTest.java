@@ -113,6 +113,41 @@ class PipelineByteTransportFlushTest {
         }
     }
 
+    @Test
+    @DisplayName("A peer close after the drain (one-shot teardown) is still a successful flush")
+    void testFlushSucceedsWhenPeerClosedAfterDrain() {
+        var channel = new StubChannel();
+        var transport = new PipelineByteTransport(channel);
+        try {
+            transport.send(ByteBuffer.wrap("answer".getBytes(StandardCharsets.UTF_8)));
+            transport.onWrite(channel); // full drain — every byte on the wire
+
+            // The benign DNS-over-TCP teardown: the client read the full
+            // response and closed before the server's flush ran — the close
+            // (via the onDisconnect path) must not turn the flush into a
+            // failure (observed: spurious "not fully flushed" warnings).
+            transport.close();
+            assertThat(transport.flush(100, TimeUnit.MILLISECONDS)).isTrue();
+        } finally {
+            transport.close();
+        }
+    }
+
+    @Test
+    @DisplayName("A close with bytes still queued discarded them — flush reports failure")
+    void testFlushFailsWhenClosedWithPendingBytes() {
+        var channel = new StubChannel();
+        var transport = new PipelineByteTransport(channel);
+        try {
+            transport.send(ByteBuffer.wrap("lost".getBytes(StandardCharsets.UTF_8)));
+            transport.close(); // clears the queue — the bytes never reached the wire
+
+            assertThat(transport.flush(100, TimeUnit.MILLISECONDS)).isFalse();
+        } finally {
+            transport.close();
+        }
+    }
+
     /** Channel whose {@code write} is throttled to a caller-chosen byte count. */
     private static class StubChannel implements DataChannel {
         private volatile boolean open = true;

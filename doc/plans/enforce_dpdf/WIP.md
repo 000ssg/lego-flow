@@ -25,6 +25,9 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 
 | D-12 | 2026-12-06 | **A one-shot close after the final write must drain the outbound queue first — `PipelineByteTransport` gained `flush()`.** The service-branch DNS server writes its response with `send()`, which is **enqueue-only**: the actual socket write happens in `onWrite`, dispatched by the selector thread. The handler's teardown (`finally`) called `pipeline.close()`, which **clears the outbound queue and closes the socket** — the ~1 KB untruncated answer (60 records) was silently discarded before reaching the wire; the client saw a bare EOF ("Connection closed before message length") even though the server-side exchange completed (proven with TEMP logs: `onConnect → onRead 36 → exchange done`, client got nothing). Second, subtler failure found while fixing the first: the drain path *itself* resolves the transport through the handler's `channel → transport` map (fireWrite → `onWrite` → map lookup), so removing the map entry before waiting for the drain makes the selector fire writable forever on a channel whose handler resolves to null (observed: **871,538 futile writable dispatches** in one 6 s run; client timed out at the full 5 s). Order is now: **flush (map entry present) → remove → close** — the close sends the FIN after the data, matching the socket branch where the blocking write makes this ordering implicit. `flush(timeout, unit)` parks on a `drained` semaphore released by `onWrite` after every drain and by `close()`; returns `false` on timeout or when the transport closed with bytes still queued. The handler also dropped a premature `streams.close()` in the try block (closes the transport = clears the queue — the same class of bug). This affects **every** one-shot service-branch server that answers-then-closes (DNS-over-TCP today; CoAP/RTSP one-shot semantics later). Regression: `PipelineByteTransportFlushTest` (4 tests: waits for the drain, immediate on empty queue, timeout when never drained, partial-drain requeue); E2E `serviceServerHandlesTcpFallbackOnTruncation` 10/10 (was failing every run pre-fix); service 366 + dns 434 green. | server/client TEMP traces (server: `onConnect/onRead 36/exchange done` + client EOF; then the 871 538-line writable-dispatch flood with `handler.onWrite transport=null mapSize=0`); `service/.../channel/PipelineByteTransport.java`, `network/dns/.../server/DnsServerServiceHandler.java` |
 
+| D-13 | 2026-12-06 | **Two JDK 25.0.3-tem / Darwin 25.6 UDP platform defects broke the socket branch's bounded round trip — both fixed in `UdpTransport` (selector receive + family-matched channel), the same fix discipline applies to the service-branch client channels.** (a) **Blocking-mode UDP `receive` ignores `SO_TIMEOUT`**: a transport-eval query parked 162 s in `receive0` long past its 5 s budget (jstack: RUNNABLE block in `DatagramChannelImpl.receive0`, low CPU); the textbook pattern (`DatagramSocket.setSoTimeout` + `receive`) hangs identically in a minimal repro, while TCP `SO_TIMEOUT` works (802 ms) and Python's `settimeout(1.0)` + UDP `recv` times out at 1.00 s — isolating the JDK's blocking UDP path, not the kernel. No public reports found. Fixed: `UdpTransport` is non-blocking with a `Selector.select(remainingMs)` receive loop bounded by a nanotime deadline (`SocketTimeoutException` on expiry) — the same bounded-receive discipline the service branch uses. (b) **A dual-stack wildcard UDP socket ([::]:port, the default channel family) intermittently LOSES IPv4 loopback response datagrams**: ~1 in 2500 at ~12 k queries/s, and the kernel never even enqueues them (timeout-time probe on the socket queue: empty, `pending=false`). Proof chain: server-side datagram trace (`SDIAG`) showed every response was sent to exactly the client port that had sent its query, while the client-side trace (`CDIAG`) showed the datagram never arrived; a standalone repro (per-query channel + selector against the real `DnsServer`) fails at query ~2200–2600 in dual-stack mode and is **9000/9000 clean with an IPv4-family channel** under the identical load. Fixed: `UdpTransport` opens its channel lazily on first use with the **protocol family of the resolved target** (`Inet6Address → INET6, else INET`); the same family match is applied to the service-branch client channels in `DnsClientService`/legacy `DnsService` (they bind the same dual-stack wildcard; at the eval's 186 q/s the race was simply rarely hit). Regression: `UdpTransportTest` (deadline bounded without datagram, loopback round trip, clamp helper), `TransportEvaluationTest` 3 clean full runs post-fix (was failing 100% of runs pre-fix); dns 442 + service 368 green. | jstack of the hung test worker; `/tmp` repros (blocking-channel/DatagramSocket hangs, TCP 802 ms control, Python 1.00 s control, dual-stack vs INET-family A/B at 3000 q); CDIAG/SDIAG datagram-level traces; `network/dns/.../transport/UdpTransport.java`, `client/DnsClientService.java`, `service/DnsService.java` |
+| D-14 | 2026-12-06 | **dns keeps BOTH transport branches** (PLAN.md §2 rule, keep-both) — the delta is the largest of the effort so far: **throughput socket 11643.96 vs service 186.37 q/s median (−98.4%)** and **p99 0.21 ms vs 60.79 ms (≈289×)** on the eval workload (1000 small A queries + 100 60-record answers forcing TC→TCP per run, 5 runs, loopback, local mac Darwin 25.6). p50 is comparable (0.07 vs 0.08 ms) — the service branch's median path is fine; its tail is the manager's 50 ms `select()` poll plus per-fallback TCP setup, which a latency-sensitive resolver (DNS is the protocol where a slow lookup poisons every dependent connection) cannot absorb. Resource deltas ≈ 0 (both branches: vthreads/os-threads Δ 0, heap deltas GC-noise). The socket branch is also the one with the RFC 1035 §4.1 transaction-ID-matched bounded round trip — kept as the high-rate/low-latency alternative; the service branch remains the unified default. | `TransportEvaluationTest` (tag `transport-eval`, `network/dns`); EVAL lines in test XML system-out (3 clean full runs, medians in the dns measurement table below) |
+
 ## Measurement tables
 
 Format: `module | branch | commit | machine | runs | throughput | p50 | p99 | vthreads | os_threads | heap_delta`
@@ -44,6 +47,25 @@ Workload: 300×256 B + 30×64 KB stdin-echo channel exchanges per run;
 
 Δ throughput B vs A: **−15.7%** (keep-both threshold: >10% sustained).
 **Decision D-6: keep both branches.**
+
+### dns (2026-12-06, branch state = Phase 2.5 commit, machine: local mac / Darwin 25.6)
+
+Workload: 1000 small A-record queries (~60 B round trips, UDP) + 100
+60-record answers (> 512 B UDP limit → TC → TCP fallback) per run;
+50 warmup; 5 measured runs. Identical zone, both branches. Post-D-13
+fixes (pre-fix: the socket branch failed 100% of full runs — the
+dual-stack wildcard lost a response within the first ~600 queries).
+
+| branch | throughput (q/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB, noisy) |
+|--------|------------------|----------|----------|------------|--------------|--------------------|
+| socket (A) | **11643.96** (7354.49–11984.47) | 0.07 | 0.21 | 0 | 0 | +22…+28 |
+| service (B) | **186.37** (184.50–187.41) | 0.08 | 60.79 | 0 (r1: 8) | 0 (r1: 8) | −144…+205 |
+
+Δ throughput B vs A: **−98.4%**; Δ p99 B vs A: **60.79 / 0.21 ms ≈ 289×**
+(keep-both threshold: >10% sustained).
+**Decision D-14: keep both branches** — service p99 tail = the
+manager's 50 ms select poll + per-fallback TCP setup; a resolver
+cannot absorb a 60 ms tail on 1 % of lookups.
 
 ## Phase checklist
 
@@ -150,7 +172,7 @@ Workload: 300×256 B + 30×64 KB stdin-echo channel exchanges per run;
       `network/ssh/doc/ARCHITECTURE.md` (Transport Branches section with
       Mermaid + decision cite), `service/AGENTS.md` (channel-transport
       invariants incl. D-4/D-5/D-7/D-8).
-- 🟦 **Phase 2 — network/dns** (Udp/TcpTransport, DnsServer)
+- ✅ **Phase 2 — network/dns** (Udp/TcpTransport, DnsServer)
   - ✅ 2.1 characterize (2026-12-05) — findings:
     - **Socket branch (only branch, all production paths)**:
       - `UdpTransport` — per-instance `DatagramChannel` (blocking, `SO_TIMEOUT`);
@@ -274,12 +296,46 @@ Workload: 300×256 B + 30×64 KB stdin-echo channel exchanges per run;
     `PipelineByteTransportFlushTest` (4); E2E `DnsServerServiceEndToEndTest`
     3/3 (UDP happy path, TC→TCP fallback through the accept path,
     REFUSED), 10/10 stability; service 366 + dns 434 green.
-  - ✅ 2.2 service: D-9 datagram dispatch fixed (2026-12-06) —
-    `SelectableChannelManager.processUdpRead` hook (drain-all + channel
-    monitor + inline delivery), `UdpChannelManager` override on its own
-    pool, `DatagramHandler.onRead` no-double-receive. Regression:
-    `UdpEventLoopDispatchTest` (single + burst, both managers, running
-    event loop), 25/25 stress, service suite 357 green.
+  - ✅ 2.3d legacy `DnsService` rewire + `InMemoryDnsTransport` (2026-12-06):
+    legacy service client mode is now a real manager-driven `UdpDataChannel`
+    (non-blocking, `connect` on the resolved endpoint — unresolvable host
+    fails with `UnresolvedAddressException` at connect, the real
+    "connection refused"), the redundant `transitionTo(CONNECTING)` removed
+    (the base `AbstractService.connect()` already transitions; the duplicate
+    threw for every mode), `doDisconnect` cleans the channel registration;
+    `InMemoryDnsTransport.createPair()` → four queues (D-5) with a
+    multi-chunk ordering regression test (5×700 B through the 256 B async
+    delivery). `DnsServiceTest` +2 (client mode with a running manager;
+    server mode start/stop); dns 437 green.
+  - ✅ 2.4 evaluate (2026-12-06): `TransportEvaluationTest` (tag
+    `transport-eval`, `network/dns`) — identical workload through
+    `DnsClient`+`DnsServer` (socket) and `DnsClientService`+`DnsServerService`
+    (service); `EVAL dns <branch> <metric> <value> <unit>` lines; asserts
+    correctness + sanity only (a broken branch fails loudly, never publishes
+    numbers). First full runs exposed **D-13** (two JDK 25/Darwin 25.6 UDP
+    platform defects — blocking `SO_TIMEOUT` ignored; dual-stack wildcard
+    response loss) — fixed, then 3 clean full runs (medians in the dns
+    measurement table).
+  - ✅ 2.5 decide (D-14): **keep both branches** — throughput −98.4%,
+    p99 ≈289× (both far past the 10% keep-both threshold); service p99 tail
+    = 50 ms select poll + per-fallback TCP setup; socket branch stays the
+    high-rate/low-latency alternative, service branch the unified default.
+  - ✅ 2.6 tests + docs (2026-12-06):
+    - L1 codec: existing dns codec suite (wire round trips, compression,
+      truncation).
+    - L2 core: in-memory-transport tests (`InMemoryDnsTransport` four-queue
+      ordering regression).
+    - L3 transport: socket branch — `UdpTransportTest` (bounded deadline,
+      loopback round trip, family-matched channel, timeout clamp) +
+      `DnsClient`/`DnsServer` loopback E2E (existing suite); service branch —
+      `DnsClientServiceEndToEndTest`, `DnsServerServiceEndToEndTest` (UDP,
+      TC→TCP through the accept path, REFUSED), `DnsServiceTest` (legacy
+      rewire, manager-driven).
+    - L4 service integration: `TransportEvaluationTest` (workload + the
+      keep-both evidence).
+    - Docs: dns `AGENTS.md`/CLAUDE.md (test count 442, transport strategy
+      incl. D-13/D-14), `doc/ARCHITECTURE.md` (transport branches),
+      `doc/REQUIREMENTS.md` entry, `network/CLAUDE.md` counts.
 - ⬜ **Phase 3 — network/syslog** (4 transport classes; bound `TcpSender` connect while in)
 - ⬜ **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)
 - ⬜ **Phase 5 — network/ldap**

@@ -63,6 +63,19 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - `DnsClient` tries UDP first, falls back to TCP if response has TC (truncation) flag
 - `DohTransport` supports both POST (binary body) and GET (base64url query param)
 - `DotTransport` uses TLS over port 853 with same 2-byte length prefix as TCP
+- **Both branches, one core** — socket branch (`DnsClient`+`DnsServer`) and
+  service branch (`DnsClientService`+`DnsServerService`) answer from the
+  same `DnsServer` core; keep-both decision with measurements in
+  `doc/plans/enforce_dpdf/WIP.md` (D-14). Never re-introduce a
+  protocol-core fork per branch — only the byte source/sink may differ.
+- **Bounded UDP round trip** — `UdpTransport` is non-blocking with a
+  `Selector.select(remaining)` receive loop bounded by a deadline; do not
+  "simplify" it to a blocking `receive` + `SO_TIMEOUT` — on JDK 25 /
+  Darwin 25.6 blocking-mode UDP receive ignores `SO_TIMEOUT` (WIP.md D-13a).
+- **Family-matched UDP channels** — client UDP channels open with the
+  protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
+  legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
+  loopback traffic loses response datagrams on that platform (WIP.md D-13b).
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`
@@ -82,10 +95,16 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - All tests use JUnit 5 with AssertJ
 - Parameterized tests for round-trip parsing and enum coverage
 - **Bounded DNS round-trips** — `UdpTransport.send` receives in a loop
-  until the query deadline and matches the response by transaction ID
-  (RFC 1035 §4.1); a load-delayed datagram must not cost the whole budget
-  in one blocked receive, and a stray datagram is never accepted as the
-  answer. `DnsServer` answers SERVFAIL instead of going silent when query
-  handling fails (CI 128510470262: a macos build timed out on an
-  in-process loopback query).
-- Test count: 434
+  until the query deadline (selector-driven, non-blocking — see Transport
+  Strategy) and matches the response by transaction ID (RFC 1035 §4.1); a
+  load-delayed datagram must not cost the whole budget in one blocked
+  receive, and a stray datagram is never accepted as the answer.
+  `DnsServer` answers SERVFAIL instead of going silent when query handling
+  fails (CI 128510470262: a macos build timed out on an in-process loopback
+  query).
+- **A/B transport evaluation** — `TransportEvaluationTest` (tag
+  `transport-eval`) runs the identical workload through both branches and
+  emits greppable `EVAL dns <branch> <metric> <value> <unit>` lines; it
+  asserts correctness + sanity only, never an A/B ordering — the numbers in
+  `doc/plans/enforce_dpdf/WIP.md` are the decision evidence.
+- Test count: 442

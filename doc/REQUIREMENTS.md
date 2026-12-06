@@ -2483,3 +2483,87 @@ service-branch server that answers-then-closes (CoAP/RTSP later).
 - `:lego-flow-service:test` 366 green; `:lego-flow-dns:test` 434 green.
 
 See WIP.md D-12 + Phase 2.3c.
+
+## 2026-12-06: enforce_dpdf Phase 2.3d–2.6 — legacy DnsService rewire, A/B evaluation, two JDK-25/Darwin-25.6 UDP platform defects (D-13), keep-both decision (D-14)
+
+### Context
+Finishing Phase 2 of the DP/DF/service enforcement effort
+(`doc/plans/enforce_dpdf/`): the legacy `DnsService` client branch, the
+A/B transport evaluation, and the keep-both decision. The evaluation's
+first full runs failed 100% of the time on the socket branch — the
+failure hunt exposed two platform defects in JDK 25.0.3-tem on
+Darwin 25.6, both fixed in the dns module.
+
+### Legacy DnsService rewire (2.3d)
+- Client mode is now a real manager-driven non-blocking `UdpDataChannel`
+  (`connect` on the resolved endpoint — an unresolvable host fails at
+  connect with `UnresolvedAddressException`, the real "connection
+  refused"; the test was tightened to assert exactly that root cause).
+- Removed the redundant `transitionTo(CONNECTING)` — the base
+  `AbstractService.connect()` already performs the transition; the
+  duplicate threw for every mode. `doDisconnect` cleans the channel
+  registration and nulls the channel.
+- `InMemoryDnsTransport.createPair()` rewired to four distinct queues
+  (D-5 pattern) with a multi-chunk ordering regression (5×700 B through
+  the 256 B async delivery).
+
+### A/B evaluation (2.4) and the keep-both decision (2.5)
+`TransportEvaluationTest` (tag `transport-eval`, `network/dns`): 1000
+small A queries + 100 60-record answers (forcing the TC→TCP fallback)
+per run, 5 runs, identical zone, `EVAL dns <branch> <metric> <value>
+<unit>` lines; asserts correctness + sanity only — the numbers are the
+evidence.
+
+Measurement (local mac, Darwin 25.6, post-D-13 fixes):
+
+| branch | throughput (q/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ |
+|--------|------------------|----------|----------|------------|--------------|
+| socket (A) | **11643.96** (7354.49–11984.47) | 0.07 | 0.21 | 0 | 0 |
+| service (B) | **186.37** (184.50–187.41) | 0.08 | 60.79 | 0 | 0 |
+
+**D-14 — dns keeps both branches**: throughput −98.4% and p99 ≈ 289×
+far past the keep-both threshold (PLAN.md §2). The service branch's
+tail is the manager's 50 ms `select()` poll plus per-fallback TCP setup
+— a resolver cannot absorb a 60 ms tail on 1 % of lookups. The socket
+branch is the documented high-rate/low-latency alternative; the service
+branch remains the unified default. Both branches answer from the same
+`DnsServer` core (only the byte source/sink differs).
+
+### Bugs found and fixed (D-13 — JDK 25.0.3-tem / Darwin 25.6)
+**D-13a — blocking-mode UDP `receive` ignores `SO_TIMEOUT`.** A
+transport-eval query parked 162 s in `receive0` long past its 5 s
+budget; the textbook `DatagramSocket.setSoTimeout` + `receive` pattern
+hangs identically in a minimal repro, while TCP `SO_TIMEOUT` works
+(802 ms) and Python's `settimeout(1.0)` + UDP `recv` times out at
+1.00 s — the kernel is fine, the JDK's blocking UDP path is not. Fix:
+`UdpTransport` is non-blocking with a `Selector.select(remainingMs)`
+receive loop bounded by a nanotime deadline (`SocketTimeoutException`
+on expiry) — the same bounded-receive discipline the service branch
+uses; `sendRaw` is bounded too (previously unbounded).
+
+**D-13b — a dual-stack wildcard UDP socket intermittently loses IPv4
+loopback response datagrams.** ~1 in 2500 at ~12 k queries/s; the kernel
+never even enqueues them (timeout-time probe on the socket queue found
+it empty while a server-side datagram-level trace proved the response
+was sent to exactly the client port that had sent its query, and the
+request-side counts were 1:1). An IPv4-family wildcard channel under
+the identical load was 9000/9000 clean. Fix: `UdpTransport` opens its
+channel lazily on first use with the **protocol family of the resolved
+target** (`Inet6Address → INET6, else INET`); the same family match
+applies to the service-branch client channels in `DnsClientService` and
+legacy `DnsService` (they bound the same dual-stack wildcard; at the
+eval's 186 q/s the race was simply rarely hit).
+
+### Verification
+- `UdpTransportTest` (dns, 5 tests): bounded deadline without datagram
+  (`SocketTimeoutException`, elapsed within budget), loopback round trip
+  with transaction-ID matching, never-zero select clamp, constructor
+  null check, creation.
+- `TransportEvaluationTest` — 3 clean full runs post-fix (100% failure
+  rate pre-fix); per-run + median EVAL lines in WIP.md.
+- `:lego-flow-dns:test` 442 green; `:lego-flow-service:test` 368 green.
+- Docs: dns `AGENTS.md` (transport strategy + test count 442),
+  `network/dns/doc/ARCHITECTURE.md` (Transport Branches section with
+  Mermaid + D-13/D-14 cites), `network/AGENTS.md` test-file count 40.
+
+See WIP.md D-13, D-14 + Phase 2.3d–2.6.

@@ -92,8 +92,55 @@ class DnsServiceTest {
         var dns = DnsService.builder("nonexistent.invalid.host", 59999).build();
         var ctx = new DefaultServiceContext(
             new SimpleServiceUser("test", "Test User", UserType.EXACT, Set.of()));
+        // The failure is the endpoint itself: the configured address is
+        // unresolvable, so the channel connect fails (the old redundant
+        // transitionTo(CONNECTING) in doConnect made every connect fail
+        // with a state-machine error, masking the real network failure —
+        // this test used to pass for that reason).
         assertThatThrownBy(() -> dns.connect(ctx))
-            .isInstanceOf(Exception.class);
+            .isInstanceOf(RuntimeException.class)
+            .hasMessageContaining("nonexistent.invalid.host")
+            .hasRootCauseInstanceOf(java.nio.channels.UnresolvedAddressException.class);
+    }
+
+    @Test void testClientModeConnectsWithManager() throws Exception {
+        var ctx = new DefaultServiceContext(
+            new SimpleServiceUser("test", "Test User", UserType.EXACT, Set.of()));
+        var mgr = new ssg.legoflow.service.manager.SelectableChannelManager(ctx, 8192, 50);
+        ctx.setAttribute("channelManager", mgr);
+        mgr.startEventLoop();
+        var dns = DnsService.builder("localhost", 53000)
+            .mode(DnsService.Mode.CLIENT)
+            .build();
+        try {
+            dns.connect(ctx);
+
+            assertThat(dns.isConnected()).isTrue();
+            assertThat(dns.getClientChannel()).isNotNull();
+            assertThat(dns.getClientChannel().isOpen()).isTrue();
+
+            dns.disconnect(ctx);
+            assertThat(dns.isConnected()).isFalse();
+            assertThat(dns.getClientChannel()).isNull();
+        } finally {
+            mgr.stopEventLoop();
+            mgr.close();
+        }
+    }
+
+    @Test void testServerModeStartsAndStopsServer() throws Exception {
+        var ctx = new DefaultServiceContext(
+            new SimpleServiceUser("test", "Test User", UserType.EXACT, Set.of()));
+        var dns = DnsService.builder("localhost", 0)
+            .mode(DnsService.Mode.SERVER)
+            .build();
+
+        dns.connect(ctx);
+        assertThat(dns.isConnected()).isTrue();
+        assertThat(dns.getServer()).isNotNull();
+
+        dns.disconnect(ctx);
+        assertThat(dns.isConnected()).isFalse();
     }
 
     @Test void testStatisticsBeforeProcessing() {
