@@ -25,7 +25,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 
 | D-12 | 2026-12-06 | **A one-shot close after the final write must drain the outbound queue first — `PipelineByteTransport` gained `flush()`.** The service-branch DNS server writes its response with `send()`, which is **enqueue-only**: the actual socket write happens in `onWrite`, dispatched by the selector thread. The handler's teardown (`finally`) called `pipeline.close()`, which **clears the outbound queue and closes the socket** — the ~1 KB untruncated answer (60 records) was silently discarded before reaching the wire; the client saw a bare EOF ("Connection closed before message length") even though the server-side exchange completed (proven with TEMP logs: `onConnect → onRead 36 → exchange done`, client got nothing). Second, subtler failure found while fixing the first: the drain path *itself* resolves the transport through the handler's `channel → transport` map (fireWrite → `onWrite` → map lookup), so removing the map entry before waiting for the drain makes the selector fire writable forever on a channel whose handler resolves to null (observed: **871,538 futile writable dispatches** in one 6 s run; client timed out at the full 5 s). Order is now: **flush (map entry present) → remove → close** — the close sends the FIN after the data, matching the socket branch where the blocking write makes this ordering implicit. `flush(timeout, unit)` parks on a `drained` semaphore released by `onWrite` after every drain and by `close()`; returns `false` on timeout or when the transport closed with bytes still queued. The handler also dropped a premature `streams.close()` in the try block (closes the transport = clears the queue — the same class of bug). This affects **every** one-shot service-branch server that answers-then-closes (DNS-over-TCP today; CoAP/RTSP one-shot semantics later). Regression: `PipelineByteTransportFlushTest` (4 tests: waits for the drain, immediate on empty queue, timeout when never drained, partial-drain requeue); E2E `serviceServerHandlesTcpFallbackOnTruncation` 10/10 (was failing every run pre-fix); service 366 + dns 434 green. | server/client TEMP traces (server: `onConnect/onRead 36/exchange done` + client EOF; then the 871 538-line writable-dispatch flood with `handler.onWrite transport=null mapSize=0`); `service/.../channel/PipelineByteTransport.java`, `network/dns/.../server/DnsServerServiceHandler.java` |
 
-| D-13 | 2026-12-06 | **Two JDK 25.0.3-tem / Darwin 25.6 UDP platform defects broke the socket branch's bounded round trip — both fixed in `UdpTransport` (selector receive + family-matched channel), the same fix discipline applies to the service-branch client channels.** (a) **Blocking-mode UDP `receive` ignores `SO_TIMEOUT`**: a transport-eval query parked 162 s in `receive0` long past its 5 s budget (jstack: RUNNABLE block in `DatagramChannelImpl.receive0`, low CPU); the textbook pattern (`DatagramSocket.setSoTimeout` + `receive`) hangs identically in a minimal repro, while TCP `SO_TIMEOUT` works (802 ms) and Python's `settimeout(1.0)` + UDP `recv` times out at 1.00 s — isolating the JDK's blocking UDP path, not the kernel. No public reports found. Fixed: `UdpTransport` is non-blocking with a `Selector.select(remainingMs)` receive loop bounded by a nanotime deadline (`SocketTimeoutException` on expiry) — the same bounded-receive discipline the service branch uses. (b) **A dual-stack wildcard UDP socket ([::]:port, the default channel family) intermittently LOSES IPv4 loopback response datagrams**: ~1 in 2500 at ~12 k queries/s, and the kernel never even enqueues them (timeout-time probe on the socket queue: empty, `pending=false`). Proof chain: server-side datagram trace (`SDIAG`) showed every response was sent to exactly the client port that had sent its query, while the client-side trace (`CDIAG`) showed the datagram never arrived; a standalone repro (per-query channel + selector against the real `DnsServer`) fails at query ~2200–2600 in dual-stack mode and is **9000/9000 clean with an IPv4-family channel** under the identical load. Fixed: `UdpTransport` opens its channel lazily on first use with the **protocol family of the resolved target** (`Inet6Address → INET6, else INET`); the same family match is applied to the service-branch client channels in `DnsClientService`/legacy `DnsService` (they bind the same dual-stack wildcard; at the eval's 186 q/s the race was simply rarely hit). Regression: `UdpTransportTest` (deadline bounded without datagram, loopback round trip, clamp helper), `TransportEvaluationTest` 3 clean full runs post-fix (was failing 100% of runs pre-fix); dns 442 + service 368 green. | jstack of the hung test worker; `/tmp` repros (blocking-channel/DatagramSocket hangs, TCP 802 ms control, Python 1.00 s control, dual-stack vs INET-family A/B at 3000 q); CDIAG/SDIAG datagram-level traces; `network/dns/.../transport/UdpTransport.java`, `client/DnsClientService.java`, `service/DnsService.java` |
+| D-13 | 2026-12-06 | **Three JDK 25.0.3-tem / Darwin 25.6 socket-timeout defects surfaced during the effort — (a,b) fixed in `UdpTransport` (selector receive + family-matched channel), the same fix discipline applies to the service-branch client channels; (c) is unfixable in-module (the service branch is the bounded path).** (a) **Blocking-mode UDP `receive` ignores `SO_TIMEOUT`**: a transport-eval query parked 162 s in `receive0` long past its 5 s budget (jstack: RUNNABLE block in `DatagramChannelImpl.receive0`, low CPU); the textbook pattern (`DatagramSocket.setSoTimeout` + `receive`) hangs identically in a minimal repro, while TCP `SO_TIMEOUT` works (802 ms) and Python's `settimeout(1.0)` + UDP `recv` times out at 1.00 s — isolating the JDK's blocking UDP path, not the kernel. No public reports found. Fixed: `UdpTransport` is non-blocking with a `Selector.select(remainingMs)` receive loop bounded by a nanotime deadline (`SocketTimeoutException` on expiry) — the same bounded-receive discipline the service branch uses. (b) **A dual-stack wildcard UDP socket ([::]:port, the default channel family) intermittently LOSES IPv4 loopback response datagrams**: ~1 in 2500 at ~12 k queries/s, and the kernel never even enqueues them (timeout-time probe on the socket queue: empty, `pending=false`). Proof chain: server-side datagram trace (`SDIAG`) showed every response was sent to exactly the client port that had sent its query, while the client-side trace (`CDIAG`) showed the datagram never arrived; a standalone repro (per-query channel + selector against the real `DnsServer`) fails at query ~2200–2600 in dual-stack mode and is **9000/9000 clean with an IPv4-family channel** under the identical load. Fixed: `UdpTransport` opens its channel lazily on first use with the **protocol family of the resolved target** (`Inet6Address → INET6, else INET`); the same family match is applied to the service-branch client channels in `DnsClientService`/legacy `DnsService` (they bind the same dual-stack wildcard; at the eval's 186 q/s the race was simply rarely hit). (c) **Third facet, found in the syslog phase: blocking-mode TCP `write` also ignores `SO_TIMEOUT`** — `setSoTimeout(1000)` + a write loop against a peer that accepts but never reads blocks indefinitely (jstack: main RUNNABLE in `SocketDispatcher.write0`, 172 s elapsed past a 1 s timeout; in the same session the read-side timeout fired at 802 ms — reads bounded, writes not). Consequence: socket-branch senders can be bounded on connect but NOT on the write path on this platform — a write stall pins the caller forever; the service branch (non-blocking channel writes that re-queue on backpressure) is the only bounded-on-both-ways variant. The expected-behavior regression is kept `@Disabled` in syslog `SenderDeadlineTest` with this rationale (enable when the JDK is fixed). Regression: `UdpTransportTest` (deadline bounded without datagram, loopback round trip, clamp helper), `TransportEvaluationTest` 3 clean full runs post-fix (was failing 100% of runs pre-fix); dns 442 + service 368 green. | jstack of the hung test worker; `/tmp` repros (blocking-channel/DatagramSocket hangs, TCP read 802 ms control, Python 1.00 s control, dual-stack vs INET-family A/B at 3000 q, TCP write 172 s hang in `write0`); CDIAG/SDIAG datagram-level traces; `network/dns/.../transport/UdpTransport.java`, `client/DnsClientService.java`, `service/DnsService.java` |
 | D-14 | 2026-12-06 | **dns keeps BOTH transport branches** (PLAN.md §2 rule, keep-both) — the delta is the largest of the effort so far: **throughput socket 11643.96 vs service 186.37 q/s median (−98.4%)** and **p99 0.21 ms vs 60.79 ms (≈289×)** on the eval workload (1000 small A queries + 100 60-record answers forcing TC→TCP per run, 5 runs, loopback, local mac Darwin 25.6). p50 is comparable (0.07 vs 0.08 ms) — the service branch's median path is fine; its tail is the manager's 50 ms `select()` poll plus per-fallback TCP setup, which a latency-sensitive resolver (DNS is the protocol where a slow lookup poisons every dependent connection) cannot absorb. Resource deltas ≈ 0 (both branches: vthreads/os-threads Δ 0, heap deltas GC-noise). The socket branch is also the one with the RFC 1035 §4.1 transaction-ID-matched bounded round trip — kept as the high-rate/low-latency alternative; the service branch remains the unified default. | `TransportEvaluationTest` (tag `transport-eval`, `network/dns`); EVAL lines in test XML system-out (3 clean full runs, medians in the dns measurement table below) |
 
 ## Measurement tables
@@ -336,7 +336,71 @@ cannot absorb a 60 ms tail on 1 % of lookups.
     - Docs: dns `AGENTS.md`/CLAUDE.md (test count 442, transport strategy
       incl. D-13/D-14), `doc/ARCHITECTURE.md` (transport branches),
       `doc/REQUIREMENTS.md` entry, `network/CLAUDE.md` counts.
-- ⬜ **Phase 3 — network/syslog** (4 transport classes; bound `TcpSender` connect while in)
+- 🟦 **Phase 3 — network/syslog** (4 transport classes; bound `TcpSender` connect while in)
+  - ✅ 3.1 characterize (2026-12-06) — findings:
+    - **Socket branch (all production I/O)**:
+      - `UdpSender` — fire-and-forget `DatagramSocket` (dual-stack,
+        **send-only, no receive** — the D-13b response-loss race does not
+        apply; no deadline needed).
+      - `TcpSender` — `new Socket(host, port)`: **unbounded connect and no
+        `SO_TIMEOUT`** — the "connect-while-in" hazard PLAN §6 names; a
+        stall on the collector pins the *logging* thread of the calling
+        application indefinitely.
+      - `TlsSender` — `factory.createSocket(host, port)` +
+        `startHandshake()`: unbounded connect **and** handshake (same
+        hazard, RFC 5425 path).
+      - `UdpCollector` — bound dual-stack `DatagramSocket` (dual-stack is
+        intentional: a collector must accept both stacks), single virtual
+        thread, blocking `receive` (unbounded is correct for a listener;
+        exit via socket close).
+      - `TcpCollector`/`TlsCollector` — `ServerSocket` accept loop, one
+        virtual thread per connection, framing auto-detect (digit-first
+        byte = octet counting, else LF); no read timeout — a stalling peer
+        pins a virtual thread (cheap; acceptable for a listener).
+    - **Service branch (wrapper shape, same as dns pre-1.3)**:
+      - `SyslogService` — **dead code**: `doConnect` only transitions
+        state; no socket; `processOutbound` is a no-op; the `transport`
+        field is stored but never used.
+      - `SyslogSenderService` — `doConnect` creates the **socket-branch**
+        `SyslogSender` (raw sockets inside); `processInbound` is a
+        decorative callback ("data forwarded") — the send path is
+        non-functional.
+      - Handlers route only (`consume` on read, no-op write).
+    - **Legacy SPI**: `SyslogTransport` empty marker;
+      `InMemorySyslogTransport.createPair()` has the D-5 two-queue defect.
+    - **Protocol shape matters for the decision**: syslog is **one-way
+      fire-and-forget telemetry** — no request/response, no session. The
+      DNS service-branch tail (50 ms select poll) was *response*-latency
+      driven; a one-way send through the service branch is
+      enqueue + wakeup + selector write (D-7) — no poll wait. The sender
+      A/B delta is therefore expected to be small, which per the owner
+      rule points at service-prevailing. Independently, the socket branch
+      is the *dangerous* variant for a logging path (unbounded
+      connect/write — a stall hangs the application's thread; the service
+      branch gives a bounded pipeline + "throw errors, don't hide").
+  - ✅ 3.2 socket-branch deadline discipline (2026-12-06): `TcpSender`
+    bounded connect + `SO_TIMEOUT` (legacy constructors keep a 5 s
+    default deadline); `TlsSender` bounded connect + `SO_TIMEOUT` before
+    `startHandshake` (the `DotTransport` pattern — the timeout bounds
+    each handshake record read). **Outcome widened the finding: D-13c —
+    on this platform the timeout bounds reads but NOT writes** (repro:
+    write loop vs a stalled peer, jstack 172 s in `write0`), so the
+    socket branch is bounded on connect/handshake only; the write path
+    stays a pin-the-caller hazard (documented in `TcpSender`'s javadoc —
+    do not hide it). Regression: `SenderDeadlineTest` (3 active: stalled
+    peer — `@Disabled` with the D-13c rationale, kept for when the JDK is
+    fixed; closed-port fast-fail for TCP + TLS; default deadline
+    white-box); syslog 136 green (1 skipped).
+    - **Phase plan**: 3.2 socket-branch deadline discipline (bounded
+      connect + `SO_TIMEOUT`, the `DotTransport` pattern: setSoTimeout →
+      connect(timeout) → handshake); 3.3 real service-branch sender
+      (see 3.2 outcome: the write path turns out to be unboundable on
+      this platform — D-13c); 3.4 service-branch collector
+      (TCP over `PipelineByteTransport` + shared framing core; UDP over a
+      family-matched `UdpDataChannel`); 3.4 service-branch collector
+      (shared `handleConnection` core, manager-driven accept path, UDP via
+      `onDatagram`); 3.5 sender A/B evaluation; 3.6 decision + layered
+      tests + docs.
 - ⬜ **Phase 4 — network/ftp** (dual control+data channel; defines the dual-stream mapping)
 - ⬜ **Phase 5 — network/ldap**
 - ⬜ **Phase 6 — network/snmp** (manager is socket-only today)

@@ -2567,3 +2567,48 @@ eval's 186 q/s the race was simply rarely hit).
   Mermaid + D-13/D-14 cites), `network/AGENTS.md` test-file count 40.
 
 See WIP.md D-13, D-14 + Phase 2.3d–2.6.
+
+## 2026-12-06: enforce_dpdf Phase 3.1–3.2 — syslog characterization; socket-branch deadline discipline; D-13c (write path unboundable)
+
+### Context
+Phase 3 of the DP/DF/service enforcement effort (`doc/plans/enforce_dpdf/`)
+starts with syslog — one-way fire-and-forget telemetry (no
+request/response, no session). The socket branch carries all production
+I/O; the service branch is a wrapper (and part of it dead code):
+`SyslogService` never opens a socket, `SyslogSenderService` wraps the
+socket-branch `SyslogSender` with a decorative send callback.
+
+### Socket-branch deadline discipline (PLAN §6: bounded connects for every branch that stays)
+- `TcpSender`: was `new Socket(host, port)` — unbounded connect, no
+  `SO_TIMEOUT`. Now `new Socket()` + `setSoTimeout` + bounded
+  `connect(addr, ms)`; legacy constructors keep a 5 s default deadline.
+- `TlsSender`: was `createSocket(host, port)` + unbounded
+  `startHandshake()`. Now create unconnected + `setSoTimeout` + bounded
+  `connect` + `startHandshake` — the timeout bounds every handshake
+  record read (the `DotTransport` pattern for DNS-over-TLS).
+- `UdpSender` unchanged: fire-and-forget, send-only — no receive, no
+  deadline to add.
+
+### Bug found (D-13c — third facet of the JDK 25.0.3-tem / Darwin 25.6
+socket-timeout defect family from D-13a/b)
+**Blocking-mode TCP `write` ignores `SO_TIMEOUT`.** The expected-behavior
+regression (write loop against a peer that accepts but never reads;
+`setSoTimeout(1000)`) hangs: jstack shows main RUNNABLE in
+`SocketDispatcher.write0` 172 s past a 1 s timeout, while in the same
+session the read-side timeout fired at 802 ms — reads are bounded,
+writes are not. Consequence: the socket-branch senders are bounded on
+connect/handshake but NOT on the write path on this platform; a write
+stall pins the caller (for a logging path: the application's thread)
+forever. The service branch — non-blocking channel writes that re-queue
+on backpressure — is the only bounded-on-both-ways variant. The
+regression is kept `@Disabled` in `SenderDeadlineTest` with this
+rationale (enable when the JDK is fixed); the hazard is documented in
+`TcpSender`'s javadoc rather than hidden.
+
+### Verification
+- `SenderDeadlineTest` (new, 4 tests, 1 disabled): stalled-peer
+  `@Disabled` (D-13c), closed-port fast-fail for TCP + TLS, default
+  deadline white-box.
+- `:lego-flow-syslog:test` 136 green (1 skipped).
+
+See WIP.md D-13 (c) + Phase 3.1–3.2.
