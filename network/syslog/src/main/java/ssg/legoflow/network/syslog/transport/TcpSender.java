@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 /**
  * Syslog message sender using TCP transport (RFC 6587).
@@ -94,17 +93,8 @@ public final class TcpSender implements AutoCloseable {
      */
     public void send(SyslogMessage message) throws IOException {
         byte[] data = SyslogCodec.encodeToBytes(message);
-        switch (framingMode) {
-            case OCTET_COUNTING -> {
-                byte[] header = (data.length + " ").getBytes(StandardCharsets.US_ASCII);
-                out.write(header);
-                out.write(data);
-            }
-            case NON_TRANSPARENT -> {
-                out.write(data);
-                out.write('\n');
-            }
-        }
+        // Shared framing helper — the service branch frames identically.
+        out.write(SyslogFraming.frame(data, framingMode));
         out.flush();
         LOG.trace("Sent {} bytes via TCP", data.length);
     }

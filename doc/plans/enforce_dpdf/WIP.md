@@ -378,6 +378,21 @@ cannot absorb a 60 ms tail on 1 % of lookups.
       is the *dangerous* variant for a logging path (unbounded
       connect/write — a stall hangs the application's thread; the service
       branch gives a bounded pipeline + "throw errors, don't hide").
+  - ✅ 3.3 service-branch sender (2026-12-06): `SyslogSenderService` is a
+    real branch — TCP: non-blocking `SocketChannel` → `TcpDataChannel` →
+    `PipelineByteTransport` (enqueue-only sends, selector writes,
+    re-queue on backpressure — the only bounded-on-both-ways variant,
+    cf. D-13c); UDP: bound family-matched `UdpDataChannel` (D-13b),
+    unframed per RFC 5426. Shared `SyslogFraming` helper — the socket
+    branch `TcpSender` frames through it too (same core, only the byte
+    source differs). Teardown: flush-before-close (D-12) so a one-shot
+    sender never loses its last message; bounded connect (5 s latch,
+    error-surfacing handler). DP/DF path: `consume` sends pre-encoded
+    bytes. Regression: `SyslogSenderServiceTest` rewritten — lifecycle
+    + L3/L4 loopback interop (service TCP sender ↔ socket-branch
+    `TcpCollector` octet counting, one-shot close-after-send delivery,
+    service UDP sender ↔ `UdpCollector`, closed-port bounded failure,
+    DP/DF consume); 13/13; syslog 141 green.
   - ✅ 3.2 socket-branch deadline discipline (2026-12-06): `TcpSender`
     bounded connect + `SO_TIMEOUT` (legacy constructors keep a 5 s
     default deadline); `TlsSender` bounded connect + `SO_TIMEOUT` before

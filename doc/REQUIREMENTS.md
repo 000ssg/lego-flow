@@ -2612,3 +2612,41 @@ rationale (enable when the JDK is fixed); the hazard is documented in
 - `:lego-flow-syslog:test` 136 green (1 skipped).
 
 See WIP.md D-13 (c) + Phase 3.1–3.2.
+
+## 2026-12-06: enforce_dpdf Phase 3.3 — syslog service-branch sender (real DataChannel pipeline)
+
+### Context
+The syslog `SyslogSenderService` was a wrapper: `doConnect` created the
+socket-branch `SyslogSender` (raw sockets inside) and the send path was
+a decorative callback. It is now a real DP/DF/service branch owning the
+socket lifecycle, driven by the channel manager's selector.
+
+### Change
+- **TCP**: non-blocking `SocketChannel` → `TcpDataChannel` →
+  `PipelineByteTransport`; sends are enqueue-only — the selector thread
+  performs the write (non-blocking, re-queueing on backpressure). This is
+  the bounded-on-both-ways variant: on JDK 25 / Darwin 25.6 the socket
+  branch's write path cannot be bounded (D-13c), but the service branch's
+  queued non-blocking writes never pin the caller.
+- **UDP**: bound `UdpDataChannel` with the channel family matched to the
+  resolved target (D-13b); unframed per RFC 5426 (one datagram, one
+  message).
+- **Shared core**: new `SyslogFraming` helper (RFC 6587 octet counting /
+  non-transparent framing) — the socket-branch `TcpSender.send` now
+  frames through it; both branches frame identically, only the byte
+  source/sink differs.
+- **Lifecycle**: bounded connect (5 s latch; a failed connect surfaces
+  the error instead of waiting out the latch); teardown flushes the
+  queue before close (D-12 order) so a one-shot sender closing right
+  after its last send does not lose the message; `consume` (DP/DF path)
+  sends pre-encoded bytes.
+
+### Verification
+- `SyslogSenderServiceTest` (rewritten, 13 tests): lifecycle + L3/L4
+  loopback interop — service TCP sender against the socket-branch
+  `TcpCollector` (octet counting), one-shot close-after-send still
+  delivers (D-12), service UDP sender against `UdpCollector`,
+  closed-port connect fails bounded, DP/DF consume path. 13/13.
+- `:lego-flow-syslog:test` 141 green (1 skipped — D-13c).
+
+See WIP.md Phase 3.3.
