@@ -1,13 +1,14 @@
 package ssg.legoflow.database.redis.transport;
 
 import ssg.legoflow.service.channel.InMemoryByteTransport;
-
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
 /**
- * In-memory transport for testing the Redis protocol without TCP sockets.
+ * In-memory transport for testing the Redis protocol without TCP sockets
+ * (enforce_dpdf Phase 11: the typed pair the stream-adapter tests need —
+ * the same shape as the pg/mysql modules' in-memory transports).
  *
  * @since 0.3.0
  */

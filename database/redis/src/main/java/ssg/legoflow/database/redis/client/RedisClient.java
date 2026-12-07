@@ -3,9 +3,11 @@ package ssg.legoflow.database.redis.client;
 import ssg.legoflow.database.redis.protocol.RespCodec;
 import ssg.legoflow.database.redis.protocol.RespParser;
 import ssg.legoflow.database.redis.protocol.RespType;
+import ssg.legoflow.database.redis.transport.RedisTransport;
+import ssg.legoflow.database.redis.transport.RedisTransportStreamAdapter;
+import ssg.legoflow.database.redis.transport.SocketRedisTransport;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -15,18 +17,27 @@ import java.util.Objects;
  * <p>Supports command execution, pipelining, and pub/sub subscriptions.
  * Uses the RESP protocol for wire-format encoding/decoding.
  *
+ * <p>The shared core of both transport branches (enforce_dpdf Phase 11):
+ * all I/O goes through a {@link RedisTransport} via the bounded stream view
+ * ({@link RedisTransportStreamAdapter}). The direct-socket branch connects
+ * a {@link SocketRedisTransport} (bounded read: 60 s SO_TIMEOUT — before
+ * Phase 11 the read was UNBOUNDED, pinning the calling thread on a silent
+ * peer); the DP/DF/service branch passes a {@code PipelineRedisTransport}
+ * driven by the service manager.
+ *
  * @since 0.1.0
  */
 public final class RedisClient implements AutoCloseable {
 
     private final String host;
     private final int port;
-    private Socket socket;
+    private RedisTransport transport;
     private OutputStream output;
     private RespParser parser;
 
     /**
-     * Creates a client targeting the given host and port.
+     * Creates a client targeting the given host and port (direct-socket
+     * branch — {@link #connect()} opens a {@link SocketRedisTransport}).
      *
      * @param host the server host
      * @param port the server port
@@ -37,14 +48,59 @@ public final class RedisClient implements AutoCloseable {
     }
 
     /**
-     * Connects to the Redis server.
+     * Creates a client over an already-connected transport (shared core —
+     * the DP/DF/service branch passes its {@code PipelineRedisTransport}).
+     *
+     * @param transport the open transport to use
+     * @throws IllegalStateException if the transport is not open
+     */
+    public RedisClient(RedisTransport transport) {
+        this(transport, RedisTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Creates a client over an already-connected transport with a custom
+     * stream-view read-wait cap (the service branch's configurable
+     * per-read budget — defaults to 60 s, matching the socket branch's
+     * SO_TIMEOUT/adapter parity).
+     *
+     * @param transport      the open transport to use
+     * @param maxReadWaitMs  cap on a single read's wait for the next byte
+     * @throws IllegalStateException if the transport is not open
+     */
+    public RedisClient(RedisTransport transport, long maxReadWaitMs) {
+        this.host = null;
+        this.port = -1;
+        Objects.requireNonNull(transport);
+        if (!transport.isOpen()) {
+            throw new IllegalStateException("Redis transport is not open");
+        }
+        attach(transport, maxReadWaitMs);
+    }
+
+    /**
+     * Connects to the Redis server (direct-socket branch).
+     *
+     * <p>The read is bounded: 60 s SO_TIMEOUT (a silent peer surfaces as a
+     * timeout the stream adapter retries up to its own cap, then as a
+     * {@code SocketTimeoutException} — never as a silent EOF, and never
+     * pinning the caller forever).
      *
      * @throws IOException if connection fails
      */
     public void connect() throws IOException {
-        socket = new Socket(host, port);
-        output = socket.getOutputStream();
-        parser = new RespParser(socket.getInputStream());
+        attach(new SocketRedisTransport(host, port, SocketRedisTransport.CLIENT_SO_TIMEOUT_MS));
+    }
+
+    private void attach(RedisTransport transport) {
+        attach(transport, RedisTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    private void attach(RedisTransport transport, long maxReadWaitMs) {
+        this.transport = transport;
+        var adapter = new RedisTransportStreamAdapter(transport, maxReadWaitMs);
+        this.output = adapter.getOutputStream();
+        this.parser = new RespParser(adapter.getInputStream());
     }
 
     /**
@@ -185,17 +241,21 @@ public final class RedisClient implements AutoCloseable {
      * @return true if connected
      */
     public boolean isConnected() {
-        return socket != null && !socket.isClosed();
+        return transport != null && transport.isOpen();
+    }
+
+    /**
+     * Returns the transport this client is attached to (null before
+     * {@link #connect()} on the socket branch).
+     */
+    public RedisTransport transport() {
+        return transport;
     }
 
     @Override
     public void close() {
-        try {
-            if (socket != null && !socket.isClosed()) {
-                socket.close();
-            }
-        } catch (IOException e) {
-            // ignore
+        if (transport != null) {
+            transport.close(); // idempotent per the ByteTransport contract
         }
     }
 

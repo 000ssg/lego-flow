@@ -41,6 +41,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-24 | 2026-12-07 | **telnet keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; telnet is a stream protocol, so the workload is an ECHO round-trip stream — 400 × 256-byte text chunks echoed end-to-end per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `TelnetClient` vs service `TelnetClientService` against the same socket-branch `TelnetServer` peer — server cost cancels; **server A/B**: socket `TelnetServer` vs service `TelnetServerService` answering the same socket-branch `TelnetClient` peer — client cost cancels): **client A/B — socket 31501.33 (runs 12072.34–36061.08) vs service 18876.61 (runs 9845.01–19044.56) exchanges/s ≈ 1.67× at the median; socket leads in every run of every metric**; p50 0.03 vs 0.05 ms; p99 0.06 vs 0.10 ms. **server A/B — socket 31385.27 (28522.79–35445.93) vs service 17353.55 (9733.59–18855.21) ≈ 1.81×; socket leads in every run**; p50 0.03 vs 0.05 ms; p99 0.08 vs 0.10 ms. Resource deltas ≈ 0: both branches vthreads/os-threads Δ 0 in steady state (service branch +8/+1 on r1 = processing-pool spin-up); heap deltas steady per branch (socket +6.8–7.9 MB; service +11.0–14.2 MB — ring/state, no growth trend = no leak; a single −215 MB sample on service-server r4 is GC noise). Why the socket branch wins: the push-pipeline shape — the socket client's reader thread does a blocking read straight into the parser (zero thread hops) and the socket server's per-session reader thread does the same — while the service branch pays selector → onRead → parser → callback plus the selector → onWrite drain per exchange, and a longer JIT-warm path (service throughput ramps 9845 → 19045 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20), snmp (D-22), modbus (D-23) measured, though the magnitude is smaller here (no parked request/response loop). Two in-phase bug fixes (documented, behavior-only): (1) the socket `TelnetClient` reader loop called `connection.feed` without `connection.flush` — the parser accumulates data until flush/IAC, so pure-text data never reached the `onData` callbacks; feed+flush added (caught by the E2E before the fix); (2) `TelnetServerService.doConnect` validates the terminal type up front (`TerminalFactory.lookup`) — terminal modules self-register in a static initializer (e.g. `VT100Terminal`), and the socket branch's silent per-session death on an unregistered type is not replicated. Service branch = unified default (manager-driven lifecycle, no self-owned acceptor/reader threads; fail-fast terminal validation); socket branch = measured high-rate alternative. The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `network/telnet/telnet-gateway` — KEPT; XML regenerated 2026-12-07, 92/92 module tests green); EVAL lines in the test XML system-out (per-run table in the telnet measurement table below); Phase 8 checklist entries 8.1–8.6 |
 | D-25 | 2026-12-07 | **mysql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `MysqlServer`; **client A/B**: socket `MysqlClient.connect` vs service `MysqlClientService` against the same socket-branch `MysqlServer` peer — server cost cancels; **server A/B**: socket `MysqlServer` vs service `MysqlServerService` answering the same socket-branch `MysqlClient` peer — client cost cancels): **client A/B — socket 15366.53 (runs 7521.18–16877.09) vs service 9902.31 (runs 6473.83–12358.89) exchanges/s ≈ 1.55× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.09 ms; p99 0.12 vs 0.24 ms. **server A/B — socket 17837.85 (17215.56–19172.05) vs service 11729.64 (7169.68–12007.72) ≈ 1.52×; socket leads in every run**; p50 0.06 vs 0.08 ms; p99 0.09 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +20–24 MB, service +25–33 MB — per-exchange `MysqlResult` row-list churn; the service-client r1 +6 vthr/os is the manager's processing-pool spin-up; a single −208 MB sample on socket-server r4 is GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each packet on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path (service-server throughput ramps 7170 → 12008 over r1–r5). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet). Phase 9 also (a) rebuilt the STUB `MysqlServerService` (the modbus Phase 7 stub shape: socket server behind a fake `MysqlResult` callback, no datapath) into the real channel datapath — public API change, PLAN §9 rule 4 — and (b) added the missing `MysqlClientService`; core was already transport-agnostic (`MysqlTransport` SPI + `MysqlConnection(transport, maxReadWaitMs)` seam). Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS is the `CLIENT_SSL` flag only — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/mysql` — KEPT; XML regenerated 2026-12-07, 356/356 module tests green); EVAL lines in the test XML system-out (per-run table in the mysql measurement table below); Phase 9 checklist entries 9.1–9.6 |
 | D-26 | 2026-12-07 | **postgresql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07 on the clean (instrumentation-stripped) build; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `PgServer`/`InMemoryDatabase`; **client A/B**: socket `PgClient.connect` vs service `PgClientService` against the same socket-branch `PgServer` peer — server cost cancels; **server A/B**: socket `PgServer` vs service `PgServerService` answering the same socket-branch `PgClient` peer — client cost cancels): **client A/B — socket 15206.91 (runs 7219.09–17834.16) vs service 11448.51 (runs 6659.47–12411.09) exchanges/s ≈ 1.33× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.08 ms; p99 0.12 vs 0.22 ms. **server A/B — socket 20207.94 (18435.62–20788.11) vs service 12063.68 (7926.88–12248.08) ≈ 1.67×; socket leads in every run**; p50 0.05 vs 0.08 ms; p99 0.08 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +46–47 MB, service +52–55 MB — per-exchange result row-list churn; the service-client r1 +8 vthr/os is the manager's processing-pool spin-up, r2 +1 the session vthread, zero thereafter; the −182/−256/−259 MB single samples are GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each message on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path; the service branch plateaus at ~12 k exchanges/s in both directions while the socket branch keeps ramping. Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql). Phase 10 also (a) rebuilt the STUB `PgServerService` into the real channel datapath and added the missing `PgClientService` (public API change, PLAN §9 rule 4); core was already transport-agnostic (`PgTransport` SPI + `PgConnection(PgTransport)` + the self-contained `PgServer.handleConnection(transport)` seam). **(b) Two cross-module `PipelineByteTransport` (service module) fixes found by the pg E2E — affecting every protocol on the service branch:** (1) **copy-on-send** — `send()` queued `data.duplicate()`, a VIEW of the caller's array; the drain runs later on the selector's write event in another thread and wrote the array's CURRENT contents — stream cores write through a `BufferedOutputStream` whose 8 KB working buffer is re-filled every flush, so a back-to-back send batch all aliased one array (proof: the pg startup batch R/S×7/K/Z = 10 sends drained as Z-duplicates — the AuthenticationOk view's 'R' type byte was 'S' by drain time; `InMemoryByteTransport.send` already copies with the same rationale). (2) **`registerOps()` atomicity** — the queue-empty check and the `interestOps()` write were split across the lock: a drain could land `interestOps(OP_READ)` AFTER the protocol thread re-armed OP_WRITE for bytes queued in between, stranding them (observed: a stranded ReadyForQuery stalled a pg exchange for the full read budget, then desynced the stream) — now check + write under `writeLock`, with the edge-wakeup when OP_WRITE is newly armed (without it each round trip sits out the 50 ms select timeout). (c) The pg in-phase adapter/wrapper fixes (10.1–10.2): the adapter's timeout-vs-EOF conflation (a silent peer looked like a closed one) and the three socket wrappers' EOF-vs-timeout conflation + read-bound parity. Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS: the protocol speaks the SSLRequest message and the server rejects it with 'N' — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/postgresql` — KEPT; XML regenerated 2026-12-07, 337/337 module tests green); EVAL lines in the test XML system-out (per-run table in the postgresql measurement table above); Phase 10 checklist entries 10.1–10.6 |
+| D-27 | 2026-12-07 | **redis keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; OLTP-polling workload — 500 exchanges/run = 400 point GETs (value-verified against a 97-key seed) + 100 SETs, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `RedisServer`; **client A/B**: socket `RedisClient.connect` vs service `RedisClientService` against the same socket-branch `RedisServer` peer — server cost cancels; **server A/B**: socket `RedisServer` vs service `RedisServerService` answering the same socket-branch `RedisClient` peer — client cost cancels): **client A/B — socket 27704.35 (runs 13624.12–29541.01) vs service 17010.06 (runs 7707.55–17607.42) exchanges/s ≈ 1.63× at the median; socket leads in every run of every metric**; p50 0.03 vs 0.06 ms (2×); p99 0.07 vs 0.09 ms. **server A/B — socket 29900.06 (22962.29–30805.64) vs service 18757.42 (13954.84–19149.32) ≈ 1.59×; socket leads in every run**; p50 0.03 vs 0.05 ms; p99 0.05 vs 0.08 ms. Resource deltas ≈ 0: vthreads/os-threads Δ 0 in steady state both branches; heap deltas stable per branch (socket +1.6–2.6 MB, service +6.8–8.4 MB — the pipeline ring/state, no growth trend = no leak). Why the socket branch wins: the same synchronous request/response shape as mysql/pg — the client parks in a kernel blocking read (zero thread hops) and the server answers each command on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path (both service branches ramp over r1–r5 and then hold). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql), D-26 (postgresql). Phase 11 also (a) made the socket-coupled core transport-agnostic: `RedisClient` gained the `RedisTransport` seam (`connect()` wraps a new `SocketRedisTransport`, the service branch passes its `PipelineRedisTransport`; `ClientConnection` is stream-based; `RedisServer.handleConnection(RedisTransport[, sessionReadWaitMs])` is the branch-neutral serve seam — the session runs on a virtual thread the seam spawns, so the socket accept loop and the service selector thread both return immediately), closing the orphaned `transport/` package's lack of a core consumer; (b) fixed the in-phase adapter bug (11.1: ANY `n <= 0` mapped to -1 — a silent peer looked like a closed peer; now the pg/mysql bounded-retry shape, `DEFAULT_MAX_READ_WAIT_MS = 60_000`); (c) added read bounds the socket branch never had: client 60 s SO_TIMEOUT (was UNBOUNDED — a silent peer pinned the calling thread) and server session 600 s (was unbounded); (d) rebuilt the STUB `RedisClientService` (socket client behind a fake `Consumer<Object>` callback; `processOutboundData` discarded the input data — `sendRaw(new byte[data.remaining()])`) into the real channel datapath and created the missing `RedisServerService` + `RedisServerChannelHandler` (public API change, PLAN §9 rule 4). Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session by `sessionReadWait` (default 600 s = socket-branch session parity); TLS is a transport concern out of band in either branch — no handshake in the protocol path (R-4, xLib record-probe follow-up if ever needed). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/redis` — KEPT; XML regenerated 2026-12-07, 343/343 module tests green); EVAL lines in the test XML system-out (per-run table in the redis measurement table below); Phase 11 checklist entries 11.1–11.6 |
 
 
 ## Measurement tables
@@ -332,6 +333,47 @@ as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus),
 D-24 (telnet), D-25 (mysql); the service branch stays the unified
 default (manager-driven lifecycle, no self-owned acceptor/parked-socket
 threads; bounded reads) and the socket branch the measured high-rate
+alternative.
+
+### redis (2026-12-07, branch state = Phase 11 working tree, machine: local mac / Darwin 25.6)
+
+Workload: OLTP polling — identical shape to the mysql/postgresql
+tables: 500 exchanges per run (400 point GETs `GET kN` with the value
+verified against the 97-key seed + 100 SETs), 20 warmup; 5 measured
+runs; loopback TCP against the module's in-memory `RedisServer`;
+identical peer per direction (client A/B: the socket-branch
+`RedisServer` peer; server A/B: the socket-branch `RedisClient` peer —
+cost cancels). The harness stays in the suite as
+`TransportEvaluationTest` (tag `transport-eval`) — rerunnable; this
+table is the 2026-12-07 run (all module tests green on the committed
+code path).
+
+| branch | throughput (exchanges/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB) |
+|--------|---------------------------|----------|----------|------------|--------------|-------------|
+| socket-client (A) | **27704.35** (13624.12–29541.01) | 0.03 | 0.07 | 0 | 0 | +1.57…+3.15 steady |
+| service-client (B) | **17010.06** (7707.55–17607.42) | 0.06 | 0.09 | 0 | 0 | +6.82…+8.39 steady |
+| socket-server (A) | **29900.06** (22962.29–30805.64) | 0.03 | 0.05 | 0 | 0 | +2.10…+2.62 steady |
+| service-server (B) | **18757.42** (13954.84–19149.32) | 0.05 | 0.08 | 0 | 0 | +6.82…+7.86 steady |
+
+Δ throughput B vs A: client **−38.6%** (≈1.63× in the socket branch's
+favor), server **−37.3%** (≈1.59×). The socket branch leads in every
+run of every metric in both directions — the service branches ramp
+over r1–r5 (client 7708 → 17607; server 13955 → 19149) and then hold,
+while the socket branches stay in the 27–31 k band. p50: 0.03/0.06 ms
+(client), 0.03/0.05 ms (server) — 2× on the client branch, sub-
+millisecond on all four; p99: 0.07/0.09 ms (client), 0.05/0.08 ms
+(server). Heap deltas steady per branch, no growth trend = no leak
+signal (the service branch's +5 MB steady delta is the pipeline ring +
+stream-adapter state). Same shape as D-25 (mysql) and D-26 (postgresql),
+at a slightly wider ratio — redis exchanges are smaller than row-list
+results, so the fixed per-exchange handoff cost weighs proportionally
+more. Keep-both threshold (>10% sustained in the socket branch's
+favor): **MET in both directions**. **Decision D-27: keep both** — same
+shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23
+(modbus), D-24 (telnet), D-25 (mysql), D-26 (postgresql); the service
+branch stays the unified default (manager-driven lifecycle, no
+self-owned acceptor threads; bounded reads — the socket branch's read
+was UNBOUNDED pre-phase) and the socket branch the measured high-rate
 alternative.
 
 
@@ -1537,7 +1579,150 @@ alternative.
     flake (10.5). Recorded here per do-not-hide; no syslog test change in
     the Phase 10 commit (one protocol per phase) — if it recurs, it is
     its own fix
-- ⬜ **Phase 11 — database/redis** (server socket-only; bound `RedisClient.connect()` probe while in)
+- ✅ **Phase 11 — database/redis** (2026-12-07, keep-both D-27)
+  - ✅ 11.1 characterize (2026-12-07): the heaviest core of the effort so
+    far — the protocol core is socket-coupled in BOTH branches, and the
+    existing `transport/` package is ORPHANED (no core consumer):
+    - **Core is NOT transport-agnostic** (unlike mysql/pg/modbus):
+      `RedisClient` builds a blocking `new Socket(host, port)` directly
+      (no `RedisClient(RedisTransport)` ctor; `RespParser` over
+      `socket.getInputStream()`; writes via `OutputStream`); the read is
+      UNBOUNDED — no SO_TIMEOUT anywhere (the D-13c shape; a silent peer
+      pins the calling thread forever — the "bound `RedisClient.connect()`
+      probe while in" note). `RedisServer.handleClient(Socket)` builds
+      `ClientConnection(Socket, ...)` (holds the `Socket` + its
+      `OutputStream` for `writeRaw`) and runs the command loop over
+      `RespParser(socket.getInputStream())` — there is NO
+      `handleConnection(transport)` serve seam (mysql/pg both have one;
+      redis needs it built).
+    - **`transport/` package exists but is orphaned**: `RedisTransport`
+      SPI (marker extending the service module's `ByteTransport`),
+      `InMemoryRedisTransport` (used by ONE test), `PipelineRedisTransport`
+      (DataChannel-backed, unused), `RedisTransportStreamAdapter` (unused
+      by the core). So the phase adds the seam (client ctor + server
+      handleConnection) that consumes the existing SPI.
+    - **IN-PHASE BUG (documented, same shape as pg pre-fix)**:
+      `RedisTransportStreamAdapter.read` maps ANY `n <= 0` from
+      `receiveWithTimeout(bb, 5s)` to -1 — a silent peer looks like a
+      CLOSED peer (violates the `ByteTransport` contract), no bounded
+      retry, no zero-length guard. Fix = the pg/mysql adapter shape
+      (10.2/9.2): `DEFAULT_MAX_READ_WAIT_MS = 60_000`, 2-arg ctor with a
+      configurable cap, bounded retry while `transport.isOpen()` →
+      `SocketTimeoutException` at the cap; -1 only when closed-and-drained.
+    - **"Service branch" as-is = STUB** (same shape as modbus/mysql/pg
+      pre-rewrite): `RedisClientService.doConnect` starts the socket
+      `new RedisClient(host, port)` behind a fake `Consumer<Object>`
+      command callback (`setCommandCallback`); `processOutboundData`
+      calls `client.sendRaw(new byte[data.remaining()])` — a ZERO-FILLED
+      array, the actual data is discarded; `RedisClientChannelHandler` is
+      the stub pass-through (`consume` → callback). **No
+      `RedisServerService` exists at all** (the WIP header note "server
+      socket-only" is exact: the socket `RedisServer` is the only server).
+      `RedisChannelHandler` (channel/ package) is a legacy no-op echo
+      stub — not part of either branch.
+    - **Blast radius**: public API change (PLAN §9 rule 4, the
+      modbus/mysql/pg precedent) — the stub's fake `Consumer<Object>`
+      callback + `setCommandCallback` + `getClient()`-returns-socket-client
+      surface get replaced by the real channel datapath; new public
+      seams: `RedisClient(RedisTransport)` (or equivalent) +
+      `RedisServer.handleConnection(RedisTransport)`; `ClientConnection`
+      gains a stream-based ctor (was: `Socket` only).
+    - **Read-bound parity (D-25/10 shape)**: socket client 60 s
+      SO_TIMEOUT (was: unbounded — the "bound while in" probe); server
+      session 600 s (was: unbounded). The socket-wrapper transport for
+      the client branch is a new private class (mysql/pg precedent: the
+      wrappers live with their branch).
+    - **TLS (R-4)**: no TLS in the protocol path in either branch — redis
+      TLS is a transport concern (the real world wraps the socket out of
+      band); documented gap, xLib record-probe follow-up if ever needed.
+    - **Decision shape**: request/response workload (SET/GET round trips
+      against the in-memory `RedisServer`) — same OLTP-polling shape as
+      mysql D-25 / pg D-26 (point reads + writes, verified value).
+    - Tests: 320 in 22 files (pre-phase baseline — verified by the full
+      module run; the 176 in the stale AGENTS.md count is superseded).
+  - ✅ 11.2 core seam (transport-agnostic core): the orphaned `transport/`
+    package now has a core consumer. `RedisTransportStreamAdapter`
+    rewritten to the pg/mysql bounded-read shape (11.1 bug: ANY `n <= 0`
+    → -1, a silent peer looked closed; now bounded retry while
+    `transport.isOpen()` → SOTE at the cap, -1 only closed-and-drained,
+    zero-length sentinel returns 0; `DEFAULT_MAX_READ_WAIT_MS = 60_000` +
+    2-arg ctor). New `SocketRedisTransport` (the socket branch's
+    transport, mysql/pg wrapper precedent: write failure → close; EOF →
+    close + -1; SOTE → -1 open; client 60 s / session 600 s SO_TIMEOUT —
+    pre-phase the client read was UNBOUNDED). `RedisClient` seam: the
+    socket field is gone, `connect()` wraps `SocketRedisTransport`, new
+    `RedisClient(RedisTransport[, maxReadWaitMs])` for the shared core;
+    `ClientConnection` stream-based (OutputStream + Closeable, the
+    socket ctor delegates); `RedisServer.handleConnection(RedisTransport[,
+    sessionReadWaitMs])` = the branch-neutral serve seam — builds the
+    `ClientConnection`, tracks it in the server's client set, runs the
+    command loop on a virtual thread the seam spawns (the pg/mysql seam
+    shape — the socket accept loop and the service selector thread both
+    return immediately; the loop gate is `transport.isOpen()`, not the
+    server's started state, because the service branch's shared core is
+    never "started"). Verified: 320/320 module tests green post-refactor
+    (the socket branch re-runs unchanged over the new seam).
+  - ✅ 11.3 service branch: rebuilt `RedisClientService` from the stub
+    (public API change, PLAN §9 rule 4 — the fake `Consumer<Object>`
+    callback + `setCommandCallback` + the data-discarding
+    `processOutboundData` are gone): non-blocking `SocketChannel` →
+    `TcpDataChannel` → `PipelineRedisTransport` → the channel manager's
+    selector; the shared core attaches in `doConnect`
+    (`new RedisClient(transport, readTimeoutMs)`), an optional AUTH
+    command + reply park the caller in the ring (sync-primary, the pg
+    startup shape); bounded connect (default 5 s), read budget
+    `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity).
+    `RedisClientChannelHandler` rebuilt to the pg handler shape (connect
+    latch + `takeConnectError`, `onRead` → ring, `onWrite` → drain,
+    `onDisconnect` → `markEof` so a parked reader returns -1 instead of
+    burning the read budget). New `RedisServerService` +
+    `RedisServerChannelHandler`: bound non-blocking `ServerSocketChannel`
+    → `ServerDataChannel` on the manager (no self-owned acceptor loop);
+    per-client `ClientState` (`PipelineRedisTransport` + the session
+    `handleConnection` spawns) created idempotently from BOTH `onConnect`
+    and the first `onRead` (D-16); `stopAll` closes the rings on
+    disconnect; the shared core is the unstarted `RedisServer` from
+    `server()` (16 databases, registry, pub/sub — the service branch
+    only replaces the byte path).
+  - ✅ 11.4 layered tests (both transport branches): L1
+    `RedisTransportStreamAdapterTest` (5 — zero-length sentinel,
+    header-then-payload readNBytes, delayed-data wait, silent-peer
+    bounded SOTE, closed-peer immediate EOF); `RedisClientServiceTest`
+    rewritten to the real API (7 — the old 9 stub-level tests replaced,
+    2 removed: callback registration + socket-connection-refused);
+    new `RedisServerServiceTest` (8 — builder, state, handler
+    idempotency, `localPort` pre-connect throws); L3
+    `RedisServiceBranchE2ETest` (8 — service client ↔ service server over
+    loopback: PING, SET/GET/DEL + bulk-nil, typed list commands, AUTH
+    round trip against a password-protected second server, bounded
+    AUTH failure, concurrent sessions, session teardown via the
+    onDisconnected listener, bounded connect failure — the pg E2E rig,
+    clients torn down BEFORE the rig); A/B `TransportEvaluationTest` (4,
+    tag `transport-eval` — see 11.5). New `InMemoryRedisTransport`
+    typed pair (the pg/mysql in-memory shape) backs the adapter suite.
+    Module suite: 343 tests green (320 baseline + 25 new − 2 stub
+    tests replaced).
+  - ✅ 11.5 A/B evaluation + decision D-27 (KEEP BOTH): both directions,
+    OLTP polling (400 value-verified point GETs + 100 SETs per run, 5
+    runs + 20 warmup, loopback against the in-memory `RedisServer`).
+    Medians: client socket 27704.35 vs service 17010.06 ≈ 1.63×; server
+    socket 29900.06 vs service 18757.42 ≈ 1.59× — the socket branch
+    leads in every run of every metric in both directions (per-run table
+    in the redis measurement table above). p50 2× on the client branch
+    (0.03 vs 0.06 ms), p99 sub-0.1 ms on all four; vthreads/os-threads Δ
+    0 steady both branches; heap +1.6–2.6 MB (socket) vs +6.8–8.4 MB
+    (service — ring/state), steady = no leak. The >10% keep-both
+    threshold is MET in both directions; same shape as D-25/D-26. The
+    service branch's capability the socket branch lacks pre-phase:
+    bounding (the socket client read was UNBOUNDED) — now parity at 60 s
+    client / 600 s session on both.
+  - ✅ 11.6 docs + regression + commit: redis README/AGENTS.md/doc/*
+    cycle (Transport Branches D-27, service quick start, counts 343 /
+    26 test files; the stale 176 AGENTS.md count corrected); root
+    REQUIREMENTS.md + COMPLIANCE.md (Redis row); database/AGENTS.md test
+    count 21 → 26. Regression: full `./gradlew test --continue
+    --no-daemon` + `mvn -q install -DskipTests -pl '!benchmarks'` (both
+    green — see the commit entry).
 - ⬜ **Phase 12 — email/smtp**
 - ⬜ **Phase 13 — email/imap**
 - ⬜ **Phase 14 — iot/coap** (client + server + discovery)

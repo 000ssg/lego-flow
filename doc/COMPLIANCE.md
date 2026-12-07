@@ -55,6 +55,7 @@ The compliance pattern requires:
 | Telnet | ✅ TelnetServerService | ✅ TelnetServerChannelHandler | ✅ TelnetClientService | ✅ TelnetClientChannelHandler | Terminal bridge (gateway over `TerminalFactory`); keep-both (D-24) — direct-socket `TelnetClient`/`TelnetServer` retained as the measured high-rate alternative over the shared `TelnetConnection`/`TelnetGateway` core |
 | MySQL | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | ✅ MysqlClientService | ✅ MysqlClientChannelHandler | Database wire protocol; keep-both (D-25) — direct-socket `MysqlClient`/`MysqlServer` retained as the measured high-rate alternative over the shared `MysqlConnection`/`ClientSession` core |
 | PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ PgClientService | ✅ PgClientChannelHandler | Database wire protocol; keep-both (D-26) — direct-socket `PgClient`/`PgServer` retained as the measured high-rate alternative over the shared `PgConnection`/`ClientSession` core |
+| Redis | ✅ RedisServerService | ✅ RedisServerChannelHandler | ✅ RedisClientService | ✅ RedisClientChannelHandler | Database wire protocol (RESP2/RESP3); keep-both (D-27) — direct-socket `RedisClient`/`RedisServer` retained as the measured high-rate alternative over the shared `RedisClient`/command-registry core |
 
 ### Server-Only Compliant
 
@@ -72,7 +73,6 @@ The compliance pattern requires:
 | HTTP/HTTP2 | Uses HttpService framework natively | Already DP/DF compliant by design |
 | WebSocket/WebServices | WebService class extends AbstractService | Already uses the pattern |
 | WAMP | WebSocketWampService adapter | Compliant via WebSocket transport |
-| Redis Client | RedisClientService + handler | Only client-side (no server impl) |
 
 ---
 

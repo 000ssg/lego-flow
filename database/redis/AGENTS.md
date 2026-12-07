@@ -11,8 +11,11 @@ The `redis` module implements the Redis RESP2/RESP3 wire protocol. It provides a
 
 ## Key Interfaces
 
-- `RedisServer` — TCP server with virtual threads, 16 databases, command dispatch, pipelining
-- `RedisClient` — client with convenience methods (SET/GET/DEL/PING), pipelining, pub/sub
+- `RedisServer` — socket-branch wire protocol server: own acceptor + virtual thread per session, delegates to the branch-neutral serve seam `handleConnection(RedisTransport[, sessionReadWaitMs])` (builds the `ClientConnection`, tracks it, spawns the session's virtual thread); shared core = 16 databases + command registry + pub/sub, exposed from build time (the service branch reuses it unstarted)
+- `RedisClient` — the shared client core both branches attach to: convenience methods (SET/GET/DEL/PING), pipelining, pub/sub; all I/O through the `RedisTransport` seam via the bounded stream view (`RedisClient(transport[, maxReadWaitMs])`; the socket branch's `connect()` wraps a `SocketRedisTransport`)
+- `RedisClientService` — DP/DF/service-branch client: `TcpDataChannel` → `PipelineRedisTransport` → shared `RedisClient`; bounded connect (default 5 s) and read (default 60 s = socket-branch parity); optional AUTH in `doConnect`
+- `RedisServerService` — DP/DF/service-branch server: `ServerDataChannel` on the manager (no self-owned acceptor), per-client `ClientState` = `PipelineRedisTransport` + the session the seam spawns on a virtual thread (D-16: state from BOTH onConnect and first onRead); `sessionReadWait` (default 600 s = socket-branch session parity)
+- `RedisTransport` — byte-level transport SPI (extends the service module's `ByteTransport`); implementations: `SocketRedisTransport` (socket branch), `PipelineRedisTransport` (DataChannel), `InMemoryRedisTransport` (in-memory pair); `RedisTransportStreamAdapter` is the bounded stream view
 - `RespCodec` — RESP2/RESP3 encoder for all 15 wire types
 - `RespParser` — streaming RESP parser from InputStream, handles partial reads
 - `RespType` — sealed interface with 15 record types (SimpleString, Error, Integer, BulkString, Array, Null, RespDouble, RespBoolean, BigNumber, BlobError, VerbatimString, RespMap, RespSet, Attribute, Push)
@@ -26,13 +29,24 @@ The `redis` module implements the Redis RESP2/RESP3 wire protocol. It provides a
 |---------|---------|
 | `protocol` | RESP wire protocol: `RespType` (sealed interface, 15 record types), `RespCodec` (encoder), `RespParser` (streaming decoder), `RespVersion` (RESP2/RESP3), `RespParseException` |
 | `command` | Command framework: `RedisCommand` enum (arity + flags), `CommandArgs` (parsed arguments), `CommandHandler` (functional interface), `CommandRegistry` (dispatch) |
-| `server` | Server core: `RedisServer` (TCP accept loop, virtual threads, optional password auth), `ClientConnection` (per-client state, auth tracking), `Database` (key-value store), `KeyExpiration` (TTL), `DataType` enum, `PubSubManager`, `StreamStore`, `TransactionExecutor`, `HyperLogLog` |
+| `server` | Server core: `RedisServer` (socket-branch acceptor + the branch-neutral `handleConnection(RedisTransport)` seam), `ClientConnection` (per-client state, stream-based, auth tracking), `Database` (key-value store), `KeyExpiration` (TTL), `DataType` enum, `PubSubManager`, `StreamStore`, `TransactionExecutor`, `HyperLogLog` |
 | `server.impl` | Command handlers by category: `StringCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `HashCommands`, `KeyCommands`, `PubSubCommands`, `StreamCommands`, `TransactionCommands`, `ServerCommands`, `HyperLogLogCommands`, `GeoCommands` |
-| `client` | Client library: `RedisClient` (sync commands), `RedisPipeline` (batch execution), `RedisSubscriber` (pub/sub listener), `ClusterClient` (cluster-aware routing) |
+| `client` | Client library: `RedisClient` (shared core — sync commands), `RedisPipeline` (batch execution), `RedisSubscriber` (pub/sub listener), `ClusterClient` (cluster-aware routing) |
 | `cluster` | Cluster support: `HashSlot` (CRC16-CCITT, hash tag extraction), `ClusterInfo` (topology, MOVED/ASK redirect parsing) |
+| `service` | Service-branch client and server: `RedisClientService` + `RedisClientChannelHandler`, `RedisServerService` + `RedisServerChannelHandler` |
+| `transport` | Byte-level transport SPI: `RedisTransport`, `SocketRedisTransport` (socket branch), `PipelineRedisTransport` (DataChannel), `InMemoryRedisTransport` (in-memory pair), `RedisTransportStreamAdapter` (bounded stream view) |
 | `demo` | Demo applications: `RedisCacheDemo`, `RedisPubSubDemo`, `RedisStreamDemo` |
 
 ## Redis-Specific Coding Conventions
+
+### Transport Branches (D-27: keep both)
+- **One core, two byte paths**: `RedisClient` (client) and the command registry + `Database[16]` + `PubSubManager` (server) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
+- **Why both**: the OLTP-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈1.63× (client) / ≈1.59× (server) better in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Bounded reads on both branches, same bound**: socket client 60 s SO_TIMEOUT / adapter cap; service client `readTimeout` (default 60 s); socket session 600 s SO_TIMEOUT; service session `sessionReadWait` (default 600 s). A silent peer is not EOF — the adapter retries until the cap, then fails with `SocketTimeoutException` (`RedisTransportStreamAdapter`); -1 only when the peer is closed and drained. Pre-Phase-11 the socket client read was UNBOUNDED (a silent peer pinned the calling thread).
+- **The serve seam spawns the session thread** (`RedisServer.handleConnection` runs the command loop on a virtual thread it spawns — the socket accept loop and the service selector thread both return immediately; the loop gate is `transport.isOpen()`, not the server's started state, because the service branch's shared core is never "started").
+- **Inbound feeds the ring** (`onRead` → `transport.onRead`); the session's stream view parks in `receiveWithTimeout` — the ring IS the consumer here. Per-client service state is created idempotently from BOTH `onConnect` and the first `onRead` (WIP.md D-16).
+- **Bulk nil decodes to `BulkString.NULL`** (a `$-1` reply) — `client.get()` surfaces it as `null` via `extractString`; `RespType.Null` (the `RESP3 _` prefix) is a different wire shape. Assert the protocol shape, not the convenience accessor, when testing nils.
+- **TLS gap (R-4)**: no TLS in the protocol path in either branch — redis TLS is a transport concern wrapped out of band in the real world; documented gap, xLib record-probe follow-up if ever needed.
 
 ### Data Types
 - **STRING** — byte arrays stored in `Database.data` via `setString`/`getString`
@@ -89,4 +103,8 @@ Each command category follows the same pattern:
 - Command tests: per-category integration tests using real RedisServer + RedisClient
 - Each test class starts a server on ephemeral port, connects a client, runs commands, asserts responses
 - All tests use loopback transport (no external Redis required)
-- Test count: 176
+- Stream adapter tests: zero-length sentinel read, silent-peer bounded timeout (SOTE at the cap), closed-peer EOF, delayed-data retry (`RedisTransportStreamAdapterTest`)
+- Service-branch unit suites: `RedisClientServiceTest` / `RedisServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
+- L3 E2E: `RedisServiceBranchE2ETest` — service client ↔ service server over loopback (PING, SET/GET/DEL + bulk-nil, typed list commands, AUTH round trip + bounded AUTH failure against a password-protected second server, concurrent sessions, session teardown, bounded connect failure); manager rig torn down with clients BEFORE the rig
+- A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-27, asserts correctness/sanity only, never an A/B ordering
+- Test count: 343 (26 files)

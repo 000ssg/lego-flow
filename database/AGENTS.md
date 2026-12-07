@@ -14,7 +14,7 @@ The `database` module is a parent POM (packaging=pom) that groups all database p
 
 ```
 database/                        <- parent POM (lego-flow-database)
-  redis/                         <- Redis protocol client and codec
+  redis/                         <- Redis protocol client and server (RESP2/RESP3)
   postgresql/                    <- PostgreSQL v3 wire protocol
   mysql/                         <- MySQL client/server wire protocol
 ```
@@ -33,7 +33,7 @@ lego-flow (root)
 
 | Module | Test Files |
 |--------|------------|
-| redis | 21 |
+| redis | 26 |
 | postgresql | 25 |
 | mysql | 32 |
 

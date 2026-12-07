@@ -3312,3 +3312,99 @@ class existed.
 - Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
 
 See WIP.md Phase 10, D-26, and the postgresql measurement table.
+
+## 2026-12-07: enforce_dpdf Phase 11 — database/redis: core seam, service branch built, in-phase adapter fix, A/B evaluation, decision D-27 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). Redis
+arrived as the heaviest core of the effort: the protocol core was
+socket-coupled in BOTH branches (`RedisClient` built a blocking
+`new Socket` directly with an UNBOUNDED read — a silent peer pinned the
+calling thread; `RedisServer.handleClient` ran the command loop over the
+socket's InputStream), the `transport/` package was ORPHANED (`RedisTransport`
+SPI + `PipelineRedisTransport` + `InMemoryRedisTransport` with no core
+consumer), and the "service branch" was a STUB (`RedisClientService`
+drove the socket client behind a fake `Consumer<Object>` callback;
+`processOutboundData` discarded the input data via
+`client.sendRaw(new byte[data.remaining()])`) — with no `RedisServerService`
+at all.
+
+### Change
+- **Core seam**: `RedisClient` is now transport-agnostic — all I/O through
+  a `RedisTransport` via the bounded stream view (the socket branch's
+  `connect()` wraps a new `SocketRedisTransport`; the service branch
+  passes its `PipelineRedisTransport`); `ClientConnection` is stream-based
+  (OutputStream + Closeable); `RedisServer.handleConnection(RedisTransport[,
+  sessionReadWaitMs])` is the branch-neutral serve seam — builds the
+  `ClientConnection`, tracks it in the server's client set, runs the
+  command loop on a virtual thread the seam spawns (the loop gate is
+  `transport.isOpen()`, not the server's started state — the service
+  branch's shared core is never "started").
+- **In-phase adapter fix (contract violation, verified)**:
+  `RedisTransportStreamAdapter` mapped ANY non-positive `receiveWithTimeout`
+  result to -1 — a silent peer was indistinguishable from a closed peer
+  (violates the `ByteTransport` contract). Fixed: `DEFAULT_MAX_READ_WAIT_MS
+  = 60_000`, 2-arg ctor with configurable cap, bounded retry while
+  `transport.isOpen()` → `SocketTimeoutException` at the cap; -1 only when
+  closed-and-drained; zero-length read returns 0.
+- **Read bounds added to the socket branch (it had none)**: client 60 s
+  SO_TIMEOUT (was unbounded); server session 600 s SO_TIMEOUT.
+- **Service branch (built)**: `RedisClientService` REBUILT from the stub
+  (public API change, PLAN §9 rule 4 — the fake `Consumer<Object>` callback
+  + `setCommandCallback` + the data-discarding outbound path are gone):
+  non-blocking `SocketChannel` → `TcpDataChannel` → `PipelineRedisTransport`
+  → the channel manager's selector; the shared core attaches in `doConnect`
+  (`new RedisClient(transport, readTimeoutMs)`), an optional AUTH command +
+  reply park the caller in the ring (sync-primary, the pg startup shape);
+  bounded connect (default 5 s) / read (default 60 s = socket-branch
+  parity). `RedisClientChannelHandler` rebuilt (connect latch +
+  `takeConnectError`; `onRead` → ring; `onWrite` → drain; `onDisconnect` →
+  `markEof` so a parked reader returns -1 instead of burning the read
+  budget). New `RedisServerService` + `RedisServerChannelHandler`: bound
+  non-blocking `ServerSocketChannel` → `ServerDataChannel` on the manager
+  (no self-owned acceptor loop); per-client `ClientState`
+  (`PipelineRedisTransport` + the session the seam spawns) created
+  idempotently from BOTH `onConnect` and the first `onRead` (D-16);
+  `onRead` feeds the ring the session parks in; `onWrite` drains;
+  `onDisconnect` closes the ring; `onSession` / `onDisconnected`
+  callbacks; the shared core is the (unstarted) `RedisServer` from
+  `server()` (16 databases, command registry, pub/sub).
+- **Layered tests**: `RedisTransportStreamAdapterTest` (5),
+  `RedisClientServiceTest` rewritten to the real API (7 — the 9 stub-level
+  tests replaced, 2 removed), new `RedisServerServiceTest` (8), L3
+  `RedisServiceBranchE2ETest` (8: PING, SET/GET/DEL + bulk-nil, typed list
+  commands, AUTH round trip + bounded AUTH failure against a
+  password-protected second server, two concurrent sessions, session
+  teardown via `onDisconnected`, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 320 → 343
+  tests in 26 files.
+- **Decision D-27: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 value-verified point GETs against
+  a 97-key seed + 100 SETs), identical peer per direction): client A/B
+  socket 27704.35 vs service 17010.06 exchanges/s (≈1.63×; p50 0.03 vs
+  0.06 ms; p99 0.07 vs 0.09 ms); server A/B socket 29900.06 vs service
+  18757.42 (≈1.59×; p50 0.03 vs 0.05 ms; p99 0.05 vs 0.08 ms); resource
+  deltas ≈ 0 (vthreads/os-threads Δ 0 steady both branches; heap +1.6–2.6
+  MB socket vs +6.8–8.4 MB service — the pipeline ring/state, no growth
+  trend). Root cause: synchronous request/response on one persistent
+  connection — zero thread hops on the socket branch (kernel blocking read;
+  per-connection virtual thread) vs selector → ring → parked-reader wake
+  per exchange. Same shape as D-25 (mysql), D-26 (postgresql). Capability
+  nuance documented: the socket branch lacked read bounds before the phase
+  (the client read was unbounded); both branches now bound a silent peer
+  identically (client 60 s, session 600 s). TLS is a transport concern
+  wrapped out of band in either branch — no handshake in the protocol path
+  (R-4, xLib record-probe follow-up if ever needed). The eval harness is
+  KEPT in the suite as `TransportEvaluationTest` per the keep-both
+  precedent — rerunnable evidence.
+
+### Verification
+- `database/redis` 343/343 green (26 test files; was 320 / 22 pre-phase)
+- `RedisServiceBranchE2ETest` 8/8 over loopback TCP (bounded connect
+  failure, no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 11, D-27, and the redis measurement table.
