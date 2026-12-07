@@ -2933,3 +2933,55 @@ with a sustained >10% performance edge — none exists.
   first try.
 
 See WIP.md Phase 5, D-16, D-18, D-21, and the ldap measurement table.
+
+## 2026-12-07: enforce_dpdf Phase 6 — network/snmp: service branch built, A/B evaluation, decision D-22 (keep both)
+
+### Context
+SNMP (RFC 3411-3418) is a synchronous UDP request/response protocol. The
+pre-phase "service branch" was one agent-side stub (`SnmpAgentService`
+wrapping the socket `SnmpAgent`, fake trap callback); the manager was
+socket-only. The service-module UDP infrastructure was already in place —
+`UdpDataChannel`, `DatagramHandler` (D-9 processing-pool dispatch), and the
+DNS service branch (D-14) as the working template — so the phase extracted
+the protocol core, built both service classes, and measured the branches.
+
+### Change
+- **Extraction** — `SnmpRequestProcessor` (transport-agnostic agent core:
+  `processRequest` over the sealed `SnmpPdu`, `buildResponse` envelope
+  echo, `buildTrapV2`/`buildInform`, stats) and `SnmpMessageExchange`
+  (static `buildRequest`/`decodeResponse`) shared by both branches; the
+  socket `SnmpAgent`/`SnmpManager` now delegate — public API unchanged.
+- **Service branch (real, not stubs)** — `SnmpAgentService` (owner-bound
+  `UdpDataChannel`, datagram answers on the processing pool with
+  per-datagram error isolation) + `SnmpManagerService` (D-13b
+  family-matched wildcard-ephemeral channel; in-flight map msgId → future;
+  stray datagrams never accepted; `timeoutMs`/`retries` budget; trap
+  listener on the auxiliary channel slot — identity routing,
+  auxiliary-before-primary teardown). Capability parity: USM state,
+  bounded failure (no unbounded waits).
+- **Decision D-22: keep both** — the socket branch sustained >10% better in
+  both directions, in every run of every metric (2026-12-07, loopback, 5
+  runs of 400 exchanges, identical peer per direction): manager A/B socket
+  15138.61 vs service 6843.18 exchanges/s (≈2.2×, run ranges
+  non-overlapping; p50 0.06–0.07 vs 0.11–0.27 ms; p99 0.12–0.16 vs
+  0.19–0.73 ms); agent A/B socket 20529.10 vs service 14046.32 (≈1.5×);
+  resource deltas ≈ 0; cross-run stable across three full runs (ratios
+  1.2–2.3×). Root cause: synchronous request/response with zero thread
+  hops on the socket branch (blocking `receive` + `SO_TIMEOUT`; per-datagram
+  virtual thread) vs selector → fireDatagram (D-9) → parked-caller wake per
+  exchange plus a longer JIT-warm path on the service branch. Same shape as
+  D-14 (dns). Service branch = unified default; socket branch = measured
+  high-rate alternative. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` (tag `transport-eval`) per the D-20
+  keep-both precedent — rerunnable evidence.
+
+### Verification
+- `network/snmp` 325/325 green (27 test files; was 113 / 23 pre-phase)
+- `SnmpServiceBranchE2ETest` 8/8: full operation surface over loopback UDP,
+  trap delivery to the auxiliary listener channel, bounded failure on a
+  non-responding agent (<5 s, `IOException`, no hang)
+- `SnmpRequestProcessorTest` 14/14 (L2 core incl. the byte-level codec loop
+  both branches run); unit suites 16/16 (service branch lifecycle/state)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 6, D-22, and the snmp measurement table.

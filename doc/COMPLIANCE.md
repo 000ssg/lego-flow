@@ -60,7 +60,7 @@ The compliance pattern requires:
 |--------|--------------|----------------|-------|
 | MQTT Broker | ✅ MqttBrokerService | ✅ MqttBrokerChannelHandler | Also has MqttClientService + handler |
 | Syslog Collector | ✅ SyslogCollectorService | ✅ SyslogCollectorChannelHandler | Also has SyslogSenderService + SyslogSenderChannelHandler |
-| SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | UDP agent wrapper |
+| SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | Also has SnmpManagerService + SnmpManagerServiceHandler (trap listener on the auxiliary channel slot); keep-both (D-22) — direct-socket `SnmpAgent`/`SnmpManager` retained as the measured high-rate alternative over the shared `SnmpRequestProcessor`/`SnmpMessageExchange` core |
 | FTP Server | ✅ FtpServerService | ✅ FtpServerServiceHandler | Also has FtpClientService + FtpClientChannelHandler; dual-channel (per-transfer data channels on auxiliary slots, D-20 keep-both) |
 | MySQL Server | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | Database server wrapper |
 

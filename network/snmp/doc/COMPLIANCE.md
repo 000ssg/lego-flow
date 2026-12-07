@@ -39,12 +39,12 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|--------------|
-| 3.1 | Command generator (manager sending GET/SET) | ✅ Implemented | `SnmpManager.get()`, `getNext()`, `getBulk()`, `set()`; `SnmpManagerAgentIntegrationTest` |
-| 3.2 | Command responder (agent processing requests) | ✅ Implemented | `SnmpAgent.processRequest()`; `SnmpAgentTest` |
-| 3.3 | Notification originator (trap/inform sender) | ✅ Implemented | `SnmpAgent.sendTrapV2()`, `sendInform()` |
-| 3.4 | Notification receiver (trap/inform listener) | ✅ Implemented | `SnmpManager.startTrapListener()` |
-| 4.1 | Request retransmission on timeout | ✅ Implemented | `SnmpManager.sendRequest()` retry loop; configurable retries |
-| 4.2 | Request timeout handling | ✅ Implemented | `SnmpManager` with configurable timeout (default 5000 ms) |
+| 3.1 | Command generator (manager sending GET/SET) | ✅ Implemented | socket: `SnmpManager.get()`, `getNext()`, `getBulk()`, `set()`; service: `SnmpManagerService` (same builder surface); `SnmpManagerAgentIntegrationTest`, `SnmpServiceBranchE2ETest` |
+| 3.2 | Command responder (agent processing requests) | ✅ Implemented | shared core `SnmpRequestProcessor.processRequest()` behind both `SnmpAgent` and `SnmpAgentService`; `SnmpAgentTest`, `SnmpRequestProcessorTest`, `SnmpServiceBranchE2ETest` |
+| 3.3 | Notification originator (trap/inform sender) | ✅ Implemented | shared core `SnmpRequestProcessor.buildTrapV2()`/`buildInform()`; `SnmpAgent.sendTrapV2()`, `sendInform()`, `SnmpAgentService.sendTrapV2()`, `sendInform()` |
+| 3.4 | Notification receiver (trap/inform listener) | ✅ Implemented | socket: `SnmpManager.startTrapListener()`; service: `SnmpManagerService` auxiliary trap channel + `setTrapCallback`; `SnmpServiceBranchE2ETest.testTrapDeliveredToManagerListenerChannel` |
+| 4.1 | Request retransmission on timeout | ✅ Implemented | socket: `SnmpManager.sendRequest()` retry loop; service: `SnmpManagerService` retry loop (same `timeoutMs`/`retries` budget); configurable retries |
+| 4.2 | Request timeout handling | ✅ Implemented | socket: `SO_TIMEOUT` (default 5000 ms); service: `future.get(timeoutMs)` bounded by the retry budget — fails with `IOException`, no unbounded wait (`SnmpServiceBranchE2ETest.testRequestToNonRespondingAgentFailsBounded`) |
 
 ### RFC 3414 -- User-based Security Model (USM)
 
@@ -116,10 +116,11 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|--------------|
-| 2.1 | UDP transport mapping | ✅ Implemented | `DatagramSocket` in `SnmpAgent` and `SnmpManager`; `SnmpManagerAgentIntegrationTest` |
+| 2.1 | UDP transport mapping (direct socket) | ✅ Implemented | `DatagramSocket` in `SnmpAgent` and `SnmpManager`; `SnmpManagerAgentIntegrationTest` |
+| 2.1 | UDP transport mapping (DP/DF/service branch) | ✅ Implemented | `UdpDataChannel` in `SnmpAgentService` and `SnmpManagerService` (manager-driven, `DatagramHandler` dispatch); `SnmpServiceBranchE2ETest` |
 | 2.1 | Default port 161 for agents | ✅ Implemented | `SnmpAgent.DEFAULT_PORT = 161` |
 | 2.1 | Default port 162 for traps | ✅ Implemented | `SnmpManager.DEFAULT_TRAP_PORT = 162` |
-| 2.1 | Maximum message size 65507 bytes (UDP) | ✅ Implemented | `SnmpManager.DEFAULT_MAX_SIZE = 65507`, `SnmpMessage.Builder.msgMaxSize = 65507` |
+| 2.1 | Maximum message size 65507 bytes (UDP) | ✅ Implemented | `SnmpMessageExchange.DEFAULT_MAX_SIZE = 65507` (shared request builder), `SnmpManager.DEFAULT_MAX_SIZE = 65507` (socket-branch receive buffer), `SnmpMessage.Builder.msgMaxSize = 65507` |
 | 2.2 | TCP transport mapping | ❌ Not implemented | UDP only |
 
 ### RFC 3418 -- MIB for SNMP
@@ -148,8 +149,9 @@
 
 ## Test Coverage Summary
 
-- Total tests: 113
-- Key unit test classes: `SnmpCodecTest`, `SnmpValueTest`, `SnmpOidsTest`, `UsmEngineTest`, `UsmKeyUtilsTest`, `VacmAccessControlTest`, `MibTreeTest`, `SnmpAgentTest`
-- Integration test class: `SnmpManagerAgentIntegrationTest`
+- Total tests: 325 (27 test files)
+- Key unit test classes: `SnmpCodecTest`, `SnmpValueTest`, `SnmpOidsTest`, `UsmEngineTest`, `UsmKeyUtilsTest`, `VacmAccessControlTest`, `MibTreeTest`, `SnmpAgentTest`, `SnmpRequestProcessorTest`
+- Integration test classes: `SnmpManagerAgentIntegrationTest` (socket branch), `SnmpServiceBranchE2ETest` (service branch: full operation surface, trap delivery, bounded failure)
+- Transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — A/B evidence harness for the keep-both decision (WIP.md D-22)
 - Sections fully covered: All 7 PDU types (codec round-trip), all 12 SMIv2 value types, USM auth (MD5 + SHA-1) with tamper detection, USM priv (DES-CBC + AES-128-CFB) with round-trip, key derivation (password-to-key + localization), VACM (3 tables + end-to-end access check), MIB tree (get/next/ceiling/subtree/CRUD), agent request processing (all PDU types), manager-agent integration (GET/GETNEXT/GETBULK/SET over loopback)
 - Key areas needing improvement: TCP transport, automatic engine discovery, timeliness enforcement, SNMP counter auto-maintenance, SHA-2 and AES-192/256 support

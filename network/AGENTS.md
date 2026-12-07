@@ -52,7 +52,7 @@ lego-flow (root)
 | common | 9 |
 | dns | 43 |
 | ldap | 20 |
-| snmp | 23 |
+| snmp | 27 |
 | syslog | 19 |
 | modbus | 11 |
 | ssh | 89 |

@@ -36,6 +36,8 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-19 | 2026-12-06 | **A pipeline fires every event at every handler — control-side handlers on a dual-channel pipeline must be bound to their channel(s).** FTP's service pipeline carries the control channel *and* every per-transfer data channel (auxiliaries, Phase 4.5). The 4.6 draft left both control-side handlers unbound: the client's `FtpClientChannelHandler.onRead` fed *every* read on the pipeline into the **control** transport (the LIST output line landed in the control ring — stale reply line at QUIT in passive mode, immediate `parseReplyCode` failure in active), and the server's `FtpServerServiceHandler.ensureState` created a full control state (transport + session + a control loop that **sends the 220 greeting**) for *every* channel — accepted data clients got a rogue loop that greeted the data connection (a socket client read "220 … ready" off a RETR stream; another accepted data client crashed its state and saw 0 bytes). Fixed with channel-identity discipline: `FtpClientChannelHandler` guards on its one bound control channel (`setControlChannel`, identity compare); `FtpServerServiceHandler` skips `FtpServiceDataHandler.isDataChannel(ch)` (bridge installed, or local port still holding a pending accept — the accepted socket inherits the listener's bound port, which also covers the D-16 read-before-connect race); the data handler sits **first** in the server pipeline so its bridge/pending state exists before the control handler classifies. All six cross-branch E2E went red→green on this fix. Discipline for every later dual-channel protocol phase: **one handler per channel role, never a role per pipeline**. | E2E failure signatures (control ring receiving `-rw-r--r-- …` data lines; data connection receiving the 220 greeting); `network/ftp/.../service/FtpServiceDataHandler.java` (`isDataChannel`), `client/service/FtpClientChannelHandler.java`, `server/FtpServerServiceHandler.java`; `FtpServiceBranchE2ETest` 6/6 |
 | D-20 | 2026-12-06 | **ftp keeps BOTH transport branches** (PLAN.md §2 rule, keep-both): A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`: 300 NLST round trips — each a control command + a short-lived passive data connection — plus 10×256 KiB STOR uploads per run; 5 measured runs + 21 warmup; loopback, local mac Darwin 25.6; identical socket-branch `FtpServer` peer in both branches): **throughput socket 5341.68 (runs 3631.09–5536.02) vs service 432.99 (405.88–446.62) exchanges/s — Δ −91.9%, sustained in every run (−88.4% … −92.2%)** — far past the 10% keep-both threshold. p50 0.18 → 0.36 ms (2×, sub-millisecond both); **p99 0.30 → 60.75 ms (≈200×)** — the service branch's tail is the manager's 50 ms `select()` poll paid on *every* exchange, because FTP opens a fresh auxiliary data channel per transfer (the dual-channel cost this phase's mapping introduces). Resource deltas ≈ 0 (both branches vthreads/os-threads Δ 0 after r1; heap deltas GC-noise). FTP is the protocol of the effort where the service branch's per-transfer channel setup dominates (ssh/dns/syslog pay per *hop* or per *fallback*, ftp pays per *exchange*). Decision: keep both — the socket branch is the high-rate alternative; the service branch is the unified DP/DF default (and the bounded-on-both-ways path, D-13c). Service-branch FTPS remains the R-4 follow-up (mid-stream TLS insert via the shared TLS data filter). | `TransportEvaluationTest` (tag `transport-eval`, `network/ftp`); EVAL lines in test XML system-out (median + per-run table in the ftp measurement table below); commit 19a56f67 |
 | D-21 | 2026-12-07 | **ldap unifies on the DP/DF/service branch — the socket branch is REMOVED** (PLAN.md §2 rule, service-prevailing; the effort's first service-only outcome). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`, run 2026-12-07 pre-removal: 300 single-entry equality searches + 200 12-entry subtree scans per run on one persistent connection — the typical directory-access mix; 5 measured runs + 40 warmup; loopback, local mac Darwin 25.6; identical socket-branch `LdapServer` peer in both branches): **throughput socket 9663.98 (runs 4723.02–11789.21) vs service 10589.71 (5620.75–11608.84) searches/s — the service branch is ~10% FASTER at the median**; steady-state runs (r3–r5) overlap (9664–11789 vs 10590–11609). **p50 0.11 → 0.09 ms; p99 0.35 → 0.17 ms (2× better on the service branch, better in EVERY run: socket 0.17–0.46 vs service 0.14–0.37)** — unlike ftp, LDAP is single-channel and long-lived, so the manager's 50 ms select poll is never paid per exchange. Resource deltas ≈ 0 (both: vthreads/os-threads Δ 0 after r1; heap deltas GC-noise). No keep-both condition is met (the rule requires the socket branch to be >10% better sustained on throughput/threads/heap/p99 — here the service branch leads on every metric), and per the owner's directive ("if negligible then DP/DF/service MUST prevail and probably be the only implemented solution") the module is unified. Capability parity closed before removal: `LdapClientService` gained `connectTimeout(long)`/`readTimeout(long)` builder options (the removed socket factory exposed both). Removal blast radius (all re-pointed in-phase, PLAN §8): `LdapClient.connect`/`fromSocket` + `LdapServer` deleted; the shared core is `LdapClient.fromStreams` + `LdapRequestDispatcher`; `LdapClientServiceTest`-style unit tests rewritten; `LdapServiceBranchE2ETest` now the L3 layer (5 tests incl. negative results + bounded connect-failure); `InMemoryLdapTransport` pair moved to the D-5 four-queue pattern with a real L2 suite (the old copy tested the generic `InMemoryTransport`); `demos/DemoLdapAll` re-pointed to `LdapService`/`LdapClientService` (demo test green); `interop-tests` `LdapInteropTest` re-pointed to the service branch (no dependency-list change — interop already depends on both modules); the eval harness was deleted in-phase (its numbers are this table) per PLAN §3. | `TransportEvaluationTest` (tag `transport-eval`, `network/ldap` — run pre-removal, numbers below then harness deleted); EVAL lines in the test XML system-out (per-run table in the ldap measurement table below); Phase 5 checklist entries 5.1–5.6 |
+| D-22 | 2026-12-07 | **snmp keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; 300 single-OID GETs + 100 GETBULK walks (maxReps 10, 6-OID seed) per run; 5 measured runs + 20 warmup; retries=0; loopback; local mac Darwin 25.6; **manager A/B**: socket `SnmpManager` vs service `SnmpManagerService` against the same socket-branch `SnmpAgent` peer — server cost cancels; **agent A/B**: socket `SnmpAgent` vs service `SnmpAgentService` answering the same socket-branch `SnmpManager` peer — client cost cancels): **manager A/B — socket 15138.61 (runs 13256.87–15334.34) vs service 6843.18 (runs 3219.27–8898.98) exchanges/s ≈ 2.2× at the median; run ranges do NOT overlap (socket min 13257 > service max 8899)**; p50 0.06–0.07 vs 0.11–0.27 ms; p99 0.12–0.16 vs 0.19–0.73 ms. **agent A/B — socket 20529.10 (19438.08–22051.07) vs service 14046.32 (11451.90–14364.59) ≈ 1.5×; ranges non-overlapping** (19438 > 14365); p50 0.04–0.05 vs 0.06–0.08 ms; p99 0.07–0.12 vs 0.11–0.18 ms — the socket branch leads in EVERY run of EVERY metric in both directions. Cross-run stability: a full run earlier the same day recorded medians socket-manager 19655.09 / service-manager 8515.36 and socket-agent 25325.87 / service-agent 21091.25 — same ordering, ratios 1.2–2.3× across three full runs. Resource deltas ≈ 0 (vthreads/os-threads Δ 0 in steady state after the r1 pool spin-up (+4 on the service-manager branch, +1 on the service-agent); heap deltas ±120–280 MB = GC noise — no leak signal in either branch). Why the socket branch wins: SNMP's synchronous request/response shape (the manager parks in a blocking `receive` with `SO_TIMEOUT`; the agent answers each datagram on a virtual thread) has ZERO thread hops on the socket branch, while the service branch pays selector → processing-pool fireDatagram (D-9) → parked-caller wake per exchange, plus a longer JIT-warm code path (service-manager throughput ramps 3219 → 8899 over r1–r4). This is the same shape DNS measured (D-14 keep-both). The service branch is the unified default (manager-driven lifecycle, no self-owned accept loop/listener thread; capability parity: USM user/security-level/remote-engine state, retransmission budget, trap listener on the auxiliary channel slot, bounded failure — Phase 6 checklist 6.3); the socket branch stays as the measured high-rate alternative. | `TransportEvaluationTest` (tag `transport-eval`, `network/snmp` — KEPT as the evidence harness, D-20 precedent; run XML regenerated 2026-12-07 04:16); EVAL lines in the test XML system-out (per-run table in the snmp measurement table below); Phase 6 checklist entries 6.1–6.6 |
+
 
 ## Measurement tables
 
@@ -123,6 +125,42 @@ leads on every one.
 **Decision D-21: service-prevailing** — the module unifies on the
 DP/DF/service branch and the direct-socket variant is removed (the
 effort's first service-only outcome; PLAN.md §1/§2).
+
+### snmp (2026-12-07, branch state = Phase 6 commit, machine: local mac / Darwin 25.6)
+
+Workload: 300 single-OID GETs + 100 GETBULK walks (maxReps 10 over a
+6-OID seed) per run; 20 warmup; 5 measured runs; retries=0; loopback
+UDP; identical peer per direction (manager A/B: the socket-branch
+`SnmpAgent` peer; agent A/B: the socket-branch `SnmpManager` peer —
+cost cancels). The harness stays in the suite as
+`TransportEvaluationTest` (D-20 precedent, tag `transport-eval`) —
+rerunnable; this table is the 2026-12-07 04:16 run.
+
+| branch | throughput (exchanges/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB, noisy) |
+|--------|---------------------------|----------|----------|------------|--------------|--------------------|
+| socket-manager (A) | **15138.61** (13256.87–15334.34) | 0.06 | 0.13 | 0 | 0 | +39.4…+40.2, r5 −275.6 |
+| service-manager (B) | **6843.18** (3219.27–8898.98) | 0.13 | 0.26 | 0 (r1 +4, r4 +7) | 0 (r1 +4, r4 +7) | ±120–200 (GC noise) |
+| socket-agent (A) | **20529.10** (19438.08–22051.07) | 0.05 | 0.08 | 0 | 0 | +39.4…+40.0 steady |
+| service-agent (B) | **14046.32** (11451.90–14364.59) | 0.07 | 0.12 | 0 (r1 +1) | 0 (r1 +1) | ±136–181 (GC noise) |
+
+Δ throughput B vs A: manager **−54.7%** (≈2.2× in the socket branch's
+favor; run ranges non-overlapping), agent **−31.6%** (≈1.5×;
+non-overlapping). p50: 0.13/0.06 ms (manager), 0.07/0.05 ms (agent);
+p99: 0.26/0.13 ms, 0.12/0.08 ms — the socket branch better in every
+run of every metric. The service-manager ramp (3219 → 8899 over
+r1–r4) is the longer service-branch code path (pipeline dispatch +
+handler + decode + future handoff) warming under JIT. An earlier
+same-day run: medians socket-manager 19655.09 / service-manager
+8515.36, socket-agent 25325.87 / service-agent 21091.25 — same
+ordering, ratios 1.2–2.3× across the three full runs. Keep-both
+threshold (>10% sustained in the socket branch's favor): **MET in both
+directions**.
+**Decision D-22: keep both** — the socket branch's sustained edge is
+real (synchronous UDP request/response, zero thread hops) and is exactly
+the performance/resources exception PLAN §2 carves out; the service
+branch stays as the unified default with full capability parity (same
+shape as D-14 dns).
+
 
 ## Phase checklist
 
@@ -803,7 +841,100 @@ effort's first service-only outcome; PLAN.md §1/§2).
     measurement table); regression: ldap 181 green (20 files), demos
     ldap demo green, full `./gradlew test` graph + `mvn install -pl
     '!benchmarks'` verified
-- ⬜ **Phase 6 — network/snmp** (manager is socket-only today)
+- ✅ **Phase 6 — network/snmp** (2026-12-07, keep-both D-22)
+  - ✅ 6.1 characterize (2026-12-07):
+    - **Socket branch**: `SnmpAgent` (UDP `DatagramSocket`, virtual-thread
+      accept loop, per-request virtual thread; **`processRequest(SnmpPdu)`
+      is already the public transport-agnostic core** — GET/GETNEXT/
+      GETBULK/SET/INFORM against `MibTree`; response *wrapping* (request
+      securityParams echo + engineId) inlined in private
+      `handleRequest`; `sendTrapV2`/`sendInform` build the message inline
+      then `socket.send`) and `SnmpManager` (ephemeral UDP
+      `DatagramSocket` + `SO_TIMEOUT`; get/getNext/getBulk/set/inform →
+      private `sendRequest` = build message + encode + blocking
+      send/receive + decode + Response validation + retransmit loop;
+      trap listener = second `DatagramSocket` + virtual-thread loop +
+      `Consumer<SnmpMessage>`; USM state: user/security level/remote
+      engine; community ctor arg is stored but never used in the
+      encoding — the encoding path is USM-only).
+    - **"Service branch" as-is = one stub, agent side only**:
+      `SnmpAgentService.doConnect` starts the socket `SnmpAgent` on port 0
+      (blocking socket inside the service lifecycle, no host/port/MibTree/
+      UsmEngine injection), fake `SnmpResult` trap callback (any inbound
+      byte → `ok("SNMP trap processed")`), no-op `processOutboundData`.
+      `SnmpAgentChannelHandler` is a pass-through. **No client service
+      exists** (manager is socket-only — PLAN §6 row).
+    - **Reusable infrastructure already present** (service module):
+      `UdpDataChannel` (unconnected `sendTo`/`receiveDatagram` +
+      connected mode), `DatagramHandler` (`onDatagram` with
+      `DatagramPacketInfo` sender address; `onRead` no-op default — D-9:
+      the manager drains all queued datagrams and fires `fireDatagram`;
+      a handler that re-`receiveDatagram()`s from `onRead` consumes the
+      wrong packet), `SelectableChannelManager` UDP registration +
+      datagram dispatch. DNS (D-14, keep-both) is the working UDP
+      service-branch template: `DnsServerService` (owner-bound
+      `UdpDataChannel`, register + explicit `pipeline.addLast` of one
+      handler) and `DnsClientService` (family-matched channel — D-13b —
+      bound wildcard-ephemeral, in-flight map msgId → future, `sendTo` +
+      `future.get(timeout)`, stray datagrams never accepted as answers —
+      the same ID-match discipline as the socket branch).
+    - **Core/branch split**: agent core = `processRequest` + response
+      wrapping + trap/inform message building (extracted into
+      `SnmpRequestProcessor`; the socket branch delegates to it);
+      manager core = request message building + response decoding/
+      validation (shared by both branches' send loops); wire format =
+      stateless `SnmpCodec` BER (L1 golden tests exist; datagram-oriented
+      — one message per packet, **no stream accumulator needed**,
+      contrast with LDAP's dual-mode codec).
+    - **L2 layer**: no transport SPI / in-memory pair exists for snmp
+      (tests drive real loopback UDP directly); the L2 layer for the shared
+      core is `SnmpRequestProcessorTest` — including the byte-level loop
+      both branches run (request bytes → decode → process → wrap
+      → encode → decode). A D-5 four-queue in-memory pair was
+      deliberately skipped: the service-branch datapath is the
+      manager-driven `UdpDataChannel`, covered by the L3 E2E rig; a queue
+      pair nothing consumes would repeat the pre-Phase-5
+      `InMemoryLdapTransport` mistake (the old suite tested the generic
+      `InMemoryTransport`, not the protocol).
+    - **No interop cell** for snmp — L4 out of scope for this phase.
+  - ✅ 6.2 extract: `SnmpRequestProcessor` (transport-agnostic agent core:
+    processRequest switch over the sealed `SnmpPdu`; two-phase SET; GetBulk
+    walk to EndOfMibView; envelope-echoing `buildResponse`; `buildTrapV2`/
+    `buildInform`; LongAdder stats) + `SnmpMessageExchange` (static request
+    builder + response decoder/validation shared by both branches); the
+    socket `SnmpAgent`/`SnmpManager` rewired to delegate — public API
+    unchanged; module suite regression-clean
+  - ✅ 6.3 build the service branch: `SnmpAgentService` (owner-bound
+    `UdpDataChannel`; `SnmpAgentChannelHandler` answers each datagram on
+    the processing pool with per-datagram error isolation, parity with the
+    socket branch) + `SnmpManagerService` (D-13b family-matched
+    wildcard-ephemeral `UdpDataChannel`; in-flight map msgId → future;
+    `sendTo` + `future.get(timeout)`; stray datagrams never accepted —
+    the ID-match discipline of the socket branch; retransmission budget;
+    trap listener on the auxiliary channel slot: `registerAuxiliaryChannel`,
+    the handler routes by channel identity, teardown unregisters the
+    auxiliary before the primary) — capability parity: USM
+    user/security-level/remote-engine state, `timeoutMs`/`retries` builder
+    options, `community` documented no-op parity option (vestigial in the
+    socket factory too)
+  - ✅ 6.4 tests: 325/325 green (was 113, 23 files → 27 files) —
+    `SnmpServiceBranchE2ETest` 8 (full operation surface over loopback UDP,
+    trap delivery to the auxiliary listener channel, bounded failure on a
+    non-responding agent); `SnmpRequestProcessorTest` 14 (L2, incl. the
+    byte-level codec loop); `SnmpAgentServiceTest` 8 +
+    `SnmpManagerServiceTest` 8 (builder/lifecycle/state)
+  - ✅ 6.5 A/B evaluation + decision D-22 (KEEP BOTH): both directions with
+    an identical peer per direction; the socket branch leads in every run
+    of every metric (manager ≈2.2× median, agent ≈1.5× median;
+    run ranges non-overlapping), cross-run stable across three full runs
+    (ratios 1.2–2.3×); resource deltas ≈ 0; the eval harness is
+    KEPT in the suite as the evidence (D-20 precedent, tag
+    `transport-eval`)
+  - ✅ 6.6 docs + regression + commit: module README/AGENTS/doc×4
+    (service-branch classes, keep-both note, D-22 evidence), root
+    doc/REQUIREMENTS.md, root doc/COMPLIANCE.md SNMP row, network test
+    counts; full `./gradlew test` graph + `mvn install -pl '!benchmarks'`
+    verified
 - ⬜ **Phase 7 — network/modbus**
 - ⬜ **Phase 8 — network/telnet/telnet-gateway** (no service class today — build it or justify)
 - ⬜ **Phase 9 — database/mysql** (client socket-only today)
