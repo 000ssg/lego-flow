@@ -38,6 +38,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-21 | 2026-12-07 | **ldap unifies on the DP/DF/service branch — the socket branch is REMOVED** (PLAN.md §2 rule, service-prevailing; the effort's first service-only outcome). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`, run 2026-12-07 pre-removal: 300 single-entry equality searches + 200 12-entry subtree scans per run on one persistent connection — the typical directory-access mix; 5 measured runs + 40 warmup; loopback, local mac Darwin 25.6; identical socket-branch `LdapServer` peer in both branches): **throughput socket 9663.98 (runs 4723.02–11789.21) vs service 10589.71 (5620.75–11608.84) searches/s — the service branch is ~10% FASTER at the median**; steady-state runs (r3–r5) overlap (9664–11789 vs 10590–11609). **p50 0.11 → 0.09 ms; p99 0.35 → 0.17 ms (2× better on the service branch, better in EVERY run: socket 0.17–0.46 vs service 0.14–0.37)** — unlike ftp, LDAP is single-channel and long-lived, so the manager's 50 ms select poll is never paid per exchange. Resource deltas ≈ 0 (both: vthreads/os-threads Δ 0 after r1; heap deltas GC-noise). No keep-both condition is met (the rule requires the socket branch to be >10% better sustained on throughput/threads/heap/p99 — here the service branch leads on every metric), and per the owner's directive ("if negligible then DP/DF/service MUST prevail and probably be the only implemented solution") the module is unified. Capability parity closed before removal: `LdapClientService` gained `connectTimeout(long)`/`readTimeout(long)` builder options (the removed socket factory exposed both). Removal blast radius (all re-pointed in-phase, PLAN §8): `LdapClient.connect`/`fromSocket` + `LdapServer` deleted; the shared core is `LdapClient.fromStreams` + `LdapRequestDispatcher`; `LdapClientServiceTest`-style unit tests rewritten; `LdapServiceBranchE2ETest` now the L3 layer (5 tests incl. negative results + bounded connect-failure); `InMemoryLdapTransport` pair moved to the D-5 four-queue pattern with a real L2 suite (the old copy tested the generic `InMemoryTransport`); `demos/DemoLdapAll` re-pointed to `LdapService`/`LdapClientService` (demo test green); `interop-tests` `LdapInteropTest` re-pointed to the service branch (no dependency-list change — interop already depends on both modules); the eval harness was deleted in-phase (its numbers are this table) per PLAN §3. | `TransportEvaluationTest` (tag `transport-eval`, `network/ldap` — run pre-removal, numbers below then harness deleted); EVAL lines in the test XML system-out (per-run table in the ldap measurement table below); Phase 5 checklist entries 5.1–5.6 |
 | D-22 | 2026-12-07 | **snmp keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; 300 single-OID GETs + 100 GETBULK walks (maxReps 10, 6-OID seed) per run; 5 measured runs + 20 warmup; retries=0; loopback; local mac Darwin 25.6; **manager A/B**: socket `SnmpManager` vs service `SnmpManagerService` against the same socket-branch `SnmpAgent` peer — server cost cancels; **agent A/B**: socket `SnmpAgent` vs service `SnmpAgentService` answering the same socket-branch `SnmpManager` peer — client cost cancels): **manager A/B — socket 15138.61 (runs 13256.87–15334.34) vs service 6843.18 (runs 3219.27–8898.98) exchanges/s ≈ 2.2× at the median; run ranges do NOT overlap (socket min 13257 > service max 8899)**; p50 0.06–0.07 vs 0.11–0.27 ms; p99 0.12–0.16 vs 0.19–0.73 ms. **agent A/B — socket 20529.10 (19438.08–22051.07) vs service 14046.32 (11451.90–14364.59) ≈ 1.5×; ranges non-overlapping** (19438 > 14365); p50 0.04–0.05 vs 0.06–0.08 ms; p99 0.07–0.12 vs 0.11–0.18 ms — the socket branch leads in EVERY run of EVERY metric in both directions. Cross-run stability: a full run earlier the same day recorded medians socket-manager 19655.09 / service-manager 8515.36 and socket-agent 25325.87 / service-agent 21091.25 — same ordering, ratios 1.2–2.3× across three full runs. Resource deltas ≈ 0 (vthreads/os-threads Δ 0 in steady state after the r1 pool spin-up (+4 on the service-manager branch, +1 on the service-agent); heap deltas ±120–280 MB = GC noise — no leak signal in either branch). Why the socket branch wins: SNMP's synchronous request/response shape (the manager parks in a blocking `receive` with `SO_TIMEOUT`; the agent answers each datagram on a virtual thread) has ZERO thread hops on the socket branch, while the service branch pays selector → processing-pool fireDatagram (D-9) → parked-caller wake per exchange, plus a longer JIT-warm code path (service-manager throughput ramps 3219 → 8899 over r1–r4). This is the same shape DNS measured (D-14 keep-both). The service branch is the unified default (manager-driven lifecycle, no self-owned accept loop/listener thread; capability parity: USM user/security-level/remote-engine state, retransmission budget, trap listener on the auxiliary channel slot, bounded failure — Phase 6 checklist 6.3); the socket branch stays as the measured high-rate alternative. | `TransportEvaluationTest` (tag `transport-eval`, `network/snmp` — KEPT as the evidence harness, D-20 precedent; run XML regenerated 2026-12-07 04:16); EVAL lines in the test XML system-out (per-run table in the snmp measurement table below); Phase 6 checklist entries 6.1–6.6 |
 | D-23 | 2026-12-07 | **modbus keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; 400 holding-register reads (16 regs) + 100 multi-register writes (16 regs, address 16 — outside the sanity-read range 0–15) per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `ModbusClient` vs service `ModbusClientService` against the same socket-branch `ModbusServer` peer — server cost cancels; **server A/B**: socket `ModbusServer` vs service `ModbusServerService` answering the same socket-branch `ModbusClient` peer — client cost cancels): **client A/B — socket 36354.27 (runs 14349.54–42653.02) vs service 18452.20 (runs 8330.01–20637.14) exchanges/s ≈ 1.97× at the median; socket leads in every run of every metric**; p50 0.02 vs 0.05 ms; p99 0.07 vs 0.11 ms. **server A/B — socket 46225.14 (40827.71–46595.61) vs service 27237.13 (11961.69–27787.75) ≈ 1.70×; run ranges non-overlapping** (socket min 40828 > service max 27788); p50 0.02 vs 0.04 ms; p99 0.03 vs 0.07 ms. Resource deltas ≈ 0: socket branch vthreads/os-threads Δ 0, heap +0.5–1.1 MB steady; service branch vthreads/os-threads +10 on r1 (processing-pool spin-up) then 0, heap +4–10 MB steady across runs (no growth trend = no leak; pipeline ring + stream-adapter state). Why the socket branch wins: Modbus TCP's synchronous request/response shape on one persistent connection — the client parks in a blocking `ModbusCodec.read` (zero thread hops) and the server answers each frame on that connection's own virtual thread — while the service branch pays selector → `PipelineByteTransport` ring → parked-reader wake per exchange, plus the selector → `onWrite` drain on the response path and a longer JIT-warm code path (service-client throughput ramps 8330 → 20637 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20) and snmp (D-22) measured. Capability nuance (documented, does not change the decision): the socket client's read is UNBOUNDED (no SO_TIMEOUT — the D-13c shape; a hung peer pins its virtual thread) while the service branch bounds the read with the `readTimeout` budget (default 30 s); the service branch remains the unified default (manager-driven lifecycle, no self-owned accept loop/listener thread; same 9-FC typed surface over `RequestHandler`), the socket branch stays as the measured high-rate alternative. | `TransportEvaluationTest` (tag `transport-eval`, `network/modbus` — KEPT as the evidence harness, D-20/D-22 precedent; XML regenerated 2026-12-07, 131/131 module tests green); EVAL lines in the test XML system-out (per-run table in the modbus measurement table below); Phase 7 checklist entries 7.2–7.6 |
+| D-24 | 2026-12-07 | **telnet keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; telnet is a stream protocol, so the workload is an ECHO round-trip stream — 400 × 256-byte text chunks echoed end-to-end per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `TelnetClient` vs service `TelnetClientService` against the same socket-branch `TelnetServer` peer — server cost cancels; **server A/B**: socket `TelnetServer` vs service `TelnetServerService` answering the same socket-branch `TelnetClient` peer — client cost cancels): **client A/B — socket 31501.33 (runs 12072.34–36061.08) vs service 18876.61 (runs 9845.01–19044.56) exchanges/s ≈ 1.67× at the median; socket leads in every run of every metric**; p50 0.03 vs 0.05 ms; p99 0.06 vs 0.10 ms. **server A/B — socket 31385.27 (28522.79–35445.93) vs service 17353.55 (9733.59–18855.21) ≈ 1.81×; socket leads in every run**; p50 0.03 vs 0.05 ms; p99 0.08 vs 0.10 ms. Resource deltas ≈ 0: both branches vthreads/os-threads Δ 0 in steady state (service branch +8/+1 on r1 = processing-pool spin-up); heap deltas steady per branch (socket +6.8–7.9 MB; service +11.0–14.2 MB — ring/state, no growth trend = no leak; a single −215 MB sample on service-server r4 is GC noise). Why the socket branch wins: the push-pipeline shape — the socket client's reader thread does a blocking read straight into the parser (zero thread hops) and the socket server's per-session reader thread does the same — while the service branch pays selector → onRead → parser → callback plus the selector → onWrite drain per exchange, and a longer JIT-warm path (service throughput ramps 9845 → 19045 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20), snmp (D-22), modbus (D-23) measured, though the magnitude is smaller here (no parked request/response loop). Two in-phase bug fixes (documented, behavior-only): (1) the socket `TelnetClient` reader loop called `connection.feed` without `connection.flush` — the parser accumulates data until flush/IAC, so pure-text data never reached the `onData` callbacks; feed+flush added (caught by the E2E before the fix); (2) `TelnetServerService.doConnect` validates the terminal type up front (`TerminalFactory.lookup`) — terminal modules self-register in a static initializer (e.g. `VT100Terminal`), and the socket branch's silent per-session death on an unregistered type is not replicated. Service branch = unified default (manager-driven lifecycle, no self-owned acceptor/reader threads; fail-fast terminal validation); socket branch = measured high-rate alternative. The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `network/telnet/telnet-gateway` — KEPT; XML regenerated 2026-12-07, 92/92 module tests green); EVAL lines in the test XML system-out (per-run table in the telnet measurement table below); Phase 8 checklist entries 8.1–8.6 |
 
 
 ## Measurement tables
@@ -206,6 +207,50 @@ service branch stays as the unified default with the full 9-FC
 capability surface over the shared `RequestHandler` core, plus a
 bounded read (the socket client read is unbounded — D-13c shape)
 (same shape as D-14 dns, D-15 syslog, D-20 ftp, D-22 snmp).
+
+
+### telnet (2026-12-07, branch state = Phase 8 working tree, machine: local mac / Darwin 25.6)
+
+Workload: telnet is a stream protocol (no transactions) — the A/B is an
+ECHO round-trip stream: 400 × 256-byte text chunks (plain ASCII, no
+IAC bytes) per run, the server gateway (echo enabled by default)
+reflects each chunk, the client times send → full-echo arrival; 20
+warmup; 5 measured runs; loopback TCP; identical peer per direction
+(client A/B: the socket-branch `TelnetServer` peer; server A/B: the
+socket-branch `TelnetClient` peer — cost cancels). The harness stays
+in the suite as `TransportEvaluationTest` (D-20/D-22/D-23 precedent,
+tag `transport-eval`) — rerunnable; this table is the 2026-12-07 run.
+
+| branch | throughput (exchanges/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB) |
+|--------|---------------------------|----------|----------|------------|--------------|-------------|
+| socket-client (A) | **31501.33** (12072.34–36061.08) | 0.03 (0.03–0.08) | 0.06 (0.04–0.24) | 0 | 0 | +6.82…+7.86 steady |
+| service-client (B) | **18876.61** (9845.01–19044.56) | 0.05 (0.05–0.08) | 0.10 (0.08–0.30) | 0 (r1 +8) | 0 (r1 +8) | +11.01…+13.11 steady |
+| socket-server (A) | **31385.27** (28522.79–35445.93) | 0.03 (0.03–0.03) | 0.08 (0.04–0.09) | 0 | 0 | +6.82…+7.86 steady |
+| service-server (B) | **17353.55** (9733.59–18855.21) | 0.05 (0.05–0.09) | 0.10 (0.08–0.26) | 0 (r1 +1) | 0 (r1 +1) | +12.58…+14.16 (r4 −215.01 = GC noise) |
+
+Δ throughput B vs A: client **−40.1%** (≈1.67× in the socket branch's
+favor; the socket branch leads in every run of every metric — the
+service-client ramp 9845 → 19045 over r1–r5 is the JIT-warm
+selector-dispatch path), server **−44.7%** (≈1.81×; every run
+socket-better, no overlap question — socket min 28523 > service max
+18855). p50: 0.05/0.03 ms in both directions; p99: 0.10/0.06 ms
+(client), 0.10/0.08 ms (server) — the socket branch better in every
+run of every metric in both directions. The magnitudes are smaller
+than the request/response modules (modbus ~1.7–2.0×, snmp ~1.5–2.2×)
+because the push pipeline has no parked request/response loop — only
+the per-exchange selector hop. Keep-both threshold (>10% sustained in
+the socket branch's favor): **MET in both directions**.
+**Decision D-24: keep both** — same shape as D-14 (dns), D-15
+(syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus); the service branch
+stays the unified default (manager-driven lifecycle, no self-owned
+acceptor/reader threads, fail-fast terminal-type validation) and the
+socket branch the measured high-rate alternative. In-phase fixes:
+the socket client reader's missing `connection.flush()` (pure-text
+data never reached `onData` — the parser accumulates until flush/IAC)
+and the service server's up-front terminal-type validation (the
+socket branch's silent per-session death on an unregistered type is
+not replicated; terminal modules self-register in a static
+initializer, e.g. `VT100Terminal`).
 
 
 ## Phase checklist
@@ -1066,7 +1111,95 @@ bounded read (the socket client read is unbounded — D-13c shape)
     rows, 104 → 131), REQUIREMENTS (append-only Phase 7 entry), root
     REQUIREMENTS + COMPLIANCE + network/AGENTS.md (11 → 15 files).
 
-- ⬜ **Phase 8 — network/telnet/telnet-gateway** (no service class today — build it or justify)
+- ✅ **Phase 8 — network/telnet/telnet-gateway** (2026-12-07, keep-both D-24)
+  - 8.1 characterize (2026-12-07):
+    - **Socket branch (thin)**: `TelnetClient` — `new Socket()` + bounded
+      connect (builder `connectTimeout`, default 5 s; optional local bind
+      address), `SO_TIMEOUT` 30 s, keepalive; a daemon platform reader
+      thread (`telnet-client-reader`) loops blocking `read` →
+      `connection.feed(slice)`; auto-negotiation wiring
+      (onNegotiate → `GatewayNegotiator.negotiate` → raw `IAC cmd opt`
+      write); `onData` callbacks; `send`/`sendNegotiate`/DM via the shared
+      `TelnetConnection`. `TelnetServer` — `new
+      ServerSocket(port, backlog[, bindAddr])`, `SO_TIMEOUT` 1 s
+      (shutdown polling), platform acceptor thread; per session:
+      `SO_TIMEOUT` sessionTimeout (default 60 s), keepalive,
+      `TelnetGateway.forTerminal(TerminalFactory.create(terminalType,
+      default vt100))` + writer → socket stream, per-session daemon reader
+      thread, `TelnetSession` wrapper (exposes socket/gateway/terminal),
+      `connectionHandlers` + `sessionListeners`.
+    - **Core is ALREADY transport-agnostic — NO extraction needed**
+      (cleanest phase so far, zero socket-branch diff): `TelnetConnection`
+      (telnet-base: byte[] `feed` + `Consumer<byte[]>` writer + four
+      callbacks; RFC 854 parser state machine; IAC doubling on send — zero
+      socket dependency) and `TelnetGateway` (telnet-gateway:
+      feed/send + all 7 negotiation handlers + sealed event hierarchy —
+      byte-array based, zero socket dependency). The socket layer is only
+      the acceptor/reader threads + stream plumbing around them.
+    - **No service class exists at all** (unlike modbus/snmp, which had
+      stubs) → BUILD (PLAN Phase 8: "build it or justify" — nothing to
+      justify; the core invites the service branch).
+    - **Blast radius**: no production references to telnet-gateway
+      classes outside the module (only `interop-tests`, which is the
+      local-only `interop-rest` group — no CI job — 30 tests vs external
+      telnetd); the socket-branch surface stays stable for it.
+    - **Tests**: gateway 62 tests in 1 file; siblings untouched this
+      phase (base 60/5, negotiation 104/9).
+    - **Eval workload**: telnet is a stream protocol (no transactions) —
+      the A/B measures ECHO round trips: the client sends a 256-byte text
+      chunk, the server gateway (echo enabled by default) reflects it,
+      the client times send → full-echo arrival. Both branches are push
+      pipelines here (no parked request/response loop) — a different shape
+      than the request/response modules; the A/B shows what the selector
+      hop costs on pure streaming.
+    - **L2**: the shared core (`TelnetConnection`) over the service
+      module's in-memory `ByteTransport` pair (no DataChannel-level
+      in-memory implementation exists; the L3 rig covers the real
+      pipeline datapath).
+  - ✅ 8.2 extraction — N/A (core already transport-agnostic: `TelnetConnection`
+    byte[] feed + `Consumer<byte[]>` writer; `TelnetGateway` feed/send — zero
+    socket dependency). One in-phase socket-branch BUG FIX: the
+    `TelnetClient` reader loop called `connection.feed` without
+    `connection.flush` — the parser accumulates data until flush/IAC,
+    so pure-text data never reached the `onData` callbacks (caught by
+    the L3 E2E pre-fix; feed+flush added — behavior-only, delivery
+    strictly increased)
+  - ✅ 8.3 service branch (2026-12-07): `TelnetClientService` = non-blocking
+    `SocketChannel` → `TcpDataChannel` → `PipelineByteTransport` → own
+    `TelnetConnection` (the shared transport-agnostic core) wired exactly
+    like the socket client (auto-negotiation, data/command/subnegotiation
+    callbacks); onRead feeds the connection directly (feed+flush — the
+    pipeline-codec contract, ring outbound-only). `TelnetServerService` =
+    `ServerSocketChannel` → `ServerDataChannel` →
+    `ctx.registerServerChannel` + pipeline handler; per-client
+    `ClientState` (transport + per-client `TelnetGateway` over a fresh
+    `TerminalFactory` terminal + active flag) created from BOTH onConnect
+    and first onRead (D-16); onRead feeds the gateway (the same call the
+    socket branch's per-session reader thread makes); responses via
+    `transport.send` drained in onWrite; fail-fast terminal-type
+    validation in `doConnect`; `onSession`/`onDisconnected` callbacks
+    mirror the socket server's handler surface. New `lego-flow-service`
+    dependency (pom + build.gradle, in sync)
+  - ✅ 8.4 layered tests (2026-12-07): L2 `TelnetConnectionPairTest`
+    (3: IAC-escape round trip, negotiation exchange, TTYPE subnegotiation
+    over the in-memory `ByteTransport` pair); service-class unit suites
+    (7+8: builder, state, descriptor, bounded-failure pointer); L3
+    `TelnetServiceBranchE2ETest` (8: echo round trip incl. the RFC 856
+    CRLF→LF text-mode normalization, IAC byte survival, DM sync, TTYPE
+    subnegotiation, two concurrent sessions, session teardown via
+    `onDisconnected`, bounded connect failure, 4 KB chunk); A/B
+    `TransportEvaluationTest` (4, tag `transport-eval`). Module: 62 → 92
+    tests in 6 files, all green
+  - ✅ 8.5 A/B evaluation + decision D-24 (KEEP BOTH): both directions,
+    socket leads every run of every metric (client ≈1.67×, server
+    ≈1.81×; table above); harness KEPT (D-20/D-22/D-23 precedent);
+    resource deltas ≈ 0 (steady-state, no leak signal)
+  - ✅ 8.6 docs cycle + regression + commit (2026-12-07): gateway
+    README/AGENTS (service branch, transport branches, bug-fix notes,
+    count 62 → 92), module doc/ARCHITECTURE + COMPLIANCE + REQUIREMENTS,
+    root REQUIREMENTS + COMPLIANCE, network/AGENTS.md (telnet rows were
+    missing entirely — added base/negotiation/gateway); full `./gradlew
+    test` graph + `mvn install -pl '!benchmarks'` verified
 - ⬜ **Phase 9 — database/mysql** (client socket-only today)
 - ⬜ **Phase 10 — database/postgresql**
 - ⬜ **Phase 11 — database/redis** (server socket-only; bound `RedisClient.connect()` probe while in)

@@ -138,6 +138,17 @@
 | LinemodeActiveEvent | Record | LINEMODE activated | — |
 | LinemodeInactiveEvent | Record | LINEMODE deactivated | — |
 
+## Transport Branches (D-24: keep both)
+
+| Branch | Component | Datapath | Status |
+|--------|-----------|----------|--------|
+| Direct socket | `TelnetClient` | `java.net.Socket` streams → `TelnetConnection` (feed + flush) | ✅ Implemented — measured high-rate alternative (≈1.67× client / ≈1.81× server on the echo-stream A/B) |
+| Direct socket | `TelnetServer` | `java.net.Socket` per session → `TelnetGateway` (virtual thread per session) | ✅ Implemented |
+| DP/DF/service | `TelnetClientService` | `TcpDataChannel` → `PipelineByteTransport` → own `TelnetConnection` (bounded connect 5 s / read 30 s) | ✅ Implemented — unified default |
+| DP/DF/service | `TelnetServerService` | `ServerDataChannel` on the manager → per-client `TelnetGateway` via `TelnetServerChannelHandler` | ✅ Implemented — unified default; fail-fast terminal-type validation |
+
+The evaluation evidence and the decision live in [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md) (D-24; `TransportEvaluationTest`, tag `transport-eval`, KEPT in the suite).
+
 ## Known Limitations
 
 ### Single-Connection Scope
@@ -186,4 +197,4 @@ calls to reduce the number of render → send cycles.
 
 ---
 
-**Last Updated**: 2026-08-18
+**Last Updated**: 2026-12-07

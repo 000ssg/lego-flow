@@ -25,6 +25,15 @@ network/                         <- parent POM (lego-flow-network)
   cluster/                       <- Multi-node clustering (aggregator)
     core/                        <- Cluster membership, events, lifecycle
     discovery/                   <- DNS-SD/mDNS peer discovery
+  terminals/                     <- Terminal emulators (aggregator)
+    terminals-base/              <- Terminal SPI, TerminalConfig, TerminalFactory
+    vt52/ vt100/ vt200/ vt400/ vt500/   <- VT-series emulators
+    ansi/ xterm/                 <- ANSI / xterm emulators
+    tn3270/ tn5250/              <- Mainframe terminal emulators
+  telnet/                        <- Telnet protocol (aggregator)
+    telnet-base/                 <- TelnetConnection, TelnetParser, commands, options
+    telnet-negotiation/          <- OptionNegotiator + option handlers
+    telnet-gateway/              <- TelnetGateway protocol ↔ terminal bridge (both transport branches)
 ```
 
 ## Parent Chain
@@ -43,6 +52,10 @@ lego-flow (root)
       -> lego-flow-cluster (network/cluster/pom.xml)
           -> lego-flow-cluster-core (network/cluster/core/pom.xml)
           -> lego-flow-cluster-discovery (network/cluster/discovery/pom.xml)
+      -> lego-flow-terminals (network/terminals/pom.xml)
+          -> lego-flow-terminals-base, lego-flow-vt52, lego-flow-vt100, lego-flow-vt200, lego-flow-vt400, lego-flow-vt500, lego-flow-ansi, lego-flow-xterm, lego-flow-tn3270, lego-flow-tn5250
+      -> lego-flow-telnet (network/telnet/pom.xml)
+          -> lego-flow-telnet-base, lego-flow-telnet-negotiation, lego-flow-telnet-gateway
 ```
 
 ## Test Counts
@@ -57,6 +70,11 @@ lego-flow (root)
 | modbus | 15 |
 | ssh | 89 |
 | ftp | 30 |
+| telnet-base | 5 |
+| telnet-negotiation | 9 |
+| telnet-gateway | 6 |
+| terminals-base | 12 |
+| terminals (emulators: vt52…xterm, tn3270, tn5250) | 14 |
 | cluster/core | 13 |
 | cluster/discovery | 10 |
 

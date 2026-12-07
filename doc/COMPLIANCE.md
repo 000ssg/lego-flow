@@ -52,6 +52,7 @@ The compliance pattern requires:
 | XMPP | ✅ XmppServerService | ✅ XmppServerChannelHandler | ✅ XmppClientService | ✅ XmppClientChannelHandler | Chat protocol, server added |
 | AMQP | ✅ AmqpContainerService | ✅ AmqpContainerChannelHandler | ✅ AmqpClientService | ✅ AmqpClientChannelHandler | Message broker + client |
 | Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol; keep-both (D-23) — direct-socket `ModbusClient`/`ModbusServer` retained as the measured high-rate alternative over the shared `ModbusClient`/`RequestHandler` core |
+| Telnet | ✅ TelnetServerService | ✅ TelnetServerChannelHandler | ✅ TelnetClientService | ✅ TelnetClientChannelHandler | Terminal bridge (gateway over `TerminalFactory`); keep-both (D-24) — direct-socket `TelnetClient`/`TelnetServer` retained as the measured high-rate alternative over the shared `TelnetConnection`/`TelnetGateway` core |
 | PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ (client via DB) | — | Database server wrapper |
 
 ### Server-Only Compliant

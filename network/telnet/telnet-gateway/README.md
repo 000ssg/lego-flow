@@ -1,5 +1,11 @@
 # Lego Flow Telnet — Gateway
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-92-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0--SNAPSHOT-blue.svg)]()
+
 Bridges Telnet protocol to terminal emulators.
 
 ## Features
@@ -15,6 +21,7 @@ Bridges Telnet protocol to terminal emulators.
 - Auto-flush on `feed()` — data flows through immediately
 - Accessor methods for all handler components
 - Custom negotiator support
+- **DP/DF/service branch** — `TelnetClientService` / `TelnetServerService` on the service-manager `DataChannel` pipeline, sharing the exact same `TelnetConnection` / `TelnetGateway` core as the socket branch (D-24: keep both — the socket branch is the measured high-rate alternative, ≈1.7× client / ≈1.8× server on the echo-stream workload)
 
 ## Gateway Events (Sealed Interface)
 
@@ -68,6 +75,8 @@ gateway.addListener(event -> {
 
 ## Quick Start
 
+### Gateway (shared by both transport branches)
+
 ```java
 TerminalConfig config = TerminalConfig.builder()
         .rows(24).cols(80).build();
@@ -96,6 +105,43 @@ gateway.addListener(event -> {
 });
 ```
 
+### Service branch (DP/DF/service)
+
+```java
+// The vt100 terminal module self-registers with TerminalFactory in a
+// static initializer — load its class before creating a server session:
+Class.forName("ssg.legoflow.network.terminals.vt100.VT100Terminal");
+
+// Server on the service manager — no self-owned acceptor/reader threads
+var server = TelnetServerService.builder("0.0.0.0", 0)
+        .name("telnet-server")
+        .terminalType("vt100")
+        .build();
+server.connect(ctx);
+
+// Client on the service manager — same callbacks as TelnetClient
+var client = TelnetClientService.builder("127.0.0.1", server.localPort())
+        .name("telnet-client")
+        .connectTimeout(5000)
+        .readTimeout(30000)
+        .build();
+client.connect(ctx);
+client.onData(data -> System.out.println("peer: " + new String(data)));
+client.send("Hello telnet\r\n".getBytes());
+```
+
+### Socket branch (high-rate alternative)
+
+```java
+try (TelnetClient client = TelnetClient.builder()
+        .connect("localhost", 23)
+        .build()) {
+    client.start();
+    client.onData(data -> System.out.println("peer: " + new String(data)));
+    client.send("Hello telnet\r\n".getBytes());
+}
+```
+
 ## Null Safety
 
 ```java
@@ -117,6 +163,8 @@ TelnetGateway.forTerminal(null); // Throws NullPointerException
 | ANSI | `ANSITerminal` | ANSI X3.64 standard |
 | XTERM | `XTERMTerminal` | 256-color, true color, mouse tracking, clipboard |
 
+Terminal modules register their types with `TerminalFactory` in a static initializer — the terminal class must be loaded before `TerminalFactory.create(type)` can build it.
+
 ## Supported Telnet Options
 
 | Option | Code | RFC | Handler |
@@ -132,14 +180,25 @@ TelnetGateway.forTerminal(null); // Throws NullPointerException
 | TERMINAL_SPEED | 32 | RFC 1079 | `SpeedHandler` |
 | NEW_ENV | 252 | RFC 1408 | `NewEnvHandler` |
 
-## Architecture
+## Transport Branches
+
+Both branches share one core; only the byte path differs (D-24):
+
+| Branch | Client | Server | Byte path |
+|--------|--------|--------|-----------|
+| Direct socket (high-rate) | `TelnetClient` (reader thread) | `TelnetServer` (virtual thread per session) | `java.net.Socket` streams; feed+flush into the shared `TelnetConnection` / `TelnetGateway` |
+| DP/DF/service (unified default) | `TelnetClientService` | `TelnetServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelineByteTransport` → the same shared core (the manager's selector drives the channel; per-client `TelnetGateway` on the server) |
+
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-24).
+
+## Package Structure
 
 ```
-Remote Peer ←→ [Telnet Connection] ←→ [Gateway] ←→ [Terminal Emulator]
-                    ↑                          ↑
-              IAC stripping               IAC escaping
-              Option negotiation          Auto ECHO/TTYPE/NAWS
-              Subnegotiation              Binary/Linemode/NewEnv
+- ssg.legoflow.network.telnet.gateway/
+    - TelnetGateway — protocol ↔ terminal bridge (shared core)
+    - TelnetClient / TelnetServer — socket branch
+    - service/ — TelnetClientService + TelnetClientChannelHandler,
+      TelnetServerService + TelnetServerChannelHandler (service branch)
 ```
 
 ## Demos
@@ -156,3 +215,7 @@ mvn test -pl demos -Dtest="**/telnet/**"
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Development Guide](AGENTS.md)
+
+---
+
+**Part of the [Lego Flow](../../../README.md) framework.**
