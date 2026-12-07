@@ -2,22 +2,65 @@
 
 ## Module Purpose
 
-Implements LDAP v3 (RFC 4511) from scratch, providing BER codec for all protocol operations, DN parsing, search filter parsing, client, and server with pluggable directory backend.
+Implements LDAP v3 (RFC 4511) from scratch, providing BER codec for all protocol operations, DN parsing, search filter parsing, a stream-based client core, and the service-branch client/server with pluggable directory backend.
 
 ## Layer Structure
 
 ```mermaid
 graph TD
-    L1["Client / Server<br/>(LdapClient, LdapServer, DirectoryBackend)"]
+    L1["Service Branch<br/>(LdapClientService, LdapService)"]
+    L1b["Transport-Agnostic Core<br/>(LdapClient, LdapRequestDispatcher)"]
     L2["Controls<br/>(PagedResults, Sort)"]
     L3["Protocol<br/>(17 operation records, LdapMessage, LdapResult)"]
     L4["Codec<br/>(LdapCodec BER, LdapFilterCodec)"]
     L5["DN / Filter<br/>(DnParser, FilterParser)"]
     L6["network-common<br/>(BER/ASN.1 primitives)"]
 
-    L1 --> L2 --> L3 --> L4 --> L6
+    L1 --> L1b --> L2 --> L3 --> L4 --> L6
     L3 --> L5
 ```
+
+## Transport Branches
+
+The module runs on the **service channel pipeline only**. The former
+direct-socket branch was A/B-evaluated and removed (decision D-21,
+`doc/plans/enforce_dpdf/WIP.md`): on a single persistent connection the
+service branch led on every metric (median throughput 10589.71 vs
+9663.98 searches/s; p99 0.17 vs 0.35 ms — better in every run), so no
+keep-both condition was met.
+
+```mermaid
+graph LR
+    subgraph Client
+        TC["TcpDataChannel<br/>(manager pipeline)"] --> PT["PipelineLdapTransport"]
+        PT --> SA["ByteTransportStreamAdapter<br/>(service module)"]
+        SA --> LC["LdapClient<br/>fromStreams(in, out)"]
+    end
+    subgraph Server
+        SD["ServerDataChannel<br/>(manager selector)"] --> SH["LdapServerServiceHandler"]
+        SH --> CT["LdapCodec<br/>accumulator (inbound)"]
+        SH --> RD["LdapRequestDispatcher"]
+        CT --> RD
+        RD --> PT2["PipelineLdapTransport<br/>(ring, outbound)"]
+        PT2 --> SD
+    end
+    LC <-->|"BER TLV over loopback/TCP"| SH
+```
+
+Branch properties:
+
+- **Client**: `LdapClientService` opens a non-blocking `SocketChannel`,
+  registers a `TcpDataChannel` on the manager pipeline, then exposes the
+  stream-based core via `LdapClient.fromStreams`. Bounded connect
+  (`connectTimeout`, default 5 s) and read timeout (default 30 s).
+- **Server**: `LdapService` binds a non-blocking `ServerSocketChannel`
+  onto the manager's selector; `LdapServerServiceHandler` keeps per-client
+  state (transport + codec) in a `ConcurrentHashMap` with idempotent
+  creation from `onConnect` and first `onRead`.
+- **Ring outbound-only**: inbound data feeds the `LdapCodec` accumulator
+  directly from `onRead` (the pipeline-codec contract); the transport
+  ring carries responses only. Feeding inbound bytes into the ring as
+  well would accumulate data nothing consumes.
 
 ## Key Abstractions
 
@@ -46,7 +89,30 @@ Key properties:
 - **Batch extraction**: `decodeStream` returns a `List<LdapMessage>` because multiple complete messages may arrive in a single read
 - **Reuses tryDecode**: the loop delegates to existing `tryDecode()` which checks BER tag + length before attempting full decode
 - **Empty list is normal**: indicates accumulated data does not yet contain a complete TLV
-- **Contract with transport**: `ProcessingThread` passes a single read's worth of data; the codec handles BER boundary detection and reassembly
+- **Contract with transport**: the channel handler passes each read chunk to `decodeStream`; the codec handles BER boundary detection and reassembly
+
+### LdapClient (stream-based core)
+Transport-agnostic client over an `InputStream`/`OutputStream` pair —
+the only construction path is `LdapClient.fromStreams`. Operation methods
+(bind, search, searchPaged, compare, add, delete, modify, modifyDn,
+unbind) send the BER-encoded request and read the response TLV(s).
+`close()` closes both streams, which closes the underlying transport.
+
+### LdapRequestDispatcher (server core)
+Transport-agnostic request dispatch: `List<LdapMessage> handle(LdapMessage)`
+answers each sealed `LdapProtocolOp` against the `DirectoryBackend`
+(search fans out one message per entry plus `SearchResultDone`; unknown
+operations answer `UNWILLING_TO_PERFORM`). Request controls are echoed
+on the response.
+
+### LdapClientService / LdapService
+The service-branch lifecycle wrappers (see Transport Branches). The
+client registers its channel on the manager pipeline and bridges
+pipeline events to `PipelineLdapTransport`; the server registers a
+`ServerDataChannel` and installs `LdapServerServiceHandler` on the
+channel pipeline. Both expose `createChannelHandler()` for pipeline
+inspection and follow the service lifecycle (connect/disconnect,
+statistics, dependencies, priority).
 
 ### LdapProtocolOp (sealed)
 Sealed interface with 17 permitted record implementations covering all LDAP operations:
@@ -79,18 +145,22 @@ Top-level message record: `messageId` + `protocolOp` + `controls`.
 | `dn` | DistinguishedName, Rdn, DnParser, DnParseException |
 | `filter` | SearchFilter (sealed hierarchy), FilterParser, FilterParseException |
 | `control` | LdapControl, PagedResultsControl, SortControl |
-| `client` | LdapClient, LdapClientException |
-| `server` | LdapServer, DirectoryBackend, InMemoryDirectoryBackend |
+| `client` | LdapClient (stream-based core), LdapClientException |
+| `server` | LdapRequestDispatcher, DirectoryBackend, InMemoryDirectoryBackend |
+| `service` | LdapClientService, LdapService, LdapClientServiceHandler, LdapServerServiceHandler |
+| `transport` | LdapTransport SPI, PipelineLdapTransport, InMemoryLdapTransport (D-5 four-queue pair) |
 
 ## Thread Safety Model
 
 - **LdapCodec static methods**: stateless, thread-safe
 - **LdapCodec instance**: single-owner, not thread-safe (owned by one pipeline/connection)
+- **LdapRequestDispatcher**: stateless beyond the `DirectoryBackend`; shared across all client channels
+- **LdapServerServiceHandler**: per-client state (transport + codec) in a `ConcurrentHashMap`, created idempotently (D-16)
 - **InMemoryDirectoryBackend**: ConcurrentHashMap for thread-safe entry storage
-- **LdapServer**: virtual threads for connection handling
 
 ## Dependencies
 
+- `lego-flow-service` — service channel pipeline (service branch)
 - `network-common` — shared BER/ASN.1 codec (BerEncoder, BerDecoder, BerTag, BerLength, Asn1* types)
 - `slf4j-api` — logging
 

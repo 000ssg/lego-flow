@@ -50,13 +50,13 @@ lego-flow (root)
 | Module | Test Files |
 |--------|------------|
 | common | 9 |
-| dns | 40 |
-| ldap | 19 |
+| dns | 43 |
+| ldap | 20 |
 | snmp | 23 |
-| syslog | 18 |
+| syslog | 19 |
 | modbus | 11 |
 | ssh | 89 |
-| ftp | 37 |
+| ftp | 30 |
 | cluster/core | 13 |
 | cluster/discovery | 10 |
 

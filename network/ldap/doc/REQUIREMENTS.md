@@ -90,3 +90,64 @@
 | Files created/modified | 1 |
 | Lines added/removed | +97 / -0 |
 | Tests added | 0 (total: 205) |
+
+---
+
+## 2026-12-07: enforce_dpdf Phase 5 — service branch built, A/B evaluation, decision D-21 (service-prevailing)
+
+### Request
+Unify the module on the DP/DF/service paradigm (enforce_dpdf effort):
+keep the direct-socket branch only where a measured performance/resource
+delta justifies it; provide layered tests for both transport branches.
+
+### Change
+- `LdapClient` is now stream-based: socket factory methods
+  (`connect(String,int)`, `connect(InetSocketAddress)`, `fromSocket`)
+  removed; `fromStreams(InputStream, OutputStream)` is the only core
+  entry point. `LdapClientService` is the service-branch client
+  (`TcpDataChannel` → `PipelineLdapTransport` → shared
+  `ByteTransportStreamAdapter` → `fromStreams`); builder
+  `connectTimeout(long)`/`readTimeout(long)` close the capability gap
+  with the removed socket-branch SO_* settings.
+- `LdapRequestDispatcher` — new transport-agnostic server core: one
+  `List<LdapMessage> handle(LdapMessage)` for the sealed
+  `LdapProtocolOp` surface (bind, search, compare, add, delete, modify,
+  modifyDn, extended, unbind/abandon), shared by the service handler.
+- `LdapService` — real service-branch server (was a `Mode`-enum stub
+  delegating to the socket `LdapServer`): `ServerDataChannel` on the
+  manager's selector → `LdapServerServiceHandler`. Outbound is ring-only;
+  the codec accumulator is fed directly from `onRead` data (the
+  pipeline-codec contract). D-16 discipline: per-client state created
+  idempotently from `onConnect` and first `onRead`.
+- **Decision D-21: service-prevailing — the socket branch was removed.**
+  Measured (300 single-entry equality + 200 12-entry subtree searches
+  per run, one persistent connection, 5 runs, identical backend): median
+  throughput service 10589.71 vs socket 9663.98 searches/s (service
+  ~10% ahead); p99 0.17 vs 0.35 ms — better in every run; p50 0.09 vs
+  0.11 ms; vthread/OS delta 0. No keep-both condition met (PLAN §2
+  requires a sustained socket edge >10%). Removed: `LdapServer`,
+  `LdapService.Mode`/`getServer()`, `LdapChannelHandler`/
+  `LdapClientChannelHandler`, `LdapTransportStreamAdapter` (wrong SOTE
+  contract — the service module's adapter is canonical). The evaluation
+  harness `TransportEvaluationTest` was deleted after capture; numbers
+  live in the root `doc/plans/enforce_dpdf/WIP.md` measurement table.
+- In-phase re-points: `DemoLdapAll`/`DemoLdapAllTest` (server rig +
+  `LdapClientService`), `LdapInteropTest` (service branch; no
+  interop dependency-list change — both build files already list
+  lego-flow-ldap + lego-flow-service).
+- `InMemoryLdapTransport.createPair()` moved to the D-5 four-queue
+  wiring (two-queue let the async delivery thread reorder chunks);
+  its L2 suite now exercises the real pair (the pre-phase copy tested
+  the generic service-module `InMemoryTransport` by mistake).
+
+### Verification
+- 181/181 green (20 test files; was 205 / 19 files pre-effort — the
+  18 removed socket-branch E2E tests were ported to the service branch,
+  negative results included)
+- `LdapServiceBranchE2ETest` 5/5: full operation surface + negative
+  results + bounded connect failure (<5 s, no hang)
+- `InMemoryLdapTransportTest` 6/6 incl. the D-5 multi-chunk ordering
+  regression (complete BindRequest in 3-byte chunks under a concurrent
+  reader)
+- `DemoLdapAllTest` 1/1 green; shared-code regression: service 381,
+  ssh 872, dns 442, syslog 154, ftp 542, ldap 181 — all green

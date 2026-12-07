@@ -21,10 +21,16 @@ public final class InMemoryLdapTransport extends InMemoryByteTransport implement
      * Creates a connected pair of in-memory transports.
      */
     public static InMemoryLdapTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemoryLdapTransport(q1, q2);
-        var b = new InMemoryLdapTransport(q2, q1);
+        // Four distinct queues — one per direction (WIP.md D-5): sharing a
+        // queue between a transport's outbound and the peer's inbound makes
+        // the async delivery thread poll and re-offer the same queue,
+        // reordering multi-chunk streams under a concurrent reader.
+        var aIn = new LinkedBlockingQueue<ByteBuffer>();
+        var aOut = new LinkedBlockingQueue<ByteBuffer>();
+        var bIn = new LinkedBlockingQueue<ByteBuffer>();
+        var bOut = new LinkedBlockingQueue<ByteBuffer>();
+        var a = new InMemoryLdapTransport(aIn, aOut);
+        var b = new InMemoryLdapTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryLdapTransport[]{a, b};

@@ -10,8 +10,6 @@ import ssg.legoflow.network.ldap.protocol.*;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,11 +21,22 @@ import java.util.concurrent.atomic.AtomicInteger;
  * modify DN, and extended operations. Supports paged results via controls.
  *
  * <p>This client is thread-safe; operations synchronize on the connection.
- * Uses virtual threads for asynchronous I/O where appropriate.
+ *
+ * <p><b>Transport-agnostic core (enforce_dpdf Phase 5):</b> the client
+ * reads and writes through {@link InputStream}/{@link OutputStream} pairs;
+ * the DP/DF/service branch builds them from the service module's stream
+ * view over the channel pipeline ({@link #fromStreams}). A timeout-while-open
+ * read raises {@code SocketTimeoutException} and {@code -1} returns only on
+ * true EOF, mirroring {@code SO_TIMEOUT}. The direct-socket variant
+ * (blocking {@link Socket} + {@code LdapServer}) was removed on this
+ * branch — the A/B evaluation showed the service branch equal-or-better on
+ * every metric (WIP.md D-21).
  *
  * <p>Usage example:
  * <pre>{@code
- * try (var client = LdapClient.connect("ldap.example.com", 389)) {
+ * var service = LdapClientService.builder("ldap.example.com", 389).build();
+ * service.connect(ctx);
+ * try (var client = service.getClient()) {
  *     client.bind("cn=admin,dc=example,dc=com", "secret");
  *     var results = client.search("dc=example,dc=com",
  *             SearchScope.WHOLE_SUBTREE,
@@ -44,57 +53,28 @@ public final class LdapClient implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(LdapClient.class);
 
-    private final Socket socket;
     private final InputStream input;
     private final OutputStream output;
     private final AtomicInteger messageIdCounter = new AtomicInteger(0);
     private final Object lock = new Object();
     private volatile boolean closed;
 
-    private LdapClient(Socket socket) throws IOException {
-        this.socket = socket;
-        this.input = socket.getInputStream();
-        this.output = socket.getOutputStream();
+    private LdapClient(InputStream input, OutputStream output) {
+        this.input = input;
+        this.output = output;
     }
 
     /**
-     * Connects to an LDAP server.
+     * Creates a client over arbitrary byte streams — the seam the
+     * DP/DF/service branch plugs into (the service module's stream view
+     * over the channel pipeline).
      *
-     * @param host the server hostname
-     * @param port the server port (typically 389)
-     * @return the connected client
-     * @throws IOException if the connection fails
-     */
-    public static LdapClient connect(String host, int port) throws IOException {
-        return connect(host, port, 30_000);
-    }
-
-    /**
-     * Connects to an LDAP server with a timeout.
-     *
-     * @param host      the server hostname
-     * @param port      the server port
-     * @param timeoutMs the connection timeout in milliseconds
-     * @return the connected client
-     * @throws IOException if the connection fails
-     */
-    public static LdapClient connect(String host, int port, int timeoutMs) throws IOException {
-        Socket socket = new Socket();
-        socket.connect(new InetSocketAddress(host, port), timeoutMs);
-        socket.setSoTimeout(timeoutMs);
-        LOG.info("Connected to LDAP server at {}:{}", host, port);
-        return new LdapClient(socket);
-    }
-
-    /**
-     * Creates a client from an existing socket connection.
-     *
-     * @param socket the connected socket
+     * @param input  the inbound stream (server → client)
+     * @param output the outbound stream (client → server)
      * @return the client
-     * @throws IOException if stream creation fails
      */
-    public static LdapClient fromSocket(Socket socket) throws IOException {
-        return new LdapClient(socket);
+    public static LdapClient fromStreams(InputStream input, OutputStream output) {
+        return new LdapClient(input, output);
     }
 
     /**
@@ -346,7 +326,20 @@ public final class LdapClient implements AutoCloseable {
     public void close() throws IOException {
         if (!closed) {
             closed = true;
-            socket.close();
+            // Closing the pair covers both branches: socket streams close
+            // the socket; the service-branch stream view closes the
+            // channel transport.
+            try {
+                input.close();
+            } finally {
+                try {
+                    output.close();
+                } catch (IOException ignored) {
+                    // the input close (socket/transport teardown) already
+                    // took the connection down; do not mask a live error
+                    // with this one
+                }
+            }
             LOG.debug("LDAP connection closed");
         }
     }

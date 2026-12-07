@@ -7,7 +7,7 @@
 
 ## Module Purpose
 
-The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER codec for all protocol operations, DN parsing (RFC 4514), search filter parsing (RFC 4515), client, and server with pluggable directory backend.
+The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER codec for all protocol operations, DN parsing (RFC 4514), search filter parsing (RFC 4515), a stream-based client core, and the service-branch client/server with pluggable directory backend. The module runs on the service channel pipeline only (D-21, enforce_dpdf Phase 5 — the direct-socket branch was A/B-evaluated and removed; `doc/plans/enforce_dpdf/WIP.md`).
 
 ## Key Interfaces
 
@@ -16,8 +16,11 @@ The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER co
 - `LdapMessage` — top-level message: messageId + protocolOp + controls
 - `DnParser` / `DistinguishedName` — RFC 4514 DN parsing
 - `FilterParser` / `SearchFilter` — RFC 4515 search filter parsing
-- `LdapClient` — client with bind, search, modify, add, delete, compare, extended
-- `LdapServer` / `DirectoryBackend` — server with pluggable storage (InMemoryDirectoryBackend)
+- `LdapClient` — stream-based client core (`fromStreams`), with bind, search, modify, add, delete, compare, extended
+- `LdapClientService` — service-branch client on the manager pipeline (bounded connect timeout, read timeout)
+- `LdapService` — service-branch server on the manager's selector (pluggable `DirectoryBackend`)
+- `LdapRequestDispatcher` — transport-agnostic server core shared by the service handler
+- `PipelineLdapTransport` — BER-accumulator transport (ring outbound-only; inbound feeds the codec accumulator directly)
 
 ## Package Breakdown
 
@@ -28,8 +31,10 @@ The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER co
 | `dn` | Distinguished name parsing per RFC 4514 |
 | `filter` | Search filter sealed hierarchy and parser per RFC 4515 |
 | `control` | LDAP controls (paged results, sort) |
-| `client` | LDAP client operations |
-| `server` | LDAP server, directory backend interface, in-memory backend |
+| `client` | LdapClient stream-based core |
+| `server` | LdapRequestDispatcher, directory backend interface, in-memory backend |
+| `service` | LdapClientService / LdapService + channel handlers |
+| `transport` | LdapTransport SPI, PipelineLdapTransport, InMemoryLdapTransport (D-5 four-queue pair) |
 
 ## Stream-Oriented LdapCodec
 
@@ -39,7 +44,7 @@ The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER co
 
 The instance API handles TCP stream reassembly for BER-encoded messages. Unlike text-based protocols, LDAP uses BER TLV framing where the Length field determines message boundaries. `decodeStream` returns a `List<LdapMessage>` because multiple messages may arrive in a single read. An empty list means more data is needed.
 
-This follows the same accumulator pattern as `Http2FrameCodec`, `RtspCodec`, and `SipCodec`. The transport layer (`ProcessingThread`) passes raw read chunks; the codec handles BER boundary detection and reassembly. An instance is **not** thread-safe and should be owned by a single pipeline/connection.
+This follows the same accumulator pattern as `Http2FrameCodec`, `RtspCodec`, and `SipCodec`. The channel handler passes each read chunk to `decodeStream`; the codec handles BER boundary detection and reassembly. An instance is **not** thread-safe and should be owned by a single pipeline/connection.
 
 ## LDAP-Specific Conventions
 
@@ -55,9 +60,11 @@ All LDAP messages use APPLICATION-tagged BER structures as defined in the RFC 45
 - DN tests: parsing, formatting, RFC 4514 escaping edge cases
 - Filter tests: all filter types, nested expressions, RFC 4515 syntax
 - Protocol tests: LdapMessage construction, result codes
-- Client-server integration: full workflows against in-memory backend
-- Test count: 205
+- Client-server integration: `LdapServiceBranchE2ETest` — service client ↔ service server over loopback, full operation surface + negative results + bounded connect failure
+- Transport L2: `InMemoryLdapTransportTest` — the real four-queue pair (D-5), incl. multi-chunk ordering regression
+- Test count: 181 (20 test files)
 
 ## Dependencies
+- lego-flow-service (service channel pipeline)
 - network-common (shared BER/ASN.1 codec)
 - slf4j-api (logging)

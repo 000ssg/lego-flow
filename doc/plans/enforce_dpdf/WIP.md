@@ -32,9 +32,10 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-16 | 2026-12-06 | **The manager's accept path is NOT ordered with the first read — handlers must create per-client state idempotently.** `SelectableChannelManager.handleAccept` runs on the connection pool and registers the accepted client with `OP_READ` *before* firing `onConnect`; the client's first bytes are usually already buffered at accept time, so the selector thread can dispatch the first `fireRead` before `onConnect` finishes creating per-client state. Observed live (syslog TLS collector, sequence-numbered traces): the client hello was fed to the plain frame decoder as ciphertext — `tlsTransports`/`decoders` empty at first read, `onConnect`'s puts landing before or after depending on run (the window is the millisecond-scale `SslByteFilter` construction inside `onConnect`); plain collectors hide the race because their `computeIfAbsent` self-heals. A manager-level fix (fire `onConnect` before registering the key) fixed syslog but **broke the DNS server service branch deterministically**: `DnsServerServiceHandler.onConnect` runs the whole TCP exchange inline (blocking read on the pool thread) and its first `send()` relies on the key already being registered to arm `OP_WRITE` — unregistered, the write is never dispatched, the D-12 flush times out, the response is discarded ("Connection closed before message length"; `TransportEvaluationTest` bulk TCP queries failed the same way). Resolution: the manager keeps its order (registration before `fireConnect` — a de-facto contract the DNS handler depends on); **service-branch handlers create per-client state through the map's `computeIfAbsent` from BOTH `onConnect` and the first `onRead`**, so whichever event wins the race, the state exists exactly once (applied to the syslog TLS handler; the same discipline applies to any per-client state in any service-branch handler). The identical latent shape exists on the connectable branch (`interestOps(READ|WRITE)` before `fireConnect`) — benign for request/response protocols (a response cannot precede the query the `onConnect`-era code sends) and unobserved; not "fixed" in the manager for the same DNS reason. | sequence-numbered handler traces across runs (connect→read and read→connect orderings, empty maps, ciphertext-in-frame-decoder WARNs); DNS E2E failure after the manager reorder, green after the handler-side fix; `network/syslog/.../SyslogCollectorChannelHandler.java` (idempotent `ensureTlsTransport`), `network/dns/.../DnsServerServiceHandler.java` (the ordering dependency) |
 | D-17 | 2026-12-06 | **Two defects in the new TLS DF, both caught only by E2E — (a) an arrow-case `break` spun `decrypt` forever; (b) the transport's `send` enqueued plaintext unencrypted.** (a) In `SslByteFilter.decrypt` the `while (!engine.isInboundDone())` loop handled `BUFFER_UNDERFLOW` with `case ... -> { break; }` — in an arrow switch `break` exits the **switch**, not the loop: an incomplete record (any read smaller than a TLS record — e.g. the L1 test feeding one byte at a time) re-entered `unwrap` on the same data forever (100% CPU test worker, the whole suite parked). Fixed with a labeled `decrypt_loop` break. (b) `SslPipelineByteTransport.send` called `super.send(data)` directly — enqueuing **plaintext** on a TLS socket; the filter's `encrypt` was never invoked on the send path. The L1 suite drives the filter directly (correct in isolation), so the transport-level wiring bug was invisible until the cross-branch E2E (service sender → socket collector: server aborted on the unencrypted application data; service↔service: message never arrived). Fixed: `send` wraps through `filter.encrypt` and queues the record buffers in order. Lesson (recorded for later phases): a filter needs L1 tests **and** E2E through the transport — the transport's send/read edge is where the filter is actually wired, and "the filter is correct" does not imply "the transport uses the filter". | hung `:lego-flow-service:test` worker (101% CPU, `ps`-identified) + one-byte-at-a-time L1 repro; E2E failure modes (socket `TlsCollector` receiving nothing; service↔service latch timeouts with completed handshakes); `service/.../channel/SslByteFilter.java`, `SslPipelineByteTransport.java` |
 
-| D-18 | 2026-12-06 | **`PipelineByteTransport.receiveWithTimeout` violated socket read semantics: it filled the requested buffer or waited out the whole timeout.** The loop only returned on (a) full buffer, (b) deadline, or (c) drained-ring-with-EOF — so a line reader (BufferedReader asks for 8192) that got a complete 35-byte FTP reply (`331 … CRLF`) with the connection still open held the line in the ring and parked until the 30 s soTimeout — every control exchange on a persistent connection burned its full read timeout (observed live: `onRead n=35 → fetched n=35 ringNow=0`, then silence until the SOTE killed the login). One-shot protocols that close after the response (DNS-over-TCP) masked the defect via the EOF shortcut; request/response protocols on persistent connections (FTP, SMTP, IMAP — every later phase) hit it. Fixed: after a fetch, if the ring is drained, return the short read immediately (legal per `InputStream`; the caller's next `read()` blocks while the ring is empty — exactly `Socket.read()` + `SO_TIMEOUT`). Bulk fills are unchanged (fast path returns a full buffer when the ring can fill it). Contract documented on `ByteTransport.receiveWithTimeout`; pinned by `PipelineByteTransportShortReadTest` (5 tests: prompt short read, bulk fill, park-then-wake on the second read, full `readLine` exchange, timeout-while-empty still -1/SOTE). Regression: service 381, ssh 872, dns 442, syslog 154, ftp 542 green. | live trace of the FTP login (35-byte reply delivered, reader parked to the 30 s deadline, no PASS sent); `service/.../channel/PipelineByteTransport.java`, `ByteTransport.java`; `service/.../channel/PipelineByteTransportShortReadTest.java` |
+| D-18 | 2026-12-06 | **`PipelineByteTransport.receiveWithTimeout` violated socket read semantics: it filled the requested buffer or waited out the whole timeout.** The loop only returned on (a) full buffer, (b) deadline, or (c) drained-ring-with-EOF — so a line reader (BufferedReader asks for 8192) that got a complete 35-byte FTP reply (`331 … CRLF`) with the connection still open held the line in the ring and parked until the 30 s soTimeout — every control exchange on a persistent connection burned its full read timeout (observed live: `onRead n=35 → fetched n=35 ringNow=0`, then silence until the SOTE killed the login). One-shot protocols that close after the response (DNS-over-TCP) masked the defect via the EOF shortcut; request/response protocols on persistent connections (FTP, SMTP, IMAP — every later phase) hit it. Fixed: after a fetch, if the ring is drained, return the short read immediately (legal per `InputStream`; the caller's next `read()` blocks while the ring is empty — exactly `Socket.read()` + `SO_TIMEOUT`). Bulk fills are unchanged (fast path returns a full buffer when the ring can fill it). Contract documented on `ByteTransport.receiveWithTimeout`; pinned by `PipelineByteTransportShortReadTest` (5 tests: prompt short read, bulk fill, park-then-wake on the second read, full `readLine` exchange, timeout-while-empty still -1/SOTE). Regression: service 381, ssh 872, dns 442, syslog 154, ftp 542, amqp (pollFrame adapted, PipelineTransportFragmentationTest pins the contract), ldap 181 green. | live trace of the FTP login (35-byte reply delivered, reader parked to the 30 s deadline, no PASS sent); `service/.../channel/PipelineByteTransport.java`, `ByteTransport.java`; `service/.../channel/PipelineByteTransportShortReadTest.java`; `messaging/amqp/.../client/AmqpClient.java` (pollFrame sized-read loops) |
 | D-19 | 2026-12-06 | **A pipeline fires every event at every handler — control-side handlers on a dual-channel pipeline must be bound to their channel(s).** FTP's service pipeline carries the control channel *and* every per-transfer data channel (auxiliaries, Phase 4.5). The 4.6 draft left both control-side handlers unbound: the client's `FtpClientChannelHandler.onRead` fed *every* read on the pipeline into the **control** transport (the LIST output line landed in the control ring — stale reply line at QUIT in passive mode, immediate `parseReplyCode` failure in active), and the server's `FtpServerServiceHandler.ensureState` created a full control state (transport + session + a control loop that **sends the 220 greeting**) for *every* channel — accepted data clients got a rogue loop that greeted the data connection (a socket client read "220 … ready" off a RETR stream; another accepted data client crashed its state and saw 0 bytes). Fixed with channel-identity discipline: `FtpClientChannelHandler` guards on its one bound control channel (`setControlChannel`, identity compare); `FtpServerServiceHandler` skips `FtpServiceDataHandler.isDataChannel(ch)` (bridge installed, or local port still holding a pending accept — the accepted socket inherits the listener's bound port, which also covers the D-16 read-before-connect race); the data handler sits **first** in the server pipeline so its bridge/pending state exists before the control handler classifies. All six cross-branch E2E went red→green on this fix. Discipline for every later dual-channel protocol phase: **one handler per channel role, never a role per pipeline**. | E2E failure signatures (control ring receiving `-rw-r--r-- …` data lines; data connection receiving the 220 greeting); `network/ftp/.../service/FtpServiceDataHandler.java` (`isDataChannel`), `client/service/FtpClientChannelHandler.java`, `server/FtpServerServiceHandler.java`; `FtpServiceBranchE2ETest` 6/6 |
 | D-20 | 2026-12-06 | **ftp keeps BOTH transport branches** (PLAN.md §2 rule, keep-both): A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`: 300 NLST round trips — each a control command + a short-lived passive data connection — plus 10×256 KiB STOR uploads per run; 5 measured runs + 21 warmup; loopback, local mac Darwin 25.6; identical socket-branch `FtpServer` peer in both branches): **throughput socket 5341.68 (runs 3631.09–5536.02) vs service 432.99 (405.88–446.62) exchanges/s — Δ −91.9%, sustained in every run (−88.4% … −92.2%)** — far past the 10% keep-both threshold. p50 0.18 → 0.36 ms (2×, sub-millisecond both); **p99 0.30 → 60.75 ms (≈200×)** — the service branch's tail is the manager's 50 ms `select()` poll paid on *every* exchange, because FTP opens a fresh auxiliary data channel per transfer (the dual-channel cost this phase's mapping introduces). Resource deltas ≈ 0 (both branches vthreads/os-threads Δ 0 after r1; heap deltas GC-noise). FTP is the protocol of the effort where the service branch's per-transfer channel setup dominates (ssh/dns/syslog pay per *hop* or per *fallback*, ftp pays per *exchange*). Decision: keep both — the socket branch is the high-rate alternative; the service branch is the unified DP/DF default (and the bounded-on-both-ways path, D-13c). Service-branch FTPS remains the R-4 follow-up (mid-stream TLS insert via the shared TLS data filter). | `TransportEvaluationTest` (tag `transport-eval`, `network/ftp`); EVAL lines in test XML system-out (median + per-run table in the ftp measurement table below); commit 19a56f67 |
+| D-21 | 2026-12-07 | **ldap unifies on the DP/DF/service branch — the socket branch is REMOVED** (PLAN.md §2 rule, service-prevailing; the effort's first service-only outcome). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`, run 2026-12-07 pre-removal: 300 single-entry equality searches + 200 12-entry subtree scans per run on one persistent connection — the typical directory-access mix; 5 measured runs + 40 warmup; loopback, local mac Darwin 25.6; identical socket-branch `LdapServer` peer in both branches): **throughput socket 9663.98 (runs 4723.02–11789.21) vs service 10589.71 (5620.75–11608.84) searches/s — the service branch is ~10% FASTER at the median**; steady-state runs (r3–r5) overlap (9664–11789 vs 10590–11609). **p50 0.11 → 0.09 ms; p99 0.35 → 0.17 ms (2× better on the service branch, better in EVERY run: socket 0.17–0.46 vs service 0.14–0.37)** — unlike ftp, LDAP is single-channel and long-lived, so the manager's 50 ms select poll is never paid per exchange. Resource deltas ≈ 0 (both: vthreads/os-threads Δ 0 after r1; heap deltas GC-noise). No keep-both condition is met (the rule requires the socket branch to be >10% better sustained on throughput/threads/heap/p99 — here the service branch leads on every metric), and per the owner's directive ("if negligible then DP/DF/service MUST prevail and probably be the only implemented solution") the module is unified. Capability parity closed before removal: `LdapClientService` gained `connectTimeout(long)`/`readTimeout(long)` builder options (the removed socket factory exposed both). Removal blast radius (all re-pointed in-phase, PLAN §8): `LdapClient.connect`/`fromSocket` + `LdapServer` deleted; the shared core is `LdapClient.fromStreams` + `LdapRequestDispatcher`; `LdapClientServiceTest`-style unit tests rewritten; `LdapServiceBranchE2ETest` now the L3 layer (5 tests incl. negative results + bounded connect-failure); `InMemoryLdapTransport` pair moved to the D-5 four-queue pattern with a real L2 suite (the old copy tested the generic `InMemoryTransport`); `demos/DemoLdapAll` re-pointed to `LdapService`/`LdapClientService` (demo test green); `interop-tests` `LdapInteropTest` re-pointed to the service branch (no dependency-list change — interop already depends on both modules); the eval harness was deleted in-phase (its numbers are this table) per PLAN §3. | `TransportEvaluationTest` (tag `transport-eval`, `network/ldap` — run pre-removal, numbers below then harness deleted); EVAL lines in the test XML system-out (per-run table in the ldap measurement table below); Phase 5 checklist entries 5.1–5.6 |
 
 ## Measurement tables
 
@@ -97,6 +98,31 @@ the manager's 50 ms select poll paid on every transfer's auxiliary
 channel setup; the delta sits at exchange rates (thousands/s) a real FTP
 session (a few transfers per minute) never approaches, and the service
 branch remains the unified DP/DF default (bounded on both ways, D-13c).
+
+### ldap (2026-12-07, branch state = pre-removal, machine: local mac / Darwin 25.6)
+
+Workload: 300 single-entry equality searches + 200 12-entry subtree scans
+per run, all on ONE persistent connection (the typical directory-access
+mix — many small request/response round trips); 40 warmup; 5 measured
+runs. Identical socket-branch `LdapServer` peer in both branches (server
+cost cancels). LDAP is single-channel: no per-exchange channel setup —
+this is the protocol where the service branch's selector dispatch shows
+its best case.
+
+| branch | throughput (searches/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB, noisy) |
+|--------|-------------------------|----------|----------|------------|--------------|--------------------|
+| socket (A) | **9663.98** (4723.02–11789.21) | 0.11 | 0.35 | 0 | 0 | +23.6…+65.5 |
+| service (B) | **10589.71** (5620.75–11608.84) | 0.09 | 0.17 | 0 (r1: 9) | 0 (r1: 9) | −386.7…+77.2 |
+
+Δ throughput B vs A: **+9.6%** (service faster at the median; steady-state
+runs overlap). Δ p99 B vs A: 0.17 / 0.35 ms ≈ **2× in the service
+branch's favor** (better in every run: socket 0.17–0.46 vs service
+0.14–0.37). Keep-both threshold (>10% sustained in the socket branch's
+favor on any metric): **not met on any metric** — the service branch
+leads on every one.
+**Decision D-21: service-prevailing** — the module unifies on the
+DP/DF/service branch and the direct-socket variant is removed (the
+effort's first service-only outcome; PLAN.md §1/§2).
 
 ## Phase checklist
 
@@ -702,7 +728,81 @@ branch remains the unified DP/DF default (bounded on both ways, D-13c).
   - ✅ 4.8 A/B evaluation + decision D-20 (keep both) + docs (module
     ARCHITECTURE/COMPLIANCE/REQUIREMENTS + root REQUIREMENTS + CLAUDE.md
     counts) + commits (4.6+4.7: 19a56f67; 4.8: this entry's commit)
-- ⬜ **Phase 5 — network/ldap**
+- ✅ **Phase 5 — network/ldap** (2026-12-07)
+  - ✅ 5.1 characterize (2026-12-07):
+    - **Socket branch**: `LdapClient` (blocking `Socket` + `InputStream`/
+      `OutputStream`; full operation surface: bind/anonymous bind/search
+      +paged/compare/add/delete/modify/modifyDn/extended/abdand/unbind;
+      TLV reader = tag + length + content loop) and `LdapServer`
+      (`ServerSocket` + virtual-thread accept loop; per-client read loop;
+      dispatch switch inlined in `handleMessage`).
+    - **"Service branch" as-is = two stubs wrapping the socket branch**:
+      `LdapClientService.doConnect` called `LdapClient.connect` (a
+      blocking socket inside the service lifecycle!) with a fake
+      `LdapResult` callback (any inbound byte → `ok(0)`); `LdapService`
+      started the socket `LdapServer` in `doConnect` (plus a no-op
+      CLIENT mode and a raw-data callback). `LdapChannelHandler` /
+      `LdapClientChannelHandler` were pass-through pumps with no protocol
+      logic. The service branch did not exist.
+    - **Reusable infrastructure already present**: `LdapTransport` SPI
+      (= `ByteTransport`), `PipelineLdapTransport`, `InMemoryLdapTransport`
+      (two-queue legacy pair — D-5 fix in-phase), `LdapCodec.decodeStream`
+      (stateful accumulator — the service-module pipeline-codec pattern),
+      and the service module's `ByteTransportStreamAdapter` (the correct
+      SOTE/EOF stream seam; the module-local `LdapTransportStreamAdapter`
+      was a duplicate with the WRONG contract — `n <= 0 → -1` made a 5 s
+      idle timeout indistinguishable from EOF — removed, not fixed).
+    - **Core/branch split**: client core = the stream-based operation
+      loop (already transport-agnostic in shape — it reads/writes
+      streams, the socket only supplied them); server core = the
+      operation→backend→response mapping (inlined in the socket server);
+      wire format = BER TLV via `LdapCodec` (L1 golden tests exist).
+  - ✅ 5.2 core extraction (2026-12-07): `LdapClient` on
+    `fromStreams(InputStream, OutputStream)` (socket factories kept for
+    the in-phase A/B, removed in 5.5); `LdapRequestDispatcher` — the
+    server's operation→backend→response mapping as a shared
+    transport-agnostic class (socket server and service handler drive
+    the same dispatch, so the branches cannot drift)
+  - ✅ 5.3 service branch (2026-12-07): `LdapClientService` (real:
+    `TcpDataChannel` → `PipelineLdapTransport` → `ByteTransportStreamAdapter`
+    → `LdapClient.fromStreams`; bounded connect latch, D-16 connect-error
+    latch, markEof on peer close; `connectTimeout`/`readTimeout` builder
+    options for parity with the removed socket factory's surface);
+    `LdapService` (real server: `ServerDataChannel` on the manager's
+    selector, `LdapServerServiceHandler` — D-16 idempotent per-client
+    state from onConnect AND onRead, `LdapCodec` accumulator in `onRead`
+    (the pipeline-codec contract — the transport's ring is outbound-only;
+    feeding it too would leak inbound bytes), dispatch, `send` per
+    response, selector drains in `onWrite`); stubs `LdapService`/
+    `LdapClientService` rewritten in place (public API change documented);
+    `LdapChannelHandler`/`LdapClientChannelHandler`/`LdapTransportStreamAdapter`
+    deleted; `InMemoryLdapTransport` on the D-5 four-queue pair with a
+    real L2 suite (multi-chunk ordering regression, codec round trip over
+    the pair — the old test file tested the generic `InMemoryTransport`)
+  - ✅ 5.4 cross-branch E2E (2026-12-07, pre-removal):
+    `LdapServiceBranchE2ETest` 3/3 — service client ↔ socket server,
+    socket client ↔ service server, service ↔ service; full surface:
+    bind + anonymous bind, 4 search shapes (subtree/equality/single-level/
+    base+attributes), compare true+false, add→verify→delete→verify,
+    modify→verify, modifyDn, paged search (control round trip). Red→green
+    needed no transport fixes this phase — D-18 (short read) + the stream
+    adapter contract made the service client work first try
+  - ✅ 5.5 A/B evaluation + decision D-21 (SERVICE-PREVAILING — socket
+    branch REMOVED) + in-phase re-points (PLAN §8): `LdapClient.connect`/
+    `fromSocket` + `LdapServer` + `LdapClientServerTest` + the eval
+    harness deleted; `LdapServiceBranchE2ETest` now the L3 layer (5 tests:
+    full surface + 3 ported negative-result cases + bounded
+    connect-failure); `demos/DemoLdapAll` on `LdapService`/
+    `LdapClientService` (demo test green); `interop-tests`
+    `LdapInteropTest` on the service branch (no dependency change — the
+    interop build already depends on both modules; mirror rule holds);
+    capability parity: `LdapClientService.connectTimeout/readTimeout`
+  - ✅ 5.6 docs + commit: module README/AGENTS/doc×4 (service-branch-only
+    current state), root doc/COMPLIANCE.md handler row, network test
+    counts, root REQUIREMENTS.md, WIP.md (this entry + D-21 + ldap
+    measurement table); regression: ldap 181 green (20 files), demos
+    ldap demo green, full `./gradlew test` graph + `mvn install -pl
+    '!benchmarks'` verified
 - ⬜ **Phase 6 — network/snmp** (manager is socket-only today)
 - ⬜ **Phase 7 — network/modbus**
 - ⬜ **Phase 8 — network/telnet/telnet-gateway** (no service class today — build it or justify)

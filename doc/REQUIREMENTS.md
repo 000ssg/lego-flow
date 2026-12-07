@@ -2858,3 +2858,78 @@ implementations; the phase rebuilds them as the real service branch.
   `syslog` 154, `ftp` 542 (was 386 pre-effort) — all green.
 
 See WIP.md Phase 4, D-18, D-19, D-20, and the ftp measurement table.
+
+---
+
+## 2026-12-07: enforce_dpdf Phase 5 — network/ldap: service branch built, A/B evaluation, decision D-21 (service-prevailing — socket branch removed)
+
+### Context
+LDAP (RFC 4511) is a single-channel, long-lived protocol: one BER-TLV
+connection per client. The pre-phase "service" classes were stubs —
+`LdapService` held a `Mode` enum and delegated to the socket
+`LdapServer`; `LdapClientService` held a callback bag and delegated to
+the socket `LdapClient.connect(host, port)`. The reusable service-module
+infrastructure was already in place (the D-18-fixed `PipelineLdapTransport`
+and the shared `ByteTransportStreamAdapter` with the correct SOTE/EOF
+contract), so the phase built the branch, measured it against the socket
+branch, and applied the owner directive: a socket branch survives only
+with a sustained >10% performance edge — none exists.
+
+### Change
+- **Extraction** — `LdapClient` is now stream-based: socket factory
+  methods removed, `fromStreams(InputStream, OutputStream)` is the only
+  core entry point; `LdapRequestDispatcher` is the new transport-agnostic
+  server core (one `List<LdapMessage> handle(LdapMessage)` for the
+  sealed `LdapProtocolOp` surface, shared by the service handler).
+- **Service branch (real, not stubs)** — `LdapClientService`
+  (`TcpDataChannel` → `PipelineLdapTransport` → `ByteTransportStreamAdapter`
+  → `LdapClient.fromStreams`; builder `connectTimeout`/`readTimeout` close
+  the capability gap with the removed socket-branch SO_* settings) and
+  `LdapService` (`ServerDataChannel` on the manager's selector →
+  `LdapServerServiceHandler`; ring **outbound-only** — the codec
+  accumulator is fed directly from `onRead` data, the pipeline-codec
+  contract; feeding the ring too would leak inbound bytes). D-16
+  discipline: per-client state created idempotently from `onConnect`
+  and first `onRead`.
+- **Removal (D-21)** — socket branch deleted: `LdapServer`,
+  `LdapClient.connect(String,int)`/`connect(InetSocketAddress)`/
+  `fromSocket`, `LdapService.Mode`/`getServer()`,
+  `LdapChannelHandler`/`LdapClientChannelHandler`,
+  `LdapTransportStreamAdapter` (wrong SOTE contract, superseded by the
+  service-module adapter). In-phase re-points per PLAN §8: `DemoLdapAll`
+  and `DemoLdapAllTest` (server rig + `LdapClientService`),
+  `LdapInteropTest` (service branch; no interop dependency-list change —
+  lego-flow-ldap + lego-flow-service already listed in both build files).
+  `InMemoryLdapTransport.createPair()` moved to the D-5 four-queue
+  wiring (two-queue let the async delivery thread reorder chunks) and
+  its L2 suite now exercises the real pair.
+- **Decision D-21: service-prevailing** — first service-only outcome of
+  the effort. Measured (300 single-entry equality + 200 12-entry subtree
+  searches per run, one persistent connection, 5 runs, identical
+  `LdapServer`-equivalent backend): median throughput service 10589.71
+  vs socket 9663.98 searches/s (service ~10% ahead, steady-state runs
+  overlap); p99 0.17 vs 0.35 ms — better in every run; p50 0.09 vs 0.11
+  ms; vthread/OS delta 0. LDAP's single channel means the 50 ms select
+  poll never pays per exchange, so the service branch is strictly ahead
+  or equal on every metric — no keep-both condition met. The evaluation
+  harness `TransportEvaluationTest` was deleted after capture (PLAN §3:
+  numbers live in WIP.md; keep the reasoning in docs).
+
+### Verification
+- `network/ldap` 181/181 green (20 test files, after `mvn clean` —
+  the stale pre-removal `LdapClientServerTest` class had to be purged
+  from `target/test-classes`).
+- `LdapServiceBranchE2ETest` 5/5: full operation surface over the service
+  branch (bind, anonymous bind, 4 search shapes, compare, add/delete/
+  modify/modifyDn, paged control round trip) + negative results
+  (INVALID_CREDENTIALS, ENTRY_ALREADY_EXISTS, NO_SUCH_OBJECT) + bounded
+  connect failure (<5 s, no hang).
+- `InMemoryLdapTransportTest` 6/6 incl. the D-5 multi-chunk ordering
+  regression (complete BindRequest in 3-byte chunks under a concurrent
+  reader).
+- `DemoLdapAllTest` 1/1 green (in-house service-branch `LdapService`).
+- Cross-branch E2E pre-removal 3/3 — red→green needed no transport
+  fixes this phase: D-18 + the stream-adapter contract made it work
+  first try.
+
+See WIP.md Phase 5, D-16, D-18, D-21, and the ldap measurement table.

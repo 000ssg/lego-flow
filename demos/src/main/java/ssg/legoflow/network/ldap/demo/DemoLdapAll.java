@@ -5,20 +5,27 @@ import ssg.legoflow.network.ldap.filter.FilterParser;
 import ssg.legoflow.network.ldap.filter.SearchFilter;
 import ssg.legoflow.network.ldap.protocol.*;
 import ssg.legoflow.network.ldap.server.InMemoryDirectoryBackend;
-import ssg.legoflow.network.ldap.server.LdapServer;
+import ssg.legoflow.network.ldap.service.LdapClientService;
+import ssg.legoflow.network.ldap.service.LdapService;
+import ssg.legoflow.service.DefaultServiceContext;
+import ssg.legoflow.service.ServiceContext;
+import ssg.legoflow.service.manager.SelectableChannelManager;
+import ssg.legoflow.service.user.ServiceUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.io.IOException;
 import java.util.List;
 /**
  * Comprehensive demo of all LDAP module features.
  *
  * <h2>Server Configuration</h2>
- * <p><b>Preferred (default): In-house {@link LdapServer}</b> — No external dependencies.
- * Runs anywhere without installation. Supports LDAP v3 operations: bind (simple),
- * search (base/one/sub scope), add, modify, delete, compare, modify DN, and
- * extended operations. Uses {@link InMemoryDirectoryBackend} for zero-config setup.
- * Ideal for development, testing, CI/CD, and learning the LDAP protocol.</p>
+ * <p><b>Preferred (default): in-house service-branch
+ * {@link LdapService}</b> — no external dependencies. Runs anywhere
+ * without installation, driven by the channel manager's selector
+ * (enforce_dpdf D-21: the module is service-branch-only). Supports
+ * LDAP v3 operations: bind (simple), search (base/one/sub scope), add,
+ * modify, delete, compare, modify DN, and extended operations. Uses
+ * {@link InMemoryDirectoryBackend} for zero-config setup. Ideal for
+ * development, testing, CI/CD, and learning the LDAP protocol.</p>
  *
  * <p><b>Alternative: External OpenLDAP / Active Directory / 389 Directory Server</b> — Set
  * {@link #USE_EXTERNAL}{@code =true} and configure {@link #EXTERNAL_HOST}/{@link #EXTERNAL_PORT}.
@@ -33,9 +40,8 @@ import java.util.List;
  *
  * <h2>Switching</h2>
  * <p>The only code that changes when switching is the server lifecycle (start/stop)
- * and initial data population. All client code uses the same API regardless of backend.
- * When {@code USE_EXTERNAL=true}, the demo skips server creation and connects directly
- * to the configured host:port.</p>
+ * and initial data population. All client code uses the same {@link LdapClient}
+ * core regardless of backend, driven through the service branch.</p>
  *
  * <h2>Features Demonstrated</h2>
  * <ol>
@@ -57,7 +63,7 @@ public final class DemoLdapAll {
     private static final Logger LOG = LoggerFactory.getLogger(DemoLdapAll.class);
 
     // ============================= CONFIGURATION =============================
-    // Preferred: in-house LdapServer (no external dependencies, runs anywhere)
+    // Preferred: in-house LdapService (no external dependencies, runs anywhere)
     // Alternative: set USE_EXTERNAL=true and configure host/port for OpenLDAP/AD/389DS
     // =========================================================================
 
@@ -111,26 +117,67 @@ public final class DemoLdapAll {
         // Set up in-memory directory backend with sample data
         InMemoryDirectoryBackend backend = createDemoBackend();
 
-        try (LdapServer server = LdapServer.start(0, backend)) {
-            int port = server.port();
-            LOG.info("In-house LdapServer started on port {}", port);
-            return runAgainstServer("localhost", port);
+        var serverCtx = new DefaultServiceContext(ServiceUser.anonymous());
+        var serverManager = new SelectableChannelManager(serverCtx, 8192, 50);
+        serverCtx.setAttribute("channelManager", serverManager);
+        serverManager.startEventLoop();
+        try {
+            var server = LdapService.builder("127.0.0.1", 0).backend(backend).build();
+            server.connect(serverCtx);
+            int port = server.localPort();
+            LOG.info("In-house LDAP service server started on port {}", port);
+            try {
+                return runAgainstServer("localhost", port);
+            } finally {
+                server.disconnect(serverCtx);
+            }
+        } finally {
+            serverManager.stopEventLoop();
+            serverManager.close();
         }
     }
 
+    /**
+     * Runs every feature section against the server, each on its own
+     * service-branch client connection (a fresh rig per run).
+     */
     private static Results runAgainstServer(String host, int port) throws Exception {
-        boolean bind = demoSimpleBind(host, port);
-        int searchBase = demoSearchBase(host, port);
-        int searchOne = demoSearchOneLevel(host, port);
-        int searchSub = demoSearchSubtree(host, port);
-        boolean add = demoAddEntries(host, port);
-        boolean modify = demoModifyEntries(host, port);
-        boolean compare = demoCompare(host, port);
-        boolean modDn = demoModifyDn(host, port);
-        boolean delete = demoDeleteEntries(host, port);
+        var ctx = new DefaultServiceContext(ServiceUser.anonymous());
+        var manager = new SelectableChannelManager(ctx, 8192, 50);
+        ctx.setAttribute("channelManager", manager);
+        manager.startEventLoop();
+        try {
+            boolean bind = demoSimpleBind(ctx, host, port);
+            int searchBase = demoSearchBase(ctx, host, port);
+            int searchOne = demoSearchOneLevel(ctx, host, port);
+            int searchSub = demoSearchSubtree(ctx, host, port);
+            boolean add = demoAddEntries(ctx, host, port);
+            boolean modify = demoModifyEntries(ctx, host, port);
+            boolean compare = demoCompare(ctx, host, port);
+            boolean modDn = demoModifyDn(ctx, host, port);
+            boolean delete = demoDeleteEntries(ctx, host, port);
 
-        return new Results(bind, searchBase, searchOne, searchSub, add, modify,
-                delete, compare, modDn);
+            return new Results(bind, searchBase, searchOne, searchSub, add, modify,
+                    delete, compare, modDn);
+        } finally {
+            manager.stopEventLoop();
+            manager.close();
+        }
+    }
+
+    /**
+     * Opens a service-branch client for one demo section; the section's
+     * body runs with the attached {@link LdapClient} core.
+     */
+    private static void withClient(ServiceContext ctx, String host, int port,
+                                   java.util.function.Consumer<LdapClient> body) throws Exception {
+        var svc = LdapClientService.builder(host, port).build();
+        svc.connect(ctx);
+        try {
+            body.accept(svc.getClient());
+        } finally {
+            svc.disconnect(ctx);
+        }
     }
 
     // ======================== Backend Setup ==================================
@@ -199,14 +246,19 @@ public final class DemoLdapAll {
     /**
      * Demonstrates simple bind authentication with DN and password.
      */
-    static boolean demoSimpleBind(String host, int port) throws IOException {
+    static boolean demoSimpleBind(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 1. Simple Bind ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            BindResponse response = client.bind("cn=admin,dc=example,dc=com", "secret");
-            boolean success = response.result().resultCode() == LdapResultCode.SUCCESS;
-            LOG.info("Bind result: {}", response.result().resultCode());
-            return success;
-        }
+        boolean[] success = {false};
+        withClient(ctx, host, port, client -> {
+            try {
+                BindResponse response = client.bind("cn=admin,dc=example,dc=com", "secret");
+                success[0] = response.result().resultCode() == LdapResultCode.SUCCESS;
+                LOG.info("Bind result: {}", response.result().resultCode());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return success[0];
     }
 
     // ======================== 2. SEARCH (BASE SCOPE) ========================
@@ -214,22 +266,28 @@ public final class DemoLdapAll {
     /**
      * Demonstrates base scope search: retrieves a single entry by its exact DN.
      */
-    static int demoSearchBase(String host, int port) throws IOException {
+    static int demoSearchBase(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 2. Search (Base Scope) ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        int[] count = {0};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            SearchFilter filter = FilterParser.parse("(objectClass=*)");
-            List<SearchResultEntry> results = client.search(
-                    "uid=alice,ou=people,dc=example,dc=com",
-                    SearchScope.BASE_OBJECT, filter);
+                SearchFilter filter = FilterParser.parse("(objectClass=*)");
+                List<SearchResultEntry> results = client.search(
+                        "uid=alice,ou=people,dc=example,dc=com",
+                        SearchScope.BASE_OBJECT, filter);
 
-            LOG.info("Base search results: {} entries", results.size());
-            for (SearchResultEntry entry : results) {
-                LOG.info("  DN: {}", entry.objectName());
+                LOG.info("Base search results: {} entries", results.size());
+                for (SearchResultEntry entry : results) {
+                    LOG.info("  DN: {}", entry.objectName());
+                }
+                count[0] = results.size();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-            return results.size();
-        }
+        });
+        return count[0];
     }
 
     // ======================== 3. SEARCH (ONE LEVEL) =========================
@@ -241,22 +299,28 @@ public final class DemoLdapAll {
      * <p>
      * <b>Alternative: subtree search</b> — when you need to search nested OUs too.
      */
-    static int demoSearchOneLevel(String host, int port) throws IOException {
+    static int demoSearchOneLevel(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 3. Search (One Level) ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        int[] count = {0};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            SearchFilter filter = FilterParser.parse("(objectClass=person)");
-            List<SearchResultEntry> results = client.search(
-                    "ou=people,dc=example,dc=com",
-                    SearchScope.SINGLE_LEVEL, filter);
+                SearchFilter filter = FilterParser.parse("(objectClass=person)");
+                List<SearchResultEntry> results = client.search(
+                        "ou=people,dc=example,dc=com",
+                        SearchScope.SINGLE_LEVEL, filter);
 
-            LOG.info("One-level search results: {} entries", results.size());
-            for (SearchResultEntry entry : results) {
-                LOG.info("  DN: {}", entry.objectName());
+                LOG.info("One-level search results: {} entries", results.size());
+                for (SearchResultEntry entry : results) {
+                    LOG.info("  DN: {}", entry.objectName());
+                }
+                count[0] = results.size();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-            return results.size();
-        }
+        });
+        return count[0];
     }
 
     // ======================== 4. SEARCH (SUBTREE) ===========================
@@ -264,23 +328,29 @@ public final class DemoLdapAll {
     /**
      * Demonstrates subtree scope search with a complex filter expression.
      */
-    static int demoSearchSubtree(String host, int port) throws IOException {
+    static int demoSearchSubtree(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 4. Search (Subtree) ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        int[] count = {0};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            // Search for all person entries with a mail attribute
-            SearchFilter filter = FilterParser.parse("(&(objectClass=person)(mail=*))");
-            List<SearchResultEntry> results = client.search(
-                    "dc=example,dc=com",
-                    SearchScope.WHOLE_SUBTREE, filter);
+                // Search for all person entries with a mail attribute
+                SearchFilter filter = FilterParser.parse("(&(objectClass=person)(mail=*))");
+                List<SearchResultEntry> results = client.search(
+                        "dc=example,dc=com",
+                        SearchScope.WHOLE_SUBTREE, filter);
 
-            LOG.info("Subtree search results: {} entries", results.size());
-            for (SearchResultEntry entry : results) {
-                LOG.info("  DN: {}", entry.objectName());
+                LOG.info("Subtree search results: {} entries", results.size());
+                for (SearchResultEntry entry : results) {
+                    LOG.info("  DN: {}", entry.objectName());
+                }
+                count[0] = results.size();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-            return results.size();
-        }
+        });
+        return count[0];
     }
 
     // ======================== 5. ADD ENTRIES =================================
@@ -288,30 +358,36 @@ public final class DemoLdapAll {
     /**
      * Demonstrates adding new entries to the directory.
      */
-    static boolean demoAddEntries(String host, int port) throws IOException {
+    static boolean demoAddEntries(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 5. Add Entries ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        boolean[] success = {false};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            AddResponse response = client.add("uid=dave,ou=people,dc=example,dc=com", List.of(
-                    LdapAttribute.of("objectClass", "top", "person", "inetOrgPerson"),
-                    LdapAttribute.of("uid", "dave"),
-                    LdapAttribute.of("cn", "Dave Brown"),
-                    LdapAttribute.of("sn", "Brown"),
-                    LdapAttribute.of("mail", "dave@example.com")));
+                AddResponse response = client.add("uid=dave,ou=people,dc=example,dc=com", List.of(
+                        LdapAttribute.of("objectClass", "top", "person", "inetOrgPerson"),
+                        LdapAttribute.of("uid", "dave"),
+                        LdapAttribute.of("cn", "Dave Brown"),
+                        LdapAttribute.of("sn", "Brown"),
+                        LdapAttribute.of("mail", "dave@example.com")));
 
-            boolean success = response.result().resultCode() == LdapResultCode.SUCCESS;
-            LOG.info("Add entry result: {}", response.result().resultCode());
+                boolean ok = response.result().resultCode() == LdapResultCode.SUCCESS;
+                LOG.info("Add entry result: {}", response.result().resultCode());
 
-            // Verify the entry exists
-            SearchFilter filter = FilterParser.parse("(uid=dave)");
-            List<SearchResultEntry> found = client.search(
-                    "ou=people,dc=example,dc=com",
-                    SearchScope.SINGLE_LEVEL, filter);
-            LOG.info("Verified new entry: {} found", found.size());
+                // Verify the entry exists
+                SearchFilter filter = FilterParser.parse("(uid=dave)");
+                List<SearchResultEntry> found = client.search(
+                        "ou=people,dc=example,dc=com",
+                        SearchScope.SINGLE_LEVEL, filter);
+                LOG.info("Verified new entry: {} found", found.size());
 
-            return success && found.size() == 1;
-        }
+                success[0] = ok && found.size() == 1;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return success[0];
     }
 
     // ======================== 6. MODIFY ENTRIES ==============================
@@ -319,35 +395,41 @@ public final class DemoLdapAll {
     /**
      * Demonstrates modifying entry attributes: add, replace, delete operations.
      */
-    static boolean demoModifyEntries(String host, int port) throws IOException {
+    static boolean demoModifyEntries(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 6. Modify Entries ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        boolean[] success = {false};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            // Replace phone number and add a description
-            ModifyResponse response = client.modify("uid=alice,ou=people,dc=example,dc=com", List.of(
-                    new ModifyRequest.Change(
-                            ModifyRequest.ModifyOperation.REPLACE,
-                            LdapAttribute.of("telephoneNumber", "+1-555-9999")),
-                    new ModifyRequest.Change(
-                            ModifyRequest.ModifyOperation.ADD,
-                            LdapAttribute.of("description", "Senior developer"))));
+                // Replace phone number and add a description
+                ModifyResponse response = client.modify("uid=alice,ou=people,dc=example,dc=com", List.of(
+                        new ModifyRequest.Change(
+                                ModifyRequest.ModifyOperation.REPLACE,
+                                LdapAttribute.of("telephoneNumber", "+1-555-9999")),
+                        new ModifyRequest.Change(
+                                ModifyRequest.ModifyOperation.ADD,
+                                LdapAttribute.of("description", "Senior developer"))));
 
-            boolean success = response.result().resultCode() == LdapResultCode.SUCCESS;
-            LOG.info("Modify result: {}", response.result().resultCode());
+                boolean ok = response.result().resultCode() == LdapResultCode.SUCCESS;
+                LOG.info("Modify result: {}", response.result().resultCode());
 
-            // Verify modification
-            SearchFilter filter = FilterParser.parse("(uid=alice)");
-            List<SearchResultEntry> results = client.search(
-                    "ou=people,dc=example,dc=com",
-                    SearchScope.SINGLE_LEVEL, filter, List.of("telephoneNumber", "description"));
-            if (!results.isEmpty()) {
-                for (LdapAttribute attr : results.getFirst().attributes()) {
-                    LOG.info("  {} = {}", attr.type(), attr.valuesAsStrings());
+                // Verify modification
+                SearchFilter filter = FilterParser.parse("(uid=alice)");
+                List<SearchResultEntry> results = client.search(
+                        "ou=people,dc=example,dc=com",
+                        SearchScope.SINGLE_LEVEL, filter, List.of("telephoneNumber", "description"));
+                if (!results.isEmpty()) {
+                    for (LdapAttribute attr : results.getFirst().attributes()) {
+                        LOG.info("  {} = {}", attr.type(), attr.valuesAsStrings());
+                    }
                 }
+                success[0] = ok;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-            return success;
-        }
+        });
+        return success[0];
     }
 
     // ======================== 7. COMPARE OPERATION ==========================
@@ -355,23 +437,29 @@ public final class DemoLdapAll {
     /**
      * Demonstrates the compare operation: tests an attribute value without retrieval.
      */
-    static boolean demoCompare(String host, int port) throws IOException {
+    static boolean demoCompare(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 7. Compare Operation ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        boolean[] result = {false};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            // Compare should return true for correct value
-            boolean matchTrue = client.compare(
-                    "uid=alice,ou=people,dc=example,dc=com", "sn", "Smith");
-            LOG.info("Compare sn=Smith: {}", matchTrue);
+                // Compare should return true for correct value
+                boolean matchTrue = client.compare(
+                        "uid=alice,ou=people,dc=example,dc=com", "sn", "Smith");
+                LOG.info("Compare sn=Smith: {}", matchTrue);
 
-            // Compare should return false for incorrect value
-            boolean matchFalse = client.compare(
-                    "uid=alice,ou=people,dc=example,dc=com", "sn", "Wrong");
-            LOG.info("Compare sn=Wrong: {}", matchFalse);
+                // Compare should return false for incorrect value
+                boolean matchFalse = client.compare(
+                        "uid=alice,ou=people,dc=example,dc=com", "sn", "Wrong");
+                LOG.info("Compare sn=Wrong: {}", matchFalse);
 
-            return matchTrue && !matchFalse;
-        }
+                result[0] = matchTrue && !matchFalse;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return result[0];
     }
 
     // ======================== 8. MODIFY DN ===================================
@@ -379,38 +467,44 @@ public final class DemoLdapAll {
     /**
      * Demonstrates modify DN: renaming an entry's RDN.
      */
-    static boolean demoModifyDn(String host, int port) throws IOException {
+    static boolean demoModifyDn(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 8. Modify DN ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        boolean[] success = {false};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            // First add an entry to rename
-            client.add("uid=temp,ou=people,dc=example,dc=com", List.of(
-                    LdapAttribute.of("objectClass", "top", "person", "inetOrgPerson"),
-                    LdapAttribute.of("uid", "temp"),
-                    LdapAttribute.of("cn", "Temp User"),
-                    LdapAttribute.of("sn", "Temp")));
+                // First add an entry to rename
+                client.add("uid=temp,ou=people,dc=example,dc=com", List.of(
+                        LdapAttribute.of("objectClass", "top", "person", "inetOrgPerson"),
+                        LdapAttribute.of("uid", "temp"),
+                        LdapAttribute.of("cn", "Temp User"),
+                        LdapAttribute.of("sn", "Temp")));
 
-            // Rename uid=temp to uid=renamed
-            ModifyDnResponse response = client.modifyDn(
-                    "uid=temp,ou=people,dc=example,dc=com",
-                    "uid=renamed", true, null);
+                // Rename uid=temp to uid=renamed
+                ModifyDnResponse response = client.modifyDn(
+                        "uid=temp,ou=people,dc=example,dc=com",
+                        "uid=renamed", true, null);
 
-            boolean success = response.result().resultCode() == LdapResultCode.SUCCESS;
-            LOG.info("Modify DN result: {}", response.result().resultCode());
+                boolean ok = response.result().resultCode() == LdapResultCode.SUCCESS;
+                LOG.info("Modify DN result: {}", response.result().resultCode());
 
-            // Verify renamed entry exists via base scope search on the new DN.
-            // Note: the in-house backend renames the DN key but does not update
-            // the RDN attribute value inside the entry, so we verify by DN lookup
-            // rather than by attribute filter.
-            SearchFilter filter = FilterParser.parse("(objectClass=*)");
-            List<SearchResultEntry> found = client.search(
-                    "uid=renamed,ou=people,dc=example,dc=com",
-                    SearchScope.BASE_OBJECT, filter);
-            LOG.info("Renamed entry found: {}", found.size());
+                // Verify renamed entry exists via base scope search on the new DN.
+                // Note: the in-house backend renames the DN key but does not update
+                // the RDN attribute value inside the entry, so we verify by DN lookup
+                // rather than by attribute filter.
+                SearchFilter filter = FilterParser.parse("(objectClass=*)");
+                List<SearchResultEntry> found = client.search(
+                        "uid=renamed,ou=people,dc=example,dc=com",
+                        SearchScope.BASE_OBJECT, filter);
+                LOG.info("Renamed entry found: {}", found.size());
 
-            return success && found.size() == 1;
-        }
+                success[0] = ok && found.size() == 1;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return success[0];
     }
 
     // ======================== 9. DELETE ENTRIES ==============================
@@ -418,27 +512,33 @@ public final class DemoLdapAll {
     /**
      * Demonstrates deleting entries from the directory.
      */
-    static boolean demoDeleteEntries(String host, int port) throws IOException {
+    static boolean demoDeleteEntries(ServiceContext ctx, String host, int port) throws Exception {
         LOG.info("=== 9. Delete Entries ===");
-        try (LdapClient client = LdapClient.connect(host, port)) {
-            client.bind("cn=admin,dc=example,dc=com", "secret");
+        boolean[] success = {false};
+        withClient(ctx, host, port, client -> {
+            try {
+                client.bind("cn=admin,dc=example,dc=com", "secret");
 
-            // Delete the renamed entry from the modify DN demo
-            DeleteResponse response = client.delete("uid=renamed,ou=people,dc=example,dc=com");
-            boolean success = response.result().resultCode() == LdapResultCode.SUCCESS;
-            LOG.info("Delete result: {}", response.result().resultCode());
+                // Delete the renamed entry from the modify DN demo
+                DeleteResponse response = client.delete("uid=renamed,ou=people,dc=example,dc=com");
+                boolean ok = response.result().resultCode() == LdapResultCode.SUCCESS;
+                LOG.info("Delete result: {}", response.result().resultCode());
 
-            // Also delete dave from the add demo
-            client.delete("uid=dave,ou=people,dc=example,dc=com");
+                // Also delete dave from the add demo
+                client.delete("uid=dave,ou=people,dc=example,dc=com");
 
-            // Verify deletions
-            SearchFilter filter = FilterParser.parse("(|(uid=renamed)(uid=dave))");
-            List<SearchResultEntry> remaining = client.search(
-                    "ou=people,dc=example,dc=com",
-                    SearchScope.SINGLE_LEVEL, filter);
-            LOG.info("Remaining after delete: {}", remaining.size());
+                // Verify deletions
+                SearchFilter filter = FilterParser.parse("(|(uid=renamed)(uid=dave))");
+                List<SearchResultEntry> remaining = client.search(
+                        "ou=people,dc=example,dc=com",
+                        SearchScope.SINGLE_LEVEL, filter);
+                LOG.info("Remaining after delete: {}", remaining.size());
 
-            return success && remaining.isEmpty();
-        }
+                success[0] = ok && remaining.isEmpty();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return success[0];
     }
 }

@@ -380,7 +380,7 @@ Seven messaging protocol modules covering message brokers, event streaming, pub/
 Ten network protocol modules including shared BER/ASN.1 codec and cluster protocols:
 
 - **DNS** — Binary packet format, all record types, EDNS0, DNSSEC validation, DoH, DoT, recursive resolver + authoritative server
-- **LDAP** — BER codec (shared network/common), bind, search with filter expressions, extended operations, STARTTLS
+- **LDAP** — BER codec (shared network/common), bind, search with filter expressions, extended operations; service-branch transport only (D-21)
 - **SNMP** — BER codec (shared network/common), PDU types, USM security, VACM, MIB OID tree
 - **Syslog** — RFC 5424 structured messages, UDP/TCP/TLS transports
 - **Modbus** — Function codes for coils/registers, MBAP header framing, TCP transport

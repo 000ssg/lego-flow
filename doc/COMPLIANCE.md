@@ -40,7 +40,7 @@ The compliance pattern requires:
 | Module | Server Service | Server Handler | Client Service | Client Handler | Notes |
 |--------|--------------|----------------|----------------|----------------|-------|
 | DNS | ✅ DnsService | ✅ DnsChannelHandler | ✅ DnsClientService | ✅ DnsClientChannelHandler | UDP+TCP server, client resolver |
-| LDAP | ✅ LdapService | ✅ LdapChannelHandler | ✅ LdapClientService | ✅ LdapClientChannelHandler | Full directory protocol |
+| LDAP | ✅ LdapService | ✅ LdapServerServiceHandler | ✅ LdapClientService | ✅ LdapClientServiceHandler | Full directory protocol; service-branch only (D-21, socket branch removed) |
 | SSH | ✅ SshService | ✅ SshChannelHandler | ✅ SshClientService | ✅ SshClientChannelHandler | Full authentication, session channels |
 | SMTP | ✅ SmtpService | ✅ SmtpChannelHandler | ✅ SmtpClientService | ✅ SmtpClientChannelHandler | Mail server + client |
 | IMAP | ✅ ImapService | ✅ ImapChannelHandler | ✅ ImapClientService | — | Mail server + client |
@@ -59,9 +59,9 @@ The compliance pattern requires:
 | Module | Server Service | Server Handler | Notes |
 |--------|--------------|----------------|-------|
 | MQTT Broker | ✅ MqttBrokerService | ✅ MqttBrokerChannelHandler | Also has MqttClientService + handler |
-| Syslog Collector | ✅ SyslogService | ✅ SyslogChannelHandler | Also has SyslogSenderService + handler |
+| Syslog Collector | ✅ SyslogCollectorService | ✅ SyslogCollectorChannelHandler | Also has SyslogSenderService + SyslogSenderChannelHandler |
 | SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | UDP agent wrapper |
-| FTP Server | ✅ FtpServerService | ✅ FtpServerChannelHandler | Also has FtpClientService + handler |
+| FTP Server | ✅ FtpServerService | ✅ FtpServerServiceHandler | Also has FtpClientService + FtpClientChannelHandler; dual-channel (per-transfer data channels on auxiliary slots, D-20 keep-both) |
 | MySQL Server | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | Database server wrapper |
 
 ### Framework-Native (Already Compliant)
