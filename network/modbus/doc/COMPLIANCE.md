@@ -21,10 +21,13 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| MBAP §4.1 | TCP port 502 (default) | ✅ Implemented | `ModbusServer.DEFAULT_PORT = 502` |
-| MBAP §4.1 | Multiple concurrent TCP connections | ✅ Implemented | `ModbusServer` virtual thread per connection |
-| MBAP §4.1 | Length-prefixed framing (no CRC, TCP provides integrity) | ✅ Implemented | `ModbusCodec.read()` uses MBAP length field; `ModbusCodecTest` |
-| MBAP §4.2 | Transaction ID matching (response echoes request) | ✅ Implemented | `ModbusServer.handleConnection()` copies transaction ID |
+| MBAP §4.1 | TCP port 502 (default) | ✅ Implemented | `ModbusServer.DEFAULT_PORT = 502`; `ModbusServerService.DEFAULT_PORT` |
+| MBAP §4.1 | Multiple concurrent TCP connections | ✅ Implemented | `ModbusServer` virtual thread per connection; `ModbusServerService` per-client `ClientState` (both branches) |
+| MBAP §4.1 | Length-prefixed framing (no CRC, TCP provides integrity) | ✅ Implemented | `ModbusCodec.read()` uses MBAP length field (`ModbusCodecTest`); `ModbusFrameAccumulator` reassembles the same framing from service-branch read chunks (`ModbusFrameAccumulatorTest`) |
+| MBAP §4.2 | Transaction ID matching (response echoes request) | ✅ Implemented | `ModbusServer.serveConnection()` / `ModbusServerChannelHandler` copy the request transaction ID (both branches) |
+| MBAP §4.1 | Service-branch client datapath (unified default) | ✅ Implemented | `ModbusClientService` = `TcpDataChannel` → `PipelineByteTransport` → stream adapter → shared `ModbusClient` core; `ModbusServiceBranchE2ETest` |
+| MBAP §4.1 | Service-branch server datapath (unified default) | ✅ Implemented | `ModbusServerService` = `ServerDataChannel` registered with the service manager; `ModbusServiceBranchE2ETest` |
+| MBAP §4.1 | Bounded client read (service branch) | ✅ Implemented | `readTimeout` budget (default 30 s) via `ByteTransportStreamAdapter`; socket-branch read remains unbounded (documented capability nuance, D-23) |
 
 ### Modbus Application Protocol — Read Functions
 
@@ -121,13 +124,13 @@
 - No gateway/bridge functionality (Unit ID routing to serial devices)
 - No TLS/SSL (Modbus Security specification)
 - No connection pooling in client
-- No request timeout in client (blocks indefinitely on read)
+- Socket-branch client has no request timeout (blocks indefinitely on read — a hung peer pins its virtual thread); the service branch bounds the read with `readTimeout`
 - No configurable maximum PDU size enforcement
 - Device memory is in-memory only (no persistent storage)
 - No broadcast support (unit ID 0)
 
 ## Test Coverage Summary
-- Total tests: 57
-- Key test classes: `MbapHeaderTest` (11), `ModbusCodecTest` (17), `FunctionCodeTest` (5+2 parameterized), `ModbusExceptionTest` (6), `ModbusFrameTest` (8), `DataTypesTest` (10)
-- Sections fully covered: MBAP header encode/decode, all 9 function code PDU builders, boolean packing/unpacking, register parsing, exception codes, data type records, frame creation and validation
-- Key areas needing improvement: Integration tests (client-server round-trip), gateway support, TLS, connection timeout, broadcast
+- Total tests: 131 (15 files)
+- Key test classes: `MbapHeaderTest` (11), `ModbusCodecTest` (17), `FunctionCodeTest` (5+2 parameterized), `ModbusExceptionTest` (6), `ModbusFrameTest` (8), `DataTypesTest` (10), `ModbusFrameAccumulatorTest` (8), `ModbusConnectionStreamTest` (2), `ModbusClientServiceTest` (7), `ModbusServerServiceTest` (8), `ModbusServiceBranchE2ETest` (8), `TransportEvaluationTest` (4)
+- Sections fully covered: MBAP header encode/decode, all 9 function code PDU builders, boolean packing/unpacking, register parsing, exception codes, data type records, frame creation and validation, frame reassembly across chunks, service-branch client ↔ server E2E over all 9 function codes, bounded connect failure, A/B transport evaluation
+- Key areas needing improvement: gateway support, TLS, broadcast

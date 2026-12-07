@@ -54,7 +54,7 @@ lego-flow (root)
 | ldap | 20 |
 | snmp | 27 |
 | syslog | 19 |
-| modbus | 11 |
+| modbus | 15 |
 | ssh | 89 |
 | ftp | 30 |
 | cluster/core | 13 |

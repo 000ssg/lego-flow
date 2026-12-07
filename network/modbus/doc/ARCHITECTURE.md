@@ -23,6 +23,35 @@ graph TD
     L1 --> L4 --> L5 --> L6
 ```
 
+## Transport Branches (D-23: keep both)
+
+Both branches share the core (`ModbusClient` on the client side, `RequestHandler` + `DeviceMemory` on the server side); only the byte path differs:
+
+```mermaid
+graph LR
+    subgraph "Service branch (unified default)"
+        SCH["SocketChannel<br/>(non-blocking)"] --> TDC["TcpDataChannel"]
+        SDCH["ServerSocketChannel"] --> SDC["ServerDataChannel"]
+        TDC --> PBT["PipelineByteTransport<br/>(inbound ring, outbound queue)"]
+        PBT --> ADP["ByteTransportStreamAdapter<br/>(readTimeout bound)"]
+        ADP --> CORE["ModbusConnection<br/>+ ModbusClient core"]
+        SDC --> ACC["ModbusFrameAccumulator<br/>(chunk → frame reassembly)"]
+        ACC --> CORES["RequestHandler core"]
+        CORES --> PBT
+    end
+    subgraph "Socket branch (measured high-rate)"
+        SO["java.net.Socket"] --> STR["blocking streams"]
+        STR --> CORE2["ModbusConnection core"]
+        SS["java.net.ServerSocket"] --> VT["virtual thread per client"]
+        VT --> CORE3["serveConnection loop"]
+    end
+```
+
+Decision evidence (SCADA-polling workload, both directions, socket leads every
+run of every metric: ≈2.0× client, ≈1.7× server): [WIP.md D-23](../../doc/plans/enforce_dpdf/WIP.md).
+Capability nuance: the socket client's read is unbounded; the service branch
+bounds it with `readTimeout` (default 30 s).
+
 ## MBAP Header Format
 
 The MBAP (Modbus Application Protocol) header replaces the serial Modbus framing for TCP transport:
@@ -137,7 +166,8 @@ graph TD
 |-----------|-----------|---------|
 | `DeviceMemory` | `ReentrantReadWriteLock` | Read operations acquire read lock; write operations acquire write lock. Multiple concurrent readers allowed. |
 | `ModbusServer` | Virtual threads | One virtual thread per connection. Acceptor on its own virtual thread. `volatile boolean running` for shutdown. |
-| `ModbusConnection` | `AtomicInteger` | Thread-safe transaction ID generation. Socket I/O is single-threaded per connection. |
+| `ModbusConnection` | `AtomicInteger` | Thread-safe transaction ID generation. Stream I/O is single-threaded per connection. |
+| `ModbusServerChannelHandler` | `ConcurrentHashMap` | Per-client `ClientState` (transport + frame accumulator) keyed by `DataChannel`; created from both `onConnect` and first `onRead` (D-16); read events per channel are serialized by the manager. |
 
 ## Integration with Lego Flow
 
@@ -156,7 +186,7 @@ graph TD
 
 4. **Utility-class codec**: `ModbusCodec` is a static utility class (private constructor) since it carries no state — all encode/decode operations are stateless.
 
-5. **Virtual threads over NIO**: the server uses blocking I/O with virtual threads rather than NIO selectors, matching the Lego Flow convention for protocol servers.
+5. **Virtual threads over NIO**: the socket-branch server uses blocking I/O with virtual threads rather than NIO selectors, matching the Lego Flow convention for protocol servers. The service-branch server is selector-driven (service-manager `DataChannel` pipeline) on the same `RequestHandler` core — D-23 measured the trade-off and kept both.
 
 ---
 
@@ -167,4 +197,4 @@ graph TD
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

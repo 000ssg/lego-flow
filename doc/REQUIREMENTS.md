@@ -2985,3 +2985,77 @@ the protocol core, built both service classes, and measured the branches.
 - Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
 
 See WIP.md Phase 6, D-22, and the snmp measurement table.
+
+---
+
+## 2026-12-07: enforce_dpdf Phase 7 — network/modbus: service branch built, A/B evaluation, decision D-23 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). Modbus
+arrived with a socket branch (client + server, all 9 function codes) and
+two **stub** service classes — `ModbusServerService.doConnect` started a
+socket `ModbusServer(0)` behind fake `ModbusResult` callbacks;
+`ModbusClientService.doConnect` wrapped a socket `ModbusClient`; both
+handlers passed inbound data through `consume()`. No real channel
+datapath.
+
+### Change
+- **Core extraction**: `ModbusConnection` gains the stream entry point
+  `(InputStream, OutputStream, AutoCloseable)` (socket ctor delegates);
+  `ModbusClient` gains the from-connection ctor — all 9 FC ops shared by
+  both branches; `ModbusServer` exposes `serveConnection(in, out,
+  running)` — the socket loop delegates to it. `RequestHandler`/
+  `DeviceMemory` were already the transport-agnostic server core.
+- **Service branch (built)**: `ModbusClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelineByteTransport` →
+  `ByteTransportStreamAdapter(readTimeout)` → shared `ModbusClient` core
+  (ldap template, D-21); async connect via `ctx.registerChannel` +
+  connect latch + `takeConnectError()`. `ModbusServerService` =
+  `ServerSocketChannel` → `ServerDataChannel` →
+  `ctx.registerServerChannel` + pipeline handler; new
+  `ModbusFrameAccumulator` reassembles MBAP frames from read chunks
+  (multi-frame reads, splits, malformed → cleared + throw → pipeline
+  `fireError` → connection ends = socket-branch parity); per-client state
+  from both `onConnect` and first `onRead` (D-16); responses via
+  `transport.send(...)` drained in `onWrite`. Stub fakes removed (public
+  API change: fake `ModbusResult` callback surface + no-arg `builder()`
+  gone from both services).
+- **Layered tests**: L2 `ModbusFrameAccumulatorTest` (8), L2
+  `ModbusConnectionStreamTest` (2), service-class unit suites (7+8), L3
+  `ModbusServiceBranchE2ETest` (8: all 9 FCs, exception propagation,
+  bounded connect failure), A/B `TransportEvaluationTest` (4, tag
+  `transport-eval`). Module: 104 → 131 tests in 15 files.
+- **Decision D-23: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 exchanges, identical peer per direction): client A/B
+  socket 36354.27 vs service 18452.20 exchanges/s (≈1.97×; p50 0.02 vs
+  0.05 ms; p99 0.07 vs 0.11 ms); server A/B socket 46225.14 vs service
+  27237.13 (≈1.70×, run ranges non-overlapping); resource deltas ≈ 0
+  (steady-state, no leak signal; service branch +10 vthread/os delta is
+  the r1 processing-pool spin-up). Root cause: synchronous TCP
+  request/response on one persistent connection — zero thread hops on
+  the socket branch (blocking read; per-connection virtual thread) vs
+  selector → `PipelineByteTransport` ring → parked-reader wake per
+  exchange plus a longer JIT-warm path (service-client throughput ramps
+  8330 → 20637 over r1–r5). Same shape as D-14 (dns), D-15 (syslog),
+  D-20 (ftp), D-22 (snmp). Capability nuance documented: the socket
+  client's read is unbounded (no SO_TIMEOUT); the service branch bounds
+  it with `readTimeout` (default 30 s). Service branch = unified default;
+  socket branch = measured high-rate alternative. The eval harness is
+  KEPT in the suite as `TransportEvaluationTest` per the D-20/D-22
+  keep-both precedent — rerunnable evidence.
+
+### Verification
+- `network/modbus` 131/131 green (15 test files; was 104 / 11 pre-phase)
+- `ModbusServiceBranchE2ETest` 8/8: all 9 function codes over loopback
+  TCP, exception propagation (ILLEGAL_DATA_ADDRESS), bounded connect
+  failure (<5 s, `IOException`, no hang)
+- `ModbusFrameAccumulatorTest` 8/8 (incl. malformed → cleared + throw);
+  `ModbusConnectionStreamTest` 2/2 (L2 over the in-memory transport
+  pair); service-class unit suites 15/15
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 7, D-23, and the modbus measurement table.
+

@@ -51,7 +51,7 @@ The compliance pattern requires:
 | SIP | ✅ SipServerService | ✅ SipServerChannelHandler | ✅ SipClientService | ✅ SipClientChannelHandler | VoIP signaling, server listener added |
 | XMPP | ✅ XmppServerService | ✅ XmppServerChannelHandler | ✅ XmppClientService | ✅ XmppClientChannelHandler | Chat protocol, server added |
 | AMQP | ✅ AmqpContainerService | ✅ AmqpContainerChannelHandler | ✅ AmqpClientService | ✅ AmqpClientChannelHandler | Message broker + client |
-| Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol |
+| Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol; keep-both (D-23) — direct-socket `ModbusClient`/`ModbusServer` retained as the measured high-rate alternative over the shared `ModbusClient`/`RequestHandler` core |
 | PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ (client via DB) | — | Database server wrapper |
 
 ### Server-Only Compliant
