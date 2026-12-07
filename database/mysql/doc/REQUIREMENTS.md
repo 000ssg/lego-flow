@@ -3,7 +3,8 @@
 ## Timeline Overview
 
 - **Module Added**: June 2026
-- **Tests**: 204
+- **Tests**: 356
+- **Transport branches**: direct socket + DP/DF/service (D-25 keep both)
 - **Dependencies**: blocks (DP/DF), service (TCP transport)
 - **Standards**: MySQL Client/Server Protocol (MySQL 8.0 reference)
 
@@ -145,6 +146,78 @@
 
 ---
 
+## 2026-12-07: enforce_dpdf Phase 9 — service branch built, A/B evaluation, decision D-25 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). MySQL
+arrived with a transport-agnostic core (`MysqlTransport` SPI,
+`MysqlConnection`/`MysqlClient` over it, `MysqlServer.handleConnection(
+MysqlTransport)` seam, `PipelineMysqlTransport` +
+`InMemoryMysqlTransport` already in `transport/`) and a socket branch
+(client `MysqlClient.connect` on a blocking `SocketChannel`; server
+`MysqlServer` with own acceptor + per-session virtual threads). The
+"service branch" as-is was a STUB (the modbus Phase 7 shape):
+`MysqlServerService.doConnect` started the socket `MysqlServer` behind a
+fake `MysqlResult` query callback, no channel datapath; no service
+client class existed.
+
+### Change
+- **Core seam**: `MysqlConnection(MysqlTransport, long maxReadWaitMs)`
+  added (the existing ctor delegates with the 60 s adapter default) —
+  the service client passes its configurable `readTimeout`.
+- **Service branch (built)**: `MysqlClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelineMysqlTransport` → shared
+  `MysqlConnection`; async connect via `ctx.registerChannel` + connect
+  latch; the handshake runs in `doConnect` over the parked ring reader
+  (greeting read parks the caller while the selector feeds the ring).
+  `MysqlServerService` REBUILT (stub fakes removed — public API change,
+  PLAN §9 rule 4): bound non-blocking `ServerSocketChannel` →
+  `ServerDataChannel` → `ctx.registerServerChannel` + pipeline handler;
+  per-client `ClientState` (`PipelineMysqlTransport` + `ClientSession`
+  on its own virtual thread — the same construction the socket branch's
+  accept loop runs, minus the self-owned reader) created from BOTH
+  `onConnect` and first `onRead` (D-16); `onRead` feeds the ring the
+  session parks in; responses drained in `onWrite`; `onSession` /
+  `onDisconnected` callbacks; shared core = the (unstarted)
+  `MysqlServer` instance from `server()`.
+- **Layered tests**: service-class unit suites (7 + 8 — the old stub-level
+  `MysqlServerServiceTest` rewritten), L3 `MysqlServiceBranchE2ETest`
+  (8: query round trip, ping/statistics, prepared statements, aggregate
+  query, two concurrent sessions, session teardown via `onDisconnected`,
+  bounded AUTH failure, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 335 → 356
+  tests in 32 files.
+- **Decision D-25: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 point queries + 100 inserts),
+  identical peer per direction): client A/B socket 15366.53 vs service
+  9902.31 exchanges/s (≈1.55×; p50 0.06 vs 0.09 ms; p99 0.12 vs 0.24 ms);
+  server A/B socket 17837.85 vs service 11729.64 (≈1.52×); resource
+  deltas ≈ 0 (steady-state, no leak signal). Why: synchronous
+  request/response on one persistent connection — zero thread hops on
+  the socket branch (kernel blocking read; per-connection virtual
+  thread) vs selector → ring → parked-reader wake per exchange plus a
+  longer JIT-warm path (service-server throughput ramps 7170 → 12008
+  over r1–r5). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp),
+  D-22 (snmp), D-23 (modbus), D-24 (telnet). Capability nuance
+  documented: bounded reads on both branches at the same bound (client
+  60 s, session 600 s); TLS remains the `CLIENT_SSL` flag only in both
+  branches (R-4, xLib record-probe follow-up). The eval harness is KEPT
+  in the suite as `TransportEvaluationTest` per the keep-both precedent —
+  rerunnable evidence.
+
+### Verification
+- `database/mysql` 356/356 green (32 test files; was 335 / 29 pre-phase)
+- `MysqlServiceBranchE2ETest` 8/8 over loopback TCP (bounded auth +
+  connect failure, no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 9, D-25, and the mysql measurement table.
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -152,4 +225,4 @@
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

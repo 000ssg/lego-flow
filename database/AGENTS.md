@@ -35,7 +35,7 @@ lego-flow (root)
 |--------|------------|
 | redis | 21 |
 | postgresql | 20 |
-| mysql | 29 |
+| mysql | 32 |
 
 ## Build Commands
 

@@ -11,9 +11,12 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
 
 ## Key Interfaces
 
-- `MysqlServer` — TCP server with virtual threads, handshake, authentication, command dispatch
-- `MysqlClient` — high-level client with connect, query, prepared statements, ping, statistics
-- `MysqlConnection` — connection lifecycle: handshake, auth negotiation, packet send/receive
+- `MysqlServer` — socket-branch TCP server: own acceptor + virtual thread per session, handshake, authentication, command dispatch
+- `MysqlClient` — high-level client (shared core: both branches attach to it) with connect, query, prepared statements, ping, statistics
+- `MysqlConnection` — shared connection core: handshake, auth negotiation, packet send/receive over the `MysqlTransport` seam (bounded stream view; the service branch passes a `PipelineMysqlTransport` + configurable read-wait cap)
+- `MysqlClientService` — DP/DF/service-branch client: `TcpDataChannel` → `PipelineMysqlTransport` → shared `MysqlConnection`; bounded connect (default 5 s) and read (default 60 s = socket-branch parity)
+- `MysqlServerService` — DP/DF/service-branch server: `ServerDataChannel` on the manager, per-client `ClientState` = `PipelineMysqlTransport` + `ClientSession` on a virtual thread (D-16: state from BOTH onConnect and first onRead)
+- `MysqlTransport` — byte-level transport SPI (extends the service module's `ByteTransport`); implementations: socket wrapper, `PipelineMysqlTransport` (DataChannel), `InMemoryMysqlTransport` (in-memory pair)
 - `MysqlCodec` — wire protocol codec for all command types and HandshakeResponse41
 - `MysqlPacket` — packet framing: 4-byte header (3-byte length LE + 1-byte sequence ID) + payload
 - `HandshakeV10` — server greeting packet with protocol version, capabilities, auth data
@@ -26,12 +29,23 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
 | Package | Purpose |
 |---------|---------|
 | `protocol` | Wire protocol primitives: MysqlPacket framing, MysqlCodec command encoding, HandshakeV10, OkPacket, ErrPacket, EofPacket, LengthEncodedInt/String, CapabilityFlags, StatusFlags, ColumnType |
-| `server` | Server implementation: MysqlServer TCP listener, ClientSession per-connection handler, QueryExecutor SQL engine, InMemoryDatabase storage, ResultSetWriter, PreparedStatement, ColumnDefinition |
-| `client` | Client implementation: MysqlClient high-level API, MysqlConnection handshake/auth, MysqlStatement text queries, MysqlPreparedStatement binary protocol, MysqlResult accessor, ConnectionAttributes |
+| `server` | Server implementation: MysqlServer (socket-branch listener), ClientSession per-connection handler (shared core), QueryExecutor SQL engine, InMemoryDatabase storage, ResultSetWriter, PreparedStatement, ColumnDefinition, MysqlServerService + MysqlServerChannelHandler (service branch) |
+| `client` | Client implementation: MysqlClient high-level API, MysqlConnection (shared core), MysqlStatement text queries, MysqlPreparedStatement binary protocol, MysqlResult accessor, ConnectionAttributes |
+| `client.service` | Service-branch client: MysqlClientService + MysqlClientChannelHandler |
+| `transport` | Byte-level transport SPI: MysqlTransport, PipelineMysqlTransport, InMemoryMysqlTransport, MysqlTransportStreamAdapter (bounded stream view) |
 | `auth` | Authentication plugins: AuthPlugin interface, MysqlNativePassword (SHA1), CachingSha2Password (SHA256), AuthSwitchRequest |
 | `common` | Shared types: Charset/collation IDs, MysqlError codes and SQLSTATE mappings |
 
 ## MySQL-Specific Coding Conventions
+
+### Transport Branches (D-25: keep both)
+- **One core, two byte paths**: `MysqlConnection`/`MysqlClient` (client) and `ClientSession`/`QueryExecutor`/`InMemoryDatabase` (server) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
+- **Why both**: the OLTP-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈1.55× (client) / ≈1.52× (server) better in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Bounded reads on both branches, same bound**: socket client 60 s SO_TIMEOUT / adapter cap; service client `readTimeout` (default 60 s); socket session 600 s SO_TIMEOUT; service session `sessionReadWait` (default 600 s). A silent peer is not EOF — reads retry until the cap, then fail with `SocketTimeoutException`.
+- **The handshake runs in `doConnect` over the parked ring reader**: the greeting read parks the caller while the selector feeds the ring — no dedicated reader thread.
+- **Inbound feeds the ring** (`onRead` → `transport.onRead`); the session's stream view parks in `receiveWithTimeout` — the opposite of the codec-fed-directly shape (modbus server handler); the ring IS the consumer here.
+- **`MysqlResult` is a cursor**: call `next()` before column access; a second `next()` on an exhausted result returns false (the eval harness's sanity check asserts `rowCount()`, not a re-advance).
+- **TLS gap (R-4)**: only the `CLIENT_SSL` capability flag is defined; no TLS handshake in either branch — a documented gap, not a branch difference (xLib record-probe follow-up).
 
 ### Packet Framing
 - 4-byte header: 3-byte payload length (little-endian) + 1-byte sequence ID
@@ -91,4 +105,7 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
   statements) run an in-process `MysqlServer` over loopback sockets with a
   `MysqlClient` — fast (~5s for the whole module) since the socket transports
   block in the kernel instead of busy-waiting
-- Test count: 335
+- Service-branch unit suites: `MysqlClientServiceTest` / `MysqlServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
+- L3 E2E: `MysqlServiceBranchE2ETest` — service client ↔ service server over loopback (query, ping/statistics, prepared statements, aggregates, concurrent sessions, session teardown, bounded auth + connect failure); manager rig torn down with clients BEFORE the rig
+- A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-25, asserts correctness/sanity only, never an A/B ordering
+- Test count: 356 (32 files)

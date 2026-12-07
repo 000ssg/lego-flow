@@ -53,6 +53,7 @@ The compliance pattern requires:
 | AMQP | ✅ AmqpContainerService | ✅ AmqpContainerChannelHandler | ✅ AmqpClientService | ✅ AmqpClientChannelHandler | Message broker + client |
 | Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol; keep-both (D-23) — direct-socket `ModbusClient`/`ModbusServer` retained as the measured high-rate alternative over the shared `ModbusClient`/`RequestHandler` core |
 | Telnet | ✅ TelnetServerService | ✅ TelnetServerChannelHandler | ✅ TelnetClientService | ✅ TelnetClientChannelHandler | Terminal bridge (gateway over `TerminalFactory`); keep-both (D-24) — direct-socket `TelnetClient`/`TelnetServer` retained as the measured high-rate alternative over the shared `TelnetConnection`/`TelnetGateway` core |
+| MySQL | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | ✅ MysqlClientService | ✅ MysqlClientChannelHandler | Database wire protocol; keep-both (D-25) — direct-socket `MysqlClient`/`MysqlServer` retained as the measured high-rate alternative over the shared `MysqlConnection`/`ClientSession` core |
 | PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ (client via DB) | — | Database server wrapper |
 
 ### Server-Only Compliant
@@ -63,7 +64,6 @@ The compliance pattern requires:
 | Syslog Collector | ✅ SyslogCollectorService | ✅ SyslogCollectorChannelHandler | Also has SyslogSenderService + SyslogSenderChannelHandler |
 | SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | Also has SnmpManagerService + SnmpManagerServiceHandler (trap listener on the auxiliary channel slot); keep-both (D-22) — direct-socket `SnmpAgent`/`SnmpManager` retained as the measured high-rate alternative over the shared `SnmpRequestProcessor`/`SnmpMessageExchange` core |
 | FTP Server | ✅ FtpServerService | ✅ FtpServerServiceHandler | Also has FtpClientService + FtpClientChannelHandler; dual-channel (per-transfer data channels on auxiliary slots, D-20 keep-both) |
-| MySQL Server | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | Database server wrapper |
 
 ### Framework-Native (Already Compliant)
 
@@ -89,7 +89,7 @@ services.register(DnsService.builder("0.0.0.0", 53).mode(DnsService.Mode.SERVER)
 services.register(MqttBrokerService.builder("0.0.0.0", 1883).build());
 services.register(StompServerService.builder(61613).build());
 services.register(PgServerService.builder(5432).build());
-services.register(MysqlServerService.builder(3306).build());
+services.register(MysqlServerService.builder("0.0.0.0", 3306).build());
 services.register(CoapServerService.builder().build());
 services.register(RtspServerService.builder(8554).build());
 services.register(SipServerService.builder(5060).build());

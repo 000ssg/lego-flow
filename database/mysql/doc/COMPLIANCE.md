@@ -176,6 +176,21 @@
 | — | ALTER TABLE | ❌ Not implemented | |
 | — | CREATE/DROP DATABASE | ❌ Not implemented | Databases created via API only |
 
+## Transport Branches (D-25: keep both)
+
+| Branch | Component | Datapath | Status |
+|--------|-----------|----------|--------|
+| Direct socket | `MysqlClient.connect` | blocking `SocketChannel` → `MysqlTransport` wrapper (60 s SO_TIMEOUT) → shared `MysqlConnection` | ✅ Implemented — measured high-rate alternative (≈1.55× client / ≈1.52× server on the OLTP-polling A/B) |
+| Direct socket | `MysqlServer` | own acceptor + per-session virtual thread → `ClientSession` (600 s SO_TIMEOUT) | ✅ Implemented |
+| DP/DF/service | `MysqlClientService` | `TcpDataChannel` → `PipelineMysqlTransport` → shared `MysqlConnection` (bounded connect 5 s / read 60 s — socket-branch parity) | ✅ Implemented — unified default |
+| DP/DF/service | `MysqlServerService` | `ServerDataChannel` on the manager → per-client `PipelineMysqlTransport` + `ClientSession` via `MysqlServerChannelHandler` (session read-wait 600 s — socket-branch parity) | ✅ Implemented — unified default |
+
+The evaluation evidence and the decision live in
+[doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+(D-25; `TransportEvaluationTest`, tag `transport-eval`, KEPT in the
+suite). TLS remains the `CLIENT_SSL` flag only in BOTH branches (see
+Known Limitations) — a documented gap, not a branch difference.
+
 ## Known Limitations
 - No TLS/SSL support (CLIENT_SSL flag defined but not functional)
 - No protocol compression (CLIENT_COMPRESS flag defined but not functional)
@@ -189,7 +204,7 @@
 - No stored procedures / functions / triggers
 
 ## Test Coverage Summary
-- Total tests: 204
-- Key test classes: `MysqlPacketTest`, `MysqlCodecTest`, `HandshakeV10Test`, `OkPacketTest`, `ErrPacketTest`, `EofPacketTest`, `LengthEncodedIntTest`, `LengthEncodedStringTest`, `CapabilityFlagsTest`, `StatusFlagsTest`, `ColumnTypeTest`, `MysqlNativePasswordTest`, `CachingSha2PasswordTest`, `JoinQueryTest`, `OrderByLimitTest`, `AggregateQueryTest`, `WhereClauseTest`, `TransactionRollbackTest`, `DemoMysqlAllTest`
+- Total tests: 356
+- Key test classes: `MysqlPacketTest`, `MysqlClientServiceTest`, `MysqlServerServiceTest`, `MysqlServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`), `InMemoryMysqlTransportTest`, `MysqlTransportStreamAdapterTest`, `MysqlCodecTest`, `HandshakeV10Test`, `OkPacketTest`, `ErrPacketTest`, `EofPacketTest`, `LengthEncodedIntTest`, `LengthEncodedStringTest`, `CapabilityFlagsTest`, `StatusFlagsTest`, `ColumnTypeTest`, `MysqlNativePasswordTest`, `CachingSha2PasswordTest`, `JoinQueryTest`, `OrderByLimitTest`, `AggregateQueryTest`, `WhereClauseTest`, `TransactionRollbackTest`, `DemoMysqlAllTest`
 - Sections fully covered: Packet framing (multi-packet split/reassemble), all command encode/decode, HandshakeV10 encode/decode, OK/ERR/EOF encode/decode, length-encoded types (all boundary values), capability and status flags, column type classification, both auth plugins (generate + verify + stored hash), JOIN queries (INNER/LEFT, aliases, multi-table), ORDER BY/LIMIT, GROUP BY with aggregates, advanced WHERE (AND/OR, comparisons, LIKE, IS NULL, IN), transaction rollback
 - Key areas needing improvement: TLS support, protocol compression, RSA full auth, subqueries, cursor support

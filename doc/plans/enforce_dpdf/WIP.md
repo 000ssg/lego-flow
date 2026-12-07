@@ -39,6 +39,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-22 | 2026-12-07 | **snmp keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; 300 single-OID GETs + 100 GETBULK walks (maxReps 10, 6-OID seed) per run; 5 measured runs + 20 warmup; retries=0; loopback; local mac Darwin 25.6; **manager A/B**: socket `SnmpManager` vs service `SnmpManagerService` against the same socket-branch `SnmpAgent` peer — server cost cancels; **agent A/B**: socket `SnmpAgent` vs service `SnmpAgentService` answering the same socket-branch `SnmpManager` peer — client cost cancels): **manager A/B — socket 15138.61 (runs 13256.87–15334.34) vs service 6843.18 (runs 3219.27–8898.98) exchanges/s ≈ 2.2× at the median; run ranges do NOT overlap (socket min 13257 > service max 8899)**; p50 0.06–0.07 vs 0.11–0.27 ms; p99 0.12–0.16 vs 0.19–0.73 ms. **agent A/B — socket 20529.10 (19438.08–22051.07) vs service 14046.32 (11451.90–14364.59) ≈ 1.5×; ranges non-overlapping** (19438 > 14365); p50 0.04–0.05 vs 0.06–0.08 ms; p99 0.07–0.12 vs 0.11–0.18 ms — the socket branch leads in EVERY run of EVERY metric in both directions. Cross-run stability: a full run earlier the same day recorded medians socket-manager 19655.09 / service-manager 8515.36 and socket-agent 25325.87 / service-agent 21091.25 — same ordering, ratios 1.2–2.3× across three full runs. Resource deltas ≈ 0 (vthreads/os-threads Δ 0 in steady state after the r1 pool spin-up (+4 on the service-manager branch, +1 on the service-agent); heap deltas ±120–280 MB = GC noise — no leak signal in either branch). Why the socket branch wins: SNMP's synchronous request/response shape (the manager parks in a blocking `receive` with `SO_TIMEOUT`; the agent answers each datagram on a virtual thread) has ZERO thread hops on the socket branch, while the service branch pays selector → processing-pool fireDatagram (D-9) → parked-caller wake per exchange, plus a longer JIT-warm code path (service-manager throughput ramps 3219 → 8899 over r1–r4). This is the same shape DNS measured (D-14 keep-both). The service branch is the unified default (manager-driven lifecycle, no self-owned accept loop/listener thread; capability parity: USM user/security-level/remote-engine state, retransmission budget, trap listener on the auxiliary channel slot, bounded failure — Phase 6 checklist 6.3); the socket branch stays as the measured high-rate alternative. | `TransportEvaluationTest` (tag `transport-eval`, `network/snmp` — KEPT as the evidence harness, D-20 precedent; run XML regenerated 2026-12-07 04:16); EVAL lines in the test XML system-out (per-run table in the snmp measurement table below); Phase 6 checklist entries 6.1–6.6 |
 | D-23 | 2026-12-07 | **modbus keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; 400 holding-register reads (16 regs) + 100 multi-register writes (16 regs, address 16 — outside the sanity-read range 0–15) per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `ModbusClient` vs service `ModbusClientService` against the same socket-branch `ModbusServer` peer — server cost cancels; **server A/B**: socket `ModbusServer` vs service `ModbusServerService` answering the same socket-branch `ModbusClient` peer — client cost cancels): **client A/B — socket 36354.27 (runs 14349.54–42653.02) vs service 18452.20 (runs 8330.01–20637.14) exchanges/s ≈ 1.97× at the median; socket leads in every run of every metric**; p50 0.02 vs 0.05 ms; p99 0.07 vs 0.11 ms. **server A/B — socket 46225.14 (40827.71–46595.61) vs service 27237.13 (11961.69–27787.75) ≈ 1.70×; run ranges non-overlapping** (socket min 40828 > service max 27788); p50 0.02 vs 0.04 ms; p99 0.03 vs 0.07 ms. Resource deltas ≈ 0: socket branch vthreads/os-threads Δ 0, heap +0.5–1.1 MB steady; service branch vthreads/os-threads +10 on r1 (processing-pool spin-up) then 0, heap +4–10 MB steady across runs (no growth trend = no leak; pipeline ring + stream-adapter state). Why the socket branch wins: Modbus TCP's synchronous request/response shape on one persistent connection — the client parks in a blocking `ModbusCodec.read` (zero thread hops) and the server answers each frame on that connection's own virtual thread — while the service branch pays selector → `PipelineByteTransport` ring → parked-reader wake per exchange, plus the selector → `onWrite` drain on the response path and a longer JIT-warm code path (service-client throughput ramps 8330 → 20637 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20) and snmp (D-22) measured. Capability nuance (documented, does not change the decision): the socket client's read is UNBOUNDED (no SO_TIMEOUT — the D-13c shape; a hung peer pins its virtual thread) while the service branch bounds the read with the `readTimeout` budget (default 30 s); the service branch remains the unified default (manager-driven lifecycle, no self-owned accept loop/listener thread; same 9-FC typed surface over `RequestHandler`), the socket branch stays as the measured high-rate alternative. | `TransportEvaluationTest` (tag `transport-eval`, `network/modbus` — KEPT as the evidence harness, D-20/D-22 precedent; XML regenerated 2026-12-07, 131/131 module tests green); EVAL lines in the test XML system-out (per-run table in the modbus measurement table below); Phase 7 checklist entries 7.2–7.6 |
 | D-24 | 2026-12-07 | **telnet keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; telnet is a stream protocol, so the workload is an ECHO round-trip stream — 400 × 256-byte text chunks echoed end-to-end per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `TelnetClient` vs service `TelnetClientService` against the same socket-branch `TelnetServer` peer — server cost cancels; **server A/B**: socket `TelnetServer` vs service `TelnetServerService` answering the same socket-branch `TelnetClient` peer — client cost cancels): **client A/B — socket 31501.33 (runs 12072.34–36061.08) vs service 18876.61 (runs 9845.01–19044.56) exchanges/s ≈ 1.67× at the median; socket leads in every run of every metric**; p50 0.03 vs 0.05 ms; p99 0.06 vs 0.10 ms. **server A/B — socket 31385.27 (28522.79–35445.93) vs service 17353.55 (9733.59–18855.21) ≈ 1.81×; socket leads in every run**; p50 0.03 vs 0.05 ms; p99 0.08 vs 0.10 ms. Resource deltas ≈ 0: both branches vthreads/os-threads Δ 0 in steady state (service branch +8/+1 on r1 = processing-pool spin-up); heap deltas steady per branch (socket +6.8–7.9 MB; service +11.0–14.2 MB — ring/state, no growth trend = no leak; a single −215 MB sample on service-server r4 is GC noise). Why the socket branch wins: the push-pipeline shape — the socket client's reader thread does a blocking read straight into the parser (zero thread hops) and the socket server's per-session reader thread does the same — while the service branch pays selector → onRead → parser → callback plus the selector → onWrite drain per exchange, and a longer JIT-warm path (service throughput ramps 9845 → 19045 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20), snmp (D-22), modbus (D-23) measured, though the magnitude is smaller here (no parked request/response loop). Two in-phase bug fixes (documented, behavior-only): (1) the socket `TelnetClient` reader loop called `connection.feed` without `connection.flush` — the parser accumulates data until flush/IAC, so pure-text data never reached the `onData` callbacks; feed+flush added (caught by the E2E before the fix); (2) `TelnetServerService.doConnect` validates the terminal type up front (`TerminalFactory.lookup`) — terminal modules self-register in a static initializer (e.g. `VT100Terminal`), and the socket branch's silent per-session death on an unregistered type is not replicated. Service branch = unified default (manager-driven lifecycle, no self-owned acceptor/reader threads; fail-fast terminal validation); socket branch = measured high-rate alternative. The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `network/telnet/telnet-gateway` — KEPT; XML regenerated 2026-12-07, 92/92 module tests green); EVAL lines in the test XML system-out (per-run table in the telnet measurement table below); Phase 8 checklist entries 8.1–8.6 |
+| D-25 | 2026-12-07 | **mysql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `MysqlServer`; **client A/B**: socket `MysqlClient.connect` vs service `MysqlClientService` against the same socket-branch `MysqlServer` peer — server cost cancels; **server A/B**: socket `MysqlServer` vs service `MysqlServerService` answering the same socket-branch `MysqlClient` peer — client cost cancels): **client A/B — socket 15366.53 (runs 7521.18–16877.09) vs service 9902.31 (runs 6473.83–12358.89) exchanges/s ≈ 1.55× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.09 ms; p99 0.12 vs 0.24 ms. **server A/B — socket 17837.85 (17215.56–19172.05) vs service 11729.64 (7169.68–12007.72) ≈ 1.52×; socket leads in every run**; p50 0.06 vs 0.08 ms; p99 0.09 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +20–24 MB, service +25–33 MB — per-exchange `MysqlResult` row-list churn; the service-client r1 +6 vthr/os is the manager's processing-pool spin-up; a single −208 MB sample on socket-server r4 is GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each packet on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path (service-server throughput ramps 7170 → 12008 over r1–r5). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet). Phase 9 also (a) rebuilt the STUB `MysqlServerService` (the modbus Phase 7 stub shape: socket server behind a fake `MysqlResult` callback, no datapath) into the real channel datapath — public API change, PLAN §9 rule 4 — and (b) added the missing `MysqlClientService`; core was already transport-agnostic (`MysqlTransport` SPI + `MysqlConnection(transport, maxReadWaitMs)` seam). Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS is the `CLIENT_SSL` flag only — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/mysql` — KEPT; XML regenerated 2026-12-07, 356/356 module tests green); EVAL lines in the test XML system-out (per-run table in the mysql measurement table below); Phase 9 checklist entries 9.1–9.6 |
 
 
 ## Measurement tables
@@ -251,6 +252,44 @@ and the service server's up-front terminal-type validation (the
 socket branch's silent per-session death on an unregistered type is
 not replicated; terminal modules self-register in a static
 initializer, e.g. `VT100Terminal`).
+
+### mysql (2026-12-07, branch state = Phase 9 working tree, machine: local mac / Darwin 25.6)
+
+Workload: OLTP polling — 500 exchanges per run (400 single-row point
+queries `SELECT id FROM t WHERE id = N` with verified row value + 100
+single-row inserts `INSERT INTO w (id) VALUES (N)`), 20 warmup; 5
+measured runs; loopback TCP against the module's in-memory
+`MysqlServer` (97-row seed table); identical peer per direction
+(client A/B: the socket-branch `MysqlServer` peer; server A/B: the
+socket-branch `MysqlClient` peer — cost cancels). The harness stays in
+the suite as `TransportEvaluationTest` (D-20/D-22/D-23 precedent, tag
+`transport-eval`) — rerunnable; this table is the 2026-12-07 run.
+
+| branch | throughput (exchanges/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB) |
+|--------|---------------------------|----------|----------|------------|--------------|-------------|
+| socket-client (A) | **15366.53** (7521.18–16877.09) | 0.06 (0.06–0.11) | 0.12 (0.08–0.40) | 0 | 0 | +20.97…+23.59 steady |
+| service-client (B) | **9902.31** (6473.83–12358.89) | 0.09 (0.08–0.14) | 0.24 (0.11–0.32) | 0 (r1 +6) | 0 (r1 +7) | +27.26…+28.31 steady |
+| socket-server (A) | **17837.85** (17215.56–19172.05) | 0.06 (0.05–0.06) | 0.09 (0.08–0.11) | 0 | 0 | +20.45…+21.50 (r4 −208.19 = GC noise) |
+| service-server (B) | **11729.64** (7169.68–12007.72) | 0.08 (0.08–0.12) | 0.13 (0.12–0.38) | 0 | 0 | +25.17…+33.03 steady |
+
+Δ throughput B vs A: client **−35.6%** (≈1.55× in the socket branch's
+favor; the socket branch leads in every run of every metric — the
+service-client ramp 6474 → 12359 over r1–r5 is the JIT-warm
+selector-dispatch path), server **−34.2%** (≈1.52×; every run
+socket-better; the service-server ramp 7170 → 12008 is the same). p50:
+0.09/0.06 ms (client), 0.08/0.06 ms (server); p99: 0.24/0.12 ms
+(client), 0.13/0.09 ms (server) — the socket branch better in every
+run of every metric in both directions. Heap deltas are larger than
+the earlier phases (per-exchange `MysqlResult` row-list allocation)
+but steady per branch — no growth trend, no leak signal.
+Keep-both threshold (>10% sustained in the socket branch's favor):
+**MET in both directions**. **Decision D-25: keep both** — same shape
+as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus),
+D-24 (telnet); the service branch stays the unified default
+(manager-driven lifecycle, no self-owned acceptor/parked-socket
+threads; bounded reads) and the socket branch the measured high-rate
+alternative.
+
 
 
 ## Phase checklist
@@ -1200,7 +1239,95 @@ initializer, e.g. `VT100Terminal`).
     root REQUIREMENTS + COMPLIANCE, network/AGENTS.md (telnet rows were
     missing entirely — added base/negotiation/gateway); full `./gradlew
     test` graph + `mvn install -pl '!benchmarks'` verified
-- ⬜ **Phase 9 — database/mysql** (client socket-only today)
+- ✅ **Phase 9 — database/mysql** (2026-12-07, keep-both D-25)
+  - 9.1 characterize (2026-12-07):
+    - **Core is ALREADY transport-agnostic** — the cleanest database
+      phase: `MysqlTransport` SPI (marker extending the service module's
+      `ByteTransport`); `MysqlConnection(MysqlTransport)` does handshake +
+      auth + packet I/O over `MysqlTransportStreamAdapter` (bounded stream
+      view, default 60 s `maxReadWaitMs`, SOTE-on-timeout, D-18 shape);
+      `MysqlClient(MysqlConnection, MysqlTransport)` is the shared typed
+      surface (query/execute/executeStatement/prepare/ping/useDatabase/
+      statistics/resetConnection/setMultiStatements); `PipelineMysqlTransport`
+      (DataChannel-backed) and `InMemoryMysqlTransport` (in-memory pair)
+      already exist in `transport/`. **No extraction needed beyond giving
+      `MysqlConnection` an optional read-wait cap constructor** (the cap
+      is currently hard-coded to the adapter default — the service client
+      needs a configurable `readTimeout`, the modbus D-23 shape).
+    - **Socket branch**: client `MysqlClient.connect(host, port, ...)` —
+      blocking `SocketChannel` + private `PipelineMysqlTransportWrapper`
+      (blocking read, 60 s SO_TIMEOUT, timeout ≠ EOF, adapter retries);
+      server `MysqlServer` — non-blocking `ServerSocketChannel` + polling
+      acceptor virtual thread + per-client virtual thread: wrapper (600 s
+      SO_TIMEOUT) → adapter → `ClientSession.run()` (blocking loop); the
+      SHARED SERVE SEAM `handleConnection(MysqlTransport)` already exists
+      (the in-memory test path).
+    - **"Service branch" as-is = stub** (same shape as modbus pre-Phase 7):
+      `MysqlServerService.doConnect` starts the socket `MysqlServer(port)`
+      (own acceptor loop) behind a fake `MysqlResult` query callback;
+      `convertToOutput` passes inbound data straight to the callback — no
+      channel registration, no real datapath; `MysqlServerChannelHandler`
+      is the stub pass-through. **No service client class exists.**
+    - **Blast radius**: public API change — the stub's fake `MysqlResult`
+      callback surface + `getServer()`/port-only builder get replaced
+      (modbus Phase 7 precedent, PLAN §9 rule 4).
+    - **TLS (R-4)**: only the `CLIENT_SSL` capability flag is defined
+      (`CapabilityFlags`); no TLS handshake is implemented in EITHER branch
+      — a documented gap, not a branch difference; the xLib record-probe
+      follow-up applies to mysql like to the other no-TLS modules.
+    - **Decision shape**: request/response workload (query round trips
+      against the `InMemoryDatabase` server) — same shape as modbus D-23.
+    - Tests: 335 in 28 files.
+  - ✅ 9.2 core seam (2026-12-07): `MysqlConnection(MysqlTransport, long
+    maxReadWaitMs)` added — the existing single-arg ctor delegates with the
+    60 s adapter default; the service client passes its configurable
+    `readTimeout` (modbus D-23 shape). Everything else was already
+    transport-agnostic (`MysqlTransport` SPI, `MysqlClient(MysqlConnection,
+    MysqlTransport)` typed surface, `PipelineMysqlTransport`,
+    `InMemoryMysqlTransport`, `MysqlServer.handleConnection(transport)` seam)
+    — no extraction needed
+  - ✅ 9.3 service branch (2026-12-07): `MysqlClientService` = non-blocking
+    `SocketChannel` → `TcpDataChannel` → `PipelineMysqlTransport` → shared
+    `MysqlConnection(transport, readTimeout)`; async connect via
+    `ctx.registerChannel` + connect latch + `takeConnectError()`; the
+    handshake runs in `doConnect` over the parked ring reader (the greeting
+    read parks the caller while the selector feeds the ring; the auth
+    response flows through the transport's write queue, drained in
+    `onWrite`). `MysqlServerService` REBUILT (was the modbus-shape stub):
+    bound non-blocking `ServerSocketChannel` → `ServerDataChannel` →
+    `ctx.registerServerChannel` + pipeline handler; per-client `ClientState`
+    (`PipelineMysqlTransport` + `ClientSession` on its own virtual thread —
+    the same construction the socket branch's accept loop runs, minus the
+    self-owned reader) created from BOTH onConnect and first onRead (D-16);
+    `onRead` → `transport.onRead` feeds the ring the session parks in;
+    responses drained in `onWrite`; `onDisconnect` closes the ring (parked
+    session read returns EOF, thread exits); `onSession`/`onDisconnected`
+    callbacks; the shared core is the (unstarted) `MysqlServer` instance
+    created at build time (`server()` — databases/users/executor). Stub
+    fakes removed (public API change, PLAN §9 rule 4: fake `MysqlResult`
+    callback, `set…` surface, port-only `builder(int)` gone — builder is
+    `builder(host, port)`)
+
+  - ✅ 9.4 layered tests (2026-12-07): the in-memory client↔server path
+    already lives in the suite (`InMemoryMysqlTransport` +
+    `MysqlServer.handleConnection`); service-class unit suites (7 + 8 —
+    the old stub-level 6-test `MysqlServerServiceTest` rewritten to the
+    real API); L3 `MysqlServiceBranchE2ETest` (8: query round trip,
+    ping/statistics, prepared-statement round trip, aggregate query,
+    two concurrent sessions, session teardown via `onDisconnected`,
+    bounded AUTH failure — wrong password fails within the budget —,
+    bounded connect failure); A/B `TransportEvaluationTest` (4, tag
+    `transport-eval`). Module: 335 → 356 tests in 32 files, all green
+  - ✅ 9.5 A/B evaluation + decision D-25 (KEEP BOTH): both directions,
+    socket leads every run of every metric (client ≈1.55×, server
+    ≈1.52×; table above); harness KEPT (D-20/D-22/D-23 precedent);
+    resource deltas ≈ 0 (steady-state, no leak signal)
+  - ✅ 9.6 docs cycle + regression + commit (2026-12-07): mysql
+    README/AGENTS (service branch, transport branches, counts 335 → 356),
+    module doc/ARCHITECTURE + COMPLIANCE + REQUIREMENTS, root
+    REQUIREMENTS + COMPLIANCE (MySQL moves from Server-Only to Fully
+    Compliant), database/AGENTS.md (mysql count); full `./gradlew test`
+    graph + `mvn install -pl '!benchmarks'` verified
 - ⬜ **Phase 10 — database/postgresql**
 - ⬜ **Phase 11 — database/redis** (server socket-only; bound `RedisClient.connect()` probe while in)
 - ⬜ **Phase 12 — email/smtp**

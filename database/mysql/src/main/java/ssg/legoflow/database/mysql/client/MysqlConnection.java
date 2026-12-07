@@ -35,8 +35,18 @@ public class MysqlConnection implements AutoCloseable {
      * Creates a new connection from a MysqlTransport.
      */
     public MysqlConnection(MysqlTransport transport) throws IOException {
+        this(transport, MysqlTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Creates a new connection from a MysqlTransport with a custom read-wait
+     * cap for the stream view (enforce_dpdf Phase 9 — the service-branch
+     * client passes its configurable {@code readTimeout}); the single-arg
+     * constructor keeps the adapter default.
+     */
+    public MysqlConnection(MysqlTransport transport, long maxReadWaitMs) throws IOException {
         this.transport = transport;
-        var adapter = new MysqlTransportStreamAdapter(transport);
+        var adapter = new MysqlTransportStreamAdapter(transport, maxReadWaitMs);
         this.in = adapter.getInputStream();
         this.out = adapter.getOutputStream();
     }
