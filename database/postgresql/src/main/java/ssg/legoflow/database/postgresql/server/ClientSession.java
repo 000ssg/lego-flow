@@ -61,8 +61,27 @@ public final class ClientSession implements Runnable {
      */
     public ClientSession(PgTransport transport, QueryExecutor executor, NotificationManager notifications,
                          PgAuthenticator authenticator, int processId, int secretKey) {
+        this(transport, executor, notifications, authenticator, processId, secretKey,
+                PgTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Creates a new client session using a transport with a custom per-read
+     * wait cap on the session's stream view (the service branch passes its
+     * configurable {@code sessionReadWait}).
+     *
+     * @param transport        the transport to use
+     * @param executor         the query executor
+     * @param notifications    the notification manager
+     * @param authenticator    the authenticator (or null for trust auth)
+     * @param processId        the backend process ID
+     * @param secretKey        the secret key for cancel requests
+     * @param sessionReadWaitMs cap on a single stream read's wait for the next byte
+     */
+    public ClientSession(PgTransport transport, QueryExecutor executor, NotificationManager notifications,
+                         PgAuthenticator authenticator, int processId, int secretKey, long sessionReadWaitMs) {
         this.transport = transport;
-        var adapter = new PgTransportStreamAdapter(transport);
+        var adapter = new PgTransportStreamAdapter(transport, sessionReadWaitMs);
         this.in = new BufferedInputStream(adapter.getInputStream());
         this.out = new BufferedOutputStream(adapter.getOutputStream());
         this.executor = executor;
@@ -592,13 +611,27 @@ public final class ClientSession implements Runnable {
 
     /**
      * A simple PgTransport wrapper around a Socket for TCP connections.
+     *
+     * <p>Reads park in the kernel and are bounded by the socket's SO_TIMEOUT
+     * (600 s, mysql D-25 session parity): an idle client session survives an
+     * hour, a dead one is reclaimed, bounded — a timeout keeps the transport
+     * OPEN (the stream adapter retries up to its own cap), a clean peer close
+     * surfaces immediately as EOF (enforce_dpdf Phase 10: a closed peer
+     * previously left {@code open} true).
      */
     private static class SocketPgTransportWrapper implements PgTransport {
+        private static final long SO_TIMEOUT_MS = 600_000;
+
         private final Socket socket;
-        private boolean open = true;
+        private volatile boolean open = true;
 
         SocketPgTransportWrapper(Socket socket) {
             this.socket = socket;
+            try {
+                socket.setSoTimeout((int) SO_TIMEOUT_MS);
+            } catch (IOException ignored) {
+                // best effort — the read path below handles errors per call
+            }
         }
 
         @Override
@@ -617,15 +650,19 @@ public final class ClientSession implements Runnable {
         @Override
         public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
             try {
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
                 var in = socket.getInputStream();
                 int n = in.read(buffer.array(), buffer.position(), buffer.remaining());
                 if (n > 0) {
                     buffer.position(buffer.position() + n);
                     return n;
                 }
-                if (n == 0) {
-                    return 0;
-                }
+                // n < 0: clean peer close — true EOF, transport no longer open.
+                open = false;
+                return -1;
+            } catch (java.net.SocketTimeoutException e) {
+                // Timeout is NOT EOF: the transport stays open; the stream
+                // adapter retries up to its own cap.
                 return -1;
             } catch (IOException e) {
                 open = false;

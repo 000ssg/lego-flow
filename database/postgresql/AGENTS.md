@@ -11,8 +11,12 @@ The `postgresql` module implements the PostgreSQL v3 frontend/backend wire proto
 
 ## Key Interfaces
 
-- `PgServer` — wire protocol server using virtual threads, accepts client connections, delegates to `ClientSession`
-- `PgClient` — client supporting simple query, extended query (prepared statements), COPY, and LISTEN/NOTIFY
+- `PgServer` — socket-branch wire protocol server: own acceptor + virtual thread per session, delegates to `ClientSession`; the branch-neutral serve seam `handleConnection(PgTransport)` builds the `ClientSession`, tracks it, and spawns its virtual thread
+- `PgClient` — high-level client (shared core: both branches attach to it) supporting simple query, extended query (prepared statements), COPY, and LISTEN/NOTIFY
+- `PgConnection` — shared client connection core: startup/auth handshake + message I/O over the `PgTransport` seam (bounded stream view; the service branch passes a `PipelinePgTransport` + configurable read-wait cap)
+- `PgClientService` — DP/DF/service-branch client: `TcpDataChannel` → `PipelinePgTransport` → shared `PgConnection`; bounded connect (default 5 s) and read (default 60 s = socket-branch parity)
+- `PgServerService` — DP/DF/service-branch server: `ServerDataChannel` on the manager, per-client `ClientState` = `PipelinePgTransport` + `ClientSession` on a virtual thread (D-16: state from BOTH onConnect and first onRead)
+- `PgTransport` — byte-level transport SPI (extends the service module's `ByteTransport`); implementations: socket wrapper, `PipelinePgTransport` (DataChannel), `InMemoryPgTransport` (in-memory pair)
 - `PgCodec` — encoder/decoder for all PostgreSQL v3 wire protocol messages (frontend + backend)
 - `PgMessage` — sealed interface hierarchy: `FrontendMessage` (client-to-server) and `BackendMessage` (server-to-client)
 - `PgAuthenticator` — pluggable authentication interface with cleartext, MD5, and SCRAM-SHA-256 implementations
@@ -25,11 +29,24 @@ The `postgresql` module implements the PostgreSQL v3 frontend/backend wire proto
 | Package | Purpose |
 |---------|---------|
 | `auth` | Authentication mechanisms: `PgAuthenticator` interface, `CleartextAuth`, `Md5Auth`, `ScramSha256` (RFC 5802) with `ScramUtils` crypto utilities |
-| `client` | Client implementation: `PgClient` (simple/extended query, COPY, LISTEN/NOTIFY), `PgConnection` (startup/auth handshake), `PgStatement` (prepared statements), `PgCopyStream` (COPY IN/OUT), `PgResult` (result accessor) |
+| `client` | Client implementation: `PgClient` (shared high-level API), `PgConnection` (shared connection core), `PgStatement` (prepared statements), `PgCopyStream` (COPY IN/OUT), `PgResult` (result accessor — RANDOM-ACCESS row/column) |
+| `client.service` | Service-branch client: `PgClientService` + `PgClientChannelHandler` |
 | `common` | Shared types: `PgSeverity` (error severity levels), `SqlState` (SQLSTATE error codes) |
 | `protocol` | Wire protocol: `PgMessage`/`FrontendMessage`/`BackendMessage` (sealed record hierarchy), `PgCodec` (encode/decode), `PgType` (type OIDs), `TransactionStatus` |
-| `server` | Server implementation: `PgServer` (accept loop on virtual threads), `ClientSession` (per-client lifecycle), `QueryExecutor`, `InMemoryDatabase` (with aggregates, GROUP BY, HAVING, JOINs), `PreparedStatement`, `Portal`, `ResultSet`, `CopyHandler`, `NotificationManager` |
+| `server` | Server implementation: `PgServer` (socket-branch acceptor + the branch-neutral `handleConnection(PgTransport)` seam), `ClientSession` (per-client lifecycle, shared), `QueryExecutor`, `InMemoryDatabase` (with aggregates, GROUP BY, HAVING, JOINs), `PreparedStatement`, `Portal`, `ResultSet`, `CopyHandler`, `NotificationManager`, `PgServerService` + `PgServerChannelHandler` (service branch) |
+| `transport` | Byte-level transport SPI: `PgTransport`, `PipelinePgTransport` (DataChannel), `InMemoryPgTransport` (in-memory pair), `PgTransportStreamAdapter` (bounded stream view) |
 | `demo` | Demo application: `PostgreSqlDemo` (full lifecycle: simple query, extended query, COPY, LISTEN/NOTIFY) |
+
+## PostgreSQL-Specific Coding Conventions
+
+### Transport Branches (D-26: keep both)
+- **One core, two byte paths**: `PgConnection`/`PgClient` (client) and `ClientSession`/`QueryExecutor`/`InMemoryDatabase` (server) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
+- **Why both**: the OLTP-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈1.33× (client) / ≈1.67× (server) better in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake per exchange (the service branch plateaus at ~12 k exchanges/s in both directions). The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Bounded reads on both branches, same bound**: socket client 60 s SO_TIMEOUT / adapter cap; service client `readTimeout` (default 60 s); socket session 600 s SO_TIMEOUT; service session `sessionReadWait` (default 600 s). A silent peer is not EOF — the adapter retries until the cap, then fails with `SocketTimeoutException` (`PgTransportStreamAdapter`); -1 only when the peer is closed and drained.
+- **The handshake runs in `doConnect` over the parked ring reader**: the startup read parks the caller while the selector feeds the ring — no dedicated reader thread.
+- **Inbound feeds the ring** (`onRead` → `transport.onRead`); the session's stream view parks in `receiveWithTimeout` — the ring IS the consumer here.
+- **`PgResult` is random-access**: column/row access without advancing a cursor (unlike `MysqlResult`) — no cursor pitfalls in tests or the eval harness.
+- **TLS gap (R-4)**: the protocol speaks the `SSLRequest` message and the server rejects it with 'N'; no TLS handshake in either branch — a documented gap, not a branch difference (xLib record-probe follow-up).
 
 ## PostgreSQL Wire Protocol Conventions
 
@@ -79,5 +96,9 @@ Untyped messages (StartupMessage, SSLRequest, CancelRequest) omit the type byte 
 - Authentication tests: cleartext, MD5, SCRAM-SHA-256 handshakes
 - Server integration tests: simple query, extended query, COPY, LISTEN/NOTIFY
 - In-memory database tests: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, WHERE, ORDER BY, LIMIT, aggregates, GROUP BY, HAVING, INNER JOIN, LEFT JOIN
+- Stream adapter tests: zero-length sentinel read, silent-peer bounded timeout (SOTE at the cap), closed-peer EOF, delayed-data retry (`PgTransportStreamAdapterTest`)
+- Service-branch unit suites: `PgClientServiceTest` / `PgServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
+- L3 E2E: `PgServiceBranchE2ETest` — service client ↔ service server over loopback (query round trip, execute + command tag, prepared statements, aggregates, parameter statuses, concurrent sessions, session teardown, bounded connect failure); the in-memory engine needs a FROM clause (bare `SELECT 1` returns 0 rows) — seed a table for row-returning assertions; manager rig torn down with clients BEFORE the rig
+- A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-26, asserts correctness/sanity only, never an A/B ordering
 - All tests use loopback transport (no external PostgreSQL required)
-- Test count: 300
+- Test count: 337 (25 files)

@@ -4,14 +4,14 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-300-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-337-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 PostgreSQL wire protocol module for the Lego Flow framework, providing client and server implementations of the PostgreSQL v3 frontend/backend protocol.
 
 ## Overview
 
-This module implements the PostgreSQL v3 wire protocol from scratch, enabling Java applications to communicate with PostgreSQL-compatible servers or to build custom PostgreSQL-compatible servers. The implementation covers the full connection lifecycle including authentication, simple and extended query protocols, COPY bulk data transfer, and LISTEN/NOTIFY asynchronous notifications.
+This module implements the PostgreSQL v3 wire protocol from scratch, enabling Java applications to communicate with PostgreSQL-compatible servers or to build custom PostgreSQL-compatible servers. The implementation covers the full connection lifecycle including authentication, simple and extended query protocols, COPY bulk data transfer, and LISTEN/NOTIFY asynchronous notifications, layered on the framework's `PgTransport` byte seam so both the direct-socket branch and the DP/DF/service branch share one protocol core:
 
 ```
 PgClient / PgServer (application layer)
@@ -20,7 +20,7 @@ PgClient / PgServer (application layer)
       -> COPY Protocol (bulk import/export)
         -> LISTEN/NOTIFY (asynchronous notifications)
           -> PgCodec (binary encode/decode for all message types)
-            -> TCP Transport (java.net.Socket / virtual threads)
+            -> PgTransport (byte seam: socket wrapper, PipelinePgTransport, InMemoryPgTransport)
 ```
 
 ## Features
@@ -39,6 +39,7 @@ PgClient / PgServer (application layer)
 - **Server** — virtual thread-based server with pluggable authentication and in-memory database
 - **Client** — connection management, query execution, prepared statements, COPY streams
 - **Sealed Message Hierarchy** — type-safe `PgMessage` -> `FrontendMessage` / `BackendMessage` with Java records
+- **DP/DF/service branch** — `PgClientService` / `PgServerService` on the service-manager `DataChannel` pipeline, sharing the exact same `PgConnection` / `PgClient` / `ClientSession` core as the socket branch (D-26: keep both — the socket branch is the measured high-rate alternative, ≈1.33× client / ≈1.67× server on the OLTP-polling workload)
 
 ## Quick Start
 
@@ -103,15 +104,51 @@ try (PgClient client = PgClient.connect("127.0.0.1", 5432, "mydb", "myuser", nul
 }
 ```
 
+### Service branch (DP/DF/service)
+
+```java
+// Server on the service manager — no self-owned acceptor loop
+var server = PgServerService.builder("0.0.0.0", 5432)
+        .name("pg-server")
+        .build();
+server.server().database().execute("CREATE TABLE users (id int4, name varchar)");
+server.connect(ctx);
+
+// Client on the service manager — the full PgClient surface
+var client = PgClientService.builder("127.0.0.1", server.localPort())
+        .username("myuser").database("mydb")
+        .name("pg-client")
+        .connectTimeout(5000)
+        .readTimeout(60_000)
+        .build();
+client.connect(ctx);
+var result = client.client().query("SELECT * FROM users");
+```
+
+## Transport Branches
+
+Both branches share one core; only the byte path differs (D-26):
+
+| Branch | Client | Server | Byte path |
+|--------|--------|--------|-----------|
+| Direct socket (high-rate) | `PgClient.connect` (blocking `SocketChannel`) | `PgServer` (own acceptor + virtual thread per session) | `SocketChannel` wrapped in `PgTransport`, bounded stream reads |
+| DP/DF/service (unified default) | `PgClientService` | `PgServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelinePgTransport` → the same shared core (the manager's selector drives the channel; per-client `ClientSession` on a virtual thread) |
+
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-26).
+
 ## Package Structure
 
 ```
 - ssg.legoflow.database.postgresql/
     - auth/ — Authentication: PgAuthenticator, CleartextAuth, Md5Auth, ScramSha256
     - client/ — Client: PgClient, PgConnection, PgStatement, PgResult, PgCopyStream
+    - client/service/ — PgClientService + PgClientChannelHandler (service branch)
     - common/ — Shared types: PgSeverity, SqlState
     - protocol/ — Wire protocol: PgMessage, FrontendMessage, BackendMessage, PgCodec, PgType, TransactionStatus
-    - server/ — Server: PgServer, ClientSession, QueryExecutor, InMemoryDatabase, NotificationManager
+    - server/ — Server: PgServer, ClientSession, QueryExecutor, InMemoryDatabase,
+        NotificationManager, PgServerService + PgServerChannelHandler (service branch)
+    - transport/ — PgTransport SPI, PipelinePgTransport, InMemoryPgTransport,
+        PgTransportStreamAdapter (bounded stream view)
     - demo/ — Demo application: PostgreSqlDemo
 ```
 
@@ -125,8 +162,9 @@ try (PgClient client = PgClient.connect("127.0.0.1", 5432, "mydb", "myuser", nul
 
 ## Dependencies
 
-This module has no external PostgreSQL driver dependencies. It implements the wire protocol from scratch using only:
-- `java.net.Socket` for TCP transport
+This module has no external PostgreSQL driver dependencies. It implements the wire protocol from scratch using:
+- `lego-flow-blocks` — DP/DF data processing primitives
+- `lego-flow-service` — TCP transport (`TcpDataChannel`/`ServerDataChannel`, `PipelineByteTransport`), lifecycle management, virtual threads
 - `java.security` / `javax.crypto` for authentication (MD5, HMAC-SHA-256, PBKDF2)
 - `org.slf4j` for logging
 

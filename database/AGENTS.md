@@ -34,7 +34,7 @@ lego-flow (root)
 | Module | Test Files |
 |--------|------------|
 | redis | 21 |
-| postgresql | 20 |
+| postgresql | 25 |
 | mysql | 32 |
 
 ## Build Commands

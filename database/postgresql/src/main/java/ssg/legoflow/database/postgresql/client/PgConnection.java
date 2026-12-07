@@ -33,14 +33,26 @@ public final class PgConnection implements AutoCloseable {
     private TransactionStatus transactionStatus;
 
     /**
-     * Creates a new connection using a transport.
+     * Creates a new connection using a transport (default 60 s read-wait cap).
      *
      * @param transport the transport to use
      * @throws IOException if an I/O error occurs
      */
-    PgConnection(PgTransport transport) throws IOException {
+    public PgConnection(PgTransport transport) throws IOException {
+        this(transport, PgTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Creates a new connection using a transport with a custom read-wait cap
+     * (the service branch passes its configurable per-read budget).
+     *
+     * @param transport     the transport to use
+     * @param maxReadWaitMs cap on a single stream read's wait for the next byte
+     * @throws IOException if an I/O error occurs
+     */
+    public PgConnection(PgTransport transport, long maxReadWaitMs) throws IOException {
         this.transport = transport;
-        var adapter = new PgTransportStreamAdapter(transport);
+        var adapter = new PgTransportStreamAdapter(transport, maxReadWaitMs);
         this.in = new BufferedInputStream(adapter.getInputStream());
         this.out = new BufferedOutputStream(adapter.getOutputStream());
     }
@@ -81,7 +93,7 @@ public final class PgConnection implements AutoCloseable {
      * @param password the password (may be null for trust auth)
      * @throws IOException if the connection or authentication fails
      */
-    void startup(String username, String database, String password) throws IOException {
+    public void startup(String username, String database, String password) throws IOException {
         // Send StartupMessage
         Map<String, String> params = new LinkedHashMap<>();
         params.put("user", username);
@@ -237,13 +249,27 @@ public final class PgConnection implements AutoCloseable {
 
     /**
      * A simple PgTransport wrapper around a Socket for TCP connections.
+     *
+     * <p>Reads park in the kernel and are bounded by the socket's SO_TIMEOUT
+     * (60 s, mysql D-25 parity): a silent peer surfaces as a timeout — the
+     * transport stays OPEN and the stream adapter retries up to its own cap
+     * — while a clean peer close surfaces immediately as EOF (enforce_dpdf
+     * Phase 10: a closed peer previously left {@code open} true, which the
+     * fixed adapter would have surfaced as a timeout instead of EOF).
      */
     private static class SocketChannelPgTransportWrapper implements PgTransport {
+        private static final long SO_TIMEOUT_MS = 60_000;
+
         private final Socket socket;
-        private boolean open = true;
+        private volatile boolean open = true;
 
         SocketChannelPgTransportWrapper(Socket socket) {
             this.socket = socket;
+            try {
+                socket.setSoTimeout((int) SO_TIMEOUT_MS);
+            } catch (IOException ignored) {
+                // best effort — the read path below handles errors per call
+            }
         }
 
         @Override
@@ -262,15 +288,19 @@ public final class PgConnection implements AutoCloseable {
         @Override
         public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
             try {
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
                 var in = socket.getInputStream();
                 int n = in.read(buffer.array(), buffer.position(), buffer.remaining());
                 if (n > 0) {
                     buffer.position(buffer.position() + n);
                     return n;
                 }
-                if (n == 0) {
-                    return 0;
-                }
+                // n < 0: clean peer close — true EOF, transport no longer open.
+                open = false;
+                return -1;
+            } catch (java.net.SocketTimeoutException e) {
+                // Timeout is NOT EOF: the transport stays open; the stream
+                // adapter retries up to its own cap.
                 return -1;
             } catch (IOException e) {
                 open = false;

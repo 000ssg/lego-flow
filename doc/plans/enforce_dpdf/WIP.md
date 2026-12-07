@@ -40,6 +40,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-23 | 2026-12-07 | **modbus keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; 400 holding-register reads (16 regs) + 100 multi-register writes (16 regs, address 16 — outside the sanity-read range 0–15) per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `ModbusClient` vs service `ModbusClientService` against the same socket-branch `ModbusServer` peer — server cost cancels; **server A/B**: socket `ModbusServer` vs service `ModbusServerService` answering the same socket-branch `ModbusClient` peer — client cost cancels): **client A/B — socket 36354.27 (runs 14349.54–42653.02) vs service 18452.20 (runs 8330.01–20637.14) exchanges/s ≈ 1.97× at the median; socket leads in every run of every metric**; p50 0.02 vs 0.05 ms; p99 0.07 vs 0.11 ms. **server A/B — socket 46225.14 (40827.71–46595.61) vs service 27237.13 (11961.69–27787.75) ≈ 1.70×; run ranges non-overlapping** (socket min 40828 > service max 27788); p50 0.02 vs 0.04 ms; p99 0.03 vs 0.07 ms. Resource deltas ≈ 0: socket branch vthreads/os-threads Δ 0, heap +0.5–1.1 MB steady; service branch vthreads/os-threads +10 on r1 (processing-pool spin-up) then 0, heap +4–10 MB steady across runs (no growth trend = no leak; pipeline ring + stream-adapter state). Why the socket branch wins: Modbus TCP's synchronous request/response shape on one persistent connection — the client parks in a blocking `ModbusCodec.read` (zero thread hops) and the server answers each frame on that connection's own virtual thread — while the service branch pays selector → `PipelineByteTransport` ring → parked-reader wake per exchange, plus the selector → `onWrite` drain on the response path and a longer JIT-warm code path (service-client throughput ramps 8330 → 20637 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20) and snmp (D-22) measured. Capability nuance (documented, does not change the decision): the socket client's read is UNBOUNDED (no SO_TIMEOUT — the D-13c shape; a hung peer pins its virtual thread) while the service branch bounds the read with the `readTimeout` budget (default 30 s); the service branch remains the unified default (manager-driven lifecycle, no self-owned accept loop/listener thread; same 9-FC typed surface over `RequestHandler`), the socket branch stays as the measured high-rate alternative. | `TransportEvaluationTest` (tag `transport-eval`, `network/modbus` — KEPT as the evidence harness, D-20/D-22 precedent; XML regenerated 2026-12-07, 131/131 module tests green); EVAL lines in the test XML system-out (per-run table in the modbus measurement table below); Phase 7 checklist entries 7.2–7.6 |
 | D-24 | 2026-12-07 | **telnet keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; telnet is a stream protocol, so the workload is an ECHO round-trip stream — 400 × 256-byte text chunks echoed end-to-end per run; 5 measured runs + 20 warmup; loopback TCP; local mac Darwin 25.6; **client A/B**: socket `TelnetClient` vs service `TelnetClientService` against the same socket-branch `TelnetServer` peer — server cost cancels; **server A/B**: socket `TelnetServer` vs service `TelnetServerService` answering the same socket-branch `TelnetClient` peer — client cost cancels): **client A/B — socket 31501.33 (runs 12072.34–36061.08) vs service 18876.61 (runs 9845.01–19044.56) exchanges/s ≈ 1.67× at the median; socket leads in every run of every metric**; p50 0.03 vs 0.05 ms; p99 0.06 vs 0.10 ms. **server A/B — socket 31385.27 (28522.79–35445.93) vs service 17353.55 (9733.59–18855.21) ≈ 1.81×; socket leads in every run**; p50 0.03 vs 0.05 ms; p99 0.08 vs 0.10 ms. Resource deltas ≈ 0: both branches vthreads/os-threads Δ 0 in steady state (service branch +8/+1 on r1 = processing-pool spin-up); heap deltas steady per branch (socket +6.8–7.9 MB; service +11.0–14.2 MB — ring/state, no growth trend = no leak; a single −215 MB sample on service-server r4 is GC noise). Why the socket branch wins: the push-pipeline shape — the socket client's reader thread does a blocking read straight into the parser (zero thread hops) and the socket server's per-session reader thread does the same — while the service branch pays selector → onRead → parser → callback plus the selector → onWrite drain per exchange, and a longer JIT-warm path (service throughput ramps 9845 → 19045 over r1–r5). Same shape DNS (D-14), syslog (D-15), ftp (D-20), snmp (D-22), modbus (D-23) measured, though the magnitude is smaller here (no parked request/response loop). Two in-phase bug fixes (documented, behavior-only): (1) the socket `TelnetClient` reader loop called `connection.feed` without `connection.flush` — the parser accumulates data until flush/IAC, so pure-text data never reached the `onData` callbacks; feed+flush added (caught by the E2E before the fix); (2) `TelnetServerService.doConnect` validates the terminal type up front (`TerminalFactory.lookup`) — terminal modules self-register in a static initializer (e.g. `VT100Terminal`), and the socket branch's silent per-session death on an unregistered type is not replicated. Service branch = unified default (manager-driven lifecycle, no self-owned acceptor/reader threads; fail-fast terminal validation); socket branch = measured high-rate alternative. The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `network/telnet/telnet-gateway` — KEPT; XML regenerated 2026-12-07, 92/92 module tests green); EVAL lines in the test XML system-out (per-run table in the telnet measurement table below); Phase 8 checklist entries 8.1–8.6 |
 | D-25 | 2026-12-07 | **mysql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `MysqlServer`; **client A/B**: socket `MysqlClient.connect` vs service `MysqlClientService` against the same socket-branch `MysqlServer` peer — server cost cancels; **server A/B**: socket `MysqlServer` vs service `MysqlServerService` answering the same socket-branch `MysqlClient` peer — client cost cancels): **client A/B — socket 15366.53 (runs 7521.18–16877.09) vs service 9902.31 (runs 6473.83–12358.89) exchanges/s ≈ 1.55× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.09 ms; p99 0.12 vs 0.24 ms. **server A/B — socket 17837.85 (17215.56–19172.05) vs service 11729.64 (7169.68–12007.72) ≈ 1.52×; socket leads in every run**; p50 0.06 vs 0.08 ms; p99 0.09 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +20–24 MB, service +25–33 MB — per-exchange `MysqlResult` row-list churn; the service-client r1 +6 vthr/os is the manager's processing-pool spin-up; a single −208 MB sample on socket-server r4 is GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each packet on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path (service-server throughput ramps 7170 → 12008 over r1–r5). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet). Phase 9 also (a) rebuilt the STUB `MysqlServerService` (the modbus Phase 7 stub shape: socket server behind a fake `MysqlResult` callback, no datapath) into the real channel datapath — public API change, PLAN §9 rule 4 — and (b) added the missing `MysqlClientService`; core was already transport-agnostic (`MysqlTransport` SPI + `MysqlConnection(transport, maxReadWaitMs)` seam). Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS is the `CLIENT_SSL` flag only — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/mysql` — KEPT; XML regenerated 2026-12-07, 356/356 module tests green); EVAL lines in the test XML system-out (per-run table in the mysql measurement table below); Phase 9 checklist entries 9.1–9.6 |
+| D-26 | 2026-12-07 | **postgresql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07 on the clean (instrumentation-stripped) build; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `PgServer`/`InMemoryDatabase`; **client A/B**: socket `PgClient.connect` vs service `PgClientService` against the same socket-branch `PgServer` peer — server cost cancels; **server A/B**: socket `PgServer` vs service `PgServerService` answering the same socket-branch `PgClient` peer — client cost cancels): **client A/B — socket 15206.91 (runs 7219.09–17834.16) vs service 11448.51 (runs 6659.47–12411.09) exchanges/s ≈ 1.33× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.08 ms; p99 0.12 vs 0.22 ms. **server A/B — socket 20207.94 (18435.62–20788.11) vs service 12063.68 (7926.88–12248.08) ≈ 1.67×; socket leads in every run**; p50 0.05 vs 0.08 ms; p99 0.08 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +46–47 MB, service +52–55 MB — per-exchange result row-list churn; the service-client r1 +8 vthr/os is the manager's processing-pool spin-up, r2 +1 the session vthread, zero thereafter; the −182/−256/−259 MB single samples are GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each message on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path; the service branch plateaus at ~12 k exchanges/s in both directions while the socket branch keeps ramping. Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql). Phase 10 also (a) rebuilt the STUB `PgServerService` into the real channel datapath and added the missing `PgClientService` (public API change, PLAN §9 rule 4); core was already transport-agnostic (`PgTransport` SPI + `PgConnection(PgTransport)` + the self-contained `PgServer.handleConnection(transport)` seam). **(b) Two cross-module `PipelineByteTransport` (service module) fixes found by the pg E2E — affecting every protocol on the service branch:** (1) **copy-on-send** — `send()` queued `data.duplicate()`, a VIEW of the caller's array; the drain runs later on the selector's write event in another thread and wrote the array's CURRENT contents — stream cores write through a `BufferedOutputStream` whose 8 KB working buffer is re-filled every flush, so a back-to-back send batch all aliased one array (proof: the pg startup batch R/S×7/K/Z = 10 sends drained as Z-duplicates — the AuthenticationOk view's 'R' type byte was 'S' by drain time; `InMemoryByteTransport.send` already copies with the same rationale). (2) **`registerOps()` atomicity** — the queue-empty check and the `interestOps()` write were split across the lock: a drain could land `interestOps(OP_READ)` AFTER the protocol thread re-armed OP_WRITE for bytes queued in between, stranding them (observed: a stranded ReadyForQuery stalled a pg exchange for the full read budget, then desynced the stream) — now check + write under `writeLock`, with the edge-wakeup when OP_WRITE is newly armed (without it each round trip sits out the 50 ms select timeout). (c) The pg in-phase adapter/wrapper fixes (10.1–10.2): the adapter's timeout-vs-EOF conflation (a silent peer looked like a closed one) and the three socket wrappers' EOF-vs-timeout conflation + read-bound parity. Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS: the protocol speaks the SSLRequest message and the server rejects it with 'N' — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/postgresql` — KEPT; XML regenerated 2026-12-07, 337/337 module tests green); EVAL lines in the test XML system-out (per-run table in the postgresql measurement table above); Phase 10 checklist entries 10.1–10.6 |
 
 
 ## Measurement tables
@@ -287,6 +288,49 @@ Keep-both threshold (>10% sustained in the socket branch's favor):
 as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus),
 D-24 (telnet); the service branch stays the unified default
 (manager-driven lifecycle, no self-owned acceptor/parked-socket
+threads; bounded reads) and the socket branch the measured high-rate
+alternative.
+
+### postgresql (2026-12-07, branch state = Phase 10 working tree, machine: local mac / Darwin 25.6)
+
+Workload: OLTP polling — identical shape to the mysql table: 500
+exchanges per run (400 single-row point queries `SELECT id FROM t WHERE
+id = N` with verified row value + 100 single-row inserts
+`INSERT INTO w (id) VALUES (N)`), 20 warmup; 5 measured runs; loopback
+TCP against the module's in-memory `PgServer`/`InMemoryDatabase` (97-row
+seed table); identical peer per direction (client A/B: the socket-branch
+`PgServer` peer; server A/B: the socket-branch `PgClient` peer — cost
+cancels). The harness stays in the suite as `TransportEvaluationTest`
+(tag `transport-eval`) — rerunnable; this table is the 2026-12-07 run
+(clean build, all temporary instrumentation stripped — the numbers are
+from the committed code path).
+
+| branch | throughput (exchanges/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB) |
+|--------|---------------------------|----------|----------|------------|--------------|-------------|
+| socket-client (A) | **15206.91** (7219.09–17834.16) | 0.06 | 0.12 | 0 | 0 | +46.65…+47.19 steady (r5 −182.55 = GC noise) |
+| service-client (B) | **11448.51** (6659.47–12411.09) | 0.08 | 0.22 | 0 (r1 +8) | 0 (r1 +8) | +51.93…+52.43 steady (r1 −256.39 = GC noise) |
+| socket-server (A) | **20207.94** (18435.62–20788.11) | 0.05 | 0.08 | 0 | 0 | +46.14…+47.19 steady |
+| service-server (B) | **12063.68** (7926.88–12248.08) | 0.08 | 0.13 | 0 | 0 | +52.19…+55.31 steady (r2 −259.28 = GC noise) |
+
+Δ throughput B vs A: client **−24.7%** (≈1.33× in the socket branch's
+favor), server **−40.3%** (≈1.67×). The socket branch leads in every
+run of every metric in both directions — the service branch plateaus at
+~12 k exchanges/s in BOTH directions (service-client 6659 → 12411,
+service-server 7927 → 12248 over r1–r3, then flat) while the socket
+branch keeps ramping (client 7219 → 17834; server 18436–20788 — the
+socket server ran on a hot cache from the preceding client branch).
+p50: 0.08/0.06 ms in both directions; p99: 0.22/0.12 ms (client),
+0.13/0.08 ms (server). The wider gap than mysql D-25 (≈1.5×) is the
+selector → ring → parked-reader-wake handoff paying out at pg's tighter
+exchange cadence. Heap deltas steady per branch, no growth trend = no
+leak signal. The service-client r1 +8 vthr/os is the manager's
+processing-pool one-time spin-up (r2 +1 = the session vthread; zero
+thereafter).
+Keep-both threshold (>10% sustained in the socket branch's favor):
+**MET in both directions**. **Decision D-26: keep both** — same shape
+as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus),
+D-24 (telnet), D-25 (mysql); the service branch stays the unified
+default (manager-driven lifecycle, no self-owned acceptor/parked-socket
 threads; bounded reads) and the socket branch the measured high-rate
 alternative.
 
@@ -1328,7 +1372,171 @@ alternative.
     REQUIREMENTS + COMPLIANCE (MySQL moves from Server-Only to Fully
     Compliant), database/AGENTS.md (mysql count); full `./gradlew test`
     graph + `mvn install -pl '!benchmarks'` verified
-- ⬜ **Phase 10 — database/postgresql**
+- ✅ **Phase 10 — database/postgresql** (2026-12-07, keep-both D-26)
+  - ✅ 10.1 characterize (2026-12-07): the exact mirror of mysql pre-Phase 9
+    - **Core is ALREADY transport-agnostic**: `PgTransport` SPI (marker
+      extending the service module's `ByteTransport`); `PipelinePgTransport`
+      (DataChannel-backed) and `InMemoryPgTransport` (in-memory pair) exist;
+      `ClientSession(PgTransport, ...)` is public and self-creates its
+      stream adapter; **the shared serve seam `PgServer.handleConnection
+      (PgTransport)` already exists** and is self-contained — it builds the
+      `ClientSession`, tracks it in the server's session list, and spawns
+      the per-client virtual thread internally (the service handler just
+      calls it per client — thinner than the mysql handler, which builds
+      the session itself). `PgConnection(PgTransport)` wraps the transport
+      in the stream adapter (package-private ctor); `PgClient(PgConnection,
+      PgTransport)` is private; the handshake is `conn.startup(username,
+      database, password)` (package-private).
+    - **IN-PHASE BUG (documented, contract violation)**: `PgTransportStream
+      Adapter` read maps ANY non-positive result of
+      `receiveWithTimeout(bb, 5s)` to -1 (EOF) — a SILENT PEER (transport
+      timeout) is indistinguishable from a CLOSED PEER. This violates the
+      `ByteTransport` contract ("a silent peer must not look like EOF —
+      check isOpen() on -1") and the D-18/D-25 bounded-read shape the mysql
+      adapter got in Phase 9. The pg SOCKET branch is doubly affected: a
+      5 s-silent peer was surfacing as a fake disconnect in every socket-
+      branch read path (client + server sessions). Fix = mirror the mysql
+      adapter: `DEFAULT_MAX_READ_WAIT_MS = 60_000`, 2-arg ctor with a
+      configurable cap, bounded retry while `transport.isOpen()` →
+      `SocketTimeoutException` at the cap; -1 only when closed-and-drained.
+    - **Second in-phase fix (socket wrappers)**: the three private socket
+      wrappers conflated EOF with timeout — a clean peer close (read = -1)
+      left the wrapper's `open` flag true (blocking variants) or was spun
+      away in a busy-yield poll loop until the deadline (the `PgClient`
+      variant), so even the fixed adapter would have surfaced a closed
+      peer as a timeout. Fixed: EOF now sets `open = false` (immediate
+      -1 = true EOF) and silence surfaces as a timeout the adapter retries.
+      Read bound brought to mysql D-25 parity: `PgClient.connect` socket
+      wrapper 60 s SO_TIMEOUT (was: unbounded busy-poll), `ClientSession`
+      session wrapper 600 s SO_TIMEOUT (was: unbounded blocking read),
+      `PgConnection(Socket)` wrapper 60 s.
+    - **Socket branch as-is**: client `PgClient.connect(host, port, ...)` —
+      blocking `SocketChannel` + private poll-loop wrapper; server
+      `PgServer().start(port)` — binds **127.0.0.1** (hard-coded) + own
+      acceptor virtual thread + per-client virtual thread (`ClientSession
+      (Socket, ...)`). The transport variant `handleConnection(PgTransport)`
+      is the branch-neutral seam.
+    - **"Service branch" as-is = stub** (same shape as mysql/modbus
+      pre-rewrite): `PgServerService.doConnect` starts the socket
+      `PgServer().start(port)` behind a fake `PgResult` query callback
+      (`setQueryCallback`); `convertToOutput` passes inbound data straight
+      to the callback — no channel registration, no real datapath;
+      `PgServerChannelHandler` is the stub pass-through calling
+      `pgService.consume(...)`. **No service client class exists.**
+    - **Blast radius**: public API change (modbus/mysql precedent, PLAN §9
+      rule 4) — the stub's fake `PgResult` record + `setQueryCallback` +
+      `getServer()` + port-only `builder(int)` are replaced by the real
+      channel datapath (`builder(host, port)`); `PgConnection(PgTransport)`
+      goes public (was package-private) + gains the maxReadWait variant;
+      `PgClient(PgConnection, PgTransport)` goes public (was private);
+      `PgConnection.startup` goes public (the service client runs the
+      handshake in doConnect over the parked ring reader).
+    - **Capability nuance**: the default `new PgServer()` is TRUST auth —
+      the E2E rig has no auth-failure test (unlike mysql); the auth paths
+      (cleartext/MD5/SCRAM) are covered by the existing unit suite, not
+      the branch rig. TLS: the protocol speaks the SSLRequest message and
+      the server rejects it with 'N' — no TLS in EITHER branch, same
+      documented gap as mysql (R-4, xLib record-probe follow-up).
+    - **Decision shape**: request/response workload (query round trips
+      against the `InMemoryDatabase` server) — same OLTP-polling shape as
+      modbus D-23 / mysql D-25. `PgResult` is RANDOM-ACCESS (row, column) —
+      no cursor pitfalls in the eval harness sanity check.
+    - Tests: 311 in 21 files (pre-phase baseline).
+  - ✅ 10.2 core seam (2026-12-07): the in-phase bug fixes from 10.1,
+    verified: (a) `PgTransportStreamAdapter` bounded-read rewrite —
+    `DEFAULT_MAX_READ_WAIT_MS = 60_000`, 2-arg ctor with configurable cap,
+    bounded retry while `transport.isOpen()` → `SocketTimeoutException` at
+    the cap, -1 only when closed-and-drained, zero-length read returns 0
+    (the `readNBytes` loop-termination sentinel); (b) the three private
+    socket wrappers — a clean peer close (read = -1) now sets `open =
+    false` (immediate -1 = true EOF) instead of leaving it true or
+    busy-spinning until the deadline; read bounds brought to mysql D-25
+    parity (client wrapper 60 s SO_TIMEOUT, session wrapper 600 s).
+    Visibility seams (PLAN §9 rule 4): `PgConnection(PgTransport)` public
+    + maxReadWait variant, `PgClient(PgConnection, PgTransport)` public,
+    `PgConnection.startup` public (the service client runs the handshake
+    in doConnect)
+  - ✅ 10.3 service branch (2026-12-07): `PgClientService` = non-blocking
+    `SocketChannel` → `TcpDataChannel` → `PipelinePgTransport` → shared
+    `PgConnection(transport, readTimeout)`; async connect via
+    `ctx.registerChannel` + connect latch + `takeConnectError()`; the
+    startup handshake runs in `doConnect` over the parked ring reader
+    (the auth response flows through the transport's write queue, drained
+    in `onWrite`). `PgServerService` REBUILT (was the modbus/mysql-shape
+    stub): bound non-blocking `ServerSocketChannel` → `ServerDataChannel`
+    → `ctx.registerServerChannel` + pipeline handler; per-client
+    `ClientState` (`PipelinePgTransport` + the `ClientSession` vthread via
+    the shared `PgServer.handleConnection(transport)` seam — the
+    self-contained construction the socket branch's accept loop runs,
+    minus the self-owned acceptor) created from BOTH onConnect and first
+    onRead (D-16); `onRead` feeds the ring the session parks in, responses
+    drained in `onWrite`, `onDisconnect` closes the ring (parked session
+    read returns EOF, thread exits); `onSession`/`onDisconnected`
+    callbacks; the shared core is the (unstarted) `PgServer` instance
+    created at build time (`server()` — database/authenticator/executor).
+    Stub fakes removed (public API change: fake `PgResult` record +
+    `setQueryCallback` + `getServer()` + port-only `builder(int)` gone —
+    builder is `builder(host, port)`)
+  - ✅ 10.4 cross-module service-transport fixes (2026-12-07, service
+    module, found by the pg E2E): two defects in `PipelineByteTransport`
+    that affect EVERY protocol on the service branch (mysql, ssh
+    ByteTransportStreamAdapter, …) — both fixed in-phase:
+    - **copy-on-send in `send()`** (was: queue `data.duplicate()` — a
+      VIEW of the caller's array; the drain runs LATER on the selector's
+      write event, in another thread, and wrote the array's CURRENT
+      contents). Stream-based cores write through a `BufferedOutputStream`
+      whose 8 KB working buffer is re-filled on every flush, so a batch of
+      back-to-back sends all alias one array. Proof: the pg startup batch
+      (R/S×7/K/Z = 10 sends, one BOB array) drained as Z-duplicates — the
+      AuthenticationOk view's 'R' type byte was 'S' by drain time, so the
+      client saw ten ParameterStatus-looking messages and no
+      AuthenticationOk. Precedent: `InMemoryByteTransport.send` already
+      copies with the same rationale
+    - **`registerOps()` atomicity** (was: queue-empty check and
+      `key.interestOps()` write split across the lock — a drain whose
+      check saw an empty queue could land its `interestOps(OP_READ)`
+      AFTER the protocol thread re-armed OP_WRITE for bytes queued in
+      between, stranding them: no OP_WRITE armed, no wakeup, nothing
+      re-arms until the next send. Observed: a stranded ReadyForQuery
+      stalled a pg exchange for the full read budget, then desynced the
+      stream). Now: check + write under `writeLock`, edge-wakeup when
+      OP_WRITE is newly armed (the "send wakes the selector" contract —
+      without it the interest-set change sits out the full 50 ms
+      select timeout per round trip)
+  - ✅ 10.5 layered tests (2026-12-07): `PgTransportStreamAdapterTest`
+    (5 — timeout-vs-EOF contract on the bounded stream view, zero-length
+    sentinel, SOTE at the cap); `PgClientServiceTest` (7);
+    `PgServerServiceTest` (8 — rewritten from the stub level to the real
+    API); L3 `PgServiceBranchE2ETest` (8: query round trip, execute +
+    command tag, prepared-statement round trip, aggregate query,
+    parameter statuses, two concurrent sessions on one server, session
+    teardown via `onDisconnected`, bounded connect failure — a
+    non-listening port fails within the budget, not a hang); A/B
+    `TransportEvaluationTest` (4, tag `transport-eval`). Module: 311 →
+    337 tests in 25 files, all green. E2E flake note: the teardown latch
+    got a 5 s → 10 s margin — the listener fires synchronously in one
+    manager dispatch (verified in the handler/manager path), so the
+    budget only absorbs a whole-JVM stall (observed once under
+    full-suite load); the `@Timeout(90)` backstop is unchanged
+  - ✅ 10.6 A/B evaluation + decision D-26 (KEEP BOTH): both directions,
+    socket leads every run of every metric (client ≈1.33×, server
+    ≈1.67×; table above — the wider gap than mysql D-25 is the service
+    branch's ~12 k exchanges/s plateau: selector → ring → parked-reader
+    wake per exchange plus a longer JIT-warm path; at application-level
+    pg rates the Δ is single-digit µs per exchange). Harness KEPT
+    (D-20/D-22/D-23 precedent); resource deltas ≈ 0 (steady-state, no
+    leak signal)
+  - ✅ 10.7 regression (2026-12-07): full `./gradlew test --continue`
+    graph — the only failure in the whole run was
+    `SyslogCollectorServiceTest.testTcpSendReachesServiceBranchCollector`
+    (a 5 s delivery-latch assertion) — a one-off under full-suite load:
+    4/4 green re-runs (each ~4 s), and the Phase 10 service-module
+    changes are delivery-timing-neutral (the registerOps fix closes a
+    race that strictly improves wakeups; copy-on-send is a small
+    allocation per send). Same one-off class as the pg E2E teardown-latch
+    flake (10.5). Recorded here per do-not-hide; no syslog test change in
+    the Phase 10 commit (one protocol per phase) — if it recurs, it is
+    its own fix
 - ⬜ **Phase 11 — database/redis** (server socket-only; bound `RedisClient.connect()` probe while in)
 - ⬜ **Phase 12 — email/smtp**
 - ⬜ **Phase 13 — email/imap**

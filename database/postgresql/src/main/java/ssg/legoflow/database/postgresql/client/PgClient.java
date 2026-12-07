@@ -34,7 +34,14 @@ public final class PgClient implements AutoCloseable {
     private final List<Consumer<BackendMessage.NotificationResponse>> notificationListeners =
             new CopyOnWriteArrayList<>();
 
-    private PgClient(PgConnection connection, PgTransport transport) {
+    /**
+     * Attaches a client to an established connection and transport (the
+     * service branch constructs both in its {@code doConnect}).
+     *
+     * @param connection the established connection (handshake already run)
+     * @param transport  the transport the connection is attached to
+     */
+    public PgClient(PgConnection connection, PgTransport transport) {
         this.connection = connection;
         this.transport = transport;
         this.in = connection.inputStream();
@@ -291,13 +298,25 @@ public final class PgClient implements AutoCloseable {
 
     /**
      * A simple PgTransport wrapper around a SocketChannel for TCP connections.
+     *
+     * <p>Reads park in the kernel and are bounded by the socket's SO_TIMEOUT
+     * (60 s, mysql D-25 parity): a silent peer surfaces as a timeout — the
+     * transport stays OPEN and the stream adapter retries up to its own cap
+     * — while a clean peer close surfaces immediately as EOF (enforce_dpdf
+     * Phase 10: this wrapper previously busy-polled until the SPI deadline
+     * and reported that timeout as 0, which the adapter mapped to a fake
+     * disconnect).
      */
     private static class SocketChannelPgTransportWrapper implements PgTransport {
-        private final SocketChannel channel;
-        private boolean open = true;
+        private static final long SO_TIMEOUT_MS = 60_000;
 
-        SocketChannelPgTransportWrapper(SocketChannel channel) {
+        private final SocketChannel channel;
+        private volatile boolean open = true;
+
+        SocketChannelPgTransportWrapper(SocketChannel channel) throws IOException {
             this.channel = channel;
+            channel.configureBlocking(true);
+            channel.socket().setSoTimeout((int) SO_TIMEOUT_MS);
         }
 
         @Override
@@ -312,22 +331,19 @@ public final class PgClient implements AutoCloseable {
         @Override
         public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
             try {
-                long nanos = unit.toNanos(timeout);
-                long deadline = System.nanoTime() + nanos;
-                while (System.nanoTime() < deadline) {
-                    int n = channel.read(buffer);
-                    if (n > 0) {
-                        return n;
-                    }
-                    if (n == 0) {
-                        Thread.yield();
-                    }
-                    if (!channel.isOpen()) {
-                        open = false;
-                        return -1;
-                    }
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
+                // The SPI timeout parameters are superseded by the socket
+                // timeout so that an idle connection neither spins nor dies.
+                int n = channel.read(buffer);
+                if (n < 0) {
+                    open = false; // clean peer close: true EOF
+                    return -1;
                 }
-                return 0;
+                return n; // blocking channel: n > 0 here
+            } catch (java.net.SocketTimeoutException e) {
+                // Timeout is NOT EOF: the transport stays open; the stream
+                // adapter retries up to its own cap.
+                return -1;
             } catch (IOException e) {
                 open = false;
                 return -1;

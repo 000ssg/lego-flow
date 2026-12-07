@@ -188,13 +188,30 @@ public class PipelineByteTransport implements ByteTransport {
         if (key == null) return;
         try {
             int ops = SelectionKey.OP_READ;
+            int prev;
             boolean hasPending;
+            // The queue-state check and the interest-set write MUST be atomic
+            // under writeLock (enforce_dpdf Phase 10, PostgreSQL E2E): the
+            // protocol thread arms OP_WRITE after each enqueue, the drain
+            // thread removes it after each empty drain. With the check and
+            // the write split across the lock, a drain whose check saw an
+            // empty queue could still land its interestOps(OP_READ) AFTER
+            // the protocol thread re-armed OP_WRITE for bytes queued in
+            // between — stranding those bytes: no OP_WRITE armed, no wakeup
+            // sent, nothing re-arms until the next send (observed: a stranded
+            // ReadyForQuery stalled a PostgreSQL exchange for the full read
+            // budget and then desynced the stream). Under the lock, a
+            // removal only ever reflects a queue that was empty AT THE
+            // MOMENT of the write, and any later enqueue re-arms (and
+            // edge-wakes) in its own atomic section; a persistently armed
+            // OP_WRITE is selected immediately (a TCP socket is always
+            // writable), so the next select() iteration drains it.
             synchronized (writeLock) {
                 hasPending = !outboundQueue.isEmpty();
+                if (hasPending) ops |= SelectionKey.OP_WRITE;
+                prev = key.interestOps();
+                key.interestOps(ops);
             }
-            if (hasPending) ops |= SelectionKey.OP_WRITE;
-            int prev = key.interestOps();
-            key.interestOps(ops);
             if ((prev & SelectionKey.OP_WRITE) == 0
                     && (ops & SelectionKey.OP_WRITE) != 0) {
                 // OP_WRITE interest just armed. A select() blocked in another
@@ -213,19 +230,26 @@ public class PipelineByteTransport implements ByteTransport {
     @Override
     public void send(ByteBuffer data) {
         if (!open.get()) return;
-        // Consume bytes from the caller's buffer: advance position to limit.
-        // We duplicate to preserve the caller's position/limit for the queue,
-        // then advance the caller's position so repeated sends drain the buffer.
-        int pos = data.position();
-        int lim = data.limit();
-        var dup = data.duplicate();
-        dup.position(pos);
-        dup.limit(lim);
+        // Copy at enqueue time: the drain happens LATER, on the selector's
+        // write event, in another thread — a queued view of the caller's
+        // array (duplicate() is still a view of the same array) holds
+        // whatever the array contains AT DRAIN TIME, not at send time.
+        // Stream-based protocol cores write through a BufferedOutputStream
+        // whose 8 KB working buffer is re-filled on every flush, so a batch
+        // of messages enqueued back to back all alias one array: the drain
+        // writes near-identical copies of the last flush (enforce_dpdf
+        // Phase 10, PostgreSQL: a startup batch R/S×7/K/Z drained as
+        // Z-duplicates — the AuthenticationOk view's 'R' type byte had
+        // become 'S' by drain time; InMemoryByteTransport.send copies for
+        // exactly this reason). The copy also preserves the old consume
+        // contract: the caller's position advances to the limit.
+        int n = data.remaining();
+        byte[] copy = new byte[n];
+        data.get(copy);
         synchronized (writeLock) {
-            outboundQueue.addLast(dup);
+            outboundQueue.addLast(ByteBuffer.wrap(copy));
             allOnWire = false;
         }
-        data.position(lim);
         registerOps();
     }
 

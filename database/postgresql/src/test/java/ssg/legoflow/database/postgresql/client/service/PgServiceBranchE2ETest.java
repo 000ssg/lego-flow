@@ -1,0 +1,224 @@
+package ssg.legoflow.database.postgresql.client.service;
+
+import ssg.legoflow.database.postgresql.client.PgClient;
+import ssg.legoflow.database.postgresql.client.PgResult;
+import ssg.legoflow.database.postgresql.client.PgStatement;
+import ssg.legoflow.database.postgresql.server.PgServerService;
+import ssg.legoflow.service.DefaultServiceContext;
+import ssg.legoflow.service.manager.SelectableChannelManager;
+import ssg.legoflow.service.user.ServiceUser;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * L3 E2E for the PostgreSQL service branch (enforce_dpdf Phase 10):
+ * service client ↔ service server over loopback TCP — the full
+ * request/response surface (query, execute, prepared statements,
+ * parameter statuses) on the manager-driven datapath, plus concurrent
+ * sessions, session teardown, and the bounded-failure behavior (a
+ * non-listening server must fail the connect within the budget, not
+ * hang).
+ *
+ * <p>The rig runs the default TRUST-auth server (the module's default,
+ * matching the socket branch's {@code new PgServer()}); the auth paths
+ * (cleartext/MD5/SCRAM) are covered by the existing unit suite, so
+ * there is no auth-failure test here.
+ *
+ * <p>Lifecycle mirrors the other service-branch E2E suites: one
+ * manager-driven rig per test, loopback only, clients torn down
+ * BEFORE the rig.
+ */
+@Timeout(90)
+class PgServiceBranchE2ETest {
+
+    private DefaultServiceContext ctx;
+    private SelectableChannelManager manager;
+    private PgServerService server;
+    private PgClientService client;
+    private CountDownLatch sessionDisconnected;
+
+    @BeforeEach
+    void startRig() throws Exception {
+        ctx = new DefaultServiceContext(ServiceUser.anonymous());
+        manager = new SelectableChannelManager(ctx, 8192, 50);
+        ctx.setAttribute("channelManager", manager);
+        manager.startEventLoop();
+
+        sessionDisconnected = new CountDownLatch(1);
+        server = PgServerService.builder("127.0.0.1", 0)
+                .name("e2e-pg-server")
+                .onDisconnected(state -> sessionDisconnected.countDown())
+                .build();
+        // The shared server core exists from build time — seed the
+        // database before any client connects.
+        var db = server.server().database();
+        db.execute("CREATE TABLE IF NOT EXISTS shared (id int4, name varchar)");
+        server.connect(ctx);
+
+        client = PgClientService.builder("127.0.0.1", server.localPort())
+                .username("test").database("testdb")
+                .name("e2e-pg-client")
+                .connectTimeout(3000)
+                .readTimeout(3000)
+                .build();
+        client.connect(ctx);
+    }
+
+    @AfterEach
+    void stopRig() {
+        // Clients before the rig: their disconnects unregister channels
+        // on the still-running manager.
+        if (client != null) {
+            try { client.disconnect(ctx); } catch (Exception ignored) {}
+        }
+        if (server != null) {
+            try { server.disconnect(ctx); } catch (Exception ignored) {}
+        }
+        if (manager != null) {
+            manager.stopEventLoop();
+            manager.close();
+        }
+    }
+
+    /** Bounded wait for a state condition (the manager's dispatch is async). */
+    private static void awaitState(java.util.function.Supplier<Boolean> condition, long timeoutMs)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (!condition.get()) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("state not reached within " + timeoutMs + " ms");
+            }
+            Thread.sleep(10);
+        }
+    }
+
+    private static PgClient c(PgClientService svc) {
+        var client = svc.client();
+        assertThat(client).isNotNull();
+        return client;
+    }
+
+    @Test
+    void testQueryRoundTrip() throws Exception {
+        c(client).execute("CREATE TABLE t1 (id int4, name varchar)");
+        assertThat(c(client).execute("INSERT INTO t1 (id, name) VALUES (1, 'Alice')")).isEqualTo(1);
+        PgResult r = c(client).query("SELECT * FROM t1");
+        assertThat(r.rowCount()).isEqualTo(1);
+        // PgResult is random-access (row, column) — no cursor to advance.
+        assertThat(r.getInt(0, "id")).isEqualTo(1);
+        assertThat(r.getString(0, "name")).isEqualTo("Alice");
+    }
+
+    @Test
+    void testExecuteAndCommandTag() throws Exception {
+        c(client).execute("CREATE TABLE t2 (id int4)");
+        PgResult r = c(client).query("INSERT INTO t2 (id) VALUES (7)");
+        assertThat(r.commandTag()).isEqualTo("INSERT 0 1");
+        assertThat(r.affectedRows()).isEqualTo(1);
+    }
+
+    @Test
+    void testPreparedStatementRoundTrip() throws Exception {
+        c(client).execute("CREATE TABLE ps1 (id int4, name varchar)");
+        try (PgStatement ins = c(client).prepare("INSERT INTO ps1 (id, name) VALUES ($1, $2)")) {
+            ins.execute("42", "Bob");
+        }
+        try (PgStatement sel = c(client).prepare("SELECT name FROM ps1 WHERE id = $1")) {
+            PgResult r = sel.execute("42");
+            assertThat(r.rowCount()).isEqualTo(1);
+            assertThat(r.getString(0, "name")).isEqualTo("Bob");
+        }
+    }
+
+    @Test
+    void testAggregateQuery() throws Exception {
+        c(client).execute("CREATE TABLE agg (id int4)");
+        c(client).execute("INSERT INTO agg (id) VALUES (1)");
+        c(client).execute("INSERT INTO agg (id) VALUES (2)");
+        PgResult r = c(client).query("SELECT COUNT(*) AS n FROM agg");
+        assertThat(r.rowCount()).isEqualTo(1);
+        assertThat(r.getInt(0, "n")).isEqualTo(2);
+    }
+
+    @Test
+    void testParameterStatusesArrive() throws Exception {
+        // The startup handshake's ParameterStatus messages land on the
+        // parked ring reader — the shared core exposes them.
+        awaitState(() -> c(client).connection().serverParameters().containsKey("server_version"), 5000);
+        assertThat(c(client).connection().serverParameters().get("server_version")).isEqualTo("16.0");
+    }
+
+    @Test
+    void testMultipleConcurrentSessions() throws Exception {
+        var second = PgClientService.builder("127.0.0.1", server.localPort())
+                .username("test").database("testdb")
+                .name("e2e-pg-second")
+                .connectTimeout(3000)
+                .readTimeout(3000)
+                .build();
+        second.connect(ctx);
+        try {
+            // The server's accept dispatch is async on the selector
+            // thread — wait for both session states on the shared core.
+            awaitState(() -> server.server().sessionCount() == 2, 5000);
+            // A bare "SELECT 1" has no FROM clause, which the in-memory
+            // engine does not support — run the same row-returning query
+            // through both concurrent sessions (setup seeded `shared`).
+            c(client).execute("INSERT INTO shared (id) VALUES (1)");
+            assertThat(c(client).query("SELECT id FROM shared WHERE id = 1").rowCount()).isEqualTo(1);
+            assertThat(c(second).query("SELECT id FROM shared WHERE id = 1").rowCount()).isEqualTo(1);
+            assertThat(server.server().sessionCount()).isEqualTo(2);
+            assertThat(server.sessions()).hasSize(2);
+        } finally {
+            try { second.disconnect(ctx); } catch (Exception ignored) {}
+        }
+    }
+
+    @Test
+    void testSessionDisconnectRemovesClientState() throws Exception {
+        awaitState(() -> server.server().sessionCount() == 1, 5000);
+        client.disconnect(ctx);
+        // The server handler tears down the session state on the
+        // selector thread — wait for the disconnect listener, then for
+        // the session vthread's finally to unlist it from the core.
+        // 10 s margin: the listener fires synchronously in one
+        // manager dispatch, so this budget only absorbs a whole-JVM
+        // stall (observed once under full-suite load at 5 s).
+        assertThat(sessionDisconnected.await(10, TimeUnit.SECONDS)).isTrue();
+        awaitState(() -> server.server().sessionCount() == 0, 5000);
+        assertThat(server.sessions()).isEmpty();
+    }
+
+    @Test
+    void testConnectToNonListeningServerFailsBounded() throws Exception {
+        // A closed loopback port refuses the connect: the service must
+        // fail within the connect budget, not hang (PLAN: no unbounded
+        // waits).
+        int freePort = freePort();
+        var flaky = PgClientService.builder("127.0.0.1", freePort)
+                .username("test").database("testdb")
+                .name("e2e-pg-flaky")
+                .connectTimeout(500)
+                .build();
+        long t0 = System.nanoTime();
+        assertThatThrownBy(() -> flaky.connect(ctx))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("PostgreSQL");
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
+        assertThat(elapsedMs).isLessThan(5000);
+    }
+
+    /** A free loopback port (no listener behind it). */
+    private static int freePort() throws java.io.IOException {
+        try (var s = java.nio.channels.ServerSocketChannel.open()) {
+            s.bind(new java.net.InetSocketAddress("127.0.0.1", 0));
+            return ((java.net.InetSocketAddress) s.getLocalAddress()).getPort();
+        }
+    }
+}

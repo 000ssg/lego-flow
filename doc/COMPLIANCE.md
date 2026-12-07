@@ -54,7 +54,7 @@ The compliance pattern requires:
 | Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol; keep-both (D-23) — direct-socket `ModbusClient`/`ModbusServer` retained as the measured high-rate alternative over the shared `ModbusClient`/`RequestHandler` core |
 | Telnet | ✅ TelnetServerService | ✅ TelnetServerChannelHandler | ✅ TelnetClientService | ✅ TelnetClientChannelHandler | Terminal bridge (gateway over `TerminalFactory`); keep-both (D-24) — direct-socket `TelnetClient`/`TelnetServer` retained as the measured high-rate alternative over the shared `TelnetConnection`/`TelnetGateway` core |
 | MySQL | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | ✅ MysqlClientService | ✅ MysqlClientChannelHandler | Database wire protocol; keep-both (D-25) — direct-socket `MysqlClient`/`MysqlServer` retained as the measured high-rate alternative over the shared `MysqlConnection`/`ClientSession` core |
-| PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ (client via DB) | — | Database server wrapper |
+| PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ PgClientService | ✅ PgClientChannelHandler | Database wire protocol; keep-both (D-26) — direct-socket `PgClient`/`PgServer` retained as the measured high-rate alternative over the shared `PgConnection`/`ClientSession` core |
 
 ### Server-Only Compliant
 

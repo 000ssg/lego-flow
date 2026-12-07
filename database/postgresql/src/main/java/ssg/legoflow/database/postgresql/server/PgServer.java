@@ -114,13 +114,23 @@ public final class PgServer implements AutoCloseable {
     }
 
     /**
-     * Handles a connection from a transport (for testing with InMemory transport).
+     * Handles a connection from a transport (for testing with InMemory
+     * transport; the service branch's channel handler calls this per client).
      */
     public void handleConnection(PgTransport transport) {
+        handleConnection(transport, PgTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Handles a connection from a transport with a custom per-read wait cap
+     * on the session's stream view (the service branch passes its
+     * configurable {@code sessionReadWait}).
+     */
+    public void handleConnection(PgTransport transport, long sessionReadWaitMs) {
         int pid = processIdCounter.incrementAndGet();
         int secret = secretKeyCounter.incrementAndGet();
         var session = new ClientSession(transport, executor, notifications,
-                authenticator, pid, secret);
+                authenticator, pid, secret, sessionReadWaitMs);
         sessions.add(session);
         Thread.ofVirtual().name("pg-client-" + pid).start(() -> {
             try {
