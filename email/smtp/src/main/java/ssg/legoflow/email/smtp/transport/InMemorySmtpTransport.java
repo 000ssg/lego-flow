@@ -20,13 +20,24 @@ public final class InMemorySmtpTransport extends InMemoryByteTransport implement
     /**
      * Creates a connected pair of in-memory transports.
      *
+     * <p>Four distinct queues — one per direction. Sharing a queue between
+     * a transport's outbound and the peer's inbound (the old two-queue
+     * wiring) makes the async delivery thread poll and re-offer the same
+     * queue it is delivering to, rotating it under a concurrent reader and
+     * reordering chunks (enforce_dpdf D-5, the mysql Phase 9 fix; the
+     * generic base's {@code createPair} carries the same fix — observed
+     * live in the Phase 12 adapter suite, where a multi-line reply arrived
+     * out of order).
+     *
      * @return an array of two connected transports
      */
     public static InMemorySmtpTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemorySmtpTransport(q1, q2);
-        var b = new InMemorySmtpTransport(q2, q1);
+        BlockingQueue<ByteBuffer> aIn = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> aOut = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> bIn = new LinkedBlockingQueue<>();
+        BlockingQueue<ByteBuffer> bOut = new LinkedBlockingQueue<>();
+        InMemorySmtpTransport a = new InMemorySmtpTransport(aIn, aOut);
+        InMemorySmtpTransport b = new InMemorySmtpTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemorySmtpTransport[]{a, b};

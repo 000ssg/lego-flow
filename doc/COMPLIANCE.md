@@ -42,7 +42,7 @@ The compliance pattern requires:
 | DNS | ✅ DnsService | ✅ DnsChannelHandler | ✅ DnsClientService | ✅ DnsClientChannelHandler | UDP+TCP server, client resolver |
 | LDAP | ✅ LdapService | ✅ LdapServerServiceHandler | ✅ LdapClientService | ✅ LdapClientServiceHandler | Full directory protocol; service-branch only (D-21, socket branch removed) |
 | SSH | ✅ SshService | ✅ SshChannelHandler | ✅ SshClientService | ✅ SshClientChannelHandler | Full authentication, session channels |
-| SMTP | ✅ SmtpService | ✅ SmtpChannelHandler | ✅ SmtpClientService | ✅ SmtpClientChannelHandler | Mail server + client |
+| SMTP | ✅ SmtpServerService | ✅ SmtpServerChannelHandler | ✅ SmtpClientService | ✅ SmtpClientChannelHandler | Mail transfer protocol; keep-both (D-28) — direct-socket `SmtpClient`/`SmtpServer` retained as the measured high-rate alternative over the shared `SmtpClient`/`SmtpSession` core (the socket branch keeps in-path TLS — the service branch is plaintext-only, R-4) |
 | IMAP | ✅ ImapService | ✅ ImapChannelHandler | ✅ ImapClientService | — | Mail server + client |
 | NATS | ✅ NatsServerService | ✅ NatsServerChannelHandler | ✅ NatsService | ✅ NatsClientChannelHandler | Messaging broker + client |
 | STOMP | ✅ StompServerService | ✅ StompServerChannelHandler | ✅ StompClientService | ✅ StompClientChannelHandler | Broker + client over TCP |
@@ -132,7 +132,7 @@ services.startAll();
 | Server Side | Client Side |
 |-------------|-------------|
 | DnsService | NatsService |
-| SmtpService | RedisClientService |
+| SmtpServerService | RedisClientService |
 | ImapService | SmtpClientService |
 | LdapService | ImapClientService |
 | MqttBroker | LdapClientService |

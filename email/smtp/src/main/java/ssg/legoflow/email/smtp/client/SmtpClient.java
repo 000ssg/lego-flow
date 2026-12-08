@@ -46,6 +46,18 @@ public final class SmtpClient implements AutoCloseable {
     }
 
     /**
+     * Creates an SMTP client around an already-established connection
+     * (the DP/DF service branch, enforce_dpdf Phase 12 — the connection
+     * was built over a {@code SmtpTransport} and the handshake completed).
+     *
+     * @param connection the established connection
+     */
+    public SmtpClient(SmtpConnection connection) {
+        this.config = null;
+        this.connection = Objects.requireNonNull(connection, "connection");
+    }
+
+    /**
      * Establishes the connection (TCP, greeting, EHLO, STARTTLS, AUTH).
      *
      * @throws IOException       if an I/O error occurs

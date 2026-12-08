@@ -42,6 +42,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | D-25 | 2026-12-07 | **mysql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `MysqlServer`; **client A/B**: socket `MysqlClient.connect` vs service `MysqlClientService` against the same socket-branch `MysqlServer` peer — server cost cancels; **server A/B**: socket `MysqlServer` vs service `MysqlServerService` answering the same socket-branch `MysqlClient` peer — client cost cancels): **client A/B — socket 15366.53 (runs 7521.18–16877.09) vs service 9902.31 (runs 6473.83–12358.89) exchanges/s ≈ 1.55× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.09 ms; p99 0.12 vs 0.24 ms. **server A/B — socket 17837.85 (17215.56–19172.05) vs service 11729.64 (7169.68–12007.72) ≈ 1.52×; socket leads in every run**; p50 0.06 vs 0.08 ms; p99 0.09 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +20–24 MB, service +25–33 MB — per-exchange `MysqlResult` row-list churn; the service-client r1 +6 vthr/os is the manager's processing-pool spin-up; a single −208 MB sample on socket-server r4 is GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each packet on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path (service-server throughput ramps 7170 → 12008 over r1–r5). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet). Phase 9 also (a) rebuilt the STUB `MysqlServerService` (the modbus Phase 7 stub shape: socket server behind a fake `MysqlResult` callback, no datapath) into the real channel datapath — public API change, PLAN §9 rule 4 — and (b) added the missing `MysqlClientService`; core was already transport-agnostic (`MysqlTransport` SPI + `MysqlConnection(transport, maxReadWaitMs)` seam). Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS is the `CLIENT_SSL` flag only — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/mysql` — KEPT; XML regenerated 2026-12-07, 356/356 module tests green); EVAL lines in the test XML system-out (per-run table in the mysql measurement table below); Phase 9 checklist entries 9.1–9.6 |
 | D-26 | 2026-12-07 | **postgresql keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07 on the clean (instrumentation-stripped) build; OLTP-polling workload — 500 exchanges/run = 400 single-row point queries (verified row value) + 100 single-row inserts, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `PgServer`/`InMemoryDatabase`; **client A/B**: socket `PgClient.connect` vs service `PgClientService` against the same socket-branch `PgServer` peer — server cost cancels; **server A/B**: socket `PgServer` vs service `PgServerService` answering the same socket-branch `PgClient` peer — client cost cancels): **client A/B — socket 15206.91 (runs 7219.09–17834.16) vs service 11448.51 (runs 6659.47–12411.09) exchanges/s ≈ 1.33× at the median; socket leads in every run of every metric**; p50 0.06 vs 0.08 ms; p99 0.12 vs 0.22 ms. **server A/B — socket 20207.94 (18435.62–20788.11) vs service 12063.68 (7926.88–12248.08) ≈ 1.67×; socket leads in every run**; p50 0.05 vs 0.08 ms; p99 0.08 vs 0.13 ms. Resource deltas ≈ 0: steady-state, no growth trend = no leak signal (heap deltas stable per branch: socket +46–47 MB, service +52–55 MB — per-exchange result row-list churn; the service-client r1 +8 vthr/os is the manager's processing-pool spin-up, r2 +1 the session vthread, zero thereafter; the −182/−256/−259 MB single samples are GC noise). Why the socket branch wins: synchronous request/response on one persistent connection — the client parks in a kernel blocking read (zero thread hops) and the server answers each message on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path; the service branch plateaus at ~12 k exchanges/s in both directions while the socket branch keeps ramping. Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql). Phase 10 also (a) rebuilt the STUB `PgServerService` into the real channel datapath and added the missing `PgClientService` (public API change, PLAN §9 rule 4); core was already transport-agnostic (`PgTransport` SPI + `PgConnection(PgTransport)` + the self-contained `PgServer.handleConnection(transport)` seam). **(b) Two cross-module `PipelineByteTransport` (service module) fixes found by the pg E2E — affecting every protocol on the service branch:** (1) **copy-on-send** — `send()` queued `data.duplicate()`, a VIEW of the caller's array; the drain runs later on the selector's write event in another thread and wrote the array's CURRENT contents — stream cores write through a `BufferedOutputStream` whose 8 KB working buffer is re-filled every flush, so a back-to-back send batch all aliased one array (proof: the pg startup batch R/S×7/K/Z = 10 sends drained as Z-duplicates — the AuthenticationOk view's 'R' type byte was 'S' by drain time; `InMemoryByteTransport.send` already copies with the same rationale). (2) **`registerOps()` atomicity** — the queue-empty check and the `interestOps()` write were split across the lock: a drain could land `interestOps(OP_READ)` AFTER the protocol thread re-armed OP_WRITE for bytes queued in between, stranding them (observed: a stranded ReadyForQuery stalled a pg exchange for the full read budget, then desynced the stream) — now check + write under `writeLock`, with the edge-wakeup when OP_WRITE is newly armed (without it each round trip sits out the 50 ms select timeout). (c) The pg in-phase adapter/wrapper fixes (10.1–10.2): the adapter's timeout-vs-EOF conflation (a silent peer looked like a closed one) and the three socket wrappers' EOF-vs-timeout conflation + read-bound parity. Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session is bounded by `sessionReadWait` (default 600 s = socket-branch session parity); TLS: the protocol speaks the SSLRequest message and the server rejects it with 'N' — no handshake in either branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/postgresql` — KEPT; XML regenerated 2026-12-07, 337/337 module tests green); EVAL lines in the test XML system-out (per-run table in the postgresql measurement table above); Phase 10 checklist entries 10.1–10.6 |
 | D-27 | 2026-12-07 | **redis keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-07; OLTP-polling workload — 500 exchanges/run = 400 point GETs (value-verified against a 97-key seed) + 100 SETs, 5 measured runs + 20 warmup; loopback TCP against the module's in-memory `RedisServer`; **client A/B**: socket `RedisClient.connect` vs service `RedisClientService` against the same socket-branch `RedisServer` peer — server cost cancels; **server A/B**: socket `RedisServer` vs service `RedisServerService` answering the same socket-branch `RedisClient` peer — client cost cancels): **client A/B — socket 27704.35 (runs 13624.12–29541.01) vs service 17010.06 (runs 7707.55–17607.42) exchanges/s ≈ 1.63× at the median; socket leads in every run of every metric**; p50 0.03 vs 0.06 ms (2×); p99 0.07 vs 0.09 ms. **server A/B — socket 29900.06 (22962.29–30805.64) vs service 18757.42 (13954.84–19149.32) ≈ 1.59×; socket leads in every run**; p50 0.03 vs 0.05 ms; p99 0.05 vs 0.08 ms. Resource deltas ≈ 0: vthreads/os-threads Δ 0 in steady state both branches; heap deltas stable per branch (socket +1.6–2.6 MB, service +6.8–8.4 MB — the pipeline ring/state, no growth trend = no leak). Why the socket branch wins: the same synchronous request/response shape as mysql/pg — the client parks in a kernel blocking read (zero thread hops) and the server answers each command on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per exchange plus a longer JIT-warm path (both service branches ramp over r1–r5 and then hold). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql), D-26 (postgresql). Phase 11 also (a) made the socket-coupled core transport-agnostic: `RedisClient` gained the `RedisTransport` seam (`connect()` wraps a new `SocketRedisTransport`, the service branch passes its `PipelineRedisTransport`; `ClientConnection` is stream-based; `RedisServer.handleConnection(RedisTransport[, sessionReadWaitMs])` is the branch-neutral serve seam — the session runs on a virtual thread the seam spawns, so the socket accept loop and the service selector thread both return immediately), closing the orphaned `transport/` package's lack of a core consumer; (b) fixed the in-phase adapter bug (11.1: ANY `n <= 0` mapped to -1 — a silent peer looked like a closed peer; now the pg/mysql bounded-retry shape, `DEFAULT_MAX_READ_WAIT_MS = 60_000`); (c) added read bounds the socket branch never had: client 60 s SO_TIMEOUT (was UNBOUNDED — a silent peer pinned the calling thread) and server session 600 s (was unbounded); (d) rebuilt the STUB `RedisClientService` (socket client behind a fake `Consumer<Object>` callback; `processOutboundData` discarded the input data — `sendRaw(new byte[data.remaining()])`) into the real channel datapath and created the missing `RedisServerService` + `RedisServerChannelHandler` (public API change, PLAN §9 rule 4). Capability nuance documented: the service client read is bounded by `readTimeout` (default 60 s = socket-branch SO_TIMEOUT parity); the service server session by `sessionReadWait` (default 600 s = socket-branch session parity); TLS is a transport concern out of band in either branch — no handshake in the protocol path (R-4, xLib record-probe follow-up if ever needed). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `database/redis` — KEPT; XML regenerated 2026-12-07, 343/343 module tests green); EVAL lines in the test XML system-out (per-run table in the redis measurement table below); Phase 11 checklist entries 11.1–11.6 |
+| D-28 | 2026-12-08 | **smtp keeps both branches** (PLAN.md §2 rule met in both directions: the socket branch is >10% better sustained in every run of every metric). A/B evaluation (`TransportEvaluationTest`, tag `transport-eval`; run 2026-12-08; workload = 500 full send transactions per run — MAIL FROM → RCPT TO → DATA → dot-stuffed body → 250 reply, reply code verified; 5 measured runs + 20 warmup; loopback TCP; **client A/B**: socket `SmtpClient` vs service `SmtpClientService` against the same socket-branch `SmtpServer` peer — server cost cancels; **server A/B**: socket `SmtpServer` vs service `SmtpServerService` answering the same socket-branch `SmtpClient` peer — client cost cancels): **client A/B — socket 7598.21 (runs 4735.91–8310.93) vs service 3436.97 (3109.36–3732.71) sends/s ≈ 2.21× at the median; run ranges do NOT overlap** (socket min 4736 > service max 3733); p50 0.13 vs 0.28 ms (2.15×); p99 0.21 vs 0.45 ms (2.14×). **server A/B — socket 8066.95 (7510.79–8268.77) vs service 3946.36 (3869.64–3989.28) ≈ 2.04×; ranges non-overlapping** (7511 > 3989); p50 0.12 vs 0.25 ms (2.08×); p99 0.21 vs 0.34 ms (1.62×). Resource deltas ≈ 0: vthreads/os-threads Δ 0 in steady state both branches; heap deltas stable per branch (socket +6.8–11.0 MB, service +27.7–34.6 MB — the pipeline ring + stream-adapter state per channel; a single −192.73 MB sample on service-client r3 is GC noise). Why the socket branch wins: the same synchronous request/response shape as mysql/pg/redis — the client parks in a kernel blocking read (zero thread hops) and the server answers each command on its per-connection virtual thread — while the service branch pays selector → ring → parked-reader wake per round trip; a full send is a multi-command exchange (≥4 round trips + multi-line EHLO reply), so the fixed per-hop handoff cost is multiplied ~4× per send — the widest ratio of the effort's sync req/resp keep-both decisions (D-25 1.55/1.52×, D-26 1.33/1.67×, D-27 1.63/1.59×). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql), D-26 (postgresql), D-27 (redis). Phase 12 also (a) made the socket-coupled core transport-agnostic under **Design B** (differs from redis/pg/mysql, whose socket field was cleanly removable because TLS was an out-of-band R-4 gap in BOTH branches): smtp's socket branch keeps REAL in-path TLS (mid-stream STARTTLS socket swap + IMPLICIT — the only protocol in the effort whose socket branch has in-path TLS), so the socket field stays and the seam is at the STREAM level: `SmtpConnection(SmtpTransport, config)` (TLS mode ≠ NONE → IllegalStateException — the service branch is plaintext-only, the documented R-4 nuance: the mid-stream upgrade is not the whole-channel `SslByteFilter` DF shape) + `SmtpSession(in, out, SmtpTransport, …)` + the branch-neutral `SmtpServer.handleConnection(SmtpTransport, sessionReadWaitMs[, onSessionEnd])` — the socket accept loop drops the executor entirely (redis shape); (b) rewrote the in-phase adapter bug (12.1: ANY `n <= 0` → -1, hardcoded 5 s; now the pg/mysql/redis bounded-retry shape, SOTE at the 60 s cap); (c) added read bounds the socket SERVER never had: session 600 s SO_TIMEOUT (was UNBOUNDED — a silent client pinned the session virtual thread) + service `sessionReadWait` default 600 s (the socket CLIENT was already bounded at 60 s, unlike redis pre-Phase 11); (d) rebuilt the STUB service classes — `SmtpService` (Mode enum + fake `Consumer<ByteBuffer>` mail callback + latent no-store bug: `start()` without a MessageStore) deleted, `SmtpClientService` (socket client behind a fake `Consumer<SmtpSendResult>` + a hardcoded `default@example.com` mail) rebuilt, new `SmtpServerService` + `SmtpServerChannelHandler` (public API change, PLAN §9 rule 4); (e) three cross-cutting fixes found by the new layered suite — all root-caused with file/line evidence: the in-memory `createPair` two-queue shared-queue reordering hazard (D-5) carried by smtp **and pg and redis** in-memory transports (fixed all three, mysql already had the 4-queue shape); the BDAT over-read (the session's BufferedReader fill buffers the next chunk's bytes and a separate raw `in` read stalls on them — live on the service-branch E2E, latent on the socket branch with the identical shape; the session now reads command lines AND BDAT chunks through one shared byte source, the new `SmtpSession.LineReader`); and the self-closed-channel teardown gap (a QUIT makes the session close the channel it owns, and the channel manager never dispatches `onDisconnect` for an externally-closed channel — invalid selection key skipped in the event loop; fixed with a session-end callback threaded `SmtpSession` → `handleConnection` → the handler's idempotent teardown on `ClientState.active`); (f) the service-branch TLS gap documented as deferred (R-4 nuance). The eval harness is KEPT in the suite (D-20/D-22/D-23 precedent) — rerunnable evidence. | `TransportEvaluationTest` (tag `transport-eval`, `email/smtp` — KEPT; XML regenerated 2026-12-08, 478/478 module tests green); EVAL lines in the test XML system-out (per-run table in the smtp measurement table below); Phase 12 checklist entries 12.1–12.6 |
 
 
 ## Measurement tables
@@ -376,6 +377,48 @@ self-owned acceptor threads; bounded reads — the socket branch's read
 was UNBOUNDED pre-phase) and the socket branch the measured high-rate
 alternative.
 
+### smtp (2026-12-08, branch state = Phase 12 working tree, machine: local mac / Darwin 25.6)
+
+Workload: mail submission — 500 full send transactions per run
+(MAIL FROM → RCPT TO → DATA → dot-stuffed body → 250 reply, reply code
+verified), 20 warmup; 5 measured runs; loopback TCP; identical peer per
+direction (client A/B: the socket-branch `SmtpServer`; server A/B: the
+socket-branch `SmtpClient` — cost cancels). Heavier per exchange than
+the redis/mysql/pg point operations — a full send is ≥4 command round
+trips plus a multi-line EHLO reply — so the fixed per-hop service-branch
+handoff cost is multiplied ~4× per send. The harness stays in the suite
+as `TransportEvaluationTest` (tag `transport-eval`) — rerunnable; this
+table is the 2026-12-08 run (all module tests green).
+
+| branch | throughput (sends/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ | heap Δ (MB) |
+|--------|----------------------|----------|----------|------------|--------------|-------------|
+| socket-client (A) | **7598.21** (4735.91–8310.93) | 0.13 | 0.21 | 0 | 0 | +8.39…+11.01 steady |
+| service-client (B) | **3436.97** (3109.36–3732.71) | 0.28 | 0.45 | 0 | 0 | +30.93…+34.60 steady (one −192.73 r3 sample = GC noise) |
+| socket-server (A) | **8066.95** (7510.79–8268.77) | 0.12 | 0.21 | 0 | 0 | +6.82…+10.49 steady |
+| service-server (B) | **3946.36** (3869.64–3989.28) | 0.25 | 0.34 | 0 | 0 | +27.71…+31.77 steady |
+
+Δ throughput B vs A: client **−54.8%** (≈2.21× in the socket branch's
+favor), server **−51.1%** (≈2.04×). The socket branch leads in every
+run of every metric in both directions — the run ranges do not overlap
+(client 4736–8311 vs 3109–3733; server 7511–8269 vs 3870–3989); the
+service-client branch ramps 3109 → 3733 over r1–r5 and the
+service-server branch holds a flat ~3.9 k band. p50: 0.13/0.28 ms
+(client, 2.15×), 0.12/0.25 ms (server, 2.08×); p99: 0.21/0.45 ms
+(client), 0.21/0.34 ms (server) — sub-millisecond on all four. Heap
+deltas steady per branch, no growth trend = no leak signal (the service
+branch's +20–30 MB steady delta is the pipeline ring + stream-adapter
+state per channel). The ratio is the widest of the sync req/resp
+keep-both decisions so far (D-25 1.55/1.52×, D-26 1.33/1.67×, D-27
+1.63/1.59×) because a full send multiplies the per-round-trip handoff
+cost. Keep-both threshold (>10% sustained in the socket branch's favor):
+**MET in both directions**. **Decision D-28: keep both** — the service
+branch stays the unified default (manager-driven lifecycle, no
+self-owned acceptor; bounded reads on both branches — the socket
+branch's session read was UNBOUNDED pre-phase) and the socket branch the
+measured high-rate alternative — and, unlike every other protocol in
+the effort, the socket branch is also the one with real in-path TLS
+(mid-stream STARTTLS + IMPLICIT), which the service branch does not
+replicate (plaintext-only, the documented R-4 nuance).
 
 
 ## Phase checklist
@@ -1723,7 +1766,206 @@ alternative.
     count 21 → 26. Regression: full `./gradlew test --continue
     --no-daemon` + `mvn -q install -DskipTests -pl '!benchmarks'` (both
     green — see the commit entry).
-- ⬜ **Phase 12 — email/smtp**
+- ✅ **Phase 12 — email/smtp** (2026-12-08, keep-both D-28)
+  - ✅ 12.1 characterize (2026-12-08): lighter core than redis — the protocol
+    cores (`SmtpClient` / `SmtpSession`) are complete and the socket client
+    is ALREADY bounded, but the server is unbounded, the serve seam is
+    missing, the adapter has the known bug shape, and both service classes
+    are stubs:
+    - **Socket client branch is bounded (unlike redis pre-Phase 11)**:
+      `SmtpConnection` connects with `config.connectTimeout()` (default 30 s)
+      and sets `socket.setSoTimeout(readTimeout)` (default 60 s) — a silent
+      peer surfaces as SOTE, not a pinned thread. It also carries REAL
+      TLS in the protocol path: STARTTLS does a mid-stream socket swap
+      (`socket = sslSocket`, reader/writer re-created) and IMPLICIT mode
+      starts on an `SSLSocketFactory` socket — the only protocol in the
+      effort whose socket branch has in-path TLS (redis/pg/mysql: R-4 gap
+      in both branches).
+    - **Line-based protocol on a persistent connection**: `SmtpCodec.
+      readReply(BufferedReader)` parses multi-line replies (dash-continuation
+      `250-`); D-18 short-read semantics apply to the service branch (the
+      ring must deliver partial lines). BDAT bypasses the buffered writer:
+      `sendData(byte[])` writes the raw `socket.getOutputStream()`.
+    - **Server has NO serve seam and UNBOUNDED session reads**:
+      `SmtpServer` = own `ServerSocket` acceptor + virtual-thread-per-task
+      executor; `handleClient(Socket)` → `new SmtpSession(socket, hostname,
+      handler, messageStore, relayConfig, sslContext)` + `sessions.put` +
+      `session.run()` (the command loop runs synchronously on the executor
+      thread). `SmtpSession` is socket-coupled: `Socket socket` field,
+      reader/writer built in `run()`, BDAT chunk read on raw
+      `socket.getInputStream()`, server-side STARTTLS socket swap
+      (`sslContext.getSocketFactory().createSocket(socket, …, true)` +
+      `setUseClientMode(false)` + `startHandshake()`, state → GREETING for
+      re-EHLO), `close()` closes the socket. **No `setSoTimeout` anywhere in
+      the server** — a silent client pins the session virtual thread (the
+      D-13c shape; in-phase fix: 600 s session SO_TIMEOUT + adapter cap).
+      `setMessageStore` is REQUIRED before `start()` (else
+      IllegalStateException); STARTTLS is advertised only when an
+      `sslContext` is set (existing null-safe shape).
+    - **`transport/` package is orphaned** (same as redis pre-Phase 11):
+      `SmtpTransport` marker SPI (extends `ByteTransport`),
+      `PipelineSmtpTransport` (DataChannel-backed, unused),
+      `InMemorySmtpTransport` (createPair — used by ONE test),
+      `SmtpTransportStreamAdapter` — **IN-PHASE BUG (the known shape)**:
+      both read paths do `receiveWithTimeout(bb, 5, SECONDS)` then
+      `n <= 0 → -1` (a silent peer looks CLOSED), no bounded retry, no
+      zero-length guard, hardcoded 5 s, no cap ctor. Fix = the pg/mysql/
+      redis adapter shape (bounded retry while `transport.isOpen()` → SOTE
+      at the cap; -1 only closed-and-drained; 0 for the zero-length
+      sentinel; `DEFAULT_MAX_READ_WAIT_MS = 60_000` + 2-arg ctor).
+    - **"Service branch" as-is = STUBS (both)**: `SmtpService` = legacy
+      `Mode {CLIENT, SERVER}` enum; its SERVER doConnect builds
+      `new SmtpServer(host, port)` + `start()` WITHOUT a message store →
+      latent IllegalStateException (the stub path was never exercised);
+      fake `Consumer<ByteBuffer>` mail callback; `processOutboundData`
+      no-op. `SmtpClientService` = the socket `SmtpClient` behind a fake
+      `Consumer<SmtpSendResult>`; `processInboundData` sends a HARDCODED
+      `default@example.com` → `recipient@example.com` mail. Both handlers
+      are `service.consume(ctx, data)` stub pass-throughs.
+    - **Blast radius**: public API change (PLAN §9 rule 4, the
+      modbus/mysql/pg/redis precedent) — the `Mode` enum + fake callback
+      surfaces are gone; stub `SmtpService` → new `SmtpServerService`
+      (server side), `SmtpClientService` rebuilt (client side),
+      `SmtpChannelHandler` → `SmtpServerChannelHandler`; new seams:
+      `SmtpConnection` stream-based path (streams instead of the socket's
+      streams; BDAT writes go through the stream out; the socket stays
+      nullable so the STARTTLS/IMPLICIT swap remains socket-branch-only),
+      `SmtpSession` stream-based path (in/out + Closeable; STARTTLS stays
+      socket-branch-only — the service branch never advertises it), and the
+      branch-neutral `SmtpServer.handleConnection(SmtpTransport[,
+      sessionReadWaitMs])` (spawns the session vthread — the socket accept
+      loop then drops the executor entirely, the redis shape).
+    - **TLS nuance (differs from redis/pg/mysql)**: the socket branch keeps
+      its real in-path TLS (mid-stream STARTTLS upgrade + IMPLICIT). The
+      service branch is PLAINTEXT-ONLY and documents the gap (R-4): the
+      mid-stream upgrade (STARTTLS command → swap the byte path mid-session)
+      is not the whole-channel `SslByteFilter` DF shape; follow-up only if a
+      service-branch TLS need appears (xLib xLinSSL model = whole-channel
+      wrap).
+    - **Decision shape**: the A/B unit = a full send round trip (MAIL FROM
+      → RCPT TO → DATA → dot-stuffed body → 250 reply) — heavier than the
+      redis/pg point GET (multi-command, multi-line replies); both
+      directions, loopback, the 500-exchanges/run shape per PLAN §4.1.
+    - Tests: 461 in 30 files (pre-phase baseline — verified by the module
+      run, 0 failures; the stale "201 (148 @Test…)" in smtp AGENTS.md and
+      "29 files" in email/AGENTS.md are superseded).
+  - ✅ 12.2 core seam (transport-agnostic core, **Design B**): unlike
+    redis/pg/mysql — whose socket field was cleanly removable because TLS
+    was an out-of-band R-4 gap in BOTH branches — smtp's socket branch
+    keeps real in-path TLS (mid-stream STARTTLS socket swap + IMPLICIT;
+    the only protocol in the effort with in-path TLS), so the socket
+    field STAYS and the seam is at the STREAM level: `SmtpConnection(
+    SmtpTransport, config)` (TLS mode ≠ NONE → IllegalStateException —
+    the service branch is plaintext-only, the documented R-4 nuance);
+    the socket branch's `connect()` = TCP/IMPLICIT + `attachSocketStreams`
+    + the same `handshake()` (greeting + EHLO + STARTTLS-if-configured +
+    AUTH) both paths now share. `SmtpSession` stream ctor `(in, out,
+    transport, …)` (the socket ctor delegates; `in`/`out` re-pointed on
+    the STARTTLS swap, reader rebuilt with them; `close()` branches on
+    transport/socket — the stream path closes the transport). `SmtpServer.
+    handleConnection(SmtpTransport, sessionReadWaitMs[, onSessionEnd])` =
+    the branch-neutral serve seam (adapter + stream session + the
+    session vthread the seam spawns; messageStore required, else
+    IllegalStateException); the socket accept loop drops the executor
+    ENTIRELY (redis shape) and calls `handleClient` directly. The
+    orphaned `transport/` package now has a core consumer.
+    `SmtpTransportStreamAdapter` rewritten to the pg/mysql/redis
+    bounded-read shape (12.1 bug: ANY `n <= 0` → -1, hardcoded 5 s — a
+    silent peer looked closed; now bounded retry while `transport.
+    isOpen()` → SOTE at the cap, -1 only closed-and-drained, zero-length
+    sentinel 0; `DEFAULT_MAX_READ_WAIT_MS = 60_000` + 2-arg ctor).
+    Read-bound parity: the socket client was ALREADY bounded (60 s
+    SO_TIMEOUT — unlike redis pre-Phase 11); NEW socket-branch bound:
+    `SmtpServer.SESSION_SO_TIMEOUT_MS = 600_000` (was UNBOUNDED — a
+    silent client pinned the session virtual thread); service client
+    `readTimeout` default 60 s; service `sessionReadWait` default 600 s.
+    Verified: 462/462 module tests green post-seam (the socket branch
+    re-runs unchanged over the new seam).
+  - ✅ 12.3 service branch (public API change, PLAN §9 rule 4): stub
+    `SmtpService` (Mode enum + fake `Consumer<ByteBuffer>` mail callback
+    + latent no-store bug — its doConnect called `start()` without a
+    MessageStore) DELETED; stub `SmtpChannelHandler` deleted → new
+    `SmtpServerChannelHandler`. `SmtpClientService` rebuilt from the stub
+    (old: socket client behind a fake `Consumer<SmtpSendResult>`;
+    `processInboundData` sent a HARDCODED `default@example.com` mail):
+    non-blocking `SocketChannel` → `TcpDataChannel` →
+    `PipelineSmtpTransport` → the manager's selector; the shared core
+    attaches in `doConnect` — `new SmtpConnection(transport, cfg)` runs
+    greeting + EHLO + optional AUTH over the parked ring (sync-primary,
+    the pg startup shape); bounded connect (default 5 s), readTimeout
+    (default 60 s = socket-branch parity); `SmtpClientChannelHandler`
+    rebuilt to the redis/pg handler shape (connect latch +
+    `takeConnectError`, onRead → ring, onWrite → drain, onDisconnect →
+    `markEof` so a parked reader returns -1 instead of burning the read
+    budget). New `SmtpServerService` (messageStore REQUIRED at build —
+    closes the stub's latent bug; handler/relayConfig options;
+    `localPort()` before connect throws; shared core = the unstarted
+    `SmtpServer(host, 0)` from build time, the redis/pg shape) +
+    `SmtpServerChannelHandler` (per-client `ClientState(
+    PipelineSmtpTransport, sessionId, active)`; state created
+    idempotently from BOTH `onConnect` and the first `onRead` (D-16);
+    the session-end callback + idempotent teardown — see 12.4).
+  - ✅ 12.4 layered tests (both transport branches): L1
+    `SmtpTransportStreamAdapterTest` (5 — zero-length sentinel,
+    multi-line reply line-by-line, delayed-data wait, silent-peer
+    bounded SOTE, closed-peer immediate EOF); `SmtpClientServiceTest`
+    rewritten to the real API (7 — the 5 stub-level tests replaced);
+    new `SmtpServerServiceTest` (9 — builder, state, messageStore
+    required, `localPort` pre-connect throws, handler idempotency); L3
+    `SmtpServiceBranchE2ETest` (8 — service client ↔ service server over
+    loopback: send round trip + store verification (envelope data
+    byte-equal), EHLO extension negotiation asserting STARTTLS ABSENT on
+    the service branch (R-4), chunked BDAT send, AUTH round trip +
+    bounded AUTH failure against a second rejecting server, concurrent
+    sessions, session disconnect via the onDisconnected listener,
+    bounded connect failure — the redis E2E rig); A/B
+    `TransportEvaluationTest` (4, tag `transport-eval` — see 12.5).
+    Three fixes surfaced by the suite (each root-caused with
+    file/line evidence): (1) `InMemorySmtpTransport.createPair`'s
+    two-queue shared-queue reordering hazard (D-5 — a multi-line reply
+    arrived out of order) → four-queue; the SAME latent wiring was
+    carried by the cross-module `InMemoryPgTransport` /
+    `InMemoryRedisTransport` (mysql already had the four-queue shape) —
+    fixed in both; (2) the BDAT over-read — the session's BufferedReader
+    fill buffers the next chunk's bytes and the separate raw `in` read
+    stalls on them (live on the service-branch E2E; the socket branch
+    had the identical latent shape: BufferedReader + raw
+    `socket.getInputStream()`) → `SmtpSession` now reads command lines
+    AND BDAT chunks through one shared byte source (the new
+    `LineReader` nested class); (3) the session-disconnect latch — a
+    QUIT makes the session close the channel it owns, and the channel
+    manager never dispatches `onDisconnect` for a self-closed channel
+    (invalid selection key skipped in the event loop), so the handler
+    state + the `onDisconnected` listener never fired → session-end
+    callback threaded `SmtpSession` (ctor param + finally invocation) →
+    `handleConnection` 3-arg → the handler's idempotent teardown on
+    `ClientState.active` (idempotent across the QUIT path, the
+    client-closes-first path, and `stopAll`). Module suite: 478 tests
+    green (461 baseline + 34 new − 17 stub tests removed).
+  - ✅ 12.5 A/B evaluation + decision D-28 (KEEP BOTH): see the smtp
+    measurement table above. Client ≈2.21×, server ≈2.04× in the socket
+    branch's favor at the median; run ranges non-overlapping; the socket
+    branch leads in every run of every metric in both directions;
+    vthreads/os-threads Δ 0 steady both branches; heap steady per branch
+    (no leak). The >10% keep-both threshold is MET in both directions —
+    the widest ratio of the sync req/resp keep-both decisions (D-25
+    1.55/1.52×, D-26 1.33/1.67×, D-27 1.63/1.59×): a full send is ≥4
+    command round trips, multiplying the per-hop service-branch handoff
+    cost per exchange. Same shape as D-14/D-15/D-20/D-22/D-23/D-24/
+    D-25/D-26/D-27. Capability nuance documented (deferred): the service
+    branch is PLAINTEXT-ONLY (R-4 nuance — the mid-stream STARTTLS
+    upgrade is not the whole-channel `SslByteFilter` DF shape; the socket
+    branch keeps its real in-path TLS).
+  - ✅ 12.6 docs + regression + commit: smtp README.md (badge, seam
+    diagram, service quick start, TLS bullet incl. the service-branch
+    plaintext R-4 nuance, package rows), AGENTS.md (key interfaces,
+    Transport Branches D-28 conventions, testing practices, count 478 —
+    the stale "201 (148 @Test…)" superseded), doc/ARCHITECTURE.md +
+    COMPLIANCE.md + REQUIREMENTS.md (full Phase 12 entry);
+    email/AGENTS.md + email/CLAUDE.md test-file count 29 → 33; the pg +
+    redis in-memory D-5 fixes land in the regression. Regression: full
+    `./gradlew test --continue --no-daemon` + `mvn -q install -DskipTests
+    -pl '!benchmarks'` (both green — see the commit entry).
 - ⬜ **Phase 13 — email/imap**
 - ⬜ **Phase 14 — iot/coap** (client + server + discovery)
 - ⬜ **Phase 15 — iot/upnp** (SSDP multicast semantics must survive the chosen branch)
