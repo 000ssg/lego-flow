@@ -95,9 +95,11 @@
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
 | 2 | IDLE command (server enters idle) | ✅ Implemented | `ImapSession.handleIdle()`; sends `+ idling`, waits for DONE |
-| 2 | Push notifications during IDLE | ✅ Implemented | `IdleNotifier` delivers EXISTS, EXPUNGE, FLAG changes |
+| 2 | Push notifications during IDLE | ✅ Implemented | `IdleNotifier` delivers EXISTS, EXPUNGE, FLAG changes; `ImapServiceBranchE2ETest.testIdlePushNotification` (push travels the service-branch ring to the parked client) |
 | 2 | DONE terminates IDLE | ✅ Implemented | `ImapSession.handleIdle()` reads DONE, sends OK |
 | 2 | Client IDLE management | ✅ Implemented | `IdleManager` runs IDLE/DONE loop on virtual thread |
+| 3 | Client SHOULD be able to IDLE for at least 29 minutes | ✅ Implemented | Client `IdleManager` disables its read bound for the wait (`connection.setReadWaitMs(0)`, 25-min re-issue timer dominates) and restores it on exit; `ImapTransportStreamAdapterTest.readWaitCapIsRearmableForIdle`, `ImapServiceBranchE2ETest.testIdlePushNotification` |
+| 3 | Server SHOULD terminate IDLE after ~29 minutes of silence | ✅ Implemented | `ImapSession.handleIdle()` raises the session read bound to `IDLE_FORCE_TERMINATION_MS` (29 min) for the wait; a timeout ends the exchange gracefully with `tag OK IDLE terminated` — the client re-issues IDLE and the session survives (a silent client OUTSIDE IDLE still ends the session at the 600 s bound) |
 
 ### RFC 2342 -- NAMESPACE Extension
 
@@ -167,7 +169,7 @@
 | 2 | UNSELECT command | ✅ Implemented | `ImapSession.handleUnselect()`; returns to Authenticated without expunging |
 
 ## Known Limitations
-- No TLS/STARTTLS support (neither implicit port 993 nor STARTTLS upgrade)
+- No in-path TLS on either transport branch (R-4): the socket client's `useTls` flag is a documented no-op; the service branch is plaintext by construction. Adoption path = the service module's `SslByteFilter` TLS data filter (TLS as a DF on the byte pipeline), not a separate branch
 - AUTHENTICATE only stubs PLAIN mechanism (does not complete challenge-response)
 - LIST-EXTENDED partially implemented (only `\Subscribed` attribute)
 - No ACL / authorization (RFC 4314) -- all authenticated users share the same mailbox namespace
@@ -180,10 +182,10 @@
 - Message persistence is in-memory only -- no disk-based durable storage
 
 ## Test Coverage Summary
-- Total tests: 17
-- Key test classes: `ImapCommandTest` (10 tests), `ImapTagTest` (7 tests)
-- Sections covered by tests: command parsing, case-insensitive matching, state requirements for all 4 state categories, tag generation/reset/counter, untagged/continuation constants
-- Areas needing test expansion: codec (quoting, literals, sequence sets, flags), response parsing, search criteria, sort/thread engine, fetch handler, server session integration, client operations, CONDSTORE, IDLE
+- Total tests: 370 (31 files)
+- Key test classes: `ImapCommandTest` / `ImapCommandCoverageTest`, `ImapProtocolTest` (codec round trips), `ImapTagTest`, `ImapLiteralTest`, `ImapStatusTest`, `SearchEngineTest`, `SortEngineTest`, `FetchHandlerTest`, `ImapIntegrationTest` (socket-branch server ↔ client round trips), `ImapTransportStreamAdapterTest` (bounded reads, the re-armable IDLE read bound), `ImapClientServiceTest` / `ImapServerServiceTest` (service-branch builder/state/descriptor), `ImapServiceBranchE2ETest` (L3: LOGIN in the connect handshake, SELECT/FETCH with verified data, verified flags, the IDLE push path with the RFC 2177 accommodation, concurrent sessions, session teardown, bounded LOGIN and connect failures), `TransportEvaluationTest` (D-29 A/B evidence, tag `transport-eval`)
+- Sections covered by tests: command parsing, case-insensitive matching, state requirements for all 4 state categories, tag generation/reset/counter, untagged/continuation constants, codec round trips, search/sort/thread engines, fetch data items, server session integration, client operations, CONDSTORE, IDLE (both branches)
+- Both transport branches share the same test suite wherever the seam allows (the socket branch runs the integration tests, the service branch runs the L3 E2E rig)
 
 ## Related Documentation
 
@@ -192,4 +194,4 @@
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-08

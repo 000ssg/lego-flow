@@ -43,7 +43,7 @@ The compliance pattern requires:
 | LDAP | ✅ LdapService | ✅ LdapServerServiceHandler | ✅ LdapClientService | ✅ LdapClientServiceHandler | Full directory protocol; service-branch only (D-21, socket branch removed) |
 | SSH | ✅ SshService | ✅ SshChannelHandler | ✅ SshClientService | ✅ SshClientChannelHandler | Full authentication, session channels |
 | SMTP | ✅ SmtpServerService | ✅ SmtpServerChannelHandler | ✅ SmtpClientService | ✅ SmtpClientChannelHandler | Mail transfer protocol; keep-both (D-28) — direct-socket `SmtpClient`/`SmtpServer` retained as the measured high-rate alternative over the shared `SmtpClient`/`SmtpSession` core (the socket branch keeps in-path TLS — the service branch is plaintext-only, R-4) |
-| IMAP | ✅ ImapService | ✅ ImapChannelHandler | ✅ ImapClientService | — | Mail server + client |
+| IMAP | ✅ ImapServerService | ✅ ImapServerChannelHandler | ✅ ImapClientService | ✅ ImapClientChannelHandler | Mailbox access protocol; keep-both (D-29) — direct-socket `ImapClient`/`ImapServer` retained as the measured high-rate alternative over the shared `ImapClient`/`ImapSession` core (TLS is a gap in BOTH branches — R-4, the socket client's `useTls` flag is a no-op; the service-module `SslByteFilter` DF is the adoption path) |
 | NATS | ✅ NatsServerService | ✅ NatsServerChannelHandler | ✅ NatsService | ✅ NatsClientChannelHandler | Messaging broker + client |
 | STOMP | ✅ StompServerService | ✅ StompServerChannelHandler | ✅ StompClientService | ✅ StompClientChannelHandler | Broker + client over TCP |
 | CoAP | ✅ CoapServerService | ✅ CoapServerChannelHandler | ✅ CoapClientService | ✅ CoapClientChannelHandler | UDP-based IoT protocol |
@@ -133,7 +133,7 @@ services.startAll();
 |-------------|-------------|
 | DnsService | NatsService |
 | SmtpServerService | RedisClientService |
-| ImapService | SmtpClientService |
+| ImapServerService | SmtpClientService |
 | LdapService | ImapClientService |
 | MqttBroker | LdapClientService |
 | SyslogService | DnsClientService |

@@ -35,7 +35,7 @@ lego-flow (root)
 |--------|------------|
 | common | 22 |
 | smtp | 33 |
-| imap | 27 |
+| imap | 31 |
 
 ## Build Commands
 
