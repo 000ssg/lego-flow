@@ -48,5 +48,14 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 - L2 `TelnetConnectionPairTest` — `TelnetConnection` pair over the in-memory `ByteTransport` pair (IAC round trip, negotiation, subnegotiation)
 - Service-class unit suites: `TelnetClientServiceTest` / `TelnetServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
 - L3 E2E: `TelnetServiceBranchE2ETest` — service client ↔ service server over loopback (echo, IAC survival, DM sync, TTYPE subnegotiation, concurrent sessions, teardown, bounded connect failure, 4 KB chunk); manager rig torn down with clients BEFORE the rig; `@BeforeAll` loads `VT100Terminal` for `TerminalFactory` registration
+- **One send per Collector (D-31)**: the E2E `Collector` has a fixed-size
+  sink for the expected echo — send the payload ONCE per collector
+  (register → send, the shape of every data test). The old
+  `testEchoRoundTrip` double-send let both echoes arrive coalesced in
+  one TCP segment (26 bytes > the 13-byte sink), overflowed the
+  `arraycopy`, killed the callback on the selector thread, and the latch
+  never fired — a segmentation-dependent flake (CI 129734488109, ≈37 %
+  local). The `Collector` is now overfill-tolerant (copies up to
+  capacity, ignores the excess) as a backstop.
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-24, asserts correctness/sanity only, never an A/B ordering
 - Test count: 92 (6 files)

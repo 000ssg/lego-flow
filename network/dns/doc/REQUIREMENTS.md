@@ -150,6 +150,38 @@
 
 ---
 
+## 2026-12-08: enforce_dpdf CI fix (WIP.md D-31) — `DnsServer` bind-pair retry, load-tolerant eval deadline
+
+### Context
+CI run 129734488109: (1) `TransportEvaluationTest.evalServiceBranch`
+failed on macos+ubuntu — a single query exhausted the 5 s per-query
+deadline under the full-graph parallel CI load (whole-JVM stalls of
+>5 s); (2) `evalSocketBranch` failed on windows — `BindException` in
+`DnsServer.start()`: the UDP bind allocates an ephemeral port, the
+subsequent TCP bind to that port is not atomic, and under parallel
+load another socket took the port in the gap.
+
+### Change
+- `DnsServer.start()` — bounded 3-attempt retry of the whole UDP+TCP
+  bind pair (fresh kernel-assigned port per attempt); the vthreads
+  now start only after BOTH binds succeeded (previously the UDP
+  vthread started before the TCP bind); on final failure the state
+  rolls back (running flag + executor) so `start()` can be retried
+  cleanly.
+- `TransportEvaluationTest` — per-query deadline 5 s → 30 s
+  (`QUERY_DEADLINE`): a budget is a hang detector, not a rate
+  limiter (the measured latency is the actual elapsed time); the
+  class-level `@Timeout(300)` still catches a genuinely hung
+  exchange.
+
+### Verification
+- dns module suite 442/442 green; `TransportEvaluationTest` rerun in
+  the D-31 forced-rerun shake-out (0 failures)
+
+See WIP.md D-31.
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -157,4 +189,4 @@
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-08

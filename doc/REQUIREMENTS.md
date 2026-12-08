@@ -3765,3 +3765,57 @@ park past the deadline.
 - Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
 
 See WIP.md Phase 14, D-30, and the coap measurement table.
+
+---
+
+## 2026-12-08: enforce_dpdf CI fix — run 129734488109 failures (load-tolerant exchange budgets, `DnsServer` bind-pair retry), decision D-31
+
+### Context
+CI run 129734488109 (PR #5 merge, remote at Phase 11 `963fb329`)
+failed on six test instances across three OSes — three distinct root
+causes: (1) a genuine test bug in telnet
+`TelnetServiceBranchE2ETest.testEchoRoundTrip` (ubuntu+windows) — the
+test sent the payload twice, so both 13-byte echoes were delivered to
+one fixed-13-byte Collector; whenever TCP coalesced the two echoes
+into one segment (26 bytes) the first callback call overflowed
+(`ArrayIndexOutOfBoundsException`), died on the selector thread, and
+the latch could never fire — segmentation-dependent flake (~37 % when
+rerun locally), not a load stall; (2) a port race in
+`DnsServer.start()` (windows) — the UDP bind allocates an ephemeral
+port, the subsequent TCP bind to that port is not atomic, and under
+parallel load another socket took the port in the gap
+(`BindException` in `evalSocketBranch`); (3) per-exchange time budgets
+sized for a healthy loopback (~1 ms round trip) exhausted by
+whole-JVM stalls of >5 s under the full-graph parallel CI load — dns
+`TransportEvaluationTest.evalServiceBranch` (macos+ubuntu, 5 s query
+deadline), snmp `TransportEvaluationTest.evalServiceManager` (ubuntu,
+3 s exchange timeout), syslog
+`SyslogTlsServiceTest.testServiceSenderAgainstSocketTlsCollector`
+(windows, 5 s latch over the TLS handshake).
+
+### Change
+- **Telnet E2E test bug fixed**: one send per collector (the
+  register→send shape of the sibling tests); the test `Collector` is
+  overfill-tolerant (copies up to capacity, ignores the excess,
+  counts down at capacity) so the class of bug cannot recur.
+- **`DnsServer.start()`** — bounded 3-attempt retry of the whole
+  UDP+TCP bind pair (fresh kernel-assigned port per attempt); the
+  vthreads now start only after BOTH binds succeeded (previously the
+  UDP vthread started before the TCP bind); on final failure the
+  state rolls back (running flag + executor) so `start()` can be
+  retried cleanly.
+- **Load-tolerant per-exchange budgets (30 s)** in the dns/snmp eval
+  suites and the syslog/latch data-path awaits — a budget is a hang
+  detector, not a rate limiter (the measured latency is the actual
+  elapsed time); the class-level `@Timeout` backstops (300 s dns/snmp
+  eval, 60 s syslog TLS) still catch a genuinely hung exchange, so no
+  hang is masked. No `transport-eval` tag exclusion needed (the D-3
+  exclusion clause stays available).
+
+### Verification
+- All four module suites green with the new code: dns 442, snmp 325,
+  syslog 154, telnet-gateway 92 — 0 failures
+- The fixed telnet E2E class rerun 10× in a loop — 0 failures
+  (≈37 % before the fix, reproduced with instrumented chunks)
+
+See WIP.md D-31.

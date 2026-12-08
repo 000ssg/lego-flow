@@ -179,6 +179,31 @@ See WIP.md Phase 6, D-22, and the snmp measurement table.
 
 ---
 
+## 2026-12-08: enforce_dpdf CI fix (WIP.md D-31) — load-tolerant eval exchange timeout
+
+### Context
+CI run 129734488109: `TransportEvaluationTest.evalServiceManager`
+failed on ubuntu — one exchange exhausted the 3 s timeout under the
+full-graph parallel CI load (whole-JVM stalls of >5 s broke budgets
+sized for a healthy loopback).
+
+### Change
+- `TransportEvaluationTest` — the per-exchange timeout 3 s → 30 s
+  (`EXCHANGE_TIMEOUT_MS`, all four manager/agent constructions): a
+  budget is a hang detector, not a rate limiter (the measured
+  latency is the actual elapsed time; retries=0 unchanged —
+  retransmissions would pollute the latency samples); the
+  class-level `@Timeout(300)` still catches a genuinely hung
+  exchange.
+
+### Verification
+- snmp module suite 325/325 green; `TransportEvaluationTest` rerun in
+  the D-31 forced-rerun shake-out (0 failures)
+
+See WIP.md D-31.
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

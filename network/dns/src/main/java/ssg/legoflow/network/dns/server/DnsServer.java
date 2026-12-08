@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -105,19 +106,63 @@ public final class DnsServer implements AutoCloseable {
         // DIFFERENT kernel-assigned ephemeral port, leaving the TCP listener
         // unreachable through boundAddress() (observed: client TCP fallback
         // connect-refused against a self-started test server).
-        udpChannel = DatagramChannel.open();
-        udpChannel.bind(bindAddress);
-        var bound = (InetSocketAddress) udpChannel.getLocalAddress();
-        LOG.info("DNS server listening on UDP {}", bound);
+        //
+        // The UDP→TCP bind pair is not atomic: under parallel load another
+        // socket can take the UDP-allocated port for TCP in the gap between
+        // the two binds (observed: BindException in start() on a Windows CI
+        // runner, run 129734488109). Retry the whole pair with a fresh
+        // kernel-assigned port; the vthreads start only after BOTH binds
+        // succeeded so no loop ever runs against a doomed channel.
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            DatagramChannel udp = null;
+            ServerSocket tcp = null;
+            try {
+                udp = DatagramChannel.open();
+                udp.bind(bindAddress);
+                var bound = (InetSocketAddress) udp.getLocalAddress();
+                tcp = new ServerSocket();
+                // Same port as UDP (wildcard preserved when the request was wildcard)
+                tcp.bind(new InetSocketAddress(bound.getAddress(), bound.getPort()));
+                udpChannel = udp;
+                tcpSocket = tcp;
+                LOG.info("DNS server listening on UDP+TCP {}", bound);
+                udpThread = Thread.ofVirtual().name("dns-udp").start(this::udpLoop);
+                tcpThread = Thread.ofVirtual().name("dns-tcp").start(this::tcpLoop);
+                return;
+            } catch (BindException e) {
+                last = e;
+                LOG.warn("DNS server bind contention, attempt {}: {}", attempt, e.toString());
+                closeQuietly(udp);
+                closeQuietly(tcp);
+            } catch (IOException e) {
+                closeQuietly(udp);
+                closeQuietly(tcp);
+                failStart(e);
+            }
+        }
+        failStart(last);
+    }
 
-        udpThread = Thread.ofVirtual().name("dns-udp").start(this::udpLoop);
+    /**
+     * Rolls back a failed start so a subsequent {@link #start()} can retry
+     * cleanly: the running flag is cleared and the executor is shut down
+     * (no channel was published, so there is nothing else to release).
+     */
+    private void failStart(IOException e) throws IOException {
+        running.set(false);
+        executor.shutdownNow();
+        throw e;
+    }
 
-        // Start TCP on the same port (wildcard preserved when the request was wildcard)
-        tcpSocket = new ServerSocket();
-        tcpSocket.bind(new InetSocketAddress(bound.getAddress(), bound.getPort()));
-        LOG.info("DNS server listening on TCP {}", bound);
-
-        tcpThread = Thread.ofVirtual().name("dns-tcp").start(this::tcpLoop);
+    private static void closeQuietly(AutoCloseable c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Exception ignored) {
+                // best-effort teardown of a bind that already failed
+            }
+        }
     }
 
     /**

@@ -59,6 +59,16 @@ class TransportEvaluationTest {
     /** 60 A records — the answer section exceeds the 512-byte UDP limit. */
     private static final int BULK_RECORDS = 60;
 
+    /**
+     * Per-query deadline. A healthy loopback round trip is ~1 ms; the budget
+     * exists to detect a stuck exchange, not to rate-limit it. The old 5 s
+     * budget was exhausted by whole-JVM stalls under the full-graph parallel
+     * CI load (observed: SOTE on one query, run 129734488109) — 30 s
+     * absorbs that while the class-level @Timeout(300) still catches a
+     * genuinely hung exchange (it cannot be masked per-query).
+     */
+    private static final Duration QUERY_DEADLINE = Duration.ofSeconds(30);
+
     @Test
     void evalSocketBranch() throws Exception {
         var server = new DnsServer(new InetSocketAddress("localhost", 0));
@@ -66,7 +76,7 @@ class TransportEvaluationTest {
         server.start();
         int port = server.boundAddress().getPort();
         try (var client = new DnsClient(
-                new InetSocketAddress("localhost", port), Duration.ofSeconds(5))) {
+                new InetSocketAddress("localhost", port), QUERY_DEADLINE)) {
             try {
                 measure("socket", client::query);
             } catch (AssertionError e) {
@@ -102,7 +112,7 @@ class TransportEvaluationTest {
             assertThat(port).isPositive();
 
             clientService = DnsClientService.builder("localhost", port)
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(QUERY_DEADLINE)
                     .name("eval-dns-client")
                     .build();
             clientService.connect(clientCtx);

@@ -27,6 +27,13 @@ import static org.assertj.core.api.Assertions.*;
  *
  * <p>Lifecycle mirrors {@code SyslogCollectorServiceTest}: one
  * manager-driven service per test, socket-branch peer on loopback.
+ *
+ * <p>The receive latches run a 30 s load-tolerant budget: a healthy
+ * loopback TLS handshake + framed message is sub-second, but whole-JVM
+ * stalls under the full-graph parallel CI load have exceeded 5 s
+ * (observed: testServiceSenderAgainstSocketTlsCollector failing on the
+ * 5 s budget in run 129734488109). The class-level @Timeout(60) still
+ * bounds a genuinely stuck test.
  */
 @Timeout(60)
 class SyslogTlsServiceTest {
@@ -83,7 +90,7 @@ class SyslogTlsServiceTest {
             } finally {
                 sender.disconnect(ctx);
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("service tls sender");
         } finally {
@@ -117,7 +124,7 @@ class SyslogTlsServiceTest {
                     clientCtx.getSocketFactory())) {
                 sender.send(message("socket tls sender"));
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("socket tls sender");
         } finally {
@@ -154,7 +161,7 @@ class SyslogTlsServiceTest {
             } finally {
                 sender.disconnect(ctx);
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("dpdf tls loop");
         } finally {

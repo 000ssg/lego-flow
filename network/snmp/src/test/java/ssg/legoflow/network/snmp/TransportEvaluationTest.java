@@ -60,6 +60,18 @@ class TransportEvaluationTest {
     private static final ObjectIdentifier OID = ObjectIdentifier.parse("1.3.6.1.2.1.1.1.0");
     private static final ObjectIdentifier WALK_ROOT = ObjectIdentifier.parse("1.3.6.1.2.1.1");
 
+    /**
+     * Per-exchange timeout. A healthy loopback exchange is sub-millisecond;
+     * the budget exists to detect a stuck exchange, not to rate-limit it.
+     * The old 3 s budget was exhausted by whole-JVM stalls under the
+     * full-graph parallel CI load (observed: TimeoutException on the
+     * service-manager branch, run 129734488109) — 30 s absorbs that while
+     * the class-level @Timeout(300) still catches a genuinely hung
+     * exchange. retries=0 is unchanged: retransmissions would pollute the
+     * latency samples.
+     */
+    private static final int EXCHANGE_TIMEOUT_MS = 30_000;
+
     // ── Manager A/B (peer: socket agent) ──
 
     @Test
@@ -68,7 +80,7 @@ class TransportEvaluationTest {
         agent.start();
         try {
             var client = new SnmpManager("127.0.0.1", agent.localPort(),
-                    managerUsm(), 3000, 0);
+                    managerUsm(), EXCHANGE_TIMEOUT_MS, 0);
             evaluate("socket-manager",
                     new ExchangeClient(() -> client.get(OID), () -> client.getBulk(0, 10, WALK_ROOT)),
                     client::close);
@@ -89,7 +101,7 @@ class TransportEvaluationTest {
             var service = SnmpManagerService.builder("127.0.0.1", agent.localPort())
                     .name("eval-snmp-manager")
                     .usmEngine(managerUsm())
-                    .timeoutMs(3000)
+                    .timeoutMs(EXCHANGE_TIMEOUT_MS)
                     .retries(0)
                     .build();
             service.connect(ctx);
@@ -111,7 +123,7 @@ class TransportEvaluationTest {
         agent.start();
         try {
             var client = new SnmpManager("127.0.0.1", agent.localPort(),
-                    managerUsm(), 3000, 0);
+                    managerUsm(), EXCHANGE_TIMEOUT_MS, 0);
             evaluate("socket-agent",
                     new ExchangeClient(() -> client.get(OID), () -> client.getBulk(0, 10, WALK_ROOT)),
                     client::close);
@@ -134,7 +146,7 @@ class TransportEvaluationTest {
         agent.connect(ctx);
         try {
             var client = new SnmpManager("127.0.0.1", agent.port(),
-                    managerUsm(), 3000, 0);
+                    managerUsm(), EXCHANGE_TIMEOUT_MS, 0);
             evaluate("service-agent",
                     new ExchangeClient(() -> client.get(OID), () -> client.getBulk(0, 10, WALK_ROOT)),
                     client::close);

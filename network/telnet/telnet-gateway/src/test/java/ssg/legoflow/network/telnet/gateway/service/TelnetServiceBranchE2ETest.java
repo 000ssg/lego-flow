@@ -26,6 +26,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, loopback only.
+ *
+ * <p>The data-path awaits run a 30 s load-tolerant budget: a healthy
+ * loopback round trip is sub-millisecond, and whole-JVM stalls under the
+ * full-graph parallel CI load can exceed 5 s — but the run-129734488109
+ * failure of {@code testEchoRoundTrip} was NOT a stall: its double-send
+ * let the two echoes arrive coalesced in one segment (26 bytes) into the
+ * 13-byte fixed-size Collector, which overflowed and killed the callback
+ * — fixed by one send per collector + an overfill-tolerant Collector.
+ * The class-level @Timeout(90) still bounds a genuinely stuck test.
  */
 @Timeout(90)
 class TelnetServiceBranchE2ETest {
@@ -59,8 +68,10 @@ class TelnetServiceBranchE2ETest {
 
         void accept(byte[] data) {
             synchronized (this) {
-                System.arraycopy(data, 0, sink, filled, data.length);
-                filled += data.length;
+                if (filled >= sink.length) return; // already full — ignore
+                int take = Math.min(data.length, sink.length - filled);
+                System.arraycopy(data, 0, sink, filled, take);
+                filled += take;
                 if (filled >= sink.length) full.countDown();
             }
         }
@@ -110,12 +121,15 @@ class TelnetServiceBranchE2ETest {
     void testEchoRoundTrip() throws Exception {
         // In text mode (BINARY not negotiated) the gateway normalizes
         // CRLF → LF on the inbound (RFC 856) — the echo carries the
-        // normalized 13 bytes, not the 14 sent.
-        client.send("Hello telnet\r\n".getBytes(StandardCharsets.UTF_8));
+        // normalized 13 bytes, not the 14 sent. One send per collector:
+        // the earlier double-send variant let the SECOND echo's bytes
+        // arrive coalesced with the first in one TCP segment (26 bytes
+        // > the 13-byte sink) — the fixed-size Collector overflowed, the
+        // callback threw, and the latch never fired (run 129734488109).
         var collected = new Collector(13);
         client.onData(collected::accept);
         client.send("Hello telnet\r\n".getBytes(StandardCharsets.UTF_8));
-        assertThat(collected.full.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(collected.full.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(collected.value())
                 .isEqualTo("Hello telnet\n".getBytes(StandardCharsets.UTF_8));
     }
@@ -129,7 +143,7 @@ class TelnetServiceBranchE2ETest {
         var collected = new Collector(data.length);
         client.onData(collected::accept);
         client.send(data);
-        assertThat(collected.full.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(collected.full.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(collected.value()).containsExactly(0, (byte) 0xFF, 1);
     }
 
@@ -145,7 +159,7 @@ class TelnetServiceBranchE2ETest {
             latch.countDown();
         });
         client.sendCommand(TelnetCommand.DM);
-        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(cmdRef.get()).isEqualTo(TelnetCommand.DM);
     }
 
@@ -160,7 +174,7 @@ class TelnetServiceBranchE2ETest {
             latch.countDown();
         });
         client.sendSubnegotiation(TelnetOption.TTYPE.code(), new byte[]{0x01, 0x20});
-        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(optionRef.get()).isEqualTo(TelnetOption.TTYPE.code());
     }
 
@@ -181,8 +195,8 @@ class TelnetServiceBranchE2ETest {
             second.onData(secondCollected::accept);
             client.send(text);
             second.send(text);
-            assertThat(first.full.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(secondCollected.full.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(first.full.await(30, TimeUnit.SECONDS)).isTrue();
+            assertThat(secondCollected.full.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(first.value()).isEqualTo(expected);
             assertThat(secondCollected.value()).isEqualTo(expected);
             assertThat(server.sessions()).hasSize(2);
@@ -199,7 +213,7 @@ class TelnetServiceBranchE2ETest {
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener.
-        assertThat(sessionDisconnected.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(server.sessions()).isEmpty();
     }
 

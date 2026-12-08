@@ -112,4 +112,36 @@ See WIP.md Phase 8, D-24, and the telnet measurement table.
 
 ---
 
-**Last Updated**: 2026-12-07
+## 2026-12-08: enforce_dpdf CI fix (WIP.md D-31) — `testEchoRoundTrip` double-send bug, overfill-tolerant Collector
+
+### Context
+CI run 129734488109: `TelnetServiceBranchE2ETest.testEchoRoundTrip`
+failed on ubuntu+windows at the data latch. The test sent the payload
+twice, so both 13-byte echoes were delivered to one Collector with a
+fixed 13-byte sink — whenever TCP coalesced the two echoes into one
+segment (26 bytes), the first callback call overflowed
+(`ArrayIndexOutOfBoundsException` in `arraycopy`), the callback died
+on the selector thread, and the latch could never fire.
+Segmentation-dependent → flaky (≈37 % when rerun in a loop locally;
+the instrumented repro shows the 26-byte chunk + the AIOOBE). This
+was a test bug, not a load stall.
+
+### Change
+- One send per collector — the register→send shape of the sibling
+  tests (`testIacByteSurvivesEcho`, `testMultipleConcurrentSessions`,
+  `testLargeEchoChunk`).
+- The test `Collector` is overfill-tolerant: copies up to capacity,
+  ignores the excess, counts down at capacity — the class of bug
+  cannot recur in this rig.
+- The data-path awaits run a 30 s load-tolerant budget (a budget is a
+  hang detector; the class-level `@Timeout(90)` bounds a stuck test).
+
+### Verification
+- telnet-gateway module suite 92/92 green; the fixed class rerun 10×
+  in a loop — 0 failures (≈37 % before the fix)
+
+See WIP.md D-31.
+
+---
+
+**Last Updated**: 2026-12-08
