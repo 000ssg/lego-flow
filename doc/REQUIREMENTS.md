@@ -3667,3 +3667,101 @@ smtp's Design B where in-path TLS keeps the socket field).
 - Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
 
 See WIP.md Phase 13, D-29, and the imap measurement table.
+
+## 2026-12-08: enforce_dpdf Phase 14 — iot/coap: message-level core seam, service branch rebuilt, discovery fix, A/B evaluation, decision D-30 (service prevails, keep the socket alternative)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). CoAP
+arrived like the DNS module: a DATAGRAM/MESSAGE-level protocol — each
+request is one datagram, the reply goes to the request's source address —
+so the seam is the DNS (D-14) `DnsResponseSink` shape, not the smtp/imap
+byte-stream shape. The core was ALREADY branch-agnostic in its receiving
+half (`CoapServer.handleMessage(CoapMessage, SocketAddress)` — dedup
+keyed by source + Message ID, routing, observe register/deregister,
+separate-response staging; `CoapClient`'s pending-future correlation +
+CON retransmit with exponential backoff + observe dispatch) — the socket
+coupling was in the SEND paths only. The "service branch" classes were
+STUBS: `CoapClientService` = socket client + fake `Consumer<CoapResult>`
+callback with a hardcoded "coap" path; `CoapServerService` = a
+SELF-OWNED `new CoapServer().start()` (a self-owned acceptor in the
+service branch — the PLAN violation) + fake request callback; 6+6
+stub-level tests. The `transport/` package was an orphaned
+`CoapTransport extends ByteTransport` marker (the wrong abstraction for
+a message-level protocol) whose only consumer, `InMemoryCoapTransport`,
+carried the D-5 two-queue shared-queue reordering hazard. `CoapDiscovery`'s
+probe loop used a blocking-mode `DatagramChannel` + `SO_TIMEOUT`
+deadline — fiction on JDK 25 / Darwin 25.6 (D-13a), so the loop could
+park past the deadline.
+
+### Change
+- **Core seam (message level)**: new `CoapDatagramSink` functional
+  interface (`send(ByteBuffer, SocketAddress)`). `CoapServer` gains
+  `setResponseSink` — replies, observe notifications, and separate-
+  response flushes all leave through the sink (the socket branch keeps
+  its own-channel default); the service branch reuses the core
+  UNSTARTED — no self-owned channel or receive vthread, with
+  `startDedupMaintenance()` in place of `start()`'s channel open.
+  `CoapClient` gains the sink seam (`CoapClient(config, sink)`) + public
+  `onDatagram(ByteBuffer)` — the socket branch's receive vthread and the
+  service branch's channel handler both call the same core.
+- **Service branch rebuilt** (public API change, PLAN §9 rule 4):
+  `CoapClientService` — non-blocking `DatagramChannel` family-matched to
+  the resolved target (D-13b), manager-driven `UdpDataChannel` via
+  `ctx.registerChannel`, the shared `CoapClient` core attached with
+  `udp::sendTo` as its sink; `doDisconnect` closes the core FIRST
+  (cancels in-flight requests). `CoapServerService` — the self-owned
+  acceptor removed; one bound `UdpDataChannel` on the manager answers
+  all requests; `server()` exposes the unstarted core from build time so
+  resources register before `connect()`; `shutdown()` is the branch-
+  neutral teardown. `CoapClientChannelHandler` / `CoapServerChannelHandler`
+  run the IDENTICAL decode → core sequence the socket branch's receive
+  loop runs (D-14 no-core-fork).
+- **Orphaned SPI deleted**: `CoapTransport` marker + `InMemoryCoapTransport`
+  (the D-5 hazard) + its 6-test suite — the message-level protocol has
+  no byte-stream pair to test; `CoapDatagramSink` is the seam.
+- **`CoapDiscovery` fix**: the probe loop is now a non-blocking channel +
+  selector with the deadline as the select bound (≤100 ms slice),
+  draining every queued datagram (D-13a).
+- **Layered tests**: L1 `CoapClientServiceTest` (10) / `CoapServerServiceTest`
+  (11); L3 `CoapServiceBranchE2ETest` (8 — GET/PUT round trips with
+  verified payloads, 4.04, the RFC 7641 observe push path with the
+  lost-notify-before-registration guard, deregistration, concurrent
+  clients, bounded no-response failure, the strict double-disconnect
+  contract); the stub-era 6+6 tests removed. Module: 213 → 228 tests in
+  23 files (18 removed, 33 added).
+- **Decision D-30: the service branch PREVAILS as the module default;
+  the socket branch is KEPT** — the first decision of the effort where
+  the PLAN §2 keep-both threshold is NOT met yet the socket branch is
+  retained (2026-12-08, loopback UDP, 5 runs of 500 verified single-
+  message GETs — one round trip per exchange, CoAP has no session to
+  amortize — + 20 warmup; identical peer per direction): client A/B
+  TIED — socket 17462.37 (runs 8431.27–21328.78) vs service 17532.97
+  (10400.43–18245.84) GETs/s at the median, run ordering interleaved
+  (p50 0.05/0.05 ms tied; p99 0.08/0.13 ms = 1.6× in the socket branch's
+  favor, sub-0.24 ms); server A/B socket 24529.19 (21124.57–29911.09) vs
+  service 23552.46 (15596.57–24845.59) ≈ 1.04× at the median (p50
+  0.03/0.04 ms; p99 0.08/0.06 ms — INVERTED); the socket branch's two
+  hottest post-warmup runs (29200.06/29911.09) beat the service branch's
+  best (24845.59) by ~18–20% while still ramping, the service branch
+  plateaus at ~23–24k; vthreads/os-threads Δ 0 steady both branches
+  (service-client r1 +4 = the manager's processing-pool spin-up); heap
+  Δ dominated by JVM-wide GC at this sub-0.05 ms scale. The keep-both
+  threshold (socket >10% better sustained in every run of every metric)
+  is NOT met in either direction, so per the owner's directive the
+  service branch prevails as the default (the client side is tied →
+  unambiguous; the server delta is below threshold) and the socket
+  branch is kept on the "probably be the sole implementation" clause —
+  retention left to judgment when a measured lead exists; the ~18–20%
+  hottest-runs server lead is that measurement for a high-rate CoAP
+  server deployment. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` (tag `transport-eval`) — rerunnable evidence.
+
+### Verification
+- `iot/coap` 228/228 green (23 test files; was 213 / 22 pre-phase)
+- `CoapServiceBranchE2ETest` 8/8 over loopback UDP (bounded failures, no
+  hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 14, D-30, and the coap measurement table.

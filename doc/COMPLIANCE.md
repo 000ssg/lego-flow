@@ -46,7 +46,7 @@ The compliance pattern requires:
 | IMAP | ✅ ImapServerService | ✅ ImapServerChannelHandler | ✅ ImapClientService | ✅ ImapClientChannelHandler | Mailbox access protocol; keep-both (D-29) — direct-socket `ImapClient`/`ImapServer` retained as the measured high-rate alternative over the shared `ImapClient`/`ImapSession` core (TLS is a gap in BOTH branches — R-4, the socket client's `useTls` flag is a no-op; the service-module `SslByteFilter` DF is the adoption path) |
 | NATS | ✅ NatsServerService | ✅ NatsServerChannelHandler | ✅ NatsService | ✅ NatsClientChannelHandler | Messaging broker + client |
 | STOMP | ✅ StompServerService | ✅ StompServerChannelHandler | ✅ StompClientService | ✅ StompClientChannelHandler | Broker + client over TCP |
-| CoAP | ✅ CoapServerService | ✅ CoapServerChannelHandler | ✅ CoapClientService | ✅ CoapClientChannelHandler | UDP-based IoT protocol |
+| CoAP | ✅ CoapServerService | ✅ CoapServerChannelHandler | ✅ CoapClientService | ✅ CoapClientChannelHandler | UDP-based IoT protocol; D-30 — the service branch PREVAILS as the module default (client A/B tied, server delta below the keep-both threshold) with the direct-socket `CoapClient`/`CoapServer` KEPT as the measured high-rate alternative over the shared message-level core (the `CoapDatagramSink` seam) |
 | RTSP | ✅ RtspServerService | ✅ RtspServerChannelHandler | ✅ RtspClientService | ✅ RtspClientChannelHandler | Streaming control, standalone client added |
 | SIP | ✅ SipServerService | ✅ SipServerChannelHandler | ✅ SipClientService | ✅ SipClientChannelHandler | VoIP signaling, server listener added |
 | XMPP | ✅ XmppServerService | ✅ XmppServerChannelHandler | ✅ XmppClientService | ✅ XmppClientChannelHandler | Chat protocol, server added |
@@ -90,7 +90,7 @@ services.register(MqttBrokerService.builder("0.0.0.0", 1883).build());
 services.register(StompServerService.builder(61613).build());
 services.register(PgServerService.builder(5432).build());
 services.register(MysqlServerService.builder("0.0.0.0", 3306).build());
-services.register(CoapServerService.builder().build());
+services.register(CoapServerService.builder(5683).build());
 services.register(RtspServerService.builder(8554).build());
 services.register(SipServerService.builder(5060).build());
 services.register(XmppServerService.builder(5222).build());
@@ -172,6 +172,7 @@ The remaining server-side gaps (7 of 25 protocol modules) are due to architectur
 
 | Date | Changes | Cumulative Impact |
 |------|---------|------------------|
+| 2026-12-08 | enforce_dpdf Phase 14: the CoAP service classes rebuilt on the real channel datapath (`CoapDatagramSink` message-level seam; the self-owned server acceptor removed; the orphaned `CoapTransport`/`InMemoryCoapTransport` SPI deleted) — D-30: service branch prevails as the module default, socket branch kept | 43 services, 36 handlers (100% client-side, 82% server-side) |
 | 2026-08-06 | Added FtpClientService, SyslogSenderService, AmqpContainerService — final compliance batch | 43 services, 36 handlers (100% client-side, 82% server-side) |
 | 2026-08-06 | Added XmppServer with listener, SipServer with TCP listener, RtspClient standalone constructors | 37 services, 31 handlers |
 | 2026-08-06 | Added RTSP server (start() to RtspServer), Modbus client, MQTT client; fixed SSH flakiness | 34 services, 27 handlers |
