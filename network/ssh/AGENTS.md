@@ -72,6 +72,17 @@ Both branches share the identical protocol core (`SshTransport` +
 - Keep the branches in lockstep: protocol fixes land in the shared core;
   branch-specific changes belong in the `*.service` classes and channel
   handlers only.
+- **Idempotent service-branch teardown (D-33)** — `SshClientService` (and
+  legacy `SshService`) take a one-shot `AtomicBoolean` claim at the top of
+  `doDisconnect`: the channel handler's `onDisconnect` auto-disconnect
+  (selector thread) and an explicit `disconnect()` (caller thread) can
+  both arrive while the service still reports connected — the explicit
+  path closes the very channel whose death triggers the handler. One
+  teardown runs; the loser is a no-op, NOT a `StateTransitionException`
+  (STOPPED is terminal, so the claim cannot strand a second lifecycle;
+  every other invalid transition still throws). Do not re-add a bare
+  `isConnected()` guard as the only protection — that is the TOCTOU race
+  (CI 130048558049).
 - E2E tests (self-started in-process counterpart over loopback TCP with the
   production selector): `SshClientServiceEndToEndTest`,
   `SshServerServiceTest`.
@@ -118,6 +129,17 @@ Both branches share the identical protocol core (`SshTransport` +
   settings.gradle.kts; `:network:ssh` is a Maven-style path that does not
   resolve in Gradle). Includes the service-branch E2E tests and the
   `transport-eval`-tagged A/B harness (`TransportEvaluationTest`).
+- **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
+  per-exchange `EXCHANGE_DEADLINE_MS` is 60 s, not a rate limit: a healthy
+  loopback exchange (fresh kex + exec + verified read-back) is well under
+  1 s, while whole-JVM stalls under loaded CI runners exceed 15 s (CI
+  130048558049, macos-latest). The class-level `@Timeout(300)` still
+  catches a genuinely hung exchange. Never "tighten" it back toward the
+  round-trip latency.
+- **The suite runs outside the per-platform CI matrix** (D-33): excluded
+  from the matrix (`-x :lego-flow-ssh:test`) and run per-PR in the
+  dedicated `ssh-tests` job (ubuntu, its own runner — no full-graph load)
+  plus the cross-platform `ssh-nightly.yml` schedule.
 
 ## Interop Scope
 

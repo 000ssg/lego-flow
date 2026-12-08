@@ -55,6 +55,16 @@ class TransportEvaluationTest {
     private static final int WARMUP_EXCHANGES = 20;
     private static final int RUNS = 5;
 
+    /**
+     * Per-exchange deadline — a hang detector, not a rate limiter. A
+     * healthy loopback exchange (fresh kex + exec + verified read-back) is
+     * well under a second; the budget absorbs whole-JVM stalls on loaded
+     * CI runners (run 130048558049: the old 15 s deadline was exhausted on
+     * macos-latest mid-eval) while the class-level @Timeout(300) still
+     * catches a genuinely hung exchange.
+     */
+    private static final long EXCHANGE_DEADLINE_MS = 60_000;
+
     @Test
     void evalSocketBranch() throws Exception {
         var server = new SshServer();
@@ -186,7 +196,7 @@ class TransportEvaluationTest {
         session.sendEof();
 
         long received = 0;
-        long deadline = System.currentTimeMillis() + 15_000;
+        long deadline = System.currentTimeMillis() + EXCHANGE_DEADLINE_MS;
         while (received < payload.length) {
             if (System.currentTimeMillis() > deadline) {
                 throw new AssertionError(

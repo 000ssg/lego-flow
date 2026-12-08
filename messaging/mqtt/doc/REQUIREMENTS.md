@@ -116,6 +116,30 @@
 
 ---
 
+## 2026-12-08: CI run 130048558049 fix (WIP.md D-33) — idempotent service-branch teardown
+
+### Context
+`MqttClientService` carried the same latent race the ssh E2E exposed on
+macos-latest: `MqttClientChannelHandler.onDisconnect` (selector thread)
+auto-disconnects the service, and an explicit `disconnect()` closes the
+very channel whose death triggers the handler, so both threads pass the
+`isConnected()` TOCTOU guard and race to `transitionTo(STOPPED)`; the
+loser throws `StateTransitionException` (STOPPED → STOPPED).
+
+### Change
+- **`MqttClientService`** — idempotent teardown: a one-shot
+  `AtomicBoolean` claim at the top of `doDisconnect`; the racing
+  disconnect is a no-op, not an exception (STOPPED is terminal, so the
+  claim cannot strand a second lifecycle; every other invalid transition
+  still throws). Same fix as `SshClientService` (D-33).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — 363 tests, 0 failures
+
+See WIP.md D-33.
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

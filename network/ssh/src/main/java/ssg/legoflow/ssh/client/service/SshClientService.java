@@ -15,6 +15,7 @@ import java.nio.channels.SocketChannel;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -39,6 +40,23 @@ public final class SshClientService extends AbstractService<ByteBuffer, ByteBuff
     private volatile ssg.legoflow.ssh.client.SshClient client;
     private volatile PipelineByteTransport pipeline;
     private volatile Consumer<SshSessionResult> sessionCallback;
+
+    /**
+     * Teardown claim — exactly one of the two disconnect paths owns the
+     * teardown. The two paths race by construction: an explicit
+     * {@code disconnect()} closes the very channel whose death makes the
+     * channel manager fire {@code SshClientChannelHandler.onDisconnect},
+     * which calls {@code disconnect()} again from the selector thread while
+     * this service still reports {@code isConnected()} (the base class
+     * clears the flag only after {@code doDisconnect} returns). Without the
+     * claim, the loser of the race throws StateTransitionException
+     * (STOPPED → STOPPED) — surfaced to the caller on heavily loaded CI
+     * runners where the scheduler flips the interleaving (run
+     * 130048558049, macos-latest). STOPPED is terminal in the state
+     * machine (no reconnect), so a one-shot claim cannot strand a second
+     * lifecycle.
+     */
+    private final AtomicBoolean teardownClaimed = new AtomicBoolean(false);
 
     public record SshSessionResult(boolean success, String channel, ByteBuffer payload) {
         public static SshSessionResult ok(String ch, ByteBuffer data) { return new SshSessionResult(true, ch, data); }
@@ -95,6 +113,9 @@ public final class SshClientService extends AbstractService<ByteBuffer, ByteBuff
 
     @Override
     protected void doDisconnect(ServiceContext ctx) {
+        if (!teardownClaimed.compareAndSet(false, true)) {
+            return; // a racing teardown (explicit vs channel-handler auto) already owns it
+        }
         if (client != null) {
             try { client.disconnect(); } catch (Exception ignored) {}
         }

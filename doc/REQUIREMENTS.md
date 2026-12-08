@@ -3891,3 +3891,73 @@ control point's `search()` could never get a 200 OK from a lego device
   high-rate alternative (the effort's sole keep-criterion)
 
 See WIP.md D-32.
+
+---
+
+## 2026-12-08: CI run 130048558049 fix — build-once/per-platform restructure, idempotent service-branch teardown, ssh suite isolated from the matrix, decision D-33
+
+### Context
+CI run 130048558049 (PR #5 merge, remote at `9729768c` = post-D-31) failed
+two of three platform jobs: (1) **ubuntu — mass `compileJava`/
+`compileTestJava` failures across ~30 modules in three guarded retry
+attempts**: the restored `~/.gradle/caches` (57 MB actions/cache hit) was
+missing most of the `modules-2` dependency artifacts, so the build
+re-downloaded jackson/bouncycastle/byte-buddy/… from Maven Central —
+in parallel across the per-OS matrix (ubuntu+macos+windows) and the three
+protocol jobs — and the combined download storm tripped Maven Central's
+HTTP 429 rate limit (the retry wrapper's exact signature; all 3 attempts
+failed). (2) **macos — ssh + dns test failures**: ssh
+`TransportEvaluationTest.evalSocketBranch/evalServiceBranch` (the 15 s
+per-exchange deadline exhausted by a whole-JVM stall), ssh
+`SshClientServiceEndToEndTest.testServiceBranchConnectsAuthenticatesAndExecs`
+(`StateTransitionException` — a GENUINE RACE, not load: the channel
+handler's `onDisconnect` auto-disconnect and the test's explicit
+`disconnect()` both pass the `isConnected()` TOCTOU guard and race to
+`transitionTo(STOPPED)`; the explicit path closes the very channel whose
+death triggers the handler), and dns
+`TransportEvaluationTest.evalServiceBranch` (a single query exceeded even
+D-31's 30 s budget). The ssh suite had been flaking the pipeline run
+after run under the full-graph `--parallel` load.
+
+### Change
+- **ci.yml restructured — build once, test per platform** (the user
+  directive): a new `build-once` job (ubuntu) downloads ALL dependencies
+  and compiles every module (`classes testClasses`) once per run and
+  primes a shared OS-agnostic warm cache (`modules-2` + `build-cache-1`
+  + the Gradle wrapper, key `lego-gradle-warm-v1-<hash>`); every test job
+  restores it (ordering via `needs:`) — per-platform jobs perform zero
+  dependency downloads (the 429 surface) and restore their compilation
+  FROM-CACHE (pure-JVM outputs, `org.gradle.caching=true`) and run only
+  the test suites. A compile error fails once in build-once instead of
+  3–6 times across the matrix. The redundant per-OS `~/.gradle/caches`
+  cache steps and setup-java `cache: gradle` were removed.
+- **The ssh suite is isolated from the per-platform matrix** (user
+  directive): `:lego-flow-ssh:test` is excluded (`-x`) from the
+  per-platform build jobs and runs (i) per-PR in a dedicated `ssh-tests`
+  job (ubuntu, its own runner, no full-graph load) and (ii)
+  cross-platform (ubuntu+macos+windows) on a separate schedule in the
+  new `ssh-nightly.yml` (nightly cron 06:17 UTC + manual dispatch;
+  scheduled runs track the default branch).
+- **Idempotent service-branch teardown** (race fix): a one-shot
+  `AtomicBoolean` claim at the top of `doDisconnect` — the racing
+  disconnect (explicit vs channel-handler auto) is a no-op, not a
+  `StateTransitionException` (STOPPED is terminal — the claim cannot
+  strand a second lifecycle; every other invalid transition still
+  throws). Applied to the four services carrying an auto-disconnect
+  channel handler: `SshClientService`, `MqttClientService`,
+  `DnsService` (legacy), `SshService` (legacy).
+- **Load-tolerant eval deadlines**: ssh `TransportEvaluationTest`
+  per-exchange deadline 15 s → 60 s (`EXCHANGE_DEADLINE_MS`); dns
+  `TransportEvaluationTest` `QUERY_DEADLINE` 30 s → 60 s — a budget is a
+  hang detector, not a rate limiter; the class-level `@Timeout(300)`
+  backstops still catch a genuinely hung exchange.
+
+### Verification
+- Affected module suites green: ssh 872/0 (33 skips = OpenSSH interop,
+  no local sshd), mqtt 363/0, dns 442/0
+- Full `./gradlew test` regression green (0 failures; unaffected
+  modules hash-verified up-to-date from the prior green run)
+- Both workflow files YAML-validate; zero backslash line continuations
+  in any `run:` block
+
+See WIP.md D-33.

@@ -182,6 +182,33 @@ See WIP.md D-31.
 
 ---
 
+## 2026-12-08: CI run 130048558049 fix (WIP.md D-33) — 60 s eval query deadline, idempotent legacy `DnsService` teardown
+
+### Context
+CI run 130048558049 (macos-latest) failed `TransportEvaluationTest.
+evalServiceBranch` — a single query exceeded even the D-31 30 s
+`QUERY_DEADLINE` under a whole-JVM stall. Separately, the legacy
+`DnsService` carried the same latent disconnect race the ssh E2E
+exposed: `DnsChannelHandler.onDisconnect` (selector thread) and an
+explicit `disconnect()` race to `transitionTo(STOPPED)` through the
+`isConnected()` TOCTOU guard.
+
+### Change
+- **`TransportEvaluationTest`** — `QUERY_DEADLINE` 30 s → 60 s — a hang
+  detector, not a rate limiter; the class-level `@Timeout(300)` still
+  catches a genuinely hung exchange.
+- **`DnsService`** — idempotent teardown: a one-shot `AtomicBoolean`
+  claim at the top of `doDisconnect`; the racing disconnect is a no-op,
+  not an exception (STOPPED is terminal; every other invalid transition
+  still throws). Same fix as `SshClientService` (D-33).
+
+### Verification
+- `./gradlew :lego-flow-dns:test` — 442 tests, 0 failures
+
+See WIP.md D-33.
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)

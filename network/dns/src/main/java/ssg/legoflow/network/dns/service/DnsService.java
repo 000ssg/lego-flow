@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
+import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Service-based DNS adapter that wraps the existing DNS protocol implementation
  * as a {@link ssg.legoflow.service.Service} for composition within the service framework.
@@ -54,6 +55,17 @@ public final class DnsService extends AbstractService<ByteBuffer, ByteBuffer> {
     private volatile UdpDataChannel clientChannel;
     private volatile java.util.function.Consumer<DnsMessage> queryCallback;
     private volatile java.util.function.Consumer<DnsMessage> responseCallback;
+
+    /**
+     * Teardown claim — DnsChannelHandler.onDisconnect (selector thread) and
+     * an explicit disconnect() can both reach doDisconnect while the
+     * service still reports connected (the explicit path closes the very
+     * channel whose death triggers the handler). One teardown wins; the
+     * loser is a no-op, not a StateTransitionException (STOPPED is
+     * terminal — no reconnect). Same fix as SshClientService (CI run
+     * 130048558049).
+     */
+    private final AtomicBoolean teardownClaimed = new AtomicBoolean(false);
 
     DnsService(Builder builder) {
         super(ByteBuffer.class, ByteBuffer.class,
@@ -105,6 +117,9 @@ public final class DnsService extends AbstractService<ByteBuffer, ByteBuffer> {
 
     @Override
     protected void doDisconnect(ServiceContext ctx) {
+        if (!teardownClaimed.compareAndSet(false, true)) {
+            return; // a racing teardown (explicit vs channel-handler auto) already owns it
+        }
         try {
             if (server != null) {
                 server.close();

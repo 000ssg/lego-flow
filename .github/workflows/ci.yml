@@ -1,8 +1,24 @@
 # Lego Flow — CI/CD Pipeline (Gradle-based, Phase 3)
 # Builds, tests, and validates all 42+ modules with coverage gates.
 #
-# Build strategy:
-#   • Gradle handles everything: compile + unit tests + JaCoCo coverage reports
+# Build strategy (restructured after CI run 130048558049):
+#   • build-once (ubuntu): ONE dependency download + ONE full compile per
+#     pipeline run. It primes the shared warm cache (Maven Central artifacts
+#     in modules-2, compile outputs in build-cache-1, the Gradle wrapper).
+#     Previously every job on every OS downloaded all dependencies in
+#     parallel — the 3-way download storm is what trips Maven Central's
+#     HTTP 429 rate limit and fails whole platform builds (130048558049:
+#     ubuntu mass compile failures across three retry attempts).
+#   • Per-platform build jobs (ubuntu/macos + opt-in windows) run the TEST
+#     SUITES only: compilation restores FROM-CACHE (org.gradle.caching=true
+#     in gradle.properties; pure-JVM outputs are platform-independent), so
+#     each platform executes its tests without recompiling or downloading.
+#   • The SSH suite (network/ssh) runs in a DEDICATED job (ssh-tests), not
+#     in the per-platform full-graph run: under --parallel full-graph load
+#     its eval/E2E tests stall past their deadlines (whole-JVM starvation,
+#     e.g. 130048558049 macos) and have flaked the pipeline repeatedly.
+#     Isolated on its own runner it is stable; the cross-platform matrix
+#     runs hourly-free on a separate schedule (ssh-nightly.yml).
 #   • Interop tests run via Gradle when Docker services are available
 #   • Maven is no longer needed in CI (JaCoCo HTML report bug fixed)
 #
@@ -19,14 +35,103 @@ on:
   pull_request:
     branches: [master, productize]
 
+# Shared warm cache (every job): the build-once job primes it, test jobs
+# restore it (ordering via needs:). OS-agnostic — pure-JVM content:
+#   modules-2     — Maven Central artifacts (the HTTP 429 surface)
+#   build-cache-1 — compile outputs keyed by input hash: every platform's
+#                   compileJava/compileTestJava restores FROM-CACHE
+#                   instead of recompiling (org.gradle.caching=true)
+#   wrapper       — the Gradle distribution (previously re-downloaded by
+#                   every job on every run)
+# NOTE: a job that must run WITHOUT build-once (e.g. ssh-nightly) keeps the
+# same key and tolerates a miss (full download + compile, single client).
+
 jobs:
   # ──────────────────────────────────────────────
-  # 1. Build & Test — Gradle (fast compile + unit tests)
-  #    --rerun-tasks ensures JaCoCo agent generates .exec files every time
+  # 0. Compile once — download all dependencies and compile every module
+  #    exactly once per run, then prime the warm cache for the test jobs.
+  #    Compile-only: a build error fails ONCE here instead of 3-6 times
+  #    across the matrix; test flakiness cannot fail the prime.
+  # ──────────────────────────────────────────────
+  build-once:
+    name: "Compile once (shared warm cache)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: "temurin"
+
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            lego-gradle-warm-v1-
+
+      - name: Compile all modules (retry on Maven Central 429)
+        # The ONLY job expected to download dependencies — the single
+        # client for Maven Central this run. 429 retry + wall-clock
+        # deadline backstops (same guards as before the restructure).
+        run: |
+          set -o pipefail
+          attempt=1
+          max=3
+          start=$(date +%s)
+          deadline=2400
+          while [ $attempt -le $max ]; do
+            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
+              echo "ERROR: build retry deadline (40m) exceeded; aborting"
+              exit 1
+            fi
+            echo "Compile attempt $attempt of $max"
+            if ./gradlew classes testClasses -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
+              exit 0
+            fi
+            if grep -qE "status code 429|Too Many Requests|HTTP 429" "compile-attempt-$attempt.log"; then
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
+              sleep 90
+              attempt=$((attempt + 1))
+            else
+              echo "Compile failed without rate-limit signature; not retrying"
+              exit 1
+            fi
+          done
+          echo "ERROR: compile still failing after $max attempts (Maven Central HTTP 429)"
+          exit 1
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Upload compile logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-once-logs
+          path: compile-attempt-*.log
+          retention-days: 7
+
+  # ──────────────────────────────────────────────
+  # 1. Test suites per platform — TEST ONLY.
+  #    Compiles restore FROM-CACHE from the build-once warm cache; no
+  #    dependency downloads (the 429 surface) and no recompilation.
+  #    The SSH suite is excluded (-x :lego-flow-ssh:test) and runs in the
+  #    dedicated ssh-tests job below (see the header for why).
   # ──────────────────────────────────────────────
   build:
-    name: "Build & Test (${{ matrix.os }}, Java ${{ matrix.java }})"
+    name: "Test (${{ matrix.os }}, Java ${{ matrix.java }})"
     runs-on: ${{ matrix.os }}
+    needs: build-once
     # Hard backstop: the GitHub default is 360 minutes. A hung test or a
     # wedged Gradle run must surface as a clear timeout, not a 47-minute
     # mystery (CI run 127964976985). 90 (not 45) because ANY build-script
@@ -51,26 +156,22 @@ jobs:
         with:
           java-version: "25"
           distribution: "temurin"
-          cache: gradle
 
-      # ── Gradle build cache for dependency repository ──
-      - name: Cache Gradle user home
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-caches-
+            lego-gradle-warm-v1-
 
-      # ── Compile + test with Gradle (with JaCoCo instrumentation) ───────────────
-      # Note: --rerun-tasks removed to leverage Gradle build cache (4s vs 2m+)
-      # Coverage gate generates reports from .exec files without re-running tests
+      # ── Run unit tests (compiles restore FROM-CACHE) ───────────────
+      # RETRY: backstop only — with the warm cache no dependency
+      # downloads are expected here; the wrapper guards a partial restore.
       #
-      # RETRY: Maven Central returns HTTP 429 (rate limiting) under load — a
-      # transient failure that aborts the whole build (seen in run
-      # 127880780880: bcprov/bcpkix/jackson/snakeyaml 429s). Retry with backoff
-      # ONLY when the rate-limit signature is present; any other failure fails
-      # immediately.
       # RETRY GUARDS (added after CI run 127964976985 hung 47+ minutes):
       #  - retry ONLY on the exact rate-limit signature. The previous trigger
       #    also matched the generic "Could not resolve", so ANY dependency or
@@ -84,23 +185,24 @@ jobs:
       #    put the --parallel build into a state where it never finished;
       #    --continue avoids that transition and always yields the full
       #    result set.
-      - name: Compile and run unit tests (retry on Maven Central 429)
+      - name: Run unit tests (retry on Maven Central 429)
         run: |
           set -o pipefail
           attempt=1
           max=3
           start=$(date +%s)
           deadline=2400
-          # HANG WATCHDOG (CI run 128228847605): :lego-flow-ssh:test went silent on
-          # ubuntu-24.04 + macos-latest for 87 minutes until the 90m job timeout
-          # killed the job with no diagnostics. A hung Gradle/test-worker JVM now
-          # gets SIGQUIT after 45 minutes (HotSpot prints a full thread dump to
-          # stderr, which lands in build-attempt-N.log and the failure artifact),
-          # then a hard kill — so a hung step fails BEFORE the job timeout and the
-          # parked line is identifiable from the run page.
-          # pkill -f "[G]radle" matches the launcher, single-use daemon, and test
-          # workers (GradleWrapperMain/DaemonBinary/GradleWorkerMain, ~/.gradle in
-          # args); the bracket trick keeps it from matching our own command line.
+          # HANG WATCHDOG (CI run 128228847605): a hung Gradle/test-worker
+          # JVM goes silent until the job timeout kills it with no
+          # diagnostics. It now gets SIGQUIT after 45 minutes (HotSpot
+          # prints a full thread dump to stderr, which lands in the
+          # attempt log and the failure artifact), then a hard kill — so a
+          # hung step fails BEFORE the job timeout and the parked line is
+          # identifiable from the run page.
+          # pkill -f "[G]radle" matches the launcher, single-use daemon, and
+          # test workers (GradleWrapperMain/DaemonBinary/GradleWorkerMain,
+          # ~/.gradle in args); the bracket trick keeps it from matching our
+          # own command line.
           watchdog() {
             sleep 2700
             echo "WATCHDOG: 45 minutes without build completion - dumping threads of all Gradle java processes"
@@ -117,7 +219,7 @@ jobs:
             echo "Build attempt $attempt of $max"
             watchdog &
             watchpid=$!
-            if ./gradlew clean compileJava test -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
               kill $watchpid 2>/dev/null || true
               exit 0
             fi
@@ -156,12 +258,98 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
+  # 1a. SSH suite — DEDICATED job, its own runner.
+  #     The ssh tests (872: protocol, golden vectors, service-branch E2E,
+  #     A/B transport eval) stall past their deadlines under the
+  #     full-graph --parallel load and have flaked the pipeline repeatedly
+  #     (e.g. 130048558049: eval 15s-exchange deadline + E2E disconnect
+  #     race on macos). Excluded from the per-platform matrix and run here
+  #     with the whole runner to itself — stable, and still per-PR. The
+  #     cross-platform matrix (incl. macos/windows) runs on the separate
+  #     schedule in ssh-nightly.yml.
+  # ──────────────────────────────────────────────
+  ssh-tests:
+    name: "SSH Suite (dedicated, Java 25)"
+    runs-on: ubuntu-24.04
+    needs: build-once
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: "temurin"
+
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            lego-gradle-warm-v1-
+
+      - name: Run SSH suite (retry on Maven Central 429)
+        run: |
+          set -o pipefail
+          attempt=1
+          max=3
+          start=$(date +%s)
+          deadline=2400
+          while [ $attempt -le $max ]; do
+            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
+              echo "ERROR: build retry deadline (40m) exceeded; aborting"
+              exit 1
+            fi
+            echo "SSH attempt $attempt of $max"
+            if ./gradlew :lego-flow-ssh:test -PskipInteropTests=true --no-daemon 2>&1 | tee ssh-attempt-$attempt.log; then
+              exit 0
+            fi
+            if grep -qE "status code 429|Too Many Requests|HTTP 429" "ssh-attempt-$attempt.log"; then
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
+              sleep 90
+              attempt=$((attempt + 1))
+            else
+              echo "SSH build failed without rate-limit signature; not retrying"
+              exit 1
+            fi
+          done
+          echo "ERROR: ssh suite still failing after $max attempts (Maven Central HTTP 429)"
+          exit 1
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Upload build logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ssh-suite-logs
+          path: ssh-attempt-*.log
+          retention-days: 7
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results-ssh
+          path: network/ssh/build/reports/tests/test/index.html
+          retention-days: 30
+
+  # ──────────────────────────────────────────────
   # 1b. Windows Build (opt-in via label, disabled by default — 2× slower)
   #     Activate on PR by adding the 'run-windows' label.
+  #     Test-only like the matrix; ssh covered by ssh-nightly.yml.
   # ──────────────────────────────────────────────
   build-windows:
-    name: "Build & Test (windows-latest, Java 25)"
+    name: "Test (windows-latest, Java 25)"
     runs-on: windows-latest
+    needs: build-once
     timeout-minutes: 60
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-windows') }}
 
@@ -174,20 +362,23 @@ jobs:
         with:
           java-version: "25"
           distribution: "temurin"
-          cache: gradle
 
-      - name: Cache Gradle user home
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-caches-
+            lego-gradle-warm-v1-
 
-      - name: Compile and run unit tests
+      - name: Run unit tests
         # --continue: same rationale as the build job — never leave the
         # parallel build in a mid-failure state (run 127964976985).
-        run: .\\gradlew.bat clean compileJava test -PskipInteropTests=true --parallel --continue --no-daemon
+        # SSH excluded: covered by ssh-tests (ubuntu) + ssh-nightly.yml.
+        run: .\gradlew.bat test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -204,12 +395,14 @@ jobs:
   #    Replaced Maven coverage gate with Gradle jacocoAggregateReport task.
   #    Enabled on PR only with 'run-coverage' label (disabled by default).
   #    Runs automatically on push to master/productize branches.
+  #    jacocoAggregateReport depends on ALL test tasks (it needs the
+  #    .exec files) — with the warm cache this is test-only, no downloads.
   # ──────────────────────────────────────────────
   coverage-gate:
     name: "Coverage Gate"
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    needs: build
+    timeout-minutes: 90
+    needs: [build, build-once]
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
     steps:
@@ -221,15 +414,17 @@ jobs:
         with:
           java-version: "25"
           distribution: "temurin"
-          cache: gradle
 
-      - name: Cache Gradle user home
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-caches-
+            lego-gradle-warm-v1-
 
       - name: Generate aggregate JaCoCo coverage report
         run: ./gradlew jacocoAggregateReport --no-daemon -PskipInteropTests=true
@@ -250,11 +445,13 @@ jobs:
   #    Fast targeted builds per protocol category using Gradle subproject selection.
   #    Module paths use :project:test syntax so Gradle resolves them as
   #    project-task references rather than bare project names.
+  #    Warm-cache fed like the build job (no dependency downloads).
   # ──────────────────────────────────────────────
   protocol-tests:
     name: "Protocol Tests (${{ matrix.profile }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: build-once
     strategy:
       matrix:
         include:
@@ -263,7 +460,7 @@ jobs:
           - profile: messaging-only
             modules: ":lego-flow-blocks:test :lego-flow-service:test :lego-flow-http:test :lego-flow-mqtt:test"
           - profile: auth-only
-            modules: ":lego-flow-blocks:test :lego-flow-service:test :lego-flow-gssapi:test :lego-flow-http-auth-core:test :lego-flow-http-auth-basic-digest:test :lego-flow-http-auth-oauth:test :lego-flow-http-auth-sso:test :lego-flow-http-auth-spnego:test"
+            modules: ":lego-flow-blocks:test :lego-flow-service:test :lego-flow-http:test :lego-flow-gssapi:test :lego-flow-http-auth-core:test :lego-flow-http-auth-basic-digest:test :lego-flow-http-auth-oauth:test :lego-flow-http-auth-sso:test :lego-flow-http-auth-spnego:test"
       fail-fast: false
 
     steps:
@@ -275,15 +472,17 @@ jobs:
         with:
           java-version: "25"
           distribution: "temurin"
-          cache: gradle
 
-      - name: Cache Gradle user home
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-caches-
+            lego-gradle-warm-v1-
 
       # Same Maven Central HTTP 429 retry as the build job (see above).
       # Same retry guards as the build job (see there): exact 429 signature
@@ -339,12 +538,14 @@ jobs:
   #    SSH interop lives in the separate ssh-interop job below (4 cells).
   #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
+  #    Warm-cache fed (the interoptests compile is the only compile work
+  #    left to these jobs — interop test sources are opt-in).
   # ──────────────────────────────────────────────
   interoperability-tests:
     name: "Interop (${{ matrix.group }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: build
+    needs: [build, build-once]
     # Enable on PR by adding the 'run-interop' label (disabled by default).
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
     strategy:
@@ -378,15 +579,17 @@ jobs:
         with:
           java-version: "25"
           distribution: "temurin"
-          cache: gradle
 
-      - name: Cache Gradle user home
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-caches-
+            lego-gradle-warm-v1-
 
       - name: Start Docker services for ${{ matrix.group }}
         working-directory: interop-tests
@@ -452,7 +655,7 @@ jobs:
     name: "SSH Interop (lego-flow client + server)"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: build
+    needs: [build, build-once]
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
 
     steps:
@@ -464,15 +667,17 @@ jobs:
         with:
           java-version: "25"
           distribution: "temurin"
-          cache: gradle
 
-      - name: Cache Gradle user home
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
         uses: actions/cache@v5
         with:
-          path: ~/.gradle/caches
-          key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties') }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-caches-
+            lego-gradle-warm-v1-
 
       - name: Start OpenSSH server
         run: |

@@ -110,10 +110,11 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   binds succeeded, and a final failure rolls back the state (running flag
   + executor) so `start()` can be retried.
 - **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
-  per-query `QUERY_DEADLINE` is 30 s, not a rate limit: whole-JVM stalls
-  under full-graph parallel CI load exceed 5 s (CI 129734488109), while
-  the class-level `@Timeout(300)` still catches a genuinely hung
-  exchange. Never "tighten" it back toward the round-trip latency.
+  per-query `QUERY_DEADLINE` is 60 s, not a rate limit: whole-JVM stalls
+  under loaded CI runners exceed 5 s (CI 129734488109) and 30 s (CI
+  130048558049, macos-latest), while the class-level `@Timeout(300)`
+  still catches a genuinely hung exchange. Never "tighten" it back
+  toward the round-trip latency.
 - **A/B transport evaluation** — `TransportEvaluationTest` (tag
   `transport-eval`) runs the identical workload through both branches and
   emits greppable `EVAL dns <branch> <metric> <value> <unit>` lines; it

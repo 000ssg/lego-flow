@@ -63,11 +63,12 @@ class TransportEvaluationTest {
      * Per-query deadline. A healthy loopback round trip is ~1 ms; the budget
      * exists to detect a stuck exchange, not to rate-limit it. The old 5 s
      * budget was exhausted by whole-JVM stalls under the full-graph parallel
-     * CI load (observed: SOTE on one query, run 129734488109) — 30 s
-     * absorbs that while the class-level @Timeout(300) still catches a
-     * genuinely hung exchange (it cannot be masked per-query).
+     * CI load (observed: SOTE on one query, run 129734488109); 30 s was in
+     * turn exhausted on macos-latest (run 130048558049) — 60 s absorbs that
+     * while the class-level @Timeout(300) still catches a genuinely hung
+     * exchange (it cannot be masked per-query).
      */
-    private static final Duration QUERY_DEADLINE = Duration.ofSeconds(30);
+    private static final Duration QUERY_DEADLINE = Duration.ofSeconds(60);
 
     @Test
     void evalSocketBranch() throws Exception {

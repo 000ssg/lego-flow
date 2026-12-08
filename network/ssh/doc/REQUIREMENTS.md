@@ -115,3 +115,39 @@ Run the complete SSH client/server interop matrix (lego-flow, OpenSSH 8.9p1, Apa
   locally without the docker sshd; runs in CI where the container is up)
 - `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh`
   — cells 2-4: 13/13 PASS
+
+---
+
+## 2026-12-08: CI run 130048558049 fix (WIP.md D-33) — idempotent service-branch teardown, 60 s eval exchange deadline, suite isolated from the per-platform CI matrix
+
+### Context
+CI run 130048558049 (macos-latest) failed `SshClientServiceEndToEndTest.
+testServiceBranchConnectsAuthenticatesAndExecs` with a
+`StateTransitionException` — a GENUINE RACE, not a load stall:
+`SshClientChannelHandler.onDisconnect` (selector thread) auto-disconnects
+the service, and an explicit `disconnect()` closes the very channel whose
+death triggers the handler, so both threads pass the `isConnected()`
+TOCTOU guard and race to `transitionTo(STOPPED)`; the loser throws
+(STOPPED → STOPPED). Load only flips which thread wins. Additionally
+`TransportEvaluationTest.evalSocketBranch/evalServiceBranch` exhausted
+their 15 s per-exchange deadline under whole-JVM stalls, and the ssh
+suite kept flaking the per-platform full-graph `--parallel` runs.
+
+### Change
+- **`SshClientService`** — idempotent teardown: a one-shot `AtomicBoolean`
+  claim at the top of `doDisconnect`; the racing disconnect is a no-op,
+  not an exception (STOPPED is terminal in the state machine, so the
+  claim cannot strand a second lifecycle; every other invalid transition
+  still throws). The same claim was applied to `SshService` (legacy).
+- **`TransportEvaluationTest`** — per-exchange deadline 15 s → 60 s
+  (`EXCHANGE_DEADLINE_MS`) — a hang detector, not a rate limiter; the
+  class-level `@Timeout(300)` still catches a genuinely hung exchange.
+- **CI** — `:lego-flow-ssh:test` is excluded from the per-platform
+  matrix (`-x`) and runs per-PR in the dedicated `ssh-tests` job (ubuntu,
+  its own runner) plus the cross-platform `ssh-nightly.yml` schedule.
+
+### Verification
+- `./gradlew :lego-flow-ssh:test` — 872 tests, 0 failures (33 skips =
+  OpenSSH interop, no local sshd)
+
+See WIP.md D-33.
