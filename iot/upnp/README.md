@@ -4,8 +4,8 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-412-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-459-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 UPnP/DLNA module for the Lego Flow framework, providing device discovery, media sharing, and playback control on local networks.
 
@@ -23,7 +23,8 @@ SSDP (UDP multicast discovery)
 
 ## Features
 
-- **SSDP multicast discovery** — M-SEARCH requests and NOTIFY advertisements over UDP 239.255.255.250:1900; multi-interface support for Wi-Fi + Ethernet simultaneously with VPN-tolerant error handling
+- **SSDP multicast discovery** — M-SEARCH requests, NOTIFY advertisements, and the device-side M-SEARCH → 200 OK responder over UDP 239.255.255.250:1900; multi-interface support for Wi-Fi + Ethernet simultaneously with VPN-tolerant error handling
+- **Dual SSDP transport branches** — the unified `SsdpServiceService` (DP/DF/service: manager-driven `MulticastDataChannel`, the module default) and the direct-socket `SsdpService` (the measured high-rate alternative) over the same branch-agnostic core (the `SsdpDatagramSink` seam); two or more endpoints per host via the fixed-port SO_REUSEADDR+SO_REUSEPORT bind
 - **SOAP action invocation** — XML envelope construction, action dispatch, fault handling; remote device control via SoapClient with automatic control URL resolution from device description XML
 - **GENA event subscription** — SUBSCRIBE/UNSUBSCRIBE/NOTIFY for state variable change events
 - **ContentDirectory** — Browse and Search actions with DIDL-Lite XML responses, container/item hierarchy
@@ -71,6 +72,26 @@ controlPoint.discoverMediaRenderers();
 controlPoint.refresh();
 ```
 
+### Run SSDP as a service-branch endpoint (the module default)
+
+```java
+var ctx = new DefaultServiceContext(ServiceUser.anonymous());
+var manager = new SelectableChannelManager(ctx, 8192, 50);
+ctx.setAttribute("channelManager", manager);
+manager.startEventLoop();
+
+var ssdp = SsdpServiceService.builder(networkInterface)
+        .multicastTtl(4)
+        .build();
+// Register the identity this endpoint represents — advertised in NOTIFY
+// and answered for in M-SEARCH responses (UDA §1.5.2).
+ssdp.core().registerDevice(new SsdpService.DeviceIdentity(
+        "http://host:80/desc.xml", "upnp:rootdevice",
+        "uuid:abc-123::upnp:rootdevice", "LegoFlow/0.2", 1800));
+ssdp.connect(ctx);   // binds the fixed 239.255.255.250:1900, joins the group
+ssdp.core().searchAll();   // or listen: ssdp.core().addListener(...)
+```
+
 ### Browse a media server library
 
 ```java
@@ -100,7 +121,8 @@ renderingControl.setMute(0, "Master", false);
 
 ```
 - ssg.legoflow.upnp/
-    - ssdp/ — SSDP discovery (M-SEARCH, NOTIFY, device advertisements)
+    - ssdp/ — SSDP discovery (M-SEARCH, NOTIFY, device advertisements) — both transport branches, shared core
+    - ssdp.service/ — `SsdpServiceService` (service branch, the module default)
     - device/ — Device/service description model, UDN, device types
     - soap/ — SOAP envelope construction, action invocation, fault handling
     - gena/ — GENA event subscription and notification
@@ -158,4 +180,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](README.md) | [Root Architecture](doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)

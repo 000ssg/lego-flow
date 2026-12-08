@@ -39,4 +39,16 @@ public sealed interface SsdpEvent {
      */
     record SearchResponse(SsdpMessage message) implements SsdpEvent {
     }
+
+    /**
+     * Event emitted when an M-SEARCH request is received (a control point
+     * on the network is searching). A device core that has matching
+     * registered identities also answers it (UDA §1.5.2); a control-point
+     * core with no registered identities only observes it.
+     *
+     * @param message the M-SEARCH request
+     * @since 0.2.0
+     */
+    record SearchReceived(SsdpMessage message) implements SsdpEvent {
+    }
 }

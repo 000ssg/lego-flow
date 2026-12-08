@@ -65,6 +65,7 @@ The compliance pattern requires:
 | Syslog Collector | ✅ SyslogCollectorService | ✅ SyslogCollectorChannelHandler | Also has SyslogSenderService + SyslogSenderChannelHandler |
 | SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | Also has SnmpManagerService + SnmpManagerServiceHandler (trap listener on the auxiliary channel slot); keep-both (D-22) — direct-socket `SnmpAgent`/`SnmpManager` retained as the measured high-rate alternative over the shared `SnmpRequestProcessor`/`SnmpMessageExchange` core |
 | FTP Server | ✅ FtpServerService | ✅ FtpServerServiceHandler | Also has FtpClientService + FtpClientChannelHandler; dual-channel (per-transfer data channels on auxiliary slots, D-20 keep-both) |
+| UPnP SSDP | ✅ SsdpServiceService | ✅ SsdpChannelHandler | IoT discovery on the FIXED 239.255.255.250:1900 multicast group (no client/server split — the endpoint is the group); keep-both (D-32) — the service branch PREVAILS as the module default with the direct-socket `SsdpService` retained as the measured high-rate alternative over the shared core (the `SsdpDatagramSink` seam); the M-SEARCH → 200 OK responder (UDA §1.5.2) and the `SearchReceived` event are in the shared core; `ControlPoint` stays on the socket branch (public-API scope) |
 
 ### Framework-Native (Already Compliant)
 

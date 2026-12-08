@@ -3819,3 +3819,75 @@ deadline), snmp `TransportEvaluationTest.evalServiceManager` (ubuntu,
   (≈37 % before the fix, reproduced with instrumented chunks)
 
 See WIP.md D-31.
+
+---
+
+## 2026-12-08: enforce_dpdf Phase 15 — iot/upnp: SSDP core seam, service branch, M-SEARCH responder, layered tests, A/B evaluation, decision D-32 (service prevails as the module default, socket branch kept)
+
+### Context
+The `upnp` module's only socket owner is `SsdpService` — the SSDP
+multicast discovery core on the FIXED 239.255.255.250:1900 (no port-0
+option; the protocol pins it). Two gaps: (1) no DP/DF/service transport
+branch (the legacy `ServiceGroup` constructor is a different integration,
+not the effort's `AbstractService` + `SelectableChannelManager` +
+`ctx.registerChannel` shape); (2) **no M-SEARCH responder anywhere** —
+`processMessage` logged incoming M-SEARCH and never answered, so a lego
+control point's `search()` could never get a 200 OK from a lego device
+(UDA §1.5.2: a device MUST answer matching searches).
+
+### Change
+- **Core seam (both branches)** — `SsdpDatagramSink`
+  (`send(ByteBuffer, SocketAddress)` — the DNS D-14 / CoAP D-30
+  message-level shape); unstarted managed-core factory
+  `SsdpService.forManagedChannel` + `startMaintenance()` (the D-30
+  unstarted-core shape); the M-SEARCH → 200 OK responder (a registered
+  `DeviceIdentity` set matched against `ssdp:all`/NT/USN, unicast back
+  to the request source) and a new `SsdpEvent.SearchReceived` event
+  (M-SEARCHes are now observable; `ControlPoint` logs them).
+- **Service branch** — `SsdpServiceService extends
+  AbstractService<ByteBuffer, ByteBuffer>` (CoapServerService shape):
+  a `MulticastDataChannel` bound to fixed wildcard:1900 (the
+  service-module helper sets only SO_REUSEADDR; SO_REUSEPORT is set in
+  `doConnect` for the two-services-per-host contract), group join on
+  the configured interface (TTL from the builder, loopback enabled —
+  local discovery depends on it), sink = `UdpDataChannel::sendTo`, the
+  existing `SsdpChannelHandler` reused (no fork), strict
+  STOPPED→STOPPED disconnect contract. Multi-interface = N
+  single-interface services on the same manager. `ControlPoint` stays
+  on the socket branch (public-API scope).
+- **Layered tests** — L1 `SsdpServiceServiceTest` (8) +
+  `SsdpServiceTest.ManagedCore` (11 — managed start() refusal,
+  maintenance CAS, sink seam, 200 OK through a recording sink incl.
+  unicast target and ST matching); L3 `SsdpServiceBranchE2ETest` (6 —
+  REAL multicast on the manager datapath, two services per host on
+  fixed :1900, unique-per-run NT/USN so the LAN's real UPnP stack
+  cannot answer for us).
+- **Kernel finding (probed directly, macOS/Darwin 25.6, two-socket
+  harness)** — a local unicast to (hostIp, 1900) is delivered to ONE
+  of the co-located :1900 sockets (SO_REUSEPORT hash or first-bound
+  wins under REUSEADDR-only); group delivery reaches EVERY joined
+  :1900 socket. A same-host M-SEARCH **response** round trip is a
+  kernel-delivery property, not a branch property: the E2E asserts the
+  deterministic request leg (group delivery) + the two-services-per-host
+  bind contract; the 200 OK logic is covered at L1 (recording sink).
+
+### Verification
+- Module suite: 459 tests / 0 failures (was 404 before the phase; the
+  CLAUDE.md "418" count was stale)
+- E2E class shakeout: 5/5 forced reruns clean
+- A/B (`TransportEvaluationTest`, tag `transport-eval`; NOTIFY firehose
+  — 500 unique-USN alive + 20 warmup × 5 runs × 3 independent JVM
+  passes; branch-neutral raw-channel sender; zero loss — 500/500
+  verified every run): socket 31829/26009/30333 vs service 29947/23884/
+  26790 events/s — the socket branch leads +6.3/+8.9/+13.2 % in every
+  pass (dedicated-vthread blocking receive = zero thread hops, the CoAP
+  D-30 mechanism); p50 ties (0.01–0.02 ms), p99 within 0.02 ms,
+  identical per-event heap, one-time +10 service-branch pool spinup
+- **Decision D-32**: SSDP steady state is low-rate (a few NOTIFY/s;
+  M-SEARCH bounded by the MX window), so the service branch PREVAILS as
+  the module default (manager-driven lifecycle, no self-owned receive
+  vthread, strict state machine); the measured consistent saturation
+  lead is what makes the socket branch REASONABLE to keep as the
+  high-rate alternative (the effort's sole keep-criterion)
+
+See WIP.md D-32.

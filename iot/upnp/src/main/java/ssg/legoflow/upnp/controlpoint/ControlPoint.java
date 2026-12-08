@@ -465,6 +465,16 @@ public class ControlPoint implements AutoCloseable {
                         + msg.usn().orElse("?") + " @ " + msg.location().orElse("?"), null);
                 handleSearchResponse(msg);
             }
+
+            case SsdpEvent.SearchReceived received -> {
+                // Another control point is searching — a control point is
+                // not a device, so there is nothing to answer (a core with
+                // registered device identities would already have answered
+                // in processMessage before this event was fired).
+                messageLog.logIncoming("SSDP", "M-SEARCH (ST="
+                        + received.message().searchTarget().orElse("?")
+                        + ") from " + received.message().source(), null);
+            }
         }
     }
 

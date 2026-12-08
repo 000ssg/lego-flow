@@ -21,7 +21,8 @@
 | §1.2.2 | M-SEARCH with ST header (ssdp:all, upnp:rootdevice, device/service type) | ✅ Implemented | `SsdpService.searchAll/searchRootDevices/searchByType`; `SsdpServiceTest` |
 | §1.2.2 | MX header (max wait time) | ✅ Implemented | `SsdpMessage.search` includes MX; `SsdpMessageTest` |
 | §1.2.2 | MAN header ("ssdp:discover") | ✅ Implemented | `SsdpMessage.search` sets MAN; `SsdpMessageTest` |
-| §1.2.3 | M-SEARCH response (HTTP 200 OK) | ✅ Implemented | `SsdpMessage.searchResponse`; `SsdpMessageTest` |
+| §1.2.3 | M-SEARCH response (HTTP 200 OK) | ✅ Implemented | `SsdpMessage.searchResponse`; the core responder (`SsdpService.respondToSearch` — registered identities, unicast back to the request source); `SsdpMessageTest`, `SsdpServiceTest.ManagedCore`, `SsdpServiceBranchE2ETest` |
+| §1.5.2 | A device MUST answer a matching M-SEARCH with 200 OK | ✅ Implemented | `SsdpService.registerDevice` + `respondToSearch` (matches `ssdp:all`/NT/USN; a core with no registered identities answers nothing); `SsdpServiceTest.ManagedCore` (recording sink — match, construction, unicast target), `SsdpServiceBranchE2ETest` (request leg over real multicast) |
 | §1.2.3 | LOCATION header in response | ✅ Implemented | `SsdpMessage.location()`; `SsdpMessageTest` |
 | §1.2.3 | USN header (Unique Service Name) | ✅ Implemented | `SsdpMessage.usn()`; `SsdpMessageTest` |
 | §1.3.1 | NOTIFY ssdp:alive (device advertisement) | ✅ Implemented | `SsdpMessage.alive`, `SsdpService.advertise`; `SsdpMessageTest`, `SsdpServiceTest` |

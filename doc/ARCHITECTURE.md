@@ -203,7 +203,7 @@ non-blocking channels — blocking-mode UDP `receive` ignores `SO_TIMEOUT` on
 this platform. Client UDP channels open with the protocol family of the
 resolved target; a dual-stack wildcard socket carrying single-stack traffic
 intermittently loses response datagrams there. Applies to every UDP protocol
-module (dns today; coap/upnp/rtp in their phases).
+module (dns, coap, upnp done; rtp in its phase).
 
 ## WAMP Architecture
 
@@ -239,6 +239,33 @@ graph TD
     http_evt -->|uses| ssdp
     ssdp -->|uses| svc
 ```
+
+### SSDP Transport Branches (enforce_dpdf D-32)
+
+SSDP runs on TWO transport branches over the SAME branch-agnostic
+`SsdpService` core — the seam is the message-level `SsdpDatagramSink`
+(`send(ByteBuffer, SocketAddress)`):
+
+- **Service branch (the module default)** — `SsdpServiceService`: a
+  channel-manager-driven `MulticastDataChannel` bound to the fixed
+  wildcard:1900 (SO_REUSEADDR + SO_REUSEPORT — two or more services per
+  host), group join on the configured interface (loopback enabled),
+  datagrams arrive through `SsdpChannelHandler.onDatagram` and leave
+  through `UdpDataChannel::sendTo`; the core runs unstarted
+  (`forManagedChannel` + `startMaintenance`).
+- **Socket branch (kept as the high-rate alternative)** — the
+  self-owned `DatagramChannel` with a blocking receive virtual thread;
+  the firehose A/B measured a consistent 6–13 % saturation-throughput
+  lead (dedicated-vthread blocking receive = zero thread hops) with
+  latency metrics tied.
+
+Kernel constraint (probed, macOS/Darwin 25.6): a local unicast to
+(hostIp, 1900) is delivered to ONE of the co-located :1900 sockets, so
+a same-host M-SEARCH *response* round trip is a kernel-delivery
+property, not a branch property (the 200 OK response logic is covered
+at L1; group delivery reaches every joined :1900 socket). A device
+answers matching M-SEARCH with 200 OK (UDA §1.5.2) in BOTH branches —
+a registered `DeviceIdentity` set in the shared core.
 
 ### Device Model
 
