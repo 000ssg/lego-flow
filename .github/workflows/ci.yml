@@ -90,7 +90,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -218,7 +218,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -368,7 +368,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -483,7 +483,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -575,7 +575,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -635,7 +635,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -693,7 +693,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -816,7 +816,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 
@@ -904,7 +904,7 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/build-cache-1
             ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
 

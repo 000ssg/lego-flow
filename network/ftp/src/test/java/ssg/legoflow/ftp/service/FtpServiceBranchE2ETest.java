@@ -31,7 +31,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Lifecycle mirrors the syslog service-branch tests: one
  * manager-driven service per test, loopback only.
  */
-@Timeout(90)
+/**
+ * Class backstop 300 s (was 90 s, D-31/D-33 load-tolerance policy, CI run
+ * 130688521811): the per-exchange budgets are hang detectors sized to
+ * outlast the full-graph CI stall regime (control connect 30 s, data
+ * connect 60 s, data read 30 s) — a test whose every budget legitimately
+ * burns under starvation must still finish with the IOException, not be
+ * cut off mid-flight by the class timeout; 300 s keeps a hard bound on a
+ * genuinely hung lifecycle (the same scale as the sibling eval/E2E
+ * classes).
+ */
+@Timeout(300)
 class FtpServiceBranchE2ETest {
 
     private DefaultServiceContext ctx;

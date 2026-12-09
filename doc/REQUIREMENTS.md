@@ -4106,3 +4106,67 @@ retry attempts died inside the rate-limit window. Three layers:
   "still rate-limited" exit 1; clean run → 2 calls, exit 0
 
 See WIP.md D-35.
+
+## 2026-12-09: CI run 130688521811 fix — ftp load-tolerance budgets, CI test observability, transport-eval CI exclusion, cache-key hygiene, decision D-36
+
+### Context
+CI run 130688521811 (post-D-35) was cancelled by the owner after it
+"hung at or after the ftp tests". Diagnosis from the job logs:
+- **The pipeline had gone fast**: build-once finished in 85 s with
+  zero downloads (the warm cache is now complete — the D-35 guards
+  held), and every other job finished in 2–2.5 min.
+- **Two ftp service-branch test failures**:
+  `FtpServiceBranchE2ETest.testServiceClientAgainstServiceServerPassive`
+  (IOException at the 256 KiB `put`) and
+  `TransportEvaluationTest.evalServiceBranch` (IOException in a timed
+  exchange). Both on the service-branch client DATA path; the 10 s
+  wall-clock data-connect budget was the tightest real-time budget in
+  the module and the same scale D-31 showed breaking under full-graph
+  `--parallel` load (JVM-wide stalls > 5 s).
+- **The "hang" was a silent tail**: under `--parallel` passing tests
+  are invisible until their task flushes, and the one-line failure
+  summary carries no message — 4.5 min of log silence read as a hang.
+  The suite is legitimately ~7–9 min on the 4-core/15 GB agent
+  (~375 s local test work + 60 per-module test JVMs).
+- **Cache-key hygiene gap**: `hashFiles('**/*.gradle.kts', …)` does not
+  cover root-level build files, so a root-only build-file change never
+  rotated the warm-cache key (D-35's "new key" mechanism was wrong —
+  the stale ENTRY was the same key).
+
+### Change
+- **ftp load-tolerance budgets** (the D-31/D-33 policy — budgets are
+  hang detectors, not rate limiters; class backstops catch real
+  hangs): `ServiceDataConnection` data-connect wait 10 s → 60 s
+  (D-33 eval-exchange scale), teardown flush 5 s → 30 s (a timeout
+  here discards queued bytes — a silently short transfer);
+  `FtpClientService` control-connect wait 5 s → 30 s (D-31 scale);
+  `FtpServiceBranchE2ETest` class backstop `@Timeout(90)` → 300 s
+  (a test that legitimately burns every budget under starvation must
+  still end in the IOException, not be cut off mid-flight).
+- **CI test observability** (build.gradle.kts, gated on the `CI`
+  env var): `testLogging { events = {STARTED, FAILED} }` +
+  `exceptionFormat = FULL` on CI only — every test start streams
+  (no blind tail) and the next failure prints its full stack +
+  message to the job log; local runs stay quiet.
+- **transport-eval excluded on CI** (the D-3 clause; gated on `CI`,
+  `-PrunTransportEval` override): the 14 A/B `TransportEvaluationTest`
+  classes are ~17 % of total test time and the per-class duration
+  outliers; they are the WIP.md evidence base, produced LOCALLY per
+  phase (R-3) — CI re-runs are regression weight without evidentiary
+  value, and this run's flaky classes were eval classes.
+- **Cache-key hygiene** (ci.yml, 9 key sites): `*.gradle.kts` (root
+  level) added to the `hashFiles` expression so root build-file
+  changes rotate the key; the prefix-restore fallback + D-35 guards
+  keep any one-shot gap a bounded download.
+
+### Verification
+- `:lego-flow-ftp:test` fresh local run: 542 tests / 0 failures
+- CI=1: 540 tests (eval excluded, `STARTED` lines streaming);
+  `CI=1 -PrunTransportEval`: 542; plain local: 542
+- All 78 projects configure under CI=1 (build-script change)
+- 12× stress iterations of the two flaky ftp classes under ~1-core
+  compute (17 CPU hogs): 0 failures (the CI flake is rare and
+  multi-JVM; the next occurrence is now diagnosable from the log)
+- ci.yml YAML job-graph check: 9 jobs, unchanged
+
+See WIP.md D-36.

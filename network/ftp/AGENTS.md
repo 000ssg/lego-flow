@@ -76,7 +76,17 @@ The `ftp` module implements FTP (RFC 959) and FTPS (RFC 4217) protocols from scr
 - Cross-branch E2E (`FtpServiceBranchE2ETest`): both branch directions +
   service↔service, passive + active — the dual-channel mapping (control =
   primary slot, data = auxiliary channel per transfer) is wire-verified
-  across the branch boundary
+  across the branch boundary. **Load-tolerance budgets (D-36, the
+  D-31/D-33 policy)**: the service-branch real-time wall-clock budgets
+  are hang detectors, not rate limiters — data-connect wait 60 s
+  (was 10 s), teardown flush 30 s (was 5 s — a timeout here discards
+  queued bytes), control-connect wait 30 s (was 5 s), E2E class
+  backstop `@Timeout(300)` (was 90 s). CI run 130688521811: two
+  service-branch client-data failures (IOException on the 256 KiB
+  `put` / a timed eval exchange) under full-graph load; the budgets
+  must outlast the JVM-wide stall regime, while the class backstops
+  still bound a genuinely hung lifecycle.
 - A/B transport evaluation (`TransportEvaluationTest`, tag
   `transport-eval`): greppable `EVAL ftp ...` lines; excludable by tag
+  (excluded on CI by default — D-36; `-PrunTransportEval` to include)
 - Test count: 542

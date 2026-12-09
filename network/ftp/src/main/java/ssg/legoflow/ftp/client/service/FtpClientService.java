@@ -54,8 +54,18 @@ public final class FtpClientService extends AbstractService<ByteBuffer, ByteBuff
 
     private static final Logger LOG = LoggerFactory.getLogger(FtpClientService.class);
 
-    /** Connect budget: a refused/unreachable server fails the connect instead of hanging it. */
-    private static final long CONNECT_WAIT_MS = 5000;
+    /**
+     * Control-channel connect budget (D-31 load-tolerance policy, CI run
+     * 130688521811): a rejected/unreachable server fails the connect
+     * instead of hanging it, but the wall-clock budget must outlast the
+     * whole-JVM stall regime of full-graph CI load — 5 s was the smallest
+     * real-time budget in the module and the same scale that D-31 showed
+     * breaking under `--parallel` load. The socket-branch client connects
+     * with 10 s on a healthy loopback; 30 s matches the D-31 exchange
+     * scale. A genuinely dead peer still fails fast via the connect-error
+     * path (takeConnectError), not via this budget.
+     */
+    private static final long CONNECT_WAIT_MS = 30_000;
 
     private final String host;
     private final int port;

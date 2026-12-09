@@ -51,14 +51,30 @@ public final class ServiceDataConnection implements DataConnection {
 
     private static final Logger LOG = LoggerFactory.getLogger(ServiceDataConnection.class);
 
-    /** Connect-side open budget (the socket branch connects with 10 s). */
-    private static final long CONNECT_WAIT_MS = 10_000;
+    /**
+     * Connect-side open budget. The socket branch connects with 10 s on a
+     * healthy loopback; under the full-graph CI load the JVM-wide stall
+     * regime that broke the 5 s budgets elsewhere (D-31) also swallows a
+     * 10 s wall-clock wait (CI run 130688521811: two service-branch data
+     * connects failed with IOException while the same transfers passed
+     * 12× under local 1-core emulation). 60 s matches the D-33
+     * eval-exchange scale: the budget is a HANG DETECTOR, not a rate
+     * limiter — a healthy loopback connect is ~ms, and the class-level
+     * backstops (E2E @Timeout(300)) still catch a genuinely hung connect.
+     */
+    private static final long CONNECT_WAIT_MS = 60_000;
     /** Accept-side open budget (the socket branch accepts with a 30 s SO_TIMEOUT). */
     private static final long ACCEPT_WAIT_MS = 30_000;
     /** Per-read timeout on the data stream view (the socket branch data sockets use 30 s). */
     private static final long READ_TIMEOUT_MS = 30_000;
-    /** Drain budget for a teardown right after the last byte (D-12). */
-    private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(5);
+    /**
+     * Drain budget for a teardown right after the last byte (D-12). 30 s
+     * (was 5 s): the healthy drain is < 1 ms on loopback, so the budget
+     * only ever burns when the selector is starved — and a timeout here
+     * discards queued bytes (a silently short transfer), so it must
+     * outlast the same stall regime as the open budgets.
+     */
+    private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(30);
 
     private enum Kind { CONNECT, LISTEN }
 

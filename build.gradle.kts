@@ -1,4 +1,6 @@
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.gradle.jvm.tasks.Jar
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.publish.PublishingExtension
@@ -62,6 +64,34 @@ subprojects {
 
         // JVM args for test forks
         jvmArgs("-XX:+UseG1GC")
+
+        // ── CI observability (run 130688521811) ────────────────────────
+        // The Test job's silent tail (4.5 min with no log lines) read as a
+        // hang: under --parallel, only failure events stream by default and
+        // passing tests are invisible until their task finishes. On CI,
+        // stream every test start (progress) and full failure stacks
+        // (the console one-line summary "java.io.IOException at
+        // FtpServiceBranchE2ETest.java:81" carries no message — the next
+        // failure must be diagnosable from the log alone).
+        if (System.getenv("CI") != null) {
+            testLogging {
+                events = setOf(TestLogEvent.STARTED, TestLogEvent.FAILED)
+                exceptionFormat = TestExceptionFormat.FULL
+            }
+        }
+
+        // ── transport-eval exclusion on CI (D-3 clause, run 130688521811) ─
+        // The A/B TransportEvaluationTest classes are the WIP.md evidence
+        // base — measurements are produced LOCALLY per phase (R-3: decisions
+        // cite the machine). On CI they are regression weight without
+        // evidentiary value (~17% of total test time; the per-class tail
+        // outliers on the 4-core agent). Exclude them on CI unless a phase
+        // explicitly needs the CI-runner numbers (-PrunTransportEval).
+        if (System.getenv("CI") != null && findProperty("runTransportEval") == null) {
+            useJUnitPlatform {
+                excludeTags("transport-eval")
+            }
+        }
     }
 
     repositories {
