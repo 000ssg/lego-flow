@@ -103,33 +103,51 @@ jobs:
         # testRuntimeOnly deps (junit-platform-launcher, slf4j-simple)
         # are not pulled by any compile task, and the interop reference
         # implementations ride along for the opt-in interop jobs.
-        # 429 retry + wall-clock deadline backstops (same guards as
-        # before the restructure).
+        #
+        # 429 RETRY (exponential backoff — run 130567791580): the
+        # rate-limit window outlasts a fixed 3x90s budget. When one
+        # artifact 429s, Gradle disables the whole Maven repository for
+        # that build (the 429 cascades to every remaining task — 65
+        # failures in that run), so each attempt converges on the small
+        # remainder and succeeds as soon as the window lifts: attempts
+        # land at ~0/1.5/4.5/10.5/22.5 min (backoff 90/180/360/720s)
+        # inside the 40-min deadline. The resolve phase runs SERIALIZED
+        # (--max-workers=1, its own invocation): 60 parallel project
+        # resolutions are a ~300-connection download burst on their own
+        # and are what trips the limit in the first place.
         run: |
           set -o pipefail
           attempt=1
-          max=3
+          max=5
           start=$(date +%s)
           deadline=2400
+          backoff=90
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
               echo "ERROR: build retry deadline (40m) exceeded; aborting"
               exit 1
             fi
-            echo "Compile attempt $attempt of $max"
-            if ./gradlew classes testClasses resolveTestRuntime -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
-              exit 0
+            echo "Build-once attempt $attempt of $max"
+            if ./gradlew classes testClasses -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
+              if ./gradlew resolveTestRuntime -PskipInteropTests=true --max-workers=1 --no-daemon 2>&1 | tee resolve-attempt-$attempt.log; then
+                exit 0
+              fi
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "compile-attempt-$attempt.log"; then
-              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
-              sleep 90
-              attempt=$((attempt + 1))
+            if grep -qE "status code 429|Too Many Requests|HTTP 429" "compile-attempt-$attempt.log" 2>/dev/null || grep -qE "status code 429|Too Many Requests|HTTP 429" "resolve-attempt-$attempt.log" 2>/dev/null; then
+              if [ $attempt -ge $max ]; then
+                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
+                exit 1
+              fi
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
+              sleep $backoff
+              backoff=$((backoff * 2))
             else
-              echo "Compile failed without rate-limit signature; not retrying"
+              echo "Build failed without rate-limit signature; not retrying"
               exit 1
             fi
+            attempt=$((attempt + 1))
           done
-          echo "ERROR: compile still failing after $max attempts (Maven Central HTTP 429)"
+          echo "ERROR: build-once still failing after $max attempts (Maven Central HTTP 429)"
           exit 1
         env:
           CI: true
@@ -140,7 +158,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: build-once-logs
-          path: compile-attempt-*.log
+          path: |
+            compile-attempt-*.log
+            resolve-attempt-*.log
           retention-days: 7
 
   # ──────────────────────────────────────────────
@@ -223,9 +243,13 @@ jobs:
         run: |
           set -o pipefail
           attempt=1
-          max=3
+          max=5
           start=$(date +%s)
           deadline=2400
+          # 429 exponential backoff (90/180/360/720s) — the rate-limit
+          # window outlasts fixed 90s retries (run 130567791580); see
+          # the build-once note for the full rationale.
+          backoff=90
           # HANG WATCHDOG (CI run 128228847605): a hung Gradle/test-worker
           # JVM goes silent until the job timeout kills it with no
           # diagnostics. It now gets SIGQUIT after 45 minutes (HotSpot
@@ -274,13 +298,18 @@ jobs:
             fi
             kill $watchpid 2>/dev/null || true
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
-              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
-              sleep 90
-              attempt=$((attempt + 1))
+              if [ $attempt -ge $max ]; then
+                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
+                exit 1
+              fi
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
+              sleep $backoff
+              backoff=$((backoff * 2))
             else
               echo "Build failed without rate-limit signature; not retrying"
               exit 1
             fi
+            attempt=$((attempt + 1))
           done
           echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
           exit 1
@@ -349,9 +378,13 @@ jobs:
         run: |
           set -o pipefail
           attempt=1
-          max=3
+          max=5
           start=$(date +%s)
           deadline=2400
+          # 429 exponential backoff (90/180/360/720s) — the rate-limit
+          # window outlasts fixed 90s retries (run 130567791580); see
+          # the build-once note for the full rationale.
+          backoff=90
           watchdog() {
             sleep 2700
             echo "WATCHDOG: 45 minutes without build completion - dumping threads of all Gradle java processes"
@@ -381,13 +414,18 @@ jobs:
             fi
             kill $watchpid 2>/dev/null || true
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
-              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
-              sleep 90
-              attempt=$((attempt + 1))
+              if [ $attempt -ge $max ]; then
+                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
+                exit 1
+              fi
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
+              sleep $backoff
+              backoff=$((backoff * 2))
             else
               echo "Build failed without rate-limit signature; not retrying"
               exit 1
             fi
+            attempt=$((attempt + 1))
           done
           echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
           exit 1
@@ -453,9 +491,13 @@ jobs:
         run: |
           set -o pipefail
           attempt=1
-          max=3
+          max=5
           start=$(date +%s)
           deadline=2400
+          # 429 exponential backoff (90/180/360/720s) — the rate-limit
+          # window outlasts fixed 90s retries (run 130567791580); see
+          # the build-once note for the full rationale.
+          backoff=90
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
               echo "ERROR: build retry deadline (40m) exceeded; aborting"
@@ -466,13 +508,18 @@ jobs:
               exit 0
             fi
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "ssh-attempt-$attempt.log"; then
-              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
-              sleep 90
-              attempt=$((attempt + 1))
+              if [ $attempt -ge $max ]; then
+                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
+                exit 1
+              fi
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
+              sleep $backoff
+              backoff=$((backoff * 2))
             else
               echo "SSH build failed without rate-limit signature; not retrying"
               exit 1
             fi
+            attempt=$((attempt + 1))
           done
           echo "ERROR: ssh suite still failing after $max attempts (Maven Central HTTP 429)"
           exit 1
@@ -654,12 +701,14 @@ jobs:
       # Same retry guards as the build job (see there): exact 429 signature
       # only, wall-clock deadline, failure logs uploaded.
       - name: Run ${{ matrix.profile }} tests (retry on Maven Central 429)
+        # Same 429 exponential backoff as the build job (see there).
         run: |
           set -o pipefail
           attempt=1
-          max=3
+          max=5
           start=$(date +%s)
           deadline=1500
+          backoff=90
           # Same RAM-based worker guard as the platform jobs (run
           # 130410383915): the auth profile alone spans 9 modules.
           cores=$(nproc)
@@ -679,13 +728,18 @@ jobs:
               exit 0
             fi
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
-              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
-              sleep 90
-              attempt=$((attempt + 1))
+              if [ $attempt -ge $max ]; then
+                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
+                exit 1
+              fi
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
+              sleep $backoff
+              backoff=$((backoff * 2))
             else
               echo "Build failed without rate-limit signature; not retrying"
               exit 1
             fi
+            attempt=$((attempt + 1))
           done
           echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
           exit 1

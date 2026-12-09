@@ -4054,3 +4054,55 @@ agents) failed five of six jobs:
   locally (no missing-artifact downloads left for CI test jobs)
 
 See WIP.md D-34.
+
+## 2026-12-09: CI run 130567791580 fix — Maven Central 429 backoff + serialized resolve phase, decision D-35
+
+### Context
+CI run 130567791580 (post-D-34) failed in `build-once`: the
+`resolveTestRuntime` phase hit Maven Central HTTP 429 and all three
+retry attempts died inside the rate-limit window. Three layers:
+- **One-shot migration gap**: D-34 modified `build.gradle.kts`
+  (the `resolveTestRuntime` task) → new `hashFiles` warm-cache key →
+  the prefix restore returned the PREVIOUS entry, which predates the
+  test-runtime priming — build-once had to download every test-runtime
+  artifact (junit-platform-launcher, slf4j-simple, the interop
+  reference implementations) in a single burst.
+- **Repository-disable cascade**: when ONE artifact 429s, Gradle
+  disables the entire Maven repository for that build ("Repository
+  MavenRepo is disabled due to earlier error") — every remaining
+  resolution task fails with the same cause (65 failures in the run,
+  all downstream of one 429). A retry makes progress only on the
+  shrinking remainder; the build stays red until the window fully
+  lifts.
+- **Window > budget**: the 429 window on the bursty self-hosted egress
+  outlasted the old fixed 3×90 s retry schedule (attempts at
+  0/1.5/3 min; the log still shows 429s at 4+ minutes) — all three
+  attempts died inside the window.
+
+### Change
+- **Exponential 429 backoff in all five retry wrappers** (build-once,
+  build, build-macos, ssh-tests, protocol-tests): 5 attempts with
+  backoff 90/180/360/720 s — attempts land at ~0/1.5/4.5/10.5/22.5
+  min, inside the existing 40-min wall-clock deadline; exhaustion
+  exits with an explicit "still rate-limited after 5 attempts". A
+  NON-429 failure still fails immediately on attempt 1 — a real
+  compile error is never retried.
+- **Serialized resolve phase (build-once)**: `classes testClasses`
+  runs in parallel as before; `resolveTestRuntime` runs as a SEPARATE
+  Gradle invocation with `--max-workers=1`. The 60 per-project
+  resolution tasks download one at a time instead of as a
+  ~300-connection burst — the burst is what trips the limit in the
+  first place. Per-attempt logs split into `compile-attempt-*.log`
+  and `resolve-attempt-*.log` (both uploaded as `build-once-logs`)
+  so the next diagnosis can name which phase 429'd.
+
+### Verification
+- ci.yml YAML job-graph check: 9 jobs, unchanged; `bash -n` on all
+  8 bash run blocks
+- Functional test of the extracted build-once retry loop with a
+  stubbed `./gradlew`: 429-for-first-4-calls → exit 0 on attempt 5
+  (6 calls, 4 backoffs at 90/180/360/720 s); non-429 failure →
+  1 call + "not retrying" exit 1; persistent 429 → 5 attempts then
+  "still rate-limited" exit 1; clean run → 2 calls, exit 0
+
+See WIP.md D-35.
