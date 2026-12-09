@@ -95,8 +95,8 @@ class TelnetServiceBranchE2ETest {
 
         client = TelnetClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-telnet-client")
-                .connectTimeout(3000)
-                .readTimeout(3000)
+                .connectTimeout(30000)
+                .readTimeout(30000)
                 .build();
         client.connect(ctx);
     }
@@ -182,8 +182,8 @@ class TelnetServiceBranchE2ETest {
     void testMultipleConcurrentSessions() throws Exception {
         var second = TelnetClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-telnet-second")
-                .connectTimeout(3000)
-                .readTimeout(3000)
+                .connectTimeout(30000)
+                .readTimeout(30000)
                 .build();
         second.connect(ctx);
         try {
@@ -209,7 +209,7 @@ class TelnetServiceBranchE2ETest {
     void testSessionDisconnectRemovesClientState() throws Exception {
         // The server's accept dispatch is async on the selector thread —
         // wait for the session state to appear before asserting on it.
-        awaitState(() -> server.sessions().size() == 1, 5000);
+        awaitState(() -> server.sessions().size() == 1, 30000);
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener.

@@ -170,14 +170,14 @@ class CoapServiceBranchE2ETest {
         // server core) — wait for the registry entry before notifying;
         // a notify before registration is lost (no observer to deliver
         // to). The same race the IMAP E2E guards for its push listener.
-        awaitState(() -> server.server().observeRegistry().size() >= 1, 5000);
+        awaitState(() -> server.server().observeRegistry().size() >= 1, 30000);
 
         // Change the resource state, then push: the notification carries
         // the new payload, the Observe option (sequence number), and the
         // registration token — the client core dispatches on token.
         timeResource.notifyObservers();
 
-        assertThat(notified.await(10, TimeUnit.SECONDS))
+        assertThat(notified.await(30, TimeUnit.SECONDS))
                 .describedAs("observe push must reach the client")
                 .isTrue();
         var notification = observed.get();
@@ -193,9 +193,9 @@ class CoapServiceBranchE2ETest {
                 secondPayload.set(response);
                 second.countDown();
             });
-            awaitState(() -> server.server().observeRegistry().size() >= 2, 5000);
+            awaitState(() -> server.server().observeRegistry().size() >= 2, 30000);
             timeResource.notifyObservers();
-            assertThat(second.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(second.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(secondPayload.get()).isNotNull();
         } finally {
             try { client.client().cancelObserve(relation); } catch (Exception ignored) {}
@@ -205,12 +205,12 @@ class CoapServiceBranchE2ETest {
     @Test
     void testObserveCancelDeregisters() throws Exception {
         var relation = client.client().observe("/time", response -> { });
-        awaitState(() -> server.server().observeRegistry().size() >= 1, 5000);
+        awaitState(() -> server.server().observeRegistry().size() >= 1, 30000);
 
         // Deregistration: NON GET with Observe:1 — the server core drops
         // the token.
         client.client().cancelObserve(relation);
-        awaitState(() -> server.server().observeRegistry().size() == 0, 5000);
+        awaitState(() -> server.server().observeRegistry().size() == 0, 30000);
     }
 
     @Test

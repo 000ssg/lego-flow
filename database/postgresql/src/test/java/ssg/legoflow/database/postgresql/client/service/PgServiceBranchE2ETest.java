@@ -64,7 +64,7 @@ class PgServiceBranchE2ETest {
         client = PgClientService.builder("127.0.0.1", server.localPort())
                 .username("test").database("testdb")
                 .name("e2e-pg-client")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         client.connect(ctx);
@@ -150,7 +150,7 @@ class PgServiceBranchE2ETest {
     void testParameterStatusesArrive() throws Exception {
         // The startup handshake's ParameterStatus messages land on the
         // parked ring reader — the shared core exposes them.
-        awaitState(() -> c(client).connection().serverParameters().containsKey("server_version"), 5000);
+        awaitState(() -> c(client).connection().serverParameters().containsKey("server_version"), 30000);
         assertThat(c(client).connection().serverParameters().get("server_version")).isEqualTo("16.0");
     }
 
@@ -159,14 +159,14 @@ class PgServiceBranchE2ETest {
         var second = PgClientService.builder("127.0.0.1", server.localPort())
                 .username("test").database("testdb")
                 .name("e2e-pg-second")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         second.connect(ctx);
         try {
             // The server's accept dispatch is async on the selector
             // thread — wait for both session states on the shared core.
-            awaitState(() -> server.server().sessionCount() == 2, 5000);
+            awaitState(() -> server.server().sessionCount() == 2, 30000);
             // A bare "SELECT 1" has no FROM clause, which the in-memory
             // engine does not support — run the same row-returning query
             // through both concurrent sessions (setup seeded `shared`).
@@ -182,16 +182,16 @@ class PgServiceBranchE2ETest {
 
     @Test
     void testSessionDisconnectRemovesClientState() throws Exception {
-        awaitState(() -> server.server().sessionCount() == 1, 5000);
+        awaitState(() -> server.server().sessionCount() == 1, 30000);
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener, then for
         // the session vthread's finally to unlist it from the core.
-        // 10 s margin: the listener fires synchronously in one
+        // 30 s margin: the listener fires synchronously in one
         // manager dispatch, so this budget only absorbs a whole-JVM
         // stall (observed once under full-suite load at 5 s).
-        assertThat(sessionDisconnected.await(10, TimeUnit.SECONDS)).isTrue();
-        awaitState(() -> server.server().sessionCount() == 0, 5000);
+        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        awaitState(() -> server.server().sessionCount() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }
 

@@ -69,7 +69,7 @@ class ImapServiceBranchE2ETest {
         client = ImapClientService.builder("127.0.0.1", server.localPort())
                 .auth(USER, PASS)
                 .name("e2e-imap-client")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         client.connect(ctx);
@@ -155,7 +155,7 @@ class ImapServiceBranchE2ETest {
             // thread): wait for the session to register its push
             // listener before notifying — a notify before registration
             // is lost (there is no listener to receive it).
-            awaitState(() -> server.server().idleNotifier().listenerCount("INBOX") > 0, 5000);
+            awaitState(() -> server.server().idleNotifier().listenerCount("INBOX") > 0, 30000);
 
             // Mail arrival on the server core: the same append + notify
             // pair handleAppend runs — the push travels the session's
@@ -166,7 +166,7 @@ class ImapServiceBranchE2ETest {
                     Set.of(), Instant.now());
             server.server().idleNotifier().notifyExists("INBOX", inbox.messageCount());
 
-            assertThat(notified.await(10, TimeUnit.SECONDS))
+            assertThat(notified.await(30, TimeUnit.SECONDS))
                     .describedAs("IDLE push must reach the parked client")
                     .isTrue();
         } finally {
@@ -179,14 +179,14 @@ class ImapServiceBranchE2ETest {
         var second = ImapClientService.builder("127.0.0.1", server.localPort())
                 .auth(USER, PASS)
                 .name("e2e-imap-second")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         second.connect(ctx);
         try {
             // The server's accept dispatch is async on the selector
             // thread — wait for both sessions on the shared core.
-            awaitState(() -> server.server().sessionCount() == 2, 5000);
+            awaitState(() -> server.server().sessionCount() == 2, 30000);
             // Selects through both concurrent sessions — the server
             // core's store is shared, the byte paths are not.
             assertThat(c(client).select("INBOX")).isNotNull();
@@ -200,17 +200,17 @@ class ImapServiceBranchE2ETest {
 
     @Test
     void testSessionDisconnectRemovesClientState() throws Exception {
-        awaitState(() -> server.server().sessionCount() == 1, 5000);
+        awaitState(() -> server.server().sessionCount() == 1, 30000);
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener, then for
         // the session vthread's finally to unlist the ImapSession from
-        // the core. 10 s margin: the listener fires synchronously in
+        // the core. 30 s margin: the listener fires synchronously in
         // one manager dispatch, so this budget only absorbs a
         // whole-JVM stall (the pg E2E observed one under full-suite
         // load at 5 s).
-        assertThat(sessionDisconnected.await(10, TimeUnit.SECONDS)).isTrue();
-        awaitState(() -> server.server().sessionCount() == 0, 5000);
+        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        awaitState(() -> server.server().sessionCount() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }
 
@@ -221,7 +221,7 @@ class ImapServiceBranchE2ETest {
         var flaky = ImapClientService.builder("127.0.0.1", server.localPort())
                 .auth("ghost", "nopass")
                 .name("e2e-imap-flaky")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         long t0 = System.nanoTime();

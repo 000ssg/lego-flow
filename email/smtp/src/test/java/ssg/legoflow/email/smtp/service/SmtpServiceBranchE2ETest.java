@@ -65,7 +65,7 @@ class SmtpServiceBranchE2ETest {
 
         client = SmtpClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-smtp-client")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         client.connect(ctx);
@@ -152,7 +152,7 @@ class SmtpServiceBranchE2ETest {
         var authed = SmtpClientService.builder("127.0.0.1", server.localPort())
                 .auth("user", "pass")
                 .name("e2e-smtp-auth-client")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         authed.connect(ctx);
@@ -185,7 +185,7 @@ class SmtpServiceBranchE2ETest {
             var flaky = SmtpClientService.builder("127.0.0.1", authed.localPort())
                     .auth("user", "wrong")
                     .name("e2e-smtp-flaky")
-                    .connectTimeout(3000)
+                    .connectTimeout(30000)
                     .readTimeout(3000)
                     .build();
             assertThatThrownBy(() -> flaky.connect(ctx))
@@ -205,14 +205,14 @@ class SmtpServiceBranchE2ETest {
     void testMultipleConcurrentSessions() throws Exception {
         var second = SmtpClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-smtp-second")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         second.connect(ctx);
         try {
             // The server's accept dispatch is async on the selector
             // thread — wait for both sessions on the shared core.
-            awaitState(() -> server.server().sessionCount() == 2, 5000);
+            awaitState(() -> server.server().sessionCount() == 2, 30000);
             // Sends through both concurrent sessions — the server core's
             // store is shared, the byte paths are not.
             assertThat(c(client).send(SENDER, List.of(RCPT), "Subject: A\r\n\r\nA").code()).isEqualTo(250);
@@ -227,17 +227,17 @@ class SmtpServiceBranchE2ETest {
 
     @Test
     void testSessionDisconnectRemovesClientState() throws Exception {
-        awaitState(() -> server.server().sessionCount() == 1, 5000);
+        awaitState(() -> server.server().sessionCount() == 1, 30000);
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener, then for
         // the session vthread's finally to unlist the SmtpSession from
-        // the core. 10 s margin: the listener fires synchronously in
+        // the core. 30 s margin: the listener fires synchronously in
         // one manager dispatch, so this budget only absorbs a
         // whole-JVM stall (the pg E2E observed one under full-suite
         // load at 5 s).
-        assertThat(sessionDisconnected.await(10, TimeUnit.SECONDS)).isTrue();
-        awaitState(() -> server.server().sessionCount() == 0, 5000);
+        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        awaitState(() -> server.server().sessionCount() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }
 

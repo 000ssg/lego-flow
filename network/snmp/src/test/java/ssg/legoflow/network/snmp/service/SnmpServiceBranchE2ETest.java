@@ -163,7 +163,7 @@ class SnmpServiceBranchE2ETest {
                     listenerSvc.getTrapChannel().getLocalAddress()).getPort();
             agent.sendTrapV2("127.0.0.1", trapPort,
                     4242, ObjectIdentifier.parse("1.3.6.1.6.3.1.1.5.1"));
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received.get()).isNotNull();
             assertThat(received.get().scopedPdu().pdu()).isInstanceOf(SnmpPdu.TrapV2.class);
             assertThat(agent.notificationsBuilt()).isEqualTo(1);

@@ -57,7 +57,7 @@ class MysqlServiceBranchE2ETest {
         client = MysqlClientService.builder("127.0.0.1", server.localPort())
                 .username("test").password("test").database("testdb")
                 .name("e2e-mysql-client")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         client.connect(ctx);
@@ -147,14 +147,14 @@ class MysqlServiceBranchE2ETest {
         var second = MysqlClientService.builder("127.0.0.1", server.localPort())
                 .username("test").password("test").database("testdb")
                 .name("e2e-mysql-second")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         second.connect(ctx);
         try {
             // The server's accept dispatch is async on the selector
             // thread — wait for both session states.
-            awaitState(() -> server.sessions().size() == 2, 5000);
+            awaitState(() -> server.sessions().size() == 2, 30000);
             assertThat(c(client).ping()).isTrue();
             assertThat(c(second).ping()).isTrue();
             assertThat(server.sessions()).hasSize(2);
@@ -165,11 +165,11 @@ class MysqlServiceBranchE2ETest {
 
     @Test
     void testSessionDisconnectRemovesClientState() throws Exception {
-        awaitState(() -> server.sessions().size() == 1, 5000);
+        awaitState(() -> server.sessions().size() == 1, 30000);
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener.
-        assertThat(sessionDisconnected.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(server.sessions()).isEmpty();
     }
 
@@ -180,7 +180,7 @@ class MysqlServiceBranchE2ETest {
         var bad = MysqlClientService.builder("127.0.0.1", server.localPort())
                 .username("test").password("wrong").database("testdb")
                 .name("e2e-mysql-badauth")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         long t0 = System.nanoTime();

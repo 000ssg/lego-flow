@@ -62,8 +62,16 @@ public final class FtpServerServiceHandler implements ChannelHandler {
 
     /** Tear-down wait for a client loop that has stopped responding (stop path). */
     private static final Duration STOP_WAIT = Duration.ofSeconds(2);
-    /** Drain budget for the final reply before close (D-12). */
-    private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(5);
+    /**
+     * Drain budget for the final reply before close (D-12). 30 s: a
+     * timeout here DISCARDS the final reply (a silently short session —
+     * the client's read detector then burns its full budget and the
+     * test fails with a bare timeout, CI run 130804720092: the QUIT
+     * reply was never written because the 5 s drain lost to the
+     * stall), so it must outlast the D-31 stall regime, matching the
+     * client-side flush budgets (D-36).
+     */
+    private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(30);
 
     private record ClientState(PipelineByteTransport transport, FtpSession session,
                                FtpCommandHandler commands, CountDownLatch terminated) {}

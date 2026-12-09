@@ -54,8 +54,8 @@ class ModbusServiceBranchE2ETest {
 
         client = ModbusClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-modbus-client")
-                .connectTimeout(3000)
-                .readTimeout(3000)
+                .connectTimeout(30000)
+                .readTimeout(30000)
                 .build();
         client.connect(ctx);
     }
@@ -141,8 +141,8 @@ class ModbusServiceBranchE2ETest {
         smallServer.connect(ctx);
         var smallClient = ModbusClientService.builder("127.0.0.1", smallServer.localPort())
                 .name("e2e-modbus-small-client")
-                .connectTimeout(3000)
-                .readTimeout(3000)
+                .connectTimeout(30000)
+                .readTimeout(30000)
                 .build();
         smallClient.connect(ctx);
         try {

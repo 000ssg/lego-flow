@@ -89,7 +89,7 @@ class DnsServerServiceEndToEndTest {
         ctx.setAttribute("channelManager", manager);
         manager.startEventLoop();
         var service = DnsClientService.builder("localhost", port)
-                .timeout(Duration.ofSeconds(5))
+                .timeout(Duration.ofSeconds(30))
                 .name("eval-dns-client")
                 .build();
         return new ClientRig(ctx, manager, service);

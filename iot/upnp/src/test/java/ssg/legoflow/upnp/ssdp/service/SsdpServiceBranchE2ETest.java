@@ -163,7 +163,7 @@ class SsdpServiceBranchE2ETest {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
 
-        assertThat(discovered.await(10, TimeUnit.SECONDS))
+        assertThat(discovered.await(30, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:alive must reach the receiver through the manager")
                 .isTrue();
         assertThat(locationSeen.get()).isEqualTo(LOCATION);
@@ -192,7 +192,7 @@ class SsdpServiceBranchE2ETest {
                 .as("search() must complete within the MX wait, bounded")
                 .isNotNull();
 
-        assertThat(received.await(10, TimeUnit.SECONDS))
+        assertThat(received.await(30, TimeUnit.SECONDS))
                 .describedAs("the M-SEARCH must reach the device through the manager datapath")
                 .isTrue();
         assertThat(stSeen.get()).isEqualTo(nt);
@@ -218,7 +218,7 @@ class SsdpServiceBranchE2ETest {
         for (int i = 0; i < 3; i++) {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
-        assertThat(discovered.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(discovered.await(30, TimeUnit.SECONDS)).isTrue();
 
         var lost = new CountDownLatch(1);
         receiver.core().addListener(e -> {
@@ -228,7 +228,7 @@ class SsdpServiceBranchE2ETest {
         });
         device.core().sendByebye(nt, usn);
 
-        assertThat(lost.await(10, TimeUnit.SECONDS))
+        assertThat(lost.await(30, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:byebye must remove the cached device")
                 .isTrue();
         assertThat(receiver.core().getDeviceCache()).doesNotContainKey(usn);

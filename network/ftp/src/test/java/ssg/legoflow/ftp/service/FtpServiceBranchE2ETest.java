@@ -1,6 +1,7 @@
 package ssg.legoflow.ftp.service;
 
 import ssg.legoflow.ftp.client.FtpClient;
+import ssg.legoflow.ftp.client.FtpClientConfig;
 import ssg.legoflow.ftp.client.FtpFileEntry;
 import ssg.legoflow.ftp.client.service.FtpClientService;
 import ssg.legoflow.ftp.server.FtpServer;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Timeout;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -40,6 +42,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * cut off mid-flight by the class timeout; 300 s keeps a hard bound on a
  * genuinely hung lifecycle (the same scale as the sibling eval/E2E
  * classes).
+ *
+ * <p>CLIENT control-read budget 90 s (was the 30 s default, D-31/D-33
+ * policy, CI run 130804720092): in ACTIVE mode the service server's
+ * per-exchange work runs under the 60 s data-connect latch, so the
+ * client's hang detector must OUTLAST the server's legitimate
+ * worst-case or a stall makes the client fail with a bare read timeout
+ * while the server would still have answered (both active-mode tests
+ * failed exactly that way). 90 s = 60 s server worst-case + 30 s
+ * margin; {@link #e2eClientConfig()} applies it to every client in the
+ * matrix.
  */
 @Timeout(300)
 class FtpServiceBranchE2ETest {
@@ -61,6 +73,21 @@ class FtpServiceBranchE2ETest {
             manager.stopEventLoop();
             manager.close();
         }
+    }
+
+    /**
+     * Load-tolerant control-read budget for the E2E clients (D-31/D-33
+     * policy, CI run 130804720092): the DEFAULT 30 s soTimeout is a HANG
+     * DETECTOR that must outlast the service SERVER's legitimate
+     * per-exchange work — in active mode the server's data-connect latch
+     * alone is 60 s (D-36), so a 30 s client detector loses to it under
+     * a stall and fails the test with a bare read timeout while the
+     * server would still have answered. 90 s = the 60 s server
+     * worst-case + 30 s margin; the 300 s class backstop still bounds a
+     * genuinely hung exchange.
+     */
+    private static FtpClientConfig e2eClientConfig() {
+        return FtpClientConfig.builder().soTimeout(Duration.ofSeconds(90)).build();
     }
 
     /** A deterministic patterned payload large enough to cross buffer boundaries. */
@@ -109,7 +136,8 @@ class FtpServiceBranchE2ETest {
         server.setFileSystem(seededFs());
         server.start();
         try {
-            var service = FtpClientService.builder("127.0.0.1", server.getPort()).build();
+            var service = FtpClientService.builder("127.0.0.1", server.getPort())
+                    .config(e2eClientConfig()).build();
             service.connect(ctx);
             try {
                 exercise(service.getClient());
@@ -127,7 +155,8 @@ class FtpServiceBranchE2ETest {
         server.setFileSystem(seededFs());
         server.start();
         try {
-            var service = FtpClientService.builder("127.0.0.1", server.getPort()).build();
+            var service = FtpClientService.builder("127.0.0.1", server.getPort())
+                    .config(e2eClientConfig()).build();
             service.connect(ctx);
             try {
                 var client = service.getClient();
@@ -149,7 +178,7 @@ class FtpServiceBranchE2ETest {
                 .host("127.0.0.1").port(0).fileSystem(seededFs()).build();
         service.connect(ctx);
         try {
-            var client = new FtpClient();
+            var client = new FtpClient(e2eClientConfig());
             client.connect("127.0.0.1", service.localPort());
             try {
                 exercise(client);
@@ -167,7 +196,7 @@ class FtpServiceBranchE2ETest {
                 .host("127.0.0.1").port(0).fileSystem(seededFs()).build();
         service.connect(ctx);
         try {
-            var client = new FtpClient();
+            var client = new FtpClient(e2eClientConfig());
             client.connect("127.0.0.1", service.localPort());
             try {
                 client.setPassiveMode(false);
@@ -188,7 +217,8 @@ class FtpServiceBranchE2ETest {
                 .host("127.0.0.1").port(0).fileSystem(seededFs()).build();
         server.connect(ctx);
         try {
-            var client = FtpClientService.builder("127.0.0.1", server.localPort()).build();
+            var client = FtpClientService.builder("127.0.0.1", server.localPort())
+                .config(e2eClientConfig()).build();
             client.connect(ctx);
             try {
                 exercise(client.getClient());
@@ -206,7 +236,8 @@ class FtpServiceBranchE2ETest {
                 .host("127.0.0.1").port(0).fileSystem(seededFs()).build();
         server.connect(ctx);
         try {
-            var client = FtpClientService.builder("127.0.0.1", server.localPort()).build();
+            var client = FtpClientService.builder("127.0.0.1", server.localPort())
+                .config(e2eClientConfig()).build();
             client.connect(ctx);
             try {
                 var ftpClient = client.getClient();

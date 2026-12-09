@@ -4225,3 +4225,55 @@ stack, no cause.
   154/0
 
 See WIP.md D-37.
+
+## 2026-12-09: CI run 130804720092 fix — ftp active-mode budget hierarchy, server reply-flush budget, unified E2E 30 s budget scale, decision D-38
+
+### Context
+The Test job (ubuntu-24.04, post-D-37) failed in `:lego-flow-ftp:test`
+— BOTH active-mode E2E tests threw `SocketTimeoutException: Stream
+read timed out after 30000 ms` (the NLST read in the service↔service
+test, the QUIT read in the socket-client↔service-server test). The
+owner asked to check for similar issues elsewhere and to make the
+E2E tests consistent — the flake history across the ten saved CI runs
+is entirely service-branch E2E + transport-eval classes (evals are
+excluded from CI by D-36; ssh's TOCTOU flake was fixed in D-33 and the
+ssh suite now runs in a dedicated job; telnet's flake was a
+deterministic test bug fixed in the test rewrite; syslog = D-37; ftp
+passive = D-36; ftp active = this run).
+
+Root cause: a **budget hierarchy violation**. In ACTIVE mode the
+service server's per-exchange work runs under the 60 s data-connect
+latch (D-36), so under a stall the client's 30 s control-read detector
+(the `FtpClientConfig.soTimeout` default) loses to the server's
+LEGITIMATE work and fails the test with a bare timeout while the
+server would still have answered. The QUIT failure used the companion
+D-12 mechanism: `FtpServerServiceHandler.FLUSH_TIMEOUT` was still 5 s
+(D-36 bumped only the client/data-connection budgets) — a 5 s drain
+timeout under the stall discards the final 221 reply.
+
+### Change
+- **E2E client control-read detector 30 s → 90 s**
+  (`FtpServiceBranchE2ETest.e2eClientConfig()`, applied to all six
+  matrix clients): 60 s server per-exchange worst-case + 30 s margin;
+  the 300 s class backstop still bounds a genuinely hung exchange.
+- **Server-side final-reply flush 5 s → 30 s**
+  (`FtpServerServiceHandler`): a timeout there discards the reply —
+  the D-36 client-flush scale.
+- **Unified E2E budget pass (consistency)**: every positive-path
+  sub-30 s E2E budget brought to the 30 s policy scale — receive
+  latches smtp/imap/pg/redis 10 s → 30 s, mysql/snmp 5 s → 30 s,
+  coap 10 s → 30 s, ssdp 10 s → 30 s; connect/read detectors telnet +
+  modbus 3000 ms → 30 s; dns E2E request timeout 5 s → 30 s; teardown
+  state polls `awaitState(..., 5000)` → 30000 (7 files, 21 sites).
+  Fast-fail negative budgets (500 ms closed-port connects,
+  `elapsedMs < 5000` assertions) are unchanged — they assert the
+  fail-fast contract; class backstops unchanged; product-side client
+  defaults are user-facing configuration, not CI budgets.
+
+### Verification
+- Full fresh `./gradlew test`: 13548 tests / 0 failures (48
+  environment skips); ftp E2E matrix 6/6 fresh (132 s)
+- 15× stress iterations of the E2E class (all 6 tests incl. both
+  active-mode ones) under 17 CPU hogs: 0 failures
+
+See WIP.md D-38.

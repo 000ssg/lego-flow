@@ -56,7 +56,7 @@ class RedisServiceBranchE2ETest {
 
         client = RedisClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-redis-client")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         client.connect(ctx);
@@ -138,7 +138,7 @@ class RedisServiceBranchE2ETest {
             var client2 = RedisClientService.builder("127.0.0.1", authed.localPort())
                     .password("secret")
                     .name("e2e-redis-auth-client")
-                    .connectTimeout(3000)
+                    .connectTimeout(30000)
                     .readTimeout(3000)
                     .build();
             client2.connect(ctx);
@@ -168,7 +168,7 @@ class RedisServiceBranchE2ETest {
             var flaky = RedisClientService.builder("127.0.0.1", authed.localPort())
                     .password("wrong")
                     .name("e2e-redis-auth-flaky")
-                    .connectTimeout(3000)
+                    .connectTimeout(30000)
                     .readTimeout(3000)
                     .build();
             assertThatThrownBy(() -> flaky.connect(ctx))
@@ -187,14 +187,14 @@ class RedisServiceBranchE2ETest {
     void testMultipleConcurrentSessions() throws Exception {
         var second = RedisClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-redis-second")
-                .connectTimeout(3000)
+                .connectTimeout(30000)
                 .readTimeout(3000)
                 .build();
         second.connect(ctx);
         try {
             // The server's accept dispatch is async on the selector
             // thread — wait for both sessions on the shared core.
-            awaitState(() -> server.server().connectedClients() == 2, 5000);
+            awaitState(() -> server.server().connectedClients() == 2, 30000);
             // The same key through both concurrent sessions — the
             // server core's database is shared, the byte paths are not.
             assertThat(c(client).set("ck", "cv")).isEqualTo("OK");
@@ -208,17 +208,17 @@ class RedisServiceBranchE2ETest {
 
     @Test
     void testSessionDisconnectRemovesClientState() throws Exception {
-        awaitState(() -> server.server().connectedClients() == 1, 5000);
+        awaitState(() -> server.server().connectedClients() == 1, 30000);
         client.disconnect(ctx);
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener, then for
         // the session vthread's finally to unlist the ClientConnection
-        // from the core. 10 s margin: the listener fires synchronously
+        // from the core. 30 s margin: the listener fires synchronously
         // in one manager dispatch, so this budget only absorbs a
         // whole-JVM stall (the pg E2E observed one under full-suite
         // load at 5 s).
-        assertThat(sessionDisconnected.await(10, TimeUnit.SECONDS)).isTrue();
-        awaitState(() -> server.server().connectedClients() == 0, 5000);
+        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        awaitState(() -> server.server().connectedClients() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }
 
