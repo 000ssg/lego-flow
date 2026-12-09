@@ -4,6 +4,7 @@ import ssg.legoflow.service.DefaultServiceContext;
 import ssg.legoflow.service.manager.SelectableChannelManager;
 import ssg.legoflow.service.user.ServiceUser;
 import ssg.legoflow.upnp.ssdp.service.SsdpServiceService;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>Tagged {@code transport-eval} so the measurements can be excluded
  * from a budget-constrained CI run in one place if ever needed.
+ *
+ * <p>Skipped (not failed) where the environment cannot run it — the same
+ * gate pattern as {@code SsdpServiceBranchE2ETest}: no multicast-capable
+ * IPv4 interface, a port-1900/group-join refusal, {@code SO_REUSEPORT}
+ * unsupported (Java on Windows), or a multicast-capable interface with
+ * no multicast route (VPN/corporate networks — a {@code
+ * NoRouteToHostException} on send). CI run 130410383915 hit both: the
+ * Windows agent threw {@code UnsupportedOperationException} from the
+ * {@code :1900} bind and the macOS agent had no multicast route — the
+ * un-gated eval test failed the platform builds instead of skipping.
  */
 @Tag("transport-eval")
 @Timeout(300)
@@ -80,8 +91,17 @@ class TransportEvaluationTest {
 
     @Test
     void evalSocketReceiver() throws Exception {
-        var service = new SsdpService(iface());
-        service.start();
+        // Environment gate (SsdpServiceBranchE2ETest pattern): no
+        // multicast IPv4 interface, SO_REUSEPORT unsupported (Windows),
+        // or a :1900/group-join refusal → skip, don't fail.
+        SsdpService service;
+        try {
+            service = new SsdpService(iface());
+            service.start();
+        } catch (Exception e) {
+            Assumptions.assumeTrue(false, "upnp A/B eval unavailable (socket branch) — " + e);
+            return; // unreachable — assumeTrue(false) throws TestAbortedException
+        }
         try {
             evaluate("socket-receiver", service::addListener);
         } finally {
@@ -95,8 +115,18 @@ class TransportEvaluationTest {
         var mgr = new SelectableChannelManager(ctx, 8192, 50);
         ctx.setAttribute("channelManager", mgr);
         mgr.startEventLoop();
-        var service = SsdpServiceService.builder(iface()).name("eval-ssdp-receiver").build();
-        service.connect(ctx);
+        SsdpServiceService service;
+        try {
+            service = SsdpServiceService.builder(iface()).name("eval-ssdp-receiver").build();
+            service.connect(ctx);
+        } catch (Exception e) {
+            // Same environment gate as evalSocketReceiver — tear the rig
+            // down, then abort (a skip, not a failure).
+            mgr.stopEventLoop();
+            mgr.close();
+            Assumptions.assumeTrue(false, "upnp A/B eval unavailable (service branch) — " + e);
+            return; // unreachable — assumeTrue(false) throws TestAbortedException
+        }
         try {
             evaluate("service-receiver", service.core()::addListener);
         } finally {
@@ -118,6 +148,21 @@ class TransportEvaluationTest {
         var networkInterface = iface();
 
         try (var sender = firehoseChannel(networkInterface)) {
+            // Multicast EGRESS probe — the setup gate above cannot see
+            // this one: a VPN/corporate network may expose a
+            // multicast-capable interface and let the :1900 bind and
+            // group join succeed, yet have no multicast route, so the
+            // first SEND throws NoRouteToHostException (observed on a
+            // macOS CI agent, run 130410383915). One probe datagram to
+            // the group (unparseable by real UPnP stacks — the full run
+            // sends ~5000 NOTIFYs, this is negligible) turns the
+            // environment failure into a skip.
+            try {
+                sender.send(ByteBuffer.wrap("legoflow-ssdp-eval-probe".getBytes(StandardCharsets.US_ASCII)),
+                        SsdpConstants.getMulticastSocketAddress());
+            } catch (Exception e) {
+                Assumptions.assumeTrue(false, "upnp A/B eval unavailable (multicast egress) — " + e);
+            }
             // The measuring listener: timestamps each eval discovery.
             var arrivals = new ConcurrentLinkedQueue<Long>();
             var corrupt = new java.util.concurrent.atomic.AtomicInteger();

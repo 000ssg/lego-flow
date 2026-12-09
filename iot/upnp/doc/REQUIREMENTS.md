@@ -784,6 +784,44 @@ device (UDA §1.5.2).
 
 ---
 
+## Commit: TransportEvaluationTest environment gate (2026-12-09, D-34)
+
+### Context
+CI run 130410383915 failed the upnp suite on both non-ubuntu agents
+for ENVIRONMENT reasons, not code reasons: the macOS agent threw
+`NoRouteToHostException` from the first multicast SEND (a
+multicast-capable interface with no multicast route — VPN/corporate
+network, the exact condition the Network Diagnostics section documents)
+and the Windows agent threw `UnsupportedOperationException` from the
+`:1900` bind (`SO_REUSEPORT` is unsupported by Java on Windows). The
+sibling `SsdpServiceBranchE2ETest` gates both conditions (skip);
+`TransportEvaluationTest` had no gate and failed the platform builds
+(5 failures on macos, 2 on windows).
+
+### Change
+- Setup gate in both eval tests (the `SsdpServiceBranchE2ETest`
+  pattern): construction/`start()`/`connect()` failures — no
+  multicast-capable IPv4 interface, `SO_REUSEPORT` unsupported,
+  `:1900` bind or group-join refusal — abort via
+  `Assumptions.assumeTrue(false, …)` (a skip, not a failure); the
+  service-branch test tears the manager rig down before aborting.
+- Multicast-EGRESS probe in `evaluate()`: one unparseable probe
+  datagram to 239.255.255.250:1900 through the firehose channel before
+  the warmup — catches the send-side case the setup gate cannot see
+  (interface up, bind ok, no route). The full run sends ~5000 NOTIFYs,
+  so the probe is negligible; real UPnP stacks ignore the unparseable
+  payload.
+
+### Verification
+- `:lego-flow-upnp:test` 461/0 — on a healthy multicast loopback (this
+  workstation) both gated evals RUN and pass (no false-skip); on a
+  route-less / `SO_REUSEPORT`-less environment they abort as skips.
+- Test count corrected 459 → 461 in AGENTS.md + README badge (the
+  Phase 15 doc pass undercounted the suite — it was 461 then and is
+  461 now; the CI logs confirm 461 in run 130410383915).
+
+See root WIP.md D-34.
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

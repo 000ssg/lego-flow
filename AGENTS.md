@@ -103,7 +103,7 @@ All requirements, design decisions, and their evolution MUST be tracked in `doc/
 
 ### CI Behavior
 - Interop tests are **disabled by default** — enable with `run-interop` label on PR
-- Windows build is **disabled by default** — enable with `run-windows` label on PR
+- macOS/Windows test runs are **disabled by default** — enable with `run-macos` / `run-windows` label on PR (ubuntu is the always-on default platform)
 - Coverage gate can be skipped with `skip-coverage` label
 - CI uses Node.js 24 (GitHub Actions deprecation of Node.js 20)
 
@@ -224,8 +224,12 @@ Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLI
 - `cleanup-1`, `master`, `productize` branches trigger CI on push/PR
 - `skip-coverage` label skips coverage gate
 - `run-interop` label enables interop tests (disabled by default)
-- `run-windows` label enables Windows build (disabled by default)
+- `run-macos` label enables the macOS test run (disabled by default)
+- `run-windows` label enables the Windows test run (disabled by default)
 - Node.js 24 forced via `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`
-- **Build-once / test-per-platform** (D-33): a `build-once` job downloads all dependencies and compiles every module exactly once per run, then primes a shared OS-agnostic warm cache (`modules-2` + `build-cache-1` + wrapper). Per-platform jobs (ubuntu/macos + opt-in windows) run the TEST SUITES only — compilation restores FROM-CACHE, zero dependency downloads (the Maven Central HTTP 429 surface). Add a new download-heavy step here at your peril: parallel dependency downloads across jobs are what trips the 429 rate limit.
-- **The SSH suite runs outside the per-platform matrix**: `:lego-flow-ssh:test` is excluded from the matrix (`-x`) and runs in a dedicated `ssh-tests` job (single ubuntu runner, the shape of the `protocol-tests` jobs — the suite is a duration outlier and stalls past its deadlines under full-graph `--parallel` load). It runs in the normal per-PR run, in PARALLEL with the matrix, so it adds no wall time to the pipeline (total = max of jobs)
+- **Build-once / test-per-platform** (D-33/D-34): a `build-once` job downloads all dependencies and compiles every module exactly once per run (`classes testClasses resolveTestRuntime` — the resolve step also downloads every module's test-RUNTIME classpath incl. the interop reference implementations, so no test job ever downloads anything), then primes a shared OS-agnostic warm cache (`modules-2` + `build-cache-1` + wrapper). The platform test jobs run the TEST SUITES only — compilation restores FROM-CACHE, zero dependency downloads (the Maven Central HTTP 429 surface). Add a new download-heavy step here at your peril: parallel dependency downloads across jobs are what trips the 429 rate limit.
+- **Ubuntu is the default platform; macOS/Windows are on-demand** (D-34): the `build` job always runs ubuntu-24.04 (canonical runner, the only platform with Docker for the interop jobs, where build-once runs); `build-macos` / `build-windows` run only with the `run-macos` / `run-windows` PR labels — each extra platform is another runner on the limited self-hosted pool and another environment-flake surface (run 130410383915: 2 of 3 agents red for environment reasons).
+- **CI caps Gradle workers by physical RAM** (D-34): gradle.properties pins `org.gradle.workers.max=10` for local dev; every full-suite/protocol job overrides it with `--max-workers=clamp(cores, 1..6, RAM_GB−5)` — 10 concurrent 512 m test-worker JVMs plus the 2 g daemon OOM'd the ubuntu agent (run 130410383915). The chosen count + machine spec are echoed to the build log.
+- **Checkout line endings are pinned LF** (`.gitattributes`, D-34): a CRLF checkout changes the warm-cache key (`hashFiles`) AND every build-cache input hash — the Windows agent re-ran 247/247 tasks in run 130410383915. `*.bat` stays CRLF (gradlew.bat).
+- **The SSH suite runs outside the platform jobs**: `:lego-flow-ssh:test` is excluded (`-x`) and runs in a dedicated `ssh-tests` job (single ubuntu runner, the shape of the `protocol-tests` jobs — the suite is a duration outlier and stalls past its deadlines under full-graph `--parallel` load). It runs in the normal per-PR run, in PARALLEL with the platform jobs, so it adds no wall time to the pipeline (total = max of jobs)
 - Build jobs run with a 45-minute hang watchdog: it sends SIGQUIT to the Gradle java processes (thread dumps land in the build log and the failure artifact), then hard-kills them — a parked build fails with diagnostics instead of silently hitting the job timeout

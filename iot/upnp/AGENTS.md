@@ -87,8 +87,8 @@ The `upnp` module implements UPnP Device Architecture (UDA) and DLNA guidelines 
 - GENA subscription lifecycle tests: subscribe -> notify -> renew -> unsubscribe
 - L1 service branch: `SsdpServiceServiceTest` (builder surface, build-time core, pre-connect state); `SsdpServiceTest.ManagedCore` (managed start() refusal, maintenance CAS, sink seam, 200 OK through a recording sink — match/construction/unicast target)
 - L3 E2E: `SsdpServiceBranchE2ETest` — two `SsdpServiceService` endpoints on the same host (fixed :1900) over REAL multicast on the manager datapath (NOTIFY alive/byebye, M-SEARCH request delivery, non-matching-ST silence, strict double-disconnect); unique-per-run NT/USN so the LAN's real UPnP stack cannot answer for us; skipped where the environment cannot run it (no multicast IPv4 interface, or a :1900 bind refusal)
-- A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-32, asserts correctness/sanity only, never an A/B ordering
-- Test count: 459
+- A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-32, asserts correctness/sanity only, never an A/B ordering. **Environment-gated** (D-34, same pattern as `SsdpServiceBranchE2ETest`): setup failures (no multicast IPv4 interface, `SO_REUSEPORT` unsupported — Java on Windows, a `:1900` bind/group-join refusal) abort as SKIPS, and a one-datum multicast-EGRESS probe in `evaluate()` catches the send-side case the setup gate cannot see (interface up, bind ok, no multicast route — `NoRouteToHostException`, observed on a VPN'd macOS CI agent, run 130410383915). Never let the eval fail a build for an environment property — measure or skip.
+- Test count: 461
 
 ## Network Diagnostics
 

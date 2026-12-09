@@ -1,32 +1,40 @@
 # Lego Flow — CI/CD Pipeline (Gradle-based, Phase 3)
 # Builds, tests, and validates all 42+ modules with coverage gates.
 #
-# Build strategy (restructured after CI run 130048558049):
+# Build strategy (restructured after CI runs 130048558049 + 130410383915):
 #   • build-once (ubuntu): ONE dependency download + ONE full compile per
-#     pipeline run. It primes the shared warm cache (Maven Central artifacts
-#     in modules-2, compile outputs in build-cache-1, the Gradle wrapper).
-#     Previously every job on every OS downloaded all dependencies in
-#     parallel — the 3-way download storm is what trips Maven Central's
-#     HTTP 429 rate limit and fails whole platform builds (130048558049:
-#     ubuntu mass compile failures across three retry attempts).
-#   • Per-platform build jobs (ubuntu/macos + opt-in windows) run the TEST
-#     SUITES only: compilation restores FROM-CACHE (org.gradle.caching=true
-#     in gradle.properties; pure-JVM outputs are platform-independent), so
-#     each platform executes its tests without recompiling or downloading.
+#     pipeline run, then `resolveTestRuntime` downloads every module's
+#     test-RUNTIME classpath (testRuntimeOnly deps like junit-platform-
+#     launcher and slf4j-simple are NOT pulled by the compile-only prime —
+#     130410383915: the ssh-tests job 429'd three times on one of them).
+#     The job primes the shared warm cache (modules-2, build-cache-1,
+#     wrapper) and is the ONLY client for Maven Central this run: every
+#     parallel downloader per job per OS trips the HTTP 429 rate limit
+#     (130048558049: ubuntu mass compile failures).
+#   • The platform TEST jobs restore that warm cache and run the suites
+#     only (compiles FROM-CACHE, zero downloads). Ubuntu is the DEFAULT
+#     platform (always on); macOS and Windows are ON-DEMAND (labels) —
+#     each extra platform is another runner on a limited self-hosted
+#     pool and another flake surface (130410383915: macos multicast-route
+#     failure, windows CRLF checkout defeating the whole warm cache).
+#   • Full-suite jobs cap --max-workers BY PHYSICAL RAM: gradle.properties
+#     pins org.gradle.workers.max=10 (a local-dev setting) — with
+#     --parallel that spawned 10 concurrent test-worker JVMs (~1 GB each)
+#     plus the 2g daemon and OOM'd the ubuntu runner (130410383915: JPLIS
+#     native-allocation failures + worker heap OOMs, job cancelled).
 #   • The SSH suite (network/ssh) runs in a DEDICATED job (ssh-tests,
 #     single ubuntu runner — the shape of the protocol-tests jobs), NOT in
-#     the per-platform full-graph run: under --parallel full-graph load its
-#     eval/E2E tests stall past their deadlines (whole-JVM starvation,
-#     e.g. 130048558049 macos) and have flaked the pipeline repeatedly.
-#     The job runs in PARALLEL with the matrix on its own runner, so it
-#     adds no wall time to the pipeline (total = max of jobs) while staying
-#     in the normal per-PR run — no separate schedule.
+#     the full-graph run: under --parallel full-graph load its eval/E2E
+#     tests stall past their deadlines (whole-JVM starvation, e.g.
+#     130048558049 macos). It runs in PARALLEL with the platform jobs on
+#     its own runner (total = max of jobs) — no separate schedule.
 #   • Interop tests run via Gradle when Docker services are available
 #   • Maven is no longer needed in CI (JaCoCo HTML report bug fixed)
 #
 # Conditional execution:
 #   Set `run-coverage` label on PR to enable coverage gate (disabled by default)
 #   Set `run-interop` label on PR to enable interoperability tests (disabled by default)
+#   Set `run-macos` label on PR to enable the macOS test run (disabled by default)
 #   Set `run-windows` label on PR to enable slow Windows build (disabled by default)
 
 name: CI
@@ -39,10 +47,17 @@ on:
 
 # Shared warm cache (every job): the build-once job primes it, test jobs
 # restore it (ordering via needs:). OS-agnostic — pure-JVM content:
-#   modules-2     — Maven Central artifacts (the HTTP 429 surface)
+#   modules-2     — Maven Central artifacts (the HTTP 429 surface):
+#                   compile AND test-runtime classpaths of every module,
+#                   plus the interop reference implementations
 #   build-cache-1 — compile outputs keyed by input hash: every platform's
 #                   compileJava/compileTestJava restores FROM-CACHE
-#                   instead of recompiling (org.gradle.caching=true)
+#                   instead of recompiling (org.gradle.caching=true).
+#                   The key is only portable across OSes if the checkout
+#                   bytes are identical — .gitattributes pins eol=lf (a
+#                   CRLF Windows checkout both changed the cache KEY via
+#                   hashFiles and invalidated every build-cache entry —
+#                   run 130410383915: windows re-ran 247/247 tasks).
 #   wrapper       — the Gradle distribution (previously re-downloaded by
 #                   every job on every run)
 
@@ -79,10 +94,17 @@ jobs:
           restore-keys: |
             lego-gradle-warm-v1-
 
-      - name: Compile all modules (retry on Maven Central 429)
+      - name: Compile all modules + resolve test-runtime deps (retry on Maven Central 429)
         # The ONLY job expected to download dependencies — the single
-        # client for Maven Central this run. 429 retry + wall-clock
-        # deadline backstops (same guards as before the restructure).
+        # client for Maven Central this run. `classes testClasses` primes
+        # the compile classpaths + build cache; `resolveTestRuntime`
+        # (root build.gradle.kts) resolves every module's TEST RUNTIME
+        # classpath so the warm cache also holds the test-time jars —
+        # testRuntimeOnly deps (junit-platform-launcher, slf4j-simple)
+        # are not pulled by any compile task, and the interop reference
+        # implementations ride along for the opt-in interop jobs.
+        # 429 retry + wall-clock deadline backstops (same guards as
+        # before the restructure).
         run: |
           set -o pipefail
           attempt=1
@@ -95,7 +117,7 @@ jobs:
               exit 1
             fi
             echo "Compile attempt $attempt of $max"
-            if ./gradlew classes testClasses -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
+            if ./gradlew classes testClasses resolveTestRuntime -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
               exit 0
             fi
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "compile-attempt-$attempt.log"; then
@@ -122,15 +144,32 @@ jobs:
           retention-days: 7
 
   # ──────────────────────────────────────────────
-  # 1. Test suites per platform — TEST ONLY.
+  # 1. Platform test suites — TEST ONLY, warm-cache fed.
   #    Compiles restore FROM-CACHE from the build-once warm cache; no
   #    dependency downloads (the 429 surface) and no recompilation.
   #    The SSH suite is excluded (-x :lego-flow-ssh:test) and runs in the
   #    dedicated ssh-tests job below (see the header for why).
+  #
+  #    Ubuntu is the DEFAULT platform (always on — canonical runner, the
+  #    only one with Docker for the interop jobs, where build-once runs).
+  #    macOS/Windows are ON-DEMAND via PR labels (run-macos / run-windows):
+  #    each extra platform is another runner on the limited self-hosted
+  #    pool and another environment-flake surface (130410383915: macos
+  #    had no multicast route, windows checkouts were CRLF — see
+  #    .gitattributes).
+  #
+  #    OOM GUARD: gradle.properties pins org.gradle.workers.max=10
+  #    (local-dev). With --parallel that spawns up to 10 concurrent
+  #    test-worker JVMs (~1 GB each: 512m heap + metaspace/native) on top
+  #    of the 2g daemon — it OOM'd the ubuntu runner (130410383915: JPLIS
+  #    native-allocation failures, worker heap OOMs, job cancelled). The
+  #    worker count is therefore derived from the runner's physical RAM
+  #    (~1 GB per worker + ~3 GB daemon/OS headroom, clamped to cores and
+  #    [1, 6]) and logged, so a future OOM names its machine.
   # ──────────────────────────────────────────────
   build:
-    name: "Test (${{ matrix.os }}, Java ${{ matrix.java }})"
-    runs-on: ${{ matrix.os }}
+    name: "Test (ubuntu-24.04, Java 25)"
+    runs-on: ubuntu-24.04
     needs: build-once
     # Hard backstop: the GitHub default is 360 minutes. A hung test or a
     # wedged Gradle run must surface as a clear timeout, not a 47-minute
@@ -140,11 +179,6 @@ jobs:
     # well over 45 minutes (the CPU-heavy :lego-flow-mysql suite dominates
     # the tail). Normal runs are cache-warm and take a few minutes.
     timeout-minutes: 90
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, macos-latest]
-        java: [25]
-      fail-fast: false
 
     steps:
       - name: Checkout repository
@@ -211,6 +245,21 @@ jobs:
             echo "WATCHDOG: hard-killing Gradle java processes"
             pkill -9 -f "[G]radle" 2>/dev/null || true
           }
+          # OOM GUARD (run 130410383915): see the job header. One Gradle
+          # worker slot per ~1 GB of RAM above the 5 GB daemon/OS floor,
+          # clamped to the core count and [1, 6] — overrides the 10-worker
+          # local-dev pin in gradle.properties for this job only.
+          cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+          if [ -r /proc/meminfo ]; then
+            ram_gb=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+          else
+            ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          fi
+          workers=$((ram_gb - 5))
+          [ "$workers" -lt 1 ] && workers=1
+          [ "$workers" -gt 6 ] && workers=6
+          [ "$workers" -gt "$cores" ] && workers=$cores
+          echo "CI workers: $workers (cores=$cores, ram=${ram_gb}GB) — overriding gradle.properties workers.max"
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
               echo "ERROR: build retry deadline (40m) exceeded; aborting"
@@ -219,7 +268,7 @@ jobs:
             echo "Build attempt $attempt of $max"
             watchdog &
             watchpid=$!
-            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon --max-workers=$workers 2>&1 | tee build-attempt-$attempt.log; then
               kill $watchpid 2>/dev/null || true
               exit 0
             fi
@@ -243,7 +292,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: build-logs-${{ matrix.os }}
+          name: build-logs-ubuntu
           path: build-attempt-*.log
           retention-days: 7
 
@@ -253,12 +302,116 @@ jobs:
       - name: Upload test results
         uses: actions/upload-artifact@v6
         with:
-          name: test-results-${{ matrix.os }}
+          name: test-results-ubuntu
           path: build/reports/tests/test/index.html
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 1a. SSH suite — DEDICATED job, its own runner (the shape of the
+  # 1a. macOS test run — ON-DEMAND (run-macos label). Same shape as the
+  #     ubuntu build job: warm-cache fed, test-only, ssh excluded, RAM-based
+  #     worker guard. Value of keeping it at all: macOS kernel behaviour
+  #     (e.g. the upnp :1900 unicast-delivery constraint was probed there);
+  #     cost: another runner + environment flakes (130410383915: no
+  #     multicast route on the macOS agent — now skipped, not failed, by
+  #     the upnp eval test's environment gate).
+  # ──────────────────────────────────────────────
+  build-macos:
+    name: "Test (macos-latest, Java 25)"
+    runs-on: macos-latest
+    needs: build-once
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-macos') }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: "temurin"
+
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            lego-gradle-warm-v1-
+
+      - name: Run unit tests (retry on Maven Central 429)
+        # Same guards as the ubuntu build job (see there): 429-only retry
+        # signature, 45-min hang watchdog, --continue, RAM-based worker cap.
+        run: |
+          set -o pipefail
+          attempt=1
+          max=3
+          start=$(date +%s)
+          deadline=2400
+          watchdog() {
+            sleep 2700
+            echo "WATCHDOG: 45 minutes without build completion - dumping threads of all Gradle java processes"
+            pkill -QUIT -f "[G]radle" 2>/dev/null || true
+            sleep 45
+            echo "WATCHDOG: hard-killing Gradle java processes"
+            pkill -9 -f "[G]radle" 2>/dev/null || true
+          }
+          cores=$(sysctl -n hw.ncpu)
+          ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+          workers=$((ram_gb - 5))
+          [ "$workers" -lt 1 ] && workers=1
+          [ "$workers" -gt 6 ] && workers=6
+          [ "$workers" -gt "$cores" ] && workers=$cores
+          echo "CI workers: $workers (cores=$cores, ram=${ram_gb}GB) — overriding gradle.properties workers.max"
+          while [ $attempt -le $max ]; do
+            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
+              echo "ERROR: build retry deadline (40m) exceeded; aborting"
+              exit 1
+            fi
+            echo "Build attempt $attempt of $max"
+            watchdog &
+            watchpid=$!
+            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon --max-workers=$workers 2>&1 | tee build-attempt-$attempt.log; then
+              kill $watchpid 2>/dev/null || true
+              exit 0
+            fi
+            kill $watchpid 2>/dev/null || true
+            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in 90s..."
+              sleep 90
+              attempt=$((attempt + 1))
+            else
+              echo "Build failed without rate-limit signature; not retrying"
+              exit 1
+            fi
+          done
+          echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
+          exit 1
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Upload build logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: build-logs-macos
+          path: build-attempt-*.log
+          retention-days: 7
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results-macos
+          path: build/reports/tests/test/index.html
+          retention-days: 30
+
+  # ──────────────────────────────────────────────
+  # 1b. SSH suite — DEDICATED job, its own runner (the shape of the
   #     protocol-tests jobs). The ssh tests (872: protocol, golden vectors,
   #     service-branch E2E, A/B transport eval) stall past their deadlines
   #     under the full-graph --parallel load and have flaked the pipeline
@@ -343,9 +496,13 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 1b. Windows Build (opt-in via label, disabled by default — 2× slower)
+  # 1c. Windows Build (opt-in via label, disabled by default — 2× slower)
   #     Activate on PR by adding the 'run-windows' label.
-  #     Test-only like the matrix; ssh runs in the dedicated ssh-tests job.
+  #     Test-only like the ubuntu build job; ssh runs in the dedicated
+  #     ssh-tests job. Same RAM-based worker guard (PowerShell variant).
+  #     Note: checkout line endings are pinned LF by .gitattributes so the
+  #     shared cache key and build-cache entries match the other platforms
+  #     (130410383915: CRLF windows checkouts missed the whole cache).
   # ──────────────────────────────────────────────
   build-windows:
     name: "Test (windows-latest, Java 25)"
@@ -378,8 +535,16 @@ jobs:
       - name: Run unit tests
         # --continue: same rationale as the build job — never leave the
         # parallel build in a mid-failure state (run 127964976985).
-        # SSH excluded: runs in the dedicated ssh-tests job (see 1a).
-        run: .\gradlew.bat test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon
+        # SSH excluded: runs in the dedicated ssh-tests job (see 1b).
+        # Worker count derived from physical RAM (same formula as the
+        # ubuntu job, PowerShell variant) — the gradle.properties
+        # 10-worker pin OOM'd the ubuntu runner in run 130410383915.
+        run: |
+          $cores = $env:NUMBER_OF_PROCESSORS
+          $ramGb = [int]([Math]::Floor((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB))
+          $workers = [Math]::Max(1, [Math]::Min(6, [Math]::Min($cores, $ramGb - 5)))
+          Write-Host "CI workers: $workers (cores=$cores, ram=${ramGb}GB) — overriding gradle.properties workers.max"
+          .\gradlew.bat test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon "--max-workers=$workers"
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -495,13 +660,22 @@ jobs:
           max=3
           start=$(date +%s)
           deadline=1500
+          # Same RAM-based worker guard as the platform jobs (run
+          # 130410383915): the auth profile alone spans 9 modules.
+          cores=$(nproc)
+          ram_gb=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+          workers=$((ram_gb - 5))
+          [ "$workers" -lt 1 ] && workers=1
+          [ "$workers" -gt 6 ] && workers=6
+          [ "$workers" -gt "$cores" ] && workers=$cores
+          echo "CI workers: $workers (cores=$cores, ram=${ram_gb}GB) — overriding gradle.properties workers.max"
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
               echo "ERROR: build retry deadline (25m) exceeded; aborting"
               exit 1
             fi
             echo "Build attempt $attempt of $max"
-            if ./gradlew -PskipInteropTests=true --parallel --continue --no-daemon --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew -PskipInteropTests=true --parallel --continue --no-daemon --max-workers=$workers --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
               exit 0
             fi
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then

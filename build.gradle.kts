@@ -118,6 +118,36 @@ if (enableCoverage) {
     }
 }
 
+// ── CI warm-cache priming: download every test-RUNTIME dependency ─────
+// `classes testClasses` resolves only the COMPILE classpaths. The
+// testRuntimeOnly dependencies (junit-platform-launcher, slf4j-simple,
+// each module's test-runtime extras) and the interop reference
+// implementations are downloaded by the first job that RUNS tests. In
+// CI that is the per-platform/ssh/protocol jobs — in parallel, on the
+// Maven Central HTTP 429 surface (run 130410383915: the ssh-tests job
+// 429'd three times on junit-platform-launcher while the warm cache
+// held everything else). The build-once job runs the root
+// resolveTestRuntime aggregator (per-module tasks below, the declared
+// input makes the resolution safe under Gradle 9) so the warm cache
+// holds every test-time artifact before any test job starts.
+subprojects {
+    if (name in parentProjects) return@subprojects
+    tasks.register("resolveTestRuntime") {
+        group = "build"
+        description = "Resolve (download) this module's test runtime classpath"
+        val cfg = configurations.named("testRuntimeClasspath")
+        inputs.files(cfg)
+        doLast {
+            logger.lifecycle("resolveTestRuntime: ${project.path} -> ${cfg.get().files.size} artifacts")
+        }
+    }
+}
+tasks.register("resolveTestRuntime") {
+    group = "build"
+    description = "Resolve (download) every module's test runtime classpath (CI warm-cache priming)"
+    dependsOn(subprojects.filter { it.name !in parentProjects }.map { it.tasks.named("resolveTestRuntime") })
+}
+
 // Configure benchmarks module: JMH + dependencies (mirrors benchmarks/pom.xml)
 fun Project.setupBenchmarkModule() {
     val jmhVersion = "1.37"

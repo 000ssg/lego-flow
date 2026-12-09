@@ -3965,3 +3965,92 @@ after run under the full-graph `--parallel` load.
   `run:` block
 
 See WIP.md D-33.
+
+## 2026-12-09: CI run 130410383915 fix — ubuntu OOM guard, test-runtime priming, LF checkout, upnp eval gate, ubuntu-default platform matrix, decision D-34
+
+### Context
+CI run 130410383915 (post-D-33, jobs running on the self-hosted compute
+agents) failed five of six jobs:
+- **ubuntu `Test` — out of memory, cancelled**: `gradle.properties` pins
+  `org.gradle.workers.max=10` (a local-dev setting); with `--parallel`
+  the test job spawned up to 10 concurrent test-worker JVMs (~1 GB each:
+  512 MB heap + metaspace/native) on top of the 2 GB Gradle daemon
+  (`org.gradle.jvmargs=-Xmx2g`) and exhausted the runner — JPLIS
+  `can't create name string` native-allocation failures, OOM in the
+  `VirtualThread-unblocker`, `:lego-flow-dns:test` / `:lego-flow-snmp:test`
+  worker-heap OOMs.
+- **`ssh-tests` — Maven Central HTTP 429 on all 3 attempts**: the
+  build-once prime (`classes testClasses`) resolves only COMPILE
+  classpaths; the `testRuntimeOnly` dependencies (`junit-platform-
+  launcher`, `slf4j-simple`) are not downloaded by any compile task, so
+  the first jobs to RUN tests re-downloaded them on the 429 surface
+  (the ssh job's egress hit the rate limit build-once's 178 MB download
+  had just tripped).
+- **windows `Test` — no cache at all + 2 test failures**: the windows
+  agent checked out CRLF (no `.gitattributes`; the machine's git defaults
+  to CRLF), so `hashFiles('**/*.gradle.kts', …)` produced a different
+  warm-cache key (`d22297f0…` vs `1c71b822…` on every other runner) and
+  every build-cache input hash differed — 247/247 tasks re-executed,
+  i.e. a full cold compile ran concurrently with the tests under
+  `--parallel`; the resulting CPU starvation tripped
+  `SyslogTlsServiceTest`'s 30 s receive latch, and the upnp
+  `TransportEvaluationTest` hit `SO_REUSEPORT` being unsupported by Java
+  on Windows (`UnsupportedOperationException` from the `:1900` bind).
+- **macos `Test` — upnp `TransportEvaluationTest` failures (4×
+  `NoRouteToHostException` on send, 1 assertion): the agent had a
+  multicast-capable interface but no multicast route (VPN/corporate
+  network — the exact condition `iot/upnp/CLAUDE.md` documents). The
+  sibling `SsdpServiceBranchE2ETest` gates this (skip); the eval test
+  had no gate and failed the build.
+- **Owner directive**: evaluate the per-platform matrix — "default
+  should be ubuntu and the others — on demand" — and further optimize
+  test-time artifact preparation.
+
+### Change
+- **RAM-derived worker cap (OOM fix)**: every full-suite/protocol test
+  job computes `--max-workers=clamp(cores, 1..6, RAM_GB−5)` at step
+  start (bash on ubuntu/macos, PowerShell on windows) and logs the
+  machine spec + chosen count, overriding the 10-worker local-dev pin
+  in gradle.properties for CI only (the pin stays for local builds).
+- **`resolveTestRuntime` root task (build.gradle.kts)**: resolves
+  (downloads) every subproject's `testRuntimeClasspath` — including
+  the interop reference implementations. build-once now runs
+  `classes testClasses resolveTestRuntime`, so the warm cache holds
+  every test-time artifact before any test job starts; test jobs
+  download nothing.
+- **`.gitattributes` (new)**: `* text=auto eol=lf` + `*.bat text
+  eol=crlf` (gradlew.bat) — one checkout byte layout on every
+  platform: stable cross-platform warm-cache key, portable
+  build-cache-1 entries (windows restores FROM-CACHE instead of
+  recompiling), no per-OS recompile/load.
+- **upnp `TransportEvaluationTest` environment gate** (mirrors
+  `SsdpServiceBranchE2ETest`): setup failures in both eval tests
+  (no multicast IPv4 interface, `SO_REUSEPORT` unsupported, `:1900`
+  bind/group-join refusal) abort as SKIPS, and a one-datum
+  multicast-egress probe in `evaluate()` catches the send-side case
+  the setup gate cannot see (interface up, bind ok, no multicast
+  route → `NoRouteToHostException`). Broken environments skip; healthy
+  ones measure.
+- **Platform matrix — ubuntu default, others on demand**: the `build`
+  job is now ubuntu-24.04 only (the canonical platform: Docker for the
+  interop jobs, where build-once runs); **macos moves behind a new
+  `run-macos` PR label** (a `build-macos` job, same shape as the ubuntu
+  job); windows keeps `run-windows`. Rationale: each extra platform is
+  another runner on the limited self-hosted pool and another
+  environment-flake surface (this run: 2 of 3 agents red for
+  environment reasons, not code reasons), while the value they add
+  (macOS kernel behaviour, windows API-coverage) is what a platform-
+  specific change needs — apply the label then.
+
+### Verification
+- ci.yml YAML job-graph check: 9 jobs, ubuntu-only `build`,
+  `build-macos`/`build-windows` label-gated; zero backslash line
+  continuations in any `run:` block
+- `:lego-flow-upnp:test` 461/0 — both gated evals RUN and PASS on a
+  healthy multicast loopback (no false-skip); on a route-less/
+  REUSEPORT-less environment they abort as skips
+- Full `./gradlew test` regression green
+- `resolveTestRuntime` resolves every module's test runtime classpath
+  locally (no missing-artifact downloads left for CI test jobs)
+
+See WIP.md D-34.
