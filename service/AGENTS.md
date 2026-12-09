@@ -87,8 +87,16 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `sendHandshakeOutput` carries the client hello (queueable before the
   send gate opens); `onRead` unwraps before the ring and queues the
   engine's handshake output onto the outbound path; `flushHandshake`
-  gates connects; the handshake flip wakes readers parked in
-  `receiveWithTimeout`.
+  gates connects on handshake COMPLETION only — it does not wait for
+  the outbound queue to drain: the queued handshake tail (the client's
+  TLS 1.3 `Finished`, queued by `drainWrap` inside `onRead` just before
+  the latch) is written in FIFO order ahead of any application data
+  (D-4), and the D-12 flush-before-close drains the remainder at
+  teardown. The old completion path added a 1 ms drain wait, which
+  raced the selector's write-task pickup under full-graph CI load and
+  failed healthy connects with "TLS handshake failed" (no engine
+  failure) — CI run 130773133753, WIP.md D-37. The handshake flip
+  wakes readers parked in `receiveWithTimeout`.
 
 **Outbound write-ordering invariant** (WIP.md D-4): the manager dispatches
 one `fireWrite` task per writable event (concurrent drains are possible), so

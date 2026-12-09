@@ -133,12 +133,31 @@ public final class SslPipelineByteTransport extends PipelineByteTransport {
     }
 
     /**
-     * Blocks until the handshake completes (in addition to the parent
-     * semantics: every queued byte handed to the socket).
+     * Blocks until the handshake completes on the wire: the engine has
+     * reached FINISHED, so the peer's flight was received, decrypted,
+     * and validated (a wrong-protocol or MITM peer cannot reach this
+     * state — the detector the connect gate exists to provide).
      *
-     * @param timeout maximum time to wait
+     * <p>The handshake tail still queued for the socket (the client's
+     * TLS 1.3 {@code Finished}, produced by the final {@code wrap}
+     * inside the last {@code onRead} — see {@link #onRead}'s ordering:
+     * {@code drainWrap} queues the ciphertext, THEN
+     * {@link #observeHandshake} latches) is deliberately NOT drained
+     * here. A drain wait gates the connect on the selector's write-task
+     * pickup latency — a 1 ms budget lost that race under full-graph
+     * CI load and failed the connect with "TLS handshake failed" while
+     * the engine was healthy and the transfer would have completed (CI
+     * run 130773133753, reproduced 8×/55 under 17 CPU hogs). The
+     * queued tail is safe without the wait: it is written in FIFO order
+     * ahead of any application data (D-4), and the D-12
+     * flush-before-close drains whatever remains at teardown.
+     *
+     * @param timeout maximum time to wait for the handshake to complete
      * @param unit    time unit of the timeout argument
-     * @return true if the handshake completed and the queue drained
+     * @return true if the handshake completed; false if a TLS failure
+     *         was recorded ({@link SslByteFilter#failure()}) or the
+     *         budget expired (a peer that connects but never completes
+     *         the handshake)
      */
     public boolean flushHandshake(long timeout, TimeUnit unit) {
         long deadline = System.currentTimeMillis() + unit.toMillis(timeout);
@@ -160,7 +179,7 @@ public final class SslPipelineByteTransport extends PipelineByteTransport {
                 return false;
             }
         }
-        return super.flush(1, TimeUnit.MILLISECONDS);
+        return true;
     }
 
     /**

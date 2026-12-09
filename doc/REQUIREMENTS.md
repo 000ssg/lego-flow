@@ -4170,3 +4170,58 @@ CI run 130688521811 (post-D-35) was cancelled by the owner after it
 - ci.yml YAML job-graph check: 9 jobs, unchanged
 
 See WIP.md D-36.
+
+## 2026-12-09: CI run 130773133753 fix — TLS handshake gate race in the shared TLS DF, syslog load-tolerance budgets, decision D-37
+
+### Context
+The Test job (ubuntu-24.04, post-D-36) failed in
+`:lego-flow-syslog:test` — `SyslogTlsServiceTest.testServiceToServiceTlsLoop`
+threw `RuntimeException: syslog TLS handshake failed: 127.0.0.1:33621`
+from `SyslogSenderService.doConnect`, with **no engine failure** (no
+cause in the FULL stack D-36 now prints). Every other job was green,
+and D-36's per-test streaming made the failure diagnosable from the
+log alone.
+
+The syslog test task ran a total of ~2.1 s — a fast-fail, not a
+stall. Root cause: `SslPipelineByteTransport.flushHandshake`'s
+completion path was `super.flush(1, MS)` — a 1 ms outbound-drain
+budget that raced the selector's write-task pickup. `onRead`
+(selector thread) queues the client's TLS 1.3 `Finished` ciphertext
+(`drainWrap` → `send`) just before `observeHandshake()` latches
+`handshakeDone` and wakes the caller — so the woken caller must see
+the manager's write dispatch picked up by the pool, drained, and
+`drained` released, all within 1 ms. Under full-graph `--parallel`
+load the pickup regularly exceeds 1 ms → a spurious "handshake
+failed" against a healthy engine (the queued tail was FIFO-safe per
+D-4; the D-12 flush-before-close drains it at teardown).
+
+Reproduced locally pre-fix: 8/55 `SyslogTlsServiceTest` failures
+under 17 CPU hogs (25 % in one batch), byte-identical message +
+stack, no cause.
+
+### Change
+- **`SslPipelineByteTransport.flushHandshake` (root fix)**: returns
+  true on handshake completion — the connect gate covers the
+  handshake itself only (engine FINISHED = the peer's flight
+  received, decrypted, validated — the wrong-protocol/MITM detector
+  as designed); the queued handshake tail drains in FIFO order ahead
+  of any application data (D-4), and the D-12 flush-before-close
+  drains whatever remains at teardown.
+- **syslog load-tolerance budgets** (the D-31/D-33 policy, per
+  D-36): sender handshake-completion wait 5 s → 30 s (this class's
+  5 s latch flaked in run 129734488109 — verified in that run's
+  log; the documented whole-JVM stall >5 s swallows 5 s wall-clock
+  budgets), teardown flush 5 s → 30 s (a timeout here discards
+  queued bytes — a silently short transfer),
+  `SyslogTlsServiceTest` class backstop `@Timeout(60)` → 120 s
+  (worst-case legitimate budget burn 5 + 30 + 30 + 30 = 95 s).
+
+### Verification
+- Pre-fix repro: 8/55 `SyslogTlsServiceTest` failures under 17 CPU
+  hogs, identical exception (`syslog TLS handshake failed`, no
+  cause)
+- Post-fix stress: 30/30 iterations clean under 17 CPU hogs
+- Fresh `:lego-flow-service:test` 381/0, `:lego-flow-syslog:test`
+  154/0
+
+See WIP.md D-37.

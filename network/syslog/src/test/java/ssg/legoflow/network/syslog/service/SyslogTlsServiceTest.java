@@ -32,10 +32,14 @@ import static org.assertj.core.api.Assertions.*;
  * loopback TLS handshake + framed message is sub-second, but whole-JVM
  * stalls under the full-graph parallel CI load have exceeded 5 s
  * (observed: testServiceSenderAgainstSocketTlsCollector failing on the
- * 5 s budget in run 129734488109). The class-level @Timeout(60) still
- * bounds a genuinely stuck test.
+ * 5 s budget in run 129734488109). The connect path carries the same
+ * D-31/D-33 load-tolerance budgets (30 s handshake wait, 30 s
+ * flush-before-close), and the class backstop @Timeout(120) must let a
+ * test that legitimately burns every budget (5 s TCP connect + 30 s
+ * handshake + 30 s latch + 30 s teardown flush = 95 s) finish with the
+ * real failure instead of being cut off (D-36 backstop rule).
  */
-@Timeout(60)
+@Timeout(120)
 class SyslogTlsServiceTest {
 
     private static SSLContext clientCtx;

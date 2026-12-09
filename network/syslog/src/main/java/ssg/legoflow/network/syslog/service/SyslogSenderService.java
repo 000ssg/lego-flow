@@ -55,7 +55,7 @@ import java.util.function.Consumer;
  *       shared TLS data filter ({@link SslByteFilter}, enforce_dpdf R-4)
  *       wraps at the send edge and unwraps at the read edge, the
  *       handshake is driven by the same selector read/write events, and
- *       the connect gates on {@code flushHandshake(5s)} so a peer that
+ *       the connect gates on {@code flushHandshake(30s)} so a peer that
  *       never completes the handshake fails the connect instead of
  *       hanging it.</li>
  * </ul>
@@ -71,8 +71,23 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
     private static final Logger LOG = LoggerFactory.getLogger(SyslogSenderService.class);
 
     private static final long CONNECT_WAIT_MS = 5000;
-    /** Drain budget for a one-shot teardown right after the last send (D-12). */
-    private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(5);
+    /**
+     * TLS handshake-completion budget. 30 s per the D-31/D-33
+     * load-tolerance policy: the budget is a HANG DETECTOR, not a rate
+     * limiter — a healthy loopback handshake is sub-second, but the
+     * whole-JVM stall regime that broke the 5 s budgets elsewhere
+     * (this test class's 5 s latch flaked in run 129734488109; the
+     * class backstop @Timeout(120) still bounds a genuinely hung
+     * handshake).
+     */
+    private static final long HANDSHAKE_WAIT_MS = 30_000;
+    /**
+     * Drain budget for a one-shot teardown right after the last send
+     * (D-12). 30 s: a timeout here DISCARDS queued bytes (a silently
+     * short transfer), so it must outlast the same stall regime — the
+     * D-36 ftp flush budget got the same treatment.
+     */
+    private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(30);
 
     private final String host;
     private final int port;
@@ -173,7 +188,7 @@ public final class SyslogSenderService extends AbstractService<ByteBuffer, ByteB
                     // Handshake must complete over the wire — a peer that
                     // connects but never finishes (wrong protocol, MITM)
                     // fails the connect instead of hanging the caller.
-                    if (!tls.flushHandshake(5, TimeUnit.SECONDS)) {
+                    if (!tls.flushHandshake(HANDSHAKE_WAIT_MS, TimeUnit.MILLISECONDS)) {
                         tls.close();
                         var f = tls.filter().failure();
                         throw new RuntimeException(
