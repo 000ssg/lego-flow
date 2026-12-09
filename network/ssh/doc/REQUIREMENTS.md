@@ -143,8 +143,12 @@ suite kept flaking the per-platform full-graph `--parallel` runs.
   (`EXCHANGE_DEADLINE_MS`) — a hang detector, not a rate limiter; the
   class-level `@Timeout(300)` still catches a genuinely hung exchange.
 - **CI** — `:lego-flow-ssh:test` is excluded from the per-platform
-  matrix (`-x`) and runs per-PR in the dedicated `ssh-tests` job (ubuntu,
-  its own runner) plus the cross-platform `ssh-nightly.yml` schedule.
+  matrix (`-x`, the suite is a duration outlier and flaked under the
+  full-graph `--parallel` load) and runs per-PR in the dedicated
+  `ssh-tests` job (single ubuntu runner, the shape of the
+  `protocol-tests` jobs — in parallel with the matrix, so it adds no wall
+  time; no separate schedule). Cross-platform ssh is covered by the
+  opt-in `ssh-interop` job.
 
 ### Verification
 - `./gradlew :lego-flow-ssh:test` — 872 tests, 0 failures (33 skips =

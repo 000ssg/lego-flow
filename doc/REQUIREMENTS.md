@@ -3932,12 +3932,16 @@ after run under the full-graph `--parallel` load.
   3–6 times across the matrix. The redundant per-OS `~/.gradle/caches`
   cache steps and setup-java `cache: gradle` were removed.
 - **The ssh suite is isolated from the per-platform matrix** (user
-  directive): `:lego-flow-ssh:test` is excluded (`-x`) from the
-  per-platform build jobs and runs (i) per-PR in a dedicated `ssh-tests`
-  job (ubuntu, its own runner, no full-graph load) and (ii)
-  cross-platform (ubuntu+macos+windows) on a separate schedule in the
-  new `ssh-nightly.yml` (nightly cron 06:17 UTC + manual dispatch;
-  scheduled runs track the default branch).
+  directive — the reason is duration: the suite is a duration outlier
+  that slows each platform's full run, and under the full-graph
+  `--parallel` load it flaked the pipeline run after run):
+  `:lego-flow-ssh:test` is excluded (`-x`) from the per-platform build
+  jobs and runs in a dedicated `ssh-tests` job (single ubuntu runner,
+  the shape of the `protocol-tests` jobs) as part of the normal per-PR
+  run. It runs in PARALLEL with the matrix, so it adds no wall time to
+  the pipeline (total = max of jobs) while its own runner carries zero
+  full-graph load — no separate schedule (per-PR ssh coverage is now
+  ubuntu; cross-platform ssh is left to the opt-in `ssh-interop` job).
 - **Idempotent service-branch teardown** (race fix): a one-shot
   `AtomicBoolean` claim at the top of `doDisconnect` — the racing
   disconnect (explicit vs channel-handler auto) is a no-op, not a
@@ -3957,7 +3961,7 @@ after run under the full-graph `--parallel` load.
   no local sshd), mqtt 363/0, dns 442/0
 - Full `./gradlew test` regression green (0 failures; unaffected
   modules hash-verified up-to-date from the prior green run)
-- Both workflow files YAML-validate; zero backslash line continuations
-  in any `run:` block
+- ci.yml YAML-validates; zero backslash line continuations in any
+  `run:` block
 
 See WIP.md D-33.

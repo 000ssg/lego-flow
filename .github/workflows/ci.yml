@@ -13,12 +13,14 @@
 #     SUITES only: compilation restores FROM-CACHE (org.gradle.caching=true
 #     in gradle.properties; pure-JVM outputs are platform-independent), so
 #     each platform executes its tests without recompiling or downloading.
-#   • The SSH suite (network/ssh) runs in a DEDICATED job (ssh-tests), not
-#     in the per-platform full-graph run: under --parallel full-graph load
-#     its eval/E2E tests stall past their deadlines (whole-JVM starvation,
+#   • The SSH suite (network/ssh) runs in a DEDICATED job (ssh-tests,
+#     single ubuntu runner — the shape of the protocol-tests jobs), NOT in
+#     the per-platform full-graph run: under --parallel full-graph load its
+#     eval/E2E tests stall past their deadlines (whole-JVM starvation,
 #     e.g. 130048558049 macos) and have flaked the pipeline repeatedly.
-#     Isolated on its own runner it is stable; the cross-platform matrix
-#     runs hourly-free on a separate schedule (ssh-nightly.yml).
+#     The job runs in PARALLEL with the matrix on its own runner, so it
+#     adds no wall time to the pipeline (total = max of jobs) while staying
+#     in the normal per-PR run — no separate schedule.
 #   • Interop tests run via Gradle when Docker services are available
 #   • Maven is no longer needed in CI (JaCoCo HTML report bug fixed)
 #
@@ -43,8 +45,6 @@ on:
 #                   instead of recompiling (org.gradle.caching=true)
 #   wrapper       — the Gradle distribution (previously re-downloaded by
 #                   every job on every run)
-# NOTE: a job that must run WITHOUT build-once (e.g. ssh-nightly) keeps the
-# same key and tolerates a miss (full download + compile, single client).
 
 jobs:
   # ──────────────────────────────────────────────
@@ -258,15 +258,16 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 1a. SSH suite — DEDICATED job, its own runner.
-  #     The ssh tests (872: protocol, golden vectors, service-branch E2E,
-  #     A/B transport eval) stall past their deadlines under the
-  #     full-graph --parallel load and have flaked the pipeline repeatedly
-  #     (e.g. 130048558049: eval 15s-exchange deadline + E2E disconnect
-  #     race on macos). Excluded from the per-platform matrix and run here
-  #     with the whole runner to itself — stable, and still per-PR. The
-  #     cross-platform matrix (incl. macos/windows) runs on the separate
-  #     schedule in ssh-nightly.yml.
+  # 1a. SSH suite — DEDICATED job, its own runner (the shape of the
+  #     protocol-tests jobs). The ssh tests (872: protocol, golden vectors,
+  #     service-branch E2E, A/B transport eval) stall past their deadlines
+  #     under the full-graph --parallel load and have flaked the pipeline
+  #     repeatedly (e.g. 130048558049: eval 15s-exchange deadline + E2E
+  #     disconnect race on macos); the suite is also a duration outlier.
+  #     Excluded from the per-platform matrix and run here with the whole
+  #     runner to itself — stable, and still in the NORMAL per-PR run.
+  #     It runs in PARALLEL with the matrix jobs, so it adds no wall time
+  #     to the pipeline (total = max of jobs) — no separate schedule.
   # ──────────────────────────────────────────────
   ssh-tests:
     name: "SSH Suite (dedicated, Java 25)"
@@ -344,7 +345,7 @@ jobs:
   # ──────────────────────────────────────────────
   # 1b. Windows Build (opt-in via label, disabled by default — 2× slower)
   #     Activate on PR by adding the 'run-windows' label.
-  #     Test-only like the matrix; ssh covered by ssh-nightly.yml.
+  #     Test-only like the matrix; ssh runs in the dedicated ssh-tests job.
   # ──────────────────────────────────────────────
   build-windows:
     name: "Test (windows-latest, Java 25)"
@@ -377,7 +378,7 @@ jobs:
       - name: Run unit tests
         # --continue: same rationale as the build job — never leave the
         # parallel build in a mid-failure state (run 127964976985).
-        # SSH excluded: covered by ssh-tests (ubuntu) + ssh-nightly.yml.
+        # SSH excluded: runs in the dedicated ssh-tests job (see 1a).
         run: .\gradlew.bat test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon
         env:
           CI: true
