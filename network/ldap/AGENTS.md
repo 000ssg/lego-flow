@@ -62,7 +62,26 @@ All LDAP messages use APPLICATION-tagged BER structures as defined in the RFC 45
 - Protocol tests: LdapMessage construction, result codes
 - Client-server integration: `LdapServiceBranchE2ETest` — service client ↔ service server over loopback, full operation surface + negative results + bounded connect failure
 - Transport L2: `InMemoryLdapTransportTest` — the real four-queue pair (D-5), incl. multi-chunk ordering regression
-- Test count: 181 (20 test files)
+- Filter BER codec round-trips: `LdapFilterCodecRoundTripTest` — all 9 filter types through `LdapFilterCodec` (tags 0-9, optional-component variants) + malformed-input rejection branches
+- In-memory backend: `InMemoryDirectoryBackendTest` — full operation surface: bind (anonymous/simple/success/failure), search (all scopes, types-only, size limit, every filter kind, attribute filtering), compare, add/delete negative results, modify (add/merge, delete-all/delete-value, replace/replace-to-empty), modifyDN (with/without newSuperior, root parent), extended (unsupported)
+- Message round-trips: `LdapCodecMessageRoundTripTest` — full `LdapCodec.encodeToBytes` → `decode` round-trip for every operation incl. optional-component variants (SASL with/without credentials, extend/intermediate with/without name+value, bind response with/without server SASL creds), message with controls, and the stateful stream API (`decodeStream` byte-by-byte reassembly, multiple messages per feed, `hasBufferedData`, `tryDecode` partial data)
+- Test count: 262 (23 test files)
+
+### Equality correctness notes (found by the round-trip suites)
+
+- **`byte[]` record components** — 13 records relied on the record-derived
+  equals, which compares `byte[]` by reference: a decoded value never equaled
+  an equivalent encoded-then-decoded value, so round-trips (and any
+  value-object comparison, e.g. filter matching, message equality) failed.
+  Fixed with content-based `equals`/`hashCode` (`Arrays.equals` /
+  `Arrays.hashCode`) on: `SearchFilter.EqualityMatch`, `GreaterOrEqual`,
+  `LessOrEqual`, `ApproxMatch`, `ExtensibleMatch`, `BindRequest.Sasl`,
+  `BindResponse`, `CompareRequest`, `ExtendedRequest`, `ExtendedResponse`,
+  `IntermediateResponse`, `LdapAttribute` (List<byte[]>), `LdapControl`.
+- **`InMemoryDirectoryBackend.compare` case sensitivity** — compare used
+  case-sensitive `Arrays.equals` while the backend's own search equality
+  match is case-insensitive (RFC 4517 caseIgnoreMatch is the default for
+  string attributes); the two now agree.
 
 ## Dependencies
 - lego-flow-service (service channel pipeline)

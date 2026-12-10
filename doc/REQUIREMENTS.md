@@ -4788,3 +4788,78 @@ AmqpContainerService 44, PerformativeCodec 25, MessageCodec 23, ReceiverLink
   the suites + codec correctness notes.
 
 See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-41 mid tier part 3 — ldap raised above the 80 % floor (72.5 % → 85.5 %), 13 record-equality fixes + compare case-sensitivity fix
+
+The filter BER codec (23.5 %), the in-memory directory backend (54.3 %),
+and the message-level encode/decode paths of `LdapCodec` were untested.
+The new suites cover them and — like the amqp batch — surfaced the
+`byte[]`-record equals bug across the module. Measured in CI mode.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| network/ldap | 72.48 % (1388/1915) | 85.49 % (1685/1971) | 0.70 → 0.85 | 81 (3 new suites; 181 → 262) |
+
+### New suites
+
+- `LdapFilterCodecRoundTripTest` (23 tests) — BER round-trips for all 9 filter
+  types (context tags 0-9, incl. optional-component variants: substrings
+  initial/any/final, extensible with/without rule+attribute+dnAttributes)
+  and the decode rejection branches (non-context-specific input, NOT with
+  no inner, 1-element AVAs for equality/substring/greaterOrEqual/
+  lessOrEqual/approx, present without content, extensible without
+  matchValue, unknown tag).
+- `InMemoryDirectoryBackendTest` (30 tests) — the full operation surface: bind
+  (anonymous NULL, empty-simple-as-anonymous, correct/wrong/unknown
+  credentials), search (all three scopes, types-only, size limit,
+  attribute filtering, equality/substring/comparison/approx/compound
+  and-or-not/extensible-never-matches), compare, add + duplicate, delete +
+  no-such-object, modify (add-new/add-merge, delete-all/delete-value/
+  delete-to-empty, replace/replace-to-empty, nonexistent entry), modifyDN
+  (keep-parent, newSuperior, root parent, nonexistent), extended
+  (unwilling-to-perform).
+- `LdapCodecMessageRoundTripTest` (28 tests) — full `encodeToBytes` → `decode`
+  round-trips for every protocol operation, including the variants that
+  change the encoded form (SASL with/without credentials, bind response
+  with/without server SASL creds, extended/intermediate with/without
+  name+value, modifyDN with/without newSuperior), a message with a
+  control, and the stateful stream API (`decodeStream` byte-by-byte
+  reassembly with `hasBufferedData` tracking, multiple messages in one
+  feed, empty feed, `tryDecode` null on partial data).
+
+### Bugs found and fixed
+
+1. **`byte[]` record equality (13 records)** — the record-derived equals
+   compares `byte[]` by reference, so no encoded-then-decoded value ever
+   equaled its equivalent: filter round-trips, message equality, and any
+   value-object comparison were broken. Content-based `equals`/
+   `hashCode` (`Arrays.equals`/`Arrays.hashCode`) added to:
+   `SearchFilter.EqualityMatch`, `GreaterOrEqual`, `LessOrEqual`,
+   `ApproxMatch`, `ExtensibleMatch`, `BindRequest.Sasl`, `BindResponse`,
+   `CompareRequest`, `ExtendedRequest`, `ExtendedResponse`,
+   `IntermediateResponse`, `LdapAttribute` (List<byte[]>), `LdapControl`.
+2. **`InMemoryDirectoryBackend.compare` case sensitivity** — compare used
+   case-sensitive `Arrays.equals` while the backend's own search equality
+   match is case-insensitive (RFC 4517 caseIgnoreMatch is the default
+   for string attributes); a compare for "MAIL"/"Alice@..." missed an
+   entry the search filter would return. Now case-insensitive, matching
+   the search semantics.
+
+### Residual (286 missed lines): FilterParser 46, SearchFilter 35
+(toString/factory arms), DnParser 35, LdapCodec 28, LdapClient 15,
+LdapClientService 14 — parser edge branches and the client/service
+lifecycle; 85.49 % clears the floor with 9 lines of margin.
+
+### Verification
+
+- 262 tests green in the temurin:25 container in CI mode (0 failures).
+- LdapFilterCodec 23.5 % → covered; InMemoryDirectoryBackend 54.3 % →
+  94.8 %; LdapCodec 79.6 % → 94.2 %.
+- `network/AGENTS.md` table: ldap 20 → 23 files; ldap AGENTS.md records
+  the suites + equality correctness notes.
+
+See WIP.md D-41.
