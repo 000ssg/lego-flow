@@ -5,6 +5,15 @@ import org.gradle.jvm.tasks.Jar
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
+import java.util.regex.Pattern
+
+// The jacoco plugin on the root project puts the plugin classes on the
+// script classpath (typed accessors for the subproject configuration
+// below) and registers nothing at the root that runs (no Test tasks).
+plugins { id("jacoco") }
 
 group = "ssg"
 version = property("legoFlowVersion") as String
@@ -115,36 +124,60 @@ subprojects {
     }
 }
 
-// ── JaCoCo coverage configuration ─────────────────────────────────────
-// Gradle 9.x removed the built-in jacoco plugin.  This section provides
-// equivalent functionality using the org.jacoco:org.jacoco.agent artifact.
-//
-// Enable with: ./gradlew test -PenableCoverage=true
-// After tests, .exec files will be in each module's build/jacoco/ directory.
-// For full XML/HTML reports, Maven is still needed (jacoco-coverage profile).
-
+// ── JaCoCo coverage (standard Gradle plugin, D-40) ────────────────────
+// The standard plugin EXISTS in Gradle 9 (the old "removed in 9.x"
+// comment was wrong — verified in the gradle-jacoco-9.6.1.jar of the
+// distribution in use). The agent attaches ONLY with -PenableCoverage=true
+// (CI coverage runs + local measurement), so normal PR runs pay no
+// instrumentation cost. The exec file lands at the legacy path
+// (build/jacoco/test.exec); CI uploads it per job (ci.yml) and the
+// Coverage Gate generates reports WITHOUT re-running tests — the
+// jacocoTestReport / jacocoAggregateReportOnly / jacocoCoverageGate
+// tasks have no dependency on test tasks. Report scope mirrors the legacy
+// Maven profile: demo/examples packages excluded (pruned from the report
+// class directories — the agent filter alone does not remove them from
+// the report; unexecuted classes show up as 0 %).
+// Local:  ./gradlew test -PenableCoverage=true jacocoTestReport jacocoCoverageGate
 val enableCoverage = project.findProperty("enableCoverage")?.toString() == "true"
 
 if (enableCoverage) {
-    val jacocoAgentCfg = configurations.create("jacocoAgent")
-    dependencies.add("jacocoAgent", "org.jacoco:org.jacoco.agent:0.8.14:runtime")
-    
-    // Resolve agent during configuration phase (safe — no parallel execution at this point)
-    val agentJar = jacocoAgentCfg.files.firstOrNull()
-        ?: run {
-            logger.warn("JaCoCo agent not found; coverage instrumentation will be skipped")
-            null
+    subprojects.forEach { subproject ->
+        if (subproject.name in parentProjects) return@forEach
+        subproject.apply(plugin = "jacoco")
+        subproject.extensions.configure<JacocoPluginExtension> {
+            toolVersion = "0.8.14" // same GAV as the legacy manual agent
         }
-
-    if (agentJar != null) {
-        subprojects.forEach { subproject ->
-            if (subproject.name !in parentProjects) {
-                subproject.tasks.withType<Test> {
-                    val destFile = "${subproject.layout.buildDirectory.get().asFile}/jacoco/test.exec"
-                    jvmArgs("-javaagent:${agentJar.absolutePath}=includes=ssg.legoflow.**,output=file,destfile=${destFile}")
-                }
+        subproject.tasks.withType<Test> {
+            configure<JacocoTaskExtension> {
+                includes = listOf("ssg.legoflow.*") // the legacy agent class filter
+                excludes = listOf("*.demo.*", "*.examples.*")
             }
         }
+        subproject.tasks.withType<JacocoReport> {
+            reports.xml.required = true
+            classDirectories.setFrom(
+                subproject.fileTree(subproject.layout.buildDirectory.dir("classes/java/main")) {
+                    exclude("**/demo/**", "**/examples/**")
+                }
+            )
+        }
+        // CI warm-cache priming: the agent jar is resolved lazily at test
+        // EXECUTION — build-once never runs tests, so resolve it here or
+        // the Test job would download it on the Maven Central 429 surface.
+        subproject.tasks.register("primeJacocoAgent") {
+            group = "build"
+            description = "Resolve (download) this module's JaCoCo agent jar"
+            val cfg = subproject.configurations.named("jacocoAgent")
+            inputs.files(cfg)
+            doLast {
+                logger.lifecycle("primeJacocoAgent: ${subproject.path} -> ${cfg.get().files.size} artifact(s)")
+            }
+        }
+    }
+    tasks.register("primeJacocoAgent") {
+        group = "build"
+        description = "Resolve every module's JaCoCo agent jar (CI warm-cache priming)"
+        dependsOn(subprojects.filter { it.name !in parentProjects }.map { it.tasks.named("primeJacocoAgent") })
     }
 }
 
@@ -348,7 +381,7 @@ fun Project.setupInteropTestsModule() {
 tasks.register("jacocoAggregateReport", JacocoAggregateReportTask::class) {
     val execDirPaths = subprojects
         .filter { it.plugins.hasPlugin("java-library") || it.plugins.hasPlugin("java") }
-        .map { it.buildDir.resolve("jacoco").absolutePath }
+        .map { it.layout.buildDirectory.dir("jacoco").get().asFile.absolutePath }
     
     setExecDirPaths(execDirPaths.toList())
     outputDir = layout.buildDirectory.dir("jacoco/aggregate").get().asFile
@@ -364,26 +397,109 @@ tasks.register("jacocoAggregateReport", JacocoAggregateReportTask::class) {
     }
 }
 
-// ── JaCoCo Agent Configuration for Test Instrumentation ────────────────────────
-// Adds -javaagent to all test tasks so .exec files are generated during testing.
-// Mirrors Maven jacoco-maven-plugin prepare-agent goal.
+// ── JaCoCo Aggregate Report, NO test dependency (D-40) ─────────────────
+// The CI Coverage Gate runs THIS variant: the exec files arrive as job
+// artifacts (uploaded by the Test/ssh jobs that actually ran the
+// instrumented suites), so re-depending on every test task would just
+// re-run the whole suite a second time (the pre-D-40 failure mode:
+// 7 m 8 s of redundant execution in run 131053643461).
+tasks.register("jacocoAggregateReportOnly", JacocoAggregateReportTask::class) {
+    val execDirPaths = subprojects
+        .filter { it.plugins.hasPlugin("java-library") || it.plugins.hasPlugin("java") }
+        .map { it.layout.buildDirectory.dir("jacoco").get().asFile.absolutePath }
 
-val jacocoAgentVersion = "0.8.14"
-val jacocoAgent by configurations.creating {
-    isTransitive = false
+    setExecDirPaths(execDirPaths.toList())
+    outputDir = layout.buildDirectory.dir("jacoco/aggregate").get().asFile
+
+    outputs.upToDateWhen { false }
 }
-dependencies.add(jacocoAgent.name, "org.jacoco:org.jacoco.agent:$jacocoAgentVersion:runtime")
 
-subprojects.forEach { subproject ->
-    if (subproject.plugins.hasPlugin("java-library") || subproject.plugins.hasPlugin("java")) {
-        subproject.tasks.withType<Test> {
-            val agentJar = jacocoAgent.files.firstOrNull()
-            if (agentJar != null) {
-                jvmArgs("-javaagent:${agentJar.absolutePath}=includes=ssg.legoflow.**,output=file,destfile=${subproject.layout.buildDirectory.get().asFile}/jacoco/test.exec")
+// ── Per-module coverage gate (D-40) ────────────────────────────────────
+// The coverage job was report-only for years (no threshold anywhere —
+// neither this Gradle task nor the legacy Maven profile enforced one).
+// This makes it a real gate: it parses each module's standard
+// jacocoTestReport XML (build/reports/jacoco/test/jacocoTestReport.xml,
+// demo/examples pruned) and fails if the module's LINE rate is below
+// its floor. Floors: 80 % default (the project's coverage estimate);
+// modules below 80 % in the 2026-12-10 baseline (aggregate 81.1 %) get
+// their baseline floored to the next 5 % step — a regression guard that
+// leaves room to climb toward the 80 % uniform target (desired 90-95 %).
+// Override any floor for tuning: -PcoverageFloorOverride=0.90
+val coverageFloors = mapOf(
+    "acl" to 0.50,                          // 51.5 %
+    "auth/http-auth/spnego" to 0.70,        // 74.6 %
+    "database/redis" to 0.70,               // 71.7 %
+    "email/imap" to 0.70,                   // 74.4 %
+    "iot/upnp" to 0.70,                     // 72.0 %
+    "media/rtsp" to 0.75,                   // 79.1 %
+    "media/sip" to 0.75,                    // 76.2 %
+    "messaging/amqp" to 0.75,               // 77.2 %
+    "network/cluster/discovery" to 0.70,    // 74.3 %
+    "network/dns" to 0.65,                  // 68.1 %
+    "network/ldap" to 0.70,                 // 72.5 %
+    "network/ssh" to 0.70,                  // 73.8 %
+    "network/telnet/telnet-gateway" to 0.75, // 79.6 %
+    "network/terminals/terminals-base" to 0.75, // 77.1 %
+    "network/terminals/xterm" to 0.70,      // 71.5 %
+    "rpc/graphql" to 0.75,                  // 77.1 %
+    "service" to 0.65                       // 69.8 %
+)
+val coverageFloorOverride = findProperty("coverageFloorOverride")?.toString()?.toDoubleOrNull()
+
+tasks.register("jacocoCoverageGate") {
+    group = "verification"
+    description = "Fail if any module's line coverage is below its per-module floor (D-40)"
+    if (enableCoverage) {
+        dependsOn(subprojects.filter { it.name !in parentProjects }.map { it.tasks.named("jacocoTestReport") })
+    }
+    doLast {
+        val lineCounter = Pattern.compile("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"")
+        var totalM = 0L
+        var totalC = 0L
+        var analyzed = 0
+        val failures = mutableListOf<String>()
+        logger.lifecycle("Per-module line coverage (floors; 80 % default, baseline floors in coverageFloors):")
+        subprojects.filter { it.name !in parentProjects }.sortedBy { it.path }.forEach { p ->
+            if (p.name == "demos") return@forEach // demo apps — out of gate scope
+            val xml = p.layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml").get().asFile
+            if (!xml.exists()) {
+                logger.lifecycle("${p.path.padEnd(44)}  no report — skipped")
+                return@forEach
             }
+            // the LAST LINE counter in the document is the root (module total)
+            val matcher = lineCounter.matcher(xml.readText())
+            var root: java.util.regex.MatchResult? = null
+            while (matcher.find()) root = matcher.toMatchResult()
+            val rootCounter = root ?: return@forEach
+            val missed = rootCounter.group(1).toLong()
+            val covered = rootCounter.group(2).toLong()
+            if (missed + covered == 0L) return@forEach
+            val rate = covered.toDouble() / (missed + covered)
+            val relDir = rootProject.projectDir.toPath().relativize(p.projectDir.toPath()).toString().replace(java.io.File.separatorChar, '/')
+            val floor = coverageFloorOverride ?: (coverageFloors[relDir] ?: 0.80)
+            totalM += missed
+            totalC += covered
+            analyzed++
+            val ok = rate + 1e-9 >= floor
+            if (!ok) failures.add("${p.path} (${(rate * 100).let { String.format("%.1f", it) }} % < floor ${(floor * 100).let { String.format("%.0f", it) }} %)")
+            logger.lifecycle("${p.path.padEnd(44)}  ${(rate * 100).let { String.format("%6.1f", it) }} %   floor ${(floor * 100).let { String.format("%3.0f", it) }} %   ${if (ok) "ok" else "BELOW"}")
         }
+        val aggRate = if (totalM + totalC > 0) totalC.toDouble() / (totalM + totalC) else 0.0
+        val aggFloor = coverageFloorOverride ?: 0.80
+        logger.lifecycle("${"AGGREGATE (${analyzed} modules)".padEnd(44)}  ${(aggRate * 100).let { String.format("%6.1f", it) }} %   floor ${(aggFloor * 100).let { String.format("%3.0f", it) }} %   ${if (aggRate + 1e-9 >= aggFloor) "ok" else "BELOW"}")
+        if (analyzed == 0) throw GradleException("coverage-gate: no module reports found — run with -PenableCoverage=true and exec files in place")
+        if (failures.isNotEmpty() || aggRate + 1e-9 < aggFloor) {
+            throw GradleException("coverage gate failed: " + failures.joinToString("; ") + if (aggRate + 1e-9 < aggFloor) " aggregate ${(aggRate * 100).let { String.format("%.1f", it) }} % < ${String.format("%.0f", aggFloor * 100)} %" else "")
+        }
+        logger.lifecycle("coverage-gate: PASS")
     }
 }
+
+// (D-40) The previous unconditional manual-agent section lived here: it
+// attached -javaagent to EVERY test task on EVERY build (normal PR runs
+// paid 10-30 % instrumentation cost for an opt-in coverage job). Replaced
+// by the gated standard-plugin section above ("JaCoCo coverage (standard
+// Gradle plugin, D-40)").
 
 
 // ── Maven Publish — for publishing to local repo or GitHub Packages ──

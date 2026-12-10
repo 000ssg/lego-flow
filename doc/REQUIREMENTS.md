@@ -4339,3 +4339,100 @@ consumed the entire new 30 s connect latch.
 - Maven build of the affected modules (`install -DskipTests`): green
 
 See WIP.md D-39.
+
+## 2026-12-10: Coverage Gate redesign — consume the Test job's exec files instead of re-running the suite, real per-module threshold gate, agent gated, decision D-40
+
+### Context
+
+User request: execute the two planned Coverage Gate actions — (1) stop the
+redundant second full-suite run, (2) make the gate a REAL gate with
+per-module thresholds (estimated 80 %, desired 90-95 %) — but evaluate the
+current status first and let the measurement decide the final values; then
+(3) gate the JaCoCo agent to coverage runs. Reference run 131053643461
+(all green): the Coverage Gate job took 7 m 08 s with 0 test tasks
+FROM-CACHE — it re-ran the whole instrumented suite (the old
+`jacocoAggregateReport` dependsOn ALL test tasks), serial ≈ 16 min critical
+path (Test 8 m 45 s + Gate) while every other job ran < 90 s.
+
+The design premise behind the old manual agent was false: the script
+comment claimed "Gradle 9.x removed the built-in jacoco plugin" — disproven
+against the `gradle-jacoco-9.6.1.jar` of the distribution actually in use
+(`org.gradle.jacoco`, `JacocoReport`, `JacocoCoverageVerification` all
+present). Consequences of the false premise: an UNCONDITIONAL manual
+`-javaagent` section instrumented every test task of EVERY build (normal PR
+runs paid a 10-30 % cost for an opt-in job), a dead `-PenableCoverage`
+section never wired to anything, and — pre-existing, both build systems —
+NO coverage threshold was ever enforced (the Gradle task and the legacy
+Maven profile were report-only).
+
+Baseline measured before the threshold decision (2026-12-10: 15,316 tests,
+0 failures; stale exec files wiped first — the agent APPENDS by default,
+so the first "baseline" run was invalid; forced `cleanTest test`;
+demo/examples excluded to mirror the legacy profile scope; JaCoCo CLI
+0.8.14): aggregate line coverage 81.1 % across 60 modules; 18 modules
+below 80 %: acl 51.5, demos 51.0, redis 71.7, imap 74.4, upnp 72.0,
+cluster/discovery 74.3, dns 68.1, ldap 72.5, ssh 73.8, telnet-gateway
+79.6, xterm 71.5, rtsp 79.1, sip 76.2, amqp 77.2, terminals-base 77.1,
+graphql 77.1, service 69.8, http-auth/spnego 74.6.
+
+### Change
+
+D-40 (root `build.gradle.kts` + `.github/workflows/ci.yml`):
+
+1. **Gate redesign — no test re-run.** The standard JaCoCo plugin is
+   applied per module under `-PenableCoverage=true`; `build-once` primes
+   the agent jar (new `primeJacocoAgent` task — the agent resolves
+   lazily at test EXECUTION, so without priming the Test job would
+   download it on the Maven Central 429 surface). The ubuntu Test job and
+   the ssh-tests job run with `-PenableCoverage=${COVERAGE}` (push, or PR
+   with the `run-coverage` label) and upload the per-module
+   `build/jacoco/test.exec` files under ONE `coverage-exec-data` artifact
+   (upload-artifact v6 merges same-named artifacts from multiple jobs;
+   workspace-relative paths preserved). The Coverage Gate downloads the
+   artifact, restores `classes` FROM-CACHE, and runs report-only tasks
+   only: per-module `jacocoTestReport` (XML required; demo/examples
+   pruned from the report's `classDirectories` — the agent filter affects
+   INSTRUMENTATION only, so unexecuted classes would otherwise appear in
+   the report as 0 %), `jacocoAggregateReportOnly` (the
+   `JacocoAggregateReportTask` variant with no test dependency), and
+   `jacocoCoverageGate`. Gate job timeout 90 → 30 min; `needs` now
+   includes `ssh-tests` (artifact completeness, and red-ssh → skip,
+   matching the red-build → skip behavior).
+2. **Real threshold gate.** `jacocoCoverageGate` parses each module's
+   `jacocoTestReport.xml` root LINE counter and FAILS the pipeline when a
+   module's line rate is below its floor, plus an aggregate floor. Floors:
+   80 % default (the project estimate); the 17 baseline modules below 80 %
+   (demos excluded — demo apps, out of gate scope) get ratchet floors at
+   floor5(baseline) — a regression guard with room to climb toward the
+   uniform 80 %; aggregate floor 80 %. The 90-95 % desired target is
+   documented, not yet enforced. `-PcoverageFloorOverride` overrides every
+   floor for tuning.
+3. **Agent gated; false-premise code removed.** The unconditional manual
+   `-javaagent` section is deleted (normal builds pay zero instrumentation
+   cost); the dead `-PenableCoverage` section is replaced by the real
+   standard-plugin section (toolVersion 0.8.14, same GAV as the legacy
+   agent; class filter `ssg.legoflow.*`, excludes `*.demo.*`/
+   `*.examples.*`); the "removed in Gradle 9" comment is gone. The legacy
+   Maven profile is untouched (report-only; Maven no longer runs in CI).
+
+Also corrected (pre-existing drift): AGENTS.md advertised a
+`skip-coverage` label that no version of ci.yml ever wired — coverage
+enables on push to master/productize or with the `run-coverage` PR label.
+
+### Verification
+
+- Standard-plugin presence verified in the distribution's
+  `gradle-jacoco-9.6.1.jar`; report-only closure proven by `--dry-run`:
+  `jacocoCoverageGate` closure = 62 `jacocoTestReport` tasks, 0 test
+  tasks.
+- Local gate PASS on the measured baseline: 59 modules analyzed,
+  aggregate 81.5 % (the gate excludes demos), all floors ok; gate FAIL
+  with `-PcoverageFloorOverride=0.99` (every below-floor module listed).
+- `primeJacocoAgent` resolves 1 agent artifact per module (61 modules).
+- ci.yml: YAML validated; no backslash continuations; `needs`/upload/
+  download wiring cross-checked (build + ssh-tests upload
+  `coverage-exec-data`, gate downloads before running).
+- Reference-run evidence (run 131053643461): pre-D-40 Gate 7 m 08 s
+  redundant re-run vs Test 8 m 45 s; post-D-40 the gate is report-only.
+
+See WIP.md D-40.

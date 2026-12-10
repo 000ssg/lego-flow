@@ -128,7 +128,7 @@ jobs:
               exit 1
             fi
             echo "Build-once attempt $attempt of $max"
-            if ./gradlew classes testClasses -PskipInteropTests=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
+            if ./gradlew classes testClasses primeJacocoAgent -PskipInteropTests=true -PenableCoverage=true --parallel --continue --no-daemon 2>&1 | tee compile-attempt-$attempt.log; then
               if ./gradlew resolveTestRuntime -PskipInteropTests=true --max-workers=1 --no-daemon 2>&1 | tee resolve-attempt-$attempt.log; then
                 exit 0
               fi
@@ -292,7 +292,7 @@ jobs:
             echo "Build attempt $attempt of $max"
             watchdog &
             watchpid=$!
-            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true --parallel --continue --no-daemon --max-workers=$workers 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true -PenableCoverage=${COVERAGE} --parallel --continue --no-daemon --max-workers=$workers 2>&1 | tee build-attempt-$attempt.log; then
               kill $watchpid 2>/dev/null || true
               exit 0
             fi
@@ -316,6 +316,10 @@ jobs:
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+          # D-40: the JaCoCo agent attaches only for coverage runs — the
+          # Coverage Gate consumes this job's exec files instead of
+          # re-running the whole instrumented suite a second time.
+          COVERAGE: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
       - name: Upload build logs (on failure)
         if: failure()
@@ -334,6 +338,18 @@ jobs:
           name: test-results-ubuntu
           path: build/reports/tests/test/index.html
           retention-days: 30
+
+      # D-40: per-module JaCoCo exec files for the Coverage Gate. The
+      # upload preserves workspace-relative paths, so the gate job
+      # restores them to <module>/build/jacoco/test.exec verbatim.
+      - name: Upload coverage exec data
+        if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-exec-data
+          path: |
+            **/build/jacoco/test.exec
+          retention-days: 7
 
   # ──────────────────────────────────────────────
   # 1a. macOS test run — ON-DEMAND (run-macos label). Same shape as the
@@ -504,7 +520,7 @@ jobs:
               exit 1
             fi
             echo "SSH attempt $attempt of $max"
-            if ./gradlew :lego-flow-ssh:test -PskipInteropTests=true --no-daemon 2>&1 | tee ssh-attempt-$attempt.log; then
+            if ./gradlew :lego-flow-ssh:test -PskipInteropTests=true -PenableCoverage=${COVERAGE} --no-daemon 2>&1 | tee ssh-attempt-$attempt.log; then
               exit 0
             fi
             if grep -qE "status code 429|Too Many Requests|HTTP 429" "ssh-attempt-$attempt.log"; then
@@ -526,6 +542,11 @@ jobs:
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+          # The Coverage Gate consumes this job's exec files too (the ssh
+          # suite runs outside the platform jobs, so its exec data must be
+          # uploaded under the same artifact name — upload-artifact v6
+          # merges same-named artifacts from multiple jobs).
+          COVERAGE: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
       - name: Upload build logs (on failure)
         if: failure()
@@ -541,6 +562,14 @@ jobs:
           name: test-results-ssh
           path: network/ssh/build/reports/tests/test/index.html
           retention-days: 30
+
+      - name: Upload coverage exec data
+        if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-exec-data
+          path: network/ssh/build/jacoco/test.exec
+          retention-days: 7
 
   # ──────────────────────────────────────────────
   # 1c. Windows Build (opt-in via label, disabled by default — 2× slower)
@@ -604,18 +633,27 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 2. Coverage Gate — Gradle (HTML + XML JaCoCo reports)
-  #    Replaced Maven coverage gate with Gradle jacocoAggregateReport task.
+  # 2. Coverage Gate — Gradle (per-module threshold gate, D-40)
   #    Enabled on PR only with 'run-coverage' label (disabled by default).
   #    Runs automatically on push to master/productize branches.
-  #    jacocoAggregateReport depends on ALL test tasks (it needs the
-  #    .exec files) — with the warm cache this is test-only, no downloads.
+  #    Does NOT run tests: the instrumented exec files arrive as the
+  #    coverage-exec-data artifact (uploaded by the ubuntu Test job and
+  #    the ssh-tests job), `classes` restores FROM-CACHE, and
+  #    jacocoTestReport / jacocoAggregateReportOnly / jacocoCoverageGate
+  #    are all report-only tasks (no test-task dependency). Pre-D-40 this
+  #    job re-ran the whole instrumented suite — 7 m 8 s of redundant
+  #    work in run 131053643461, making Test → Gate ≈ 16 min serial
+  #    critical path while every other job ran < 90 s.
+  #    The gate now FAILS the pipeline when a module's line coverage is
+  #    below its floor: 80 % default (project estimate), baseline-
+  #    ratcheted floors for the 17 modules below 80 % in the 2026-12-10
+  #    baseline, aggregate floor 80 % (desired target 90-95 %).
   # ──────────────────────────────────────────────
   coverage-gate:
     name: "Coverage Gate"
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    needs: [build, build-once]
+    timeout-minutes: 30
+    needs: [build, ssh-tests, build-once]
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
     steps:
@@ -639,8 +677,31 @@ jobs:
           restore-keys: |
             lego-gradle-warm-v1-
 
-      - name: Generate aggregate JaCoCo coverage report
-        run: ./gradlew jacocoAggregateReport --no-daemon -PskipInteropTests=true
+      # The exec files uploaded by the Test job (build) + the ssh-tests
+      # job, merged under one artifact name (upload-artifact v6 merges
+      # same-named artifacts). `needs` above guarantees both uploads are
+      # done before this job starts.
+      - name: Download coverage exec data
+        uses: actions/download-artifact@v6
+        with:
+          name: coverage-exec-data
+          path: .
+
+      # Restore compiled classes FROM-CACHE (the report tasks enumerate
+      # classfiles for the counter denominators). Test classes are NOT
+      # needed — the reports are over main classes only.
+      - name: Restore classes from build cache
+        run: ./gradlew classes --no-daemon -PskipInteropTests=true -PenableCoverage=true
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      # All report-only: jacocoTestReport (per-module XML, demo/examples
+      # pruned), jacocoAggregateReportOnly (single HTML+XML, no test
+      # dependency), jacocoCoverageGate (per-module floor check, fails
+      # the job on regression below floor).
+      - name: Generate coverage reports + run per-module gate
+        run: ./gradlew jacocoTestReport jacocoAggregateReportOnly jacocoCoverageGate --no-daemon -PskipInteropTests=true -PenableCoverage=true
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
