@@ -41,12 +41,12 @@ lego-flow (root)
 
 | Module | Test Files |
 |--------|------------|
-| kafka | 25 |
-| amqp | 19 |
-| stomp | 13 |
-| nats | 28 |
-| mqtt | 21 |
-| xmpp | 33 |
+| kafka | 68 |
+| amqp | 28 |
+| stomp | 24 |
+| nats | 32 |
+| mqtt | 41 |
+| xmpp | 36 |
 | wamp | 32 |
 
 ## Build Commands

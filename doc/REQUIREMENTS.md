@@ -4713,3 +4713,78 @@ green.
   redis/imap/upnp/dns batch green (5 m 16 s), ssh 89 classes green.
 
 See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-41 mid tier part 2 — amqp raised above the 80 % floor (77.2 % → 82.9 %), two codec bugs fixed
+
+The AMQP type system's large (>255-byte) forms, the array shared-constructor
+path, and the frame codec's outbound/lifecycle/error paths were untested;
+the new suites cover them and found two production bugs. Measured in CI mode
+(the D-41 calibration convention, `CI=true` container).
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| messaging/amqp | 77.22 % (2302/2981) | 82.93 % (2473/2982) | 0.75 → 0.82 | 47 (2 new suites; module 399 → 446) |
+
+### New suites
+
+- `TypeCodecLargeFormsTest` (37 tests) — string/symbol/binary large
+  constructors (0xB1/0xB3/0xB0 round-trip), list/map/array large forms
+  (0xD0/0xD1/0xF0, uint32 size+count; the 300-element list also covers the
+  `sizeOfCount > 255` branch), array shared-constructor round-trip for
+  every element type (one single-element array per type exercises
+  `encodeValueOnly`, `constructorByteFor`, and `decodeArrayElement` for that
+  type at once — including the >255-byte binary/string/symbol branches that
+  switch the shared constructor to the large form), composite array elements
+  (encodable; the array decode has no composite arms and throws
+  `AmqpException` — a documented limitation, not a silent misparse),
+  hand-crafted decode branches (0x56 BOOLEAN with a value byte vs the
+  0x41/0x42 compact forms, LIST_SMALL with count 0, an unsupported element
+  constructor byte), and the `toLong`/`toBoolean` rejection paths.
+- `AmqpFrameCodecImplStreamTest` (10 tests) — outbound `encode(Object)` wire
+  layout pinned to golden bytes (size/doff/type/channel/performative/
+  payload, with and without payload), non-frame rejection, lifecycle
+  callbacks (`onWrite` no-op; `onConnect`/`onError` reset the accumulator so
+  a stale partial cannot complete), the extractor exception path (swallowed
+  and logged, stops processing the read), and the accumulator bounds (empty
+  put no-op; growth past the 16 MB cap throws before allocating).
+
+### Protocol bugs found and fixed
+
+1. **`AmqpType.Binary` reference equality** — the record's derived
+   `equals` compared the `byte[]` by reference: a value decoded from the
+   wire never equaled an equivalent locally-built value, and `Binary` keys
+   in `AmqpMap` could not resolve by content (HashMap lookup by content
+   fails). Fixed with content-based `equals`/`hashCode` (`Arrays.equals` /
+   `Arrays.hashCode`). The pre-existing tests had worked around this
+   (`isInstanceOf` + byte-level assertions).
+2. **`AmqpFrameCodecImpl.encode` double flip** — `TypeCodec.encode` returns
+   a flipped (readable) buffer; the codec flipped it a second time, leaving
+   `remaining()==0`, so the performative body was silently dropped from the
+   encoded frame (the frame's size header then mismatched its bytes). The
+   redundant flip is removed; the stream test pins the full layout so a
+   regression fails loudly. (The production send path uses the static
+   `FrameCodec.encode`, which was correct — this fixed the pipeline
+   `ChannelHandler` implementation exposed via `AmqpCtxImpl.getCodec`.)
+
+### Residual (509 missed lines): AmqpContainer 197, AmqpClient 95,
+AmqpContainerService 44, PerformativeCodec 25, MessageCodec 23, ReceiverLink
+19, AmqpClientService 16 — the service-layer/transport-lifecycle surface;
+82.93 % clears the floor with 27 lines of margin.
+
+### Verification
+
+- 446 tests green in the temurin:25 container in CI mode (0 failures).
+- TypeCodec 70.8 % → 5 residual branch lines (139 → 5): the Bool(false)
+  value byte in array encode/decode and the count==0 guards in the large
+  list/map/array decoders (unreachable in practice — a large composite
+  with count 0 is never produced by the encoder); AmqpFrameCodecImpl
+  61.8 % → 0 missed lines.
+- `messaging/AGENTS.md` table refreshed to actual counts (the table had
+  drifted: e.g. kafka 25 documented vs 68 on disk); amqp AGENTS.md records
+  the suites + codec correctness notes.
+
+See WIP.md D-41.

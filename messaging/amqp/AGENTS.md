@@ -83,7 +83,9 @@ The container's `handleConnection(AmqpTransport)` method is public, allowing dir
 ## Testing Practices
 
 - Unit tests for type codec: encode -> decode round-trip for all 22 primitive types plus composite types
+- Type codec large forms (`TypeCodecLargeFormsTest`): >255-byte string/symbol/binary large constructors, list/map/array large forms (0xD0/0xD1/0xF0 with uint32 size+count), array shared-constructor round-trip for every element type (exercises `encodeValueOnly` + `constructorByteFor` + `decodeArrayElement` at once), composite array elements (encodable; array decode throws `AmqpException` — documented limitation), hand-crafted decode branches (0x56 BOOLEAN value byte, LIST_SMALL count 0, unsupported array element constructor), `toLong`/`toBoolean` rejection paths
 - Frame codec tests: frame encode/decode, heartbeat frames, extended headers
+- Frame codec stream (`AmqpFrameCodecImplStreamTest`): outbound `encode(Object)` wire layout (size/doff/type/channel/performative/payload), non-frame rejection, lifecycle callbacks (`onWrite` no-op, `onConnect`/`onError` accumulator reset), extractor exception path (swallowed, stops processing), accumulator bounds (empty put no-op, >16 MB growth throws)
 - Performative codec tests: all 9 performatives encode/decode round-trip
 - Message codec tests: all 7 message sections, body types (data, amqp-value, amqp-sequence)
 - Session tests: flow control windows, transfer-id allocation, link management
@@ -91,7 +93,19 @@ The container's `handleConnection(AmqpTransport)` method is public, allowing dir
 - Transport tests: InMemoryTransport pair connectivity
 - Descriptor tests: all descriptor constants match spec values
 - All tests use InMemoryTransport or loopback TCP (no external broker required)
-- Test count: 399
+- Test count: 446 (28 files)
+
+### Codec correctness notes (found by the large-forms suites)
+
+- **`AmqpType.Binary` equality** — the record default compared the `byte[]`
+  by reference: a value decoded from the wire never equaled an equivalent
+  locally-built value, and `Binary` keys in `AmqpMap` could not resolve by
+  content. Fixed with content-based `equals`/`hashCode` (`Arrays.equals` /
+  `Arrays.hashCode`).
+- **`AmqpFrameCodecImpl.encode` double flip** — `TypeCodec.encode` returns a
+  flipped (readable) buffer; the second `flip()` left `remaining()==0`, so
+  the performative body was silently dropped from the encoded frame. The
+  redundant flip is removed; the stream test pins the full wire layout.
 
 ### AMQP-Specific Testing
 

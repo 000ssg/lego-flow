@@ -433,7 +433,7 @@ val coverageFloors = mapOf(
     "iot/upnp" to 0.70,                     // 72.0 %
     "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)
     "media/sip" to 0.86,                    // 86.8 % (D-41: stream codec + server wire suite + transport E2E, 2 codec bug fixes)
-    "messaging/amqp" to 0.75,               // 77.2 %
+    "messaging/amqp" to 0.82,               // 82.9 % (D-41: type-codec large forms + array shared-constructor suite, frame codec encode/lifecycle/accumulator-bounds suite, 2 codec bug fixes)
     "network/cluster/discovery" to 0.95,    // 95.8 % (D-41: unicast wire-path suite — querier/responder/browser/discovery receive paths + two protocol bug fixes)
     "network/dns" to 0.65,                  // 68.1 %
     "network/ldap" to 0.70,                 // 72.5 %
