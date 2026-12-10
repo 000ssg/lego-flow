@@ -254,7 +254,7 @@ class TelnetServiceBranchE2ETest {
         var collected = new Collector(chunk.length);
         client.onData(collected::accept);
         client.send(chunk);
-        assertThat(collected.full.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(collected.full.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(collected.value()).isEqualTo(chunk);
     }
 

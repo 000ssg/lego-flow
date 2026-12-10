@@ -26,8 +26,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, loopback only.
+ *
+ * <p><b>Load-tolerance budgets (D-39, the D-31/D-33 policy)</b>: the
+ * E2E clients run the 30 s read scale (was 3 s — inside the D-31
+ * break zone; CI run 131010741632's Coverage Gate, the
+ * JaCoCo-instrumented second full-suite run, exposed it in the
+ * sibling db/mail E2E rigs) and a 90 s connect latch because the
+ * initial handshake + auth exchange runs INSIDE doConnect — the
+ * latch must outlast the contained 30 s reads. The class backstop
+ * is 120 s (was 90 s). The 500 ms negative-test budget is the
+ * fail-fast contract and stays fast.
  */
-@Timeout(90)
+@Timeout(120)
 class MysqlServiceBranchE2ETest {
 
     private DefaultServiceContext ctx;
@@ -57,8 +67,8 @@ class MysqlServiceBranchE2ETest {
         client = MysqlClientService.builder("127.0.0.1", server.localPort())
                 .username("test").password("test").database("testdb")
                 .name("e2e-mysql-client")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         client.connect(ctx);
     }
@@ -147,8 +157,8 @@ class MysqlServiceBranchE2ETest {
         var second = MysqlClientService.builder("127.0.0.1", server.localPort())
                 .username("test").password("test").database("testdb")
                 .name("e2e-mysql-second")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         second.connect(ctx);
         try {
@@ -180,8 +190,8 @@ class MysqlServiceBranchE2ETest {
         var bad = MysqlClientService.builder("127.0.0.1", server.localPort())
                 .username("test").password("wrong").database("testdb")
                 .name("e2e-mysql-badauth")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         long t0 = System.nanoTime();
         assertThatThrownBy(() -> bad.connect(ctx))

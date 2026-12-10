@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.*;
  * path, shared {@code SyslogFrameDecoder} core), the mirror of the
  * Phase 3.3 sender-branch tests.
  */
-@Timeout(60)
+@Timeout(120)
 class SyslogCollectorServiceTest {
 
     private DefaultServiceContext ctx;
@@ -111,7 +111,7 @@ class SyslogCollectorServiceTest {
             try (var sender = new TcpSender("127.0.0.1", service.localPort(), FramingMode.OCTET_COUNTING)) {
                 sender.send(message("socket sender test"));
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("socket sender test");
         } finally {
@@ -135,7 +135,7 @@ class SyslogCollectorServiceTest {
             try (var sender = new TcpSender("127.0.0.1", service.localPort(), FramingMode.NON_TRANSPARENT)) {
                 sender.send(message("non-transparent"));
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("non-transparent");
         } finally {
@@ -162,7 +162,7 @@ class SyslogCollectorServiceTest {
                 s1.send(message("client one"));
                 s2.send(message("client two"));
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(2);
             var texts = received.stream().map(SyslogMessage::message).toList();
             assertThat(texts).containsExactlyInAnyOrder("client one", "client two");
@@ -192,7 +192,7 @@ class SyslogCollectorServiceTest {
                         FramingMode.NON_TRANSPARENT));
                 out.flush();
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("after garbage");
         } finally {
@@ -217,7 +217,7 @@ class SyslogCollectorServiceTest {
             try (var sender = new UdpSender("127.0.0.1", service.localPort())) {
                 sender.send(message("service udp collector"));
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("service udp collector");
         } finally {

@@ -31,8 +31,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, loopback only, clients torn down
  * BEFORE the rig.
+ *
+ * <p><b>Load-tolerance budgets (D-39, the D-31/D-33 policy)</b>: the
+ * E2E clients run the 30 s read scale (was 3 s — inside the D-31
+ * break zone; CI run 131010741632's Coverage Gate, the
+ * JaCoCo-instrumented second full-suite run, burned the 3 s read
+ * budget on the greeting read and its retry loop consumed the whole
+ * connect latch). The connect latch is 90 s because the greeting
+ * read and the LOGIN exchange run INSIDE doConnect — two 30 s reads,
+ * so the latch must outlast their sum (60 s + 30 s margin). The
+ * class backstop is 120 s (was 90 s) to stay above a single stall
+ * regime plus the body latches. The 500 ms negative-test budget is
+ * the fail-fast contract and stays fast.
  */
-@Timeout(90)
+@Timeout(120)
 class ImapServiceBranchE2ETest {
 
     private static final String USER = "testuser";
@@ -69,8 +81,8 @@ class ImapServiceBranchE2ETest {
         client = ImapClientService.builder("127.0.0.1", server.localPort())
                 .auth(USER, PASS)
                 .name("e2e-imap-client")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         client.connect(ctx);
     }
@@ -179,8 +191,8 @@ class ImapServiceBranchE2ETest {
         var second = ImapClientService.builder("127.0.0.1", server.localPort())
                 .auth(USER, PASS)
                 .name("e2e-imap-second")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         second.connect(ctx);
         try {
@@ -221,8 +233,8 @@ class ImapServiceBranchE2ETest {
         var flaky = ImapClientService.builder("127.0.0.1", server.localPort())
                 .auth("ghost", "nopass")
                 .name("e2e-imap-flaky")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         long t0 = System.nanoTime();
         assertThatThrownBy(() -> flaky.connect(ctx))

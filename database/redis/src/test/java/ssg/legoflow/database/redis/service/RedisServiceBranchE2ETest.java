@@ -30,8 +30,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, loopback only, clients torn down
  * BEFORE the rig.
+ *
+ * <p><b>Load-tolerance budgets (D-39, the D-31/D-33 policy)</b>: the
+ * E2E clients run the 30 s read scale (was 3 s — inside the D-31
+ * break zone; CI run 131010741632's Coverage Gate, the
+ * JaCoCo-instrumented second full-suite run, exposed it in the
+ * sibling db/mail E2E rigs) and a 90 s connect latch because the
+ * optional AUTH exchange (password-protected servers) runs INSIDE
+ * doConnect — the latch must outlast the contained 30 s reads. The
+ * class backstop is 120 s (was 90 s). The 500 ms negative-test
+ * budget is the fail-fast contract and stays fast.
  */
-@Timeout(90)
+@Timeout(120)
 class RedisServiceBranchE2ETest {
 
     private DefaultServiceContext ctx;
@@ -56,8 +66,8 @@ class RedisServiceBranchE2ETest {
 
         client = RedisClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-redis-client")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         client.connect(ctx);
     }
@@ -138,8 +148,8 @@ class RedisServiceBranchE2ETest {
             var client2 = RedisClientService.builder("127.0.0.1", authed.localPort())
                     .password("secret")
                     .name("e2e-redis-auth-client")
-                    .connectTimeout(30000)
-                    .readTimeout(3000)
+                    .connectTimeout(90000)
+                    .readTimeout(30000)
                     .build();
             client2.connect(ctx);
             try {
@@ -168,8 +178,8 @@ class RedisServiceBranchE2ETest {
             var flaky = RedisClientService.builder("127.0.0.1", authed.localPort())
                     .password("wrong")
                     .name("e2e-redis-auth-flaky")
-                    .connectTimeout(30000)
-                    .readTimeout(3000)
+                    .connectTimeout(90000)
+                    .readTimeout(30000)
                     .build();
             assertThatThrownBy(() -> flaky.connect(ctx))
                     .isInstanceOf(RuntimeException.class)
@@ -187,8 +197,8 @@ class RedisServiceBranchE2ETest {
     void testMultipleConcurrentSessions() throws Exception {
         var second = RedisClientService.builder("127.0.0.1", server.localPort())
                 .name("e2e-redis-second")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         second.connect(ctx);
         try {

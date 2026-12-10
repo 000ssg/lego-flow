@@ -33,8 +33,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, loopback only, clients torn down
  * BEFORE the rig.
+ *
+ * <p><b>Load-tolerance budgets (D-39, the D-31/D-33 policy)</b>: the
+ * E2E clients run the 30 s read scale (was 3 s — inside the D-31
+ * break zone; CI run 131010741632's Coverage Gate, the
+ * JaCoCo-instrumented second full-suite run, failed the startup
+ * exchange with "No data received within 3000 ms") and a 90 s
+ * connect latch because the startup exchange (backend greeting,
+ * auth request, parameter status, ready) runs INSIDE doConnect —
+ * the latch must outlast the contained 30 s reads. The class
+ * backstop is 120 s (was 90 s). The 500 ms negative-test budget is
+ * the fail-fast contract and stays fast.
  */
-@Timeout(90)
+@Timeout(120)
 class PgServiceBranchE2ETest {
 
     private DefaultServiceContext ctx;
@@ -64,8 +75,8 @@ class PgServiceBranchE2ETest {
         client = PgClientService.builder("127.0.0.1", server.localPort())
                 .username("test").database("testdb")
                 .name("e2e-pg-client")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         client.connect(ctx);
     }
@@ -159,8 +170,8 @@ class PgServiceBranchE2ETest {
         var second = PgClientService.builder("127.0.0.1", server.localPort())
                 .username("test").database("testdb")
                 .name("e2e-pg-second")
-                .connectTimeout(30000)
-                .readTimeout(3000)
+                .connectTimeout(90000)
+                .readTimeout(30000)
                 .build();
         second.connect(ctx);
         try {

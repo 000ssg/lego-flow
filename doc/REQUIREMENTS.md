@@ -4277,3 +4277,65 @@ timeout under the stall discards the final 221 reply.
   active-mode ones) under 17 CPU hogs: 0 failures
 
 See WIP.md D-38.
+
+## 2026-12-10: CI run 131010741632 fix — E2E rig read budgets (3 s → 30 s), connect-latch hierarchy (30 s → 90 s), decision D-39
+
+### Context
+The Test job was green (post-D-38: 3 m 52 s), but the **Coverage Gate**
+job failed with two setup connect failures: imap
+`ImapServiceBranchE2ETest.testLoginFailureFailsConnectBounded`
+(`IMAP connect timeout after 30000 ms`) and pg
+`PgServiceBranchE2ETest.testParameterStatusesArrive` (Caused by
+`SocketTimeoutException: No data received within 3000 ms` in
+`PgConnection.startup`). The Coverage Gate runs
+`jacocoAggregateReport`, which depends on ALL test tasks — a SECOND
+full-suite run under JaCoCo instrumentation, a heavier load regime
+than the normal Test job, where the same classes passed.
+
+Root cause: **D-38's budget batch was incomplete.** D-38 bumped
+`connectTimeout(3000)` → 30 s across the E2E files, but the five
+db/mail E2E rigs (pg, redis, mysql, imap, smtp) also set
+`.readTimeout(3000)` — 3 s, inside the D-31 break zone, overriding
+the product clients' 60 s default — and D-38's audit grep had only
+checked the telnet/modbus files for read budgets. Two failure
+mechanisms under the Coverage Gate load: pg's startup read hit the 3 s
+budget directly; imap's 3 s greeting/LOGIN reads (which run INSIDE
+`doConnect`, bounded by the connect latch) retried until they
+consumed the entire new 30 s connect latch.
+
+### Change
+- **E2E rig read budget 3 s → 30 s** in the five db/mail E2E classes
+  (16 sites: pg×2, redis×4, mysql×3, imap×3, smtp×4) — the unified
+  D-38 30 s scale. The product-side 60 s client default is unchanged
+  (user-facing configuration, not a CI budget).
+- **Connect-latch hierarchy 30 s → 90 s** (positive-path
+  `connectTimeout` in the same five classes): the bounded startup
+  reads run INSIDE `doConnect` — imap greeting+LOGIN, pg startup
+  exchange, smtp greeting+EHLO(+SASL), mysql handshake+auth, redis
+  optional AUTH — so the latch must outlast the sum of the contained
+  30 s reads (2×30 + 30 s margin = 90 s). Second instance of D-38's
+  hierarchy rule (first: ftp 60 s server data-connect → 90 s client
+  detector). The one 500 ms negative-test connect per file stays
+  fast-fail.
+- **Class backstops 90 s → 120 s** (`@Timeout`) in the five E2E
+  classes: body latches (30 s each) + a stall regime.
+- **Completeness sweep of the same flake class in other latch shapes**
+  (the D-38/D-39 lesson applied beyond the failed files): syslog
+  `SyslogSenderServiceTest` / `SyslogCollectorServiceTest` receive
+  latches 5 s → 30 s and class backstops 60 s → 120 s (the D-37 30 s
+  teardown flush made the 60 s backstop too tight — 30 s latch + 30 s
+  flush = 60 s exactly); telnet-gateway
+  `TelnetServiceBranchE2ETest.testLargeEchoChunk` latch 10 s → 30 s
+  (the one sub-scale latch left in that class — every other latch
+  there is 30 s).
+- Per-class javadocs record the hierarchy; the root AGENTS.md
+  E2E-budget bullet is extended with the read-budget clause and the
+  connect-latch rule.
+
+### Verification
+- Fresh full suites of all five db/mail modules: green (5 m 28 s)
+- Fresh syslog + telnet-gateway suites (sweep edits): green
+- imap+pg E2E under 17 CPU hogs, 12 iterations: 0 failures
+- Maven build of the affected modules (`install -DskipTests`): green
+
+See WIP.md D-39.

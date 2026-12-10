@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.*;
  * sender (manager-driven channels, production selector) against the
  * socket-branch collectors, which share the framing/codec core.
  */
-@Timeout(60)
+@Timeout(120)
 class SyslogSenderServiceTest {
 
     private DefaultServiceContext ctx;
@@ -121,7 +121,7 @@ class SyslogSenderServiceTest {
             try {
                 service.connect(ctx);
                 service.send(message("service tcp test"));
-                assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
                 assertThat(received).hasSize(1);
                 assertThat(received.getFirst().message()).isEqualTo("service tcp test");
             } finally {
@@ -153,7 +153,7 @@ class SyslogSenderServiceTest {
                 manager.stopEventLoop();
                 manager.close();
             }
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
             assertThat(received).hasSize(1);
             assertThat(received.getFirst().message()).isEqualTo("one-shot message");
         }
@@ -175,7 +175,7 @@ class SyslogSenderServiceTest {
             try {
                 service.connect(ctx);
                 service.send(message("service udp test"));
-                assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
                 assertThat(received).hasSize(1);
                 assertThat(received.getFirst().message()).isEqualTo("service udp test");
             } finally {
@@ -220,7 +220,7 @@ class SyslogSenderServiceTest {
                 var encoded = ssg.legoflow.network.syslog.protocol.SyslogCodec
                         .encodeToBytes(message("dpdf path"));
                 service.consume(ctx, java.nio.ByteBuffer.wrap(encoded));
-                assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
                 assertThat(received).hasSize(1);
                 assertThat(received.getFirst().message()).isEqualTo("dpdf path");
             } finally {
