@@ -4631,3 +4631,85 @@ ExecutionEngine (58), GraphQLLexer (25), SchemaPrinter (24), ScalarType
   measured values; module AGENTS.md + aggregator tables updated.
 
 See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-40 gate verified live in CI (run 131210933167); telnet-gateway floor re-calibrated to the CI measurement (D-41 addendum)
+
+CI run 131210933167 (PR #5, head `9560599e` — the D-40 commit, coverage
+enabled) exercised the new gate for the first time. The Test job was
+green (7 m 58 s, zero failures, all six gateway test classes ran
+including `TelnetServiceBranchE2ETest`) and the Coverage Gate failed the
+build: `coverage gate failed: :lego-flow-telnet-gateway (56.6 % < floor
+75 %)` while AGGREGATE 81.8 % ≥ 80 % passed.
+
+### Gate verified live
+
+- Report-only: the gate ran in 19 s — per-module `jacocoTestReport`
+  from the downloaded `coverage-exec-data` artifact (59 `test.exec`
+  files) + restored classes FROM-CACHE, no suite re-run (the D-40
+  redesign premise, confirmed on the production path).
+- A REAL gate: it failed the build on a below-floor module.
+- Per-module floors + aggregate floor both evaluated.
+
+### Root cause of the below-floor module
+
+The floor was calibrated on a measurement that CI will never see.
+D-36's `excludeTags("transport-eval")` is gated on the `CI` environment
+variable (root `build.gradle.kts`), so every local/container baseline
+measurement (the D-40 79.6 % telnet-gateway baseline included)
+INCLUDES `TransportEvaluationTest`; CI EXCLUDES it. Reproduced the full
+matrix in the temurin:25 ubuntu container (`cleanTest test
+-PenableCoverage=true jacocoTestReport --no-build-cache`, stale exec
+wiped):
+
+| Code | Mode | Line coverage | Matches |
+|------|------|---------------|---------|
+| `9560599e` | eval included | 79.63 % (563/707) | D-40 baseline 79.6 % |
+| `9560599e` | CI (eval excluded) | 56.58 % (400/707) | CI run 56.6 % |
+| current branch | either mode | 83.31 % (589/707) | — |
+
+On `9560599e` the eval class alone covered 163 lines no other test
+reached. On the current branch the quick-wins' 12 new tests cover
+exactly those lines plus 26 more (same main source, same eval class —
+the E2E socket suite drives the same gateway paths), so both modes now
+measure 83.31 %. The gate was right; the floor was calibrated on the
+wrong measurement.
+
+### CI-mode calibration of the remaining eval-tagged campaign modules
+
+Measured on the current branch in CI mode (the mode the gate uses):
+
+| Module | CI-mode coverage | D-40 floor | Margin |
+|--------|------------------|------------|--------|
+| redis | 71.74 % (2562/3571) | 0.70 | 1.74 |
+| imap | 74.35 % (2000/2690) | 0.70 | 4.35 |
+| upnp | 70.87 % (2377/3354) | 0.70 | 0.87 |
+| dns | 67.41 % (1659/2461) | 0.65 | 2.41 |
+| ssh | 73.54 % (4100/5575) | 0.70 | 3.54 |
+
+All above their floors — unlike telnet-gateway, their eval classes add
+~0-1 pt of unique coverage (the telnet eval drives the full gateway
+E2E paths; the others do not). All next-PR gate results are predicted
+green.
+
+### Change
+
+- `network/telnet/telnet-gateway` floor 0.83 → 0.80: the CI-mode
+  measurement is 83.31 %, and a 2-line variance was observed between
+  measurements (83.59 → 83.31) — 0.83 left a 2-line margin. floor5(83.31)
+  = 80, still a ratchet up from 0.75 and above the campaign's 80 %
+  target.
+- **Convention for the rest of D-41**: all campaign measurements and
+  floor ratchets use the CI-mode invocation (container with `CI=true`)
+  — the number the gate will see. For modules without a
+  `transport-eval` test the two modes are identical.
+
+### Verification
+
+- Both 9560599e measurements reproduced to within 0.05 pt of the CI and
+  baseline values (matrix above).
+- Current-branch CI-mode runs: telnet-gateway 100 tests green,
+  redis/imap/upnp/dns batch green (5 m 16 s), ssh 89 classes green.
+
+See WIP.md D-41.

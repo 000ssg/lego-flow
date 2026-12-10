@@ -438,7 +438,7 @@ val coverageFloors = mapOf(
     "network/dns" to 0.65,                  // 68.1 %
     "network/ldap" to 0.70,                 // 72.5 %
     "network/ssh" to 0.70,                  // 73.8 %
-    "network/telnet/telnet-gateway" to 0.83,   // 83.6 % (D-41: socket-branch E2E + service send-guard tests)
+    "network/telnet/telnet-gateway" to 0.80,   // 83.3 % CI-mode (D-41: socket-branch E2E + service send-guard tests; floor = floor5 of the CI measurement — CI excludes transport-eval, and a 2-line measurement variance was observed)
     "network/terminals/terminals-base" to 0.80,   // 82.19 % (D-41: value-object contracts, KeyTranslator keypad/control tables, accessor branches)
     "network/terminals/xterm" to 0.95,      // 97.5 % (D-41: factory lambdas, DEC no-op arms, SGR surface, DECRQSS queries; residual = dead DECRQSS $q branch)
     "rpc/graphql" to 0.82,                  // 82.1 % (D-41: HTTP client + WebSocket client wire E2E against self-started loopback servers)
