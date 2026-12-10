@@ -45,7 +45,7 @@ lego-flow (root)
 | http-auth/basic-digest | 87 |
 | http-auth/oauth | 205 |
 | http-auth/sso | 151 |
-| http-auth/spnego | 29 |
+| http-auth/spnego | 70 |
 
 ## Build Commands
 

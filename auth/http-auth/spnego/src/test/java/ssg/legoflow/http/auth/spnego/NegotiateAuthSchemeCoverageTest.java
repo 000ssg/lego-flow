@@ -122,8 +122,51 @@ class NegotiateAuthSchemeCoverageTest {
         var scheme = new NegotiateAuthScheme(makeConfig());
         var request = HttpRequest.of(HttpMethod.GET, "/path");
         // No Authorization header at all
-        
+
         var result = scheme.authenticate(request, AuthContext.ofRealm("test.realm"));
         assertThat(result).isInstanceOf(AuthResult.Challenge.class);
+    }
+
+    /**
+     * A well-formed SPNEGO NegTokenInit (per RFC 4178, built by the shared
+     * SpnegoTokenHandler) exercises the wrapper-extraction branch: the inner
+     * mechanism token is extracted, then GSS processing is attempted.
+     * Without a KDC the exchange cannot complete, so the outcome is a
+     * failure (GSS unavailable / bad token) or a challenge — never success.
+     */
+    @Test void testAuthenticateSpnegoWrapperExtractsMechToken() {
+        var scheme = new NegotiateAuthScheme(makeConfig());
+        var request = HttpRequest.of(HttpMethod.GET, "/path");
+        byte[] spnegoToken = ssg.legoflow.auth.gssapi.SpnegoTokenHandler
+                .createNegTokenInit("kerberos-ap-req".getBytes());
+        request.getHeaders().set("Authorization",
+                "Negotiate " + java.util.Base64.getEncoder().encodeToString(spnegoToken));
+
+        var result = scheme.authenticate(request, AuthContext.ofRealm("test.realm"));
+        assertThat(result).isInstanceOfAny(AuthResult.Challenge.class, AuthResult.Failure.class);
+    }
+
+    /**
+     * A token that passes the SPNEGO sniff (0x60 wrapper + SPNEGO OID +
+     * NegTokenInit tag) but whose sequence carries no mechToken [2] field
+     * makes extractMechToken throw — the invalid-format failure branch.
+     * Fully deterministic: no GSS call is reached.
+     */
+    @Test void testAuthenticateBrokenSpnegoTokenFailsExtraction() {
+        var scheme = new NegotiateAuthScheme(makeConfig());
+        var request = HttpRequest.of(HttpMethod.GET, "/path");
+        byte[] broken = new byte[] {
+                0x60, 0x0e,                                             // APPLICATION [0], len 14
+                0x06, 0x06, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x02,         // SPNEGO OID 1.3.6.1.5.5.2
+                (byte) 0xa0, 0x06,                                      // NegTokenInit [0], len 6
+                0x30, 0x04,                                             // SEQUENCE len 4
+                0x04, 0x02, 0x01, 0x00                                  // OCTET STRING — no mechToken [2]
+        };
+        request.getHeaders().set("Authorization",
+                "Negotiate " + java.util.Base64.getEncoder().encodeToString(broken));
+
+        var result = scheme.authenticate(request, AuthContext.ofRealm("test.realm"));
+        assertThat(result).isInstanceOf(AuthResult.Failure.class);
+        assertThat(((AuthResult.Failure) result).reason()).isEqualTo("Invalid SPNEGO token format");
     }
 }

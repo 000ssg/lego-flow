@@ -45,7 +45,8 @@ This follows the same accumulator pattern as `Http2FrameCodec`, `SipCodec`, and 
 - Client tests: session tracking, setup results
 - Interleaved tests: frame encode/decode, transport operations
 - Demo functional tests: server demo runs against embedded server
-- Test count: 241
+- Stream-oriented codec feed: `RtspCodecStreamTest` — TCP reassembly (partial headers, partial bodies, pipelined messages in one feed, buffered-data detection) and the decode error branches (invalid request line, empty/invalid status line, declared-but-absent body)
+- Test count: 262 (22 files)
 
 ## Dependencies
 - media-common (shared SDP parser)

@@ -427,20 +427,20 @@ tasks.register("jacocoAggregateReportOnly", JacocoAggregateReportTask::class) {
 // Override any floor for tuning: -PcoverageFloorOverride=0.90
 val coverageFloors = mapOf(
     "acl" to 0.50,                          // 51.5 %
-    "auth/http-auth/spnego" to 0.70,        // 74.6 %
+    "auth/http-auth/spnego" to 0.80,        // 80.95 % (D-41: SPNEGO wrapper paths tested; the KDC-bound GSS exchange stays uncovered)
     "database/redis" to 0.70,               // 71.7 %
     "email/imap" to 0.70,                   // 74.4 %
     "iot/upnp" to 0.70,                     // 72.0 %
-    "media/rtsp" to 0.75,                   // 79.1 %
+    "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)
     "media/sip" to 0.75,                    // 76.2 %
     "messaging/amqp" to 0.75,               // 77.2 %
-    "network/cluster/discovery" to 0.70,    // 74.3 %
+    "network/cluster/discovery" to 0.95,    // 95.8 % (D-41: unicast wire-path suite — querier/responder/browser/discovery receive paths + two protocol bug fixes)
     "network/dns" to 0.65,                  // 68.1 %
     "network/ldap" to 0.70,                 // 72.5 %
     "network/ssh" to 0.70,                  // 73.8 %
-    "network/telnet/telnet-gateway" to 0.75, // 79.6 %
-    "network/terminals/terminals-base" to 0.75, // 77.1 %
-    "network/terminals/xterm" to 0.70,      // 71.5 %
+    "network/telnet/telnet-gateway" to 0.83,   // 83.6 % (D-41: socket-branch E2E + service send-guard tests)
+    "network/terminals/terminals-base" to 0.80,   // 82.19 % (D-41: value-object contracts, KeyTranslator keypad/control tables, accessor branches)
+    "network/terminals/xterm" to 0.95,      // 97.5 % (D-41: factory lambdas, DEC no-op arms, SGR surface, DECRQSS queries; residual = dead DECRQSS $q branch)
     "rpc/graphql" to 0.75,                  // 77.1 %
     "service" to 0.65                       // 69.8 %
 )

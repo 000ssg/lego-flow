@@ -74,5 +74,6 @@ CSI parameters use `-1` as an internal sentinel for "not specified". When parame
 - `EscapeParserTest` — CSI parsing, subparams, OSC, DCS
 - `CSIParamsTest` — parameters, sentinels, subparams
 - `KeyTranslatorTest` — key → escape sequence translation
+- `TerminalsBaseCoverageTest` — value-object contracts (TermAttr/Character/Cursor equals/hashCode/toString/clone), KeyTranslator keypad + control-key tables, small accessor branches
 
-Total tests: ~83
+Total tests: 176

@@ -9,6 +9,7 @@ import ssg.legoflow.service.user.ServiceUser;
 import java.nio.ByteBuffer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for the service-branch telnet client (enforce_dpdf Phase 8):
@@ -77,6 +78,44 @@ class TelnetClientServiceTest {
     void testDescriptorDescription() {
         var svc = TelnetClientService.builder("127.0.0.1", 23).build();
         assertThat(svc.getDescriptor().description()).isEqualTo("Telnet Client Service");
+    }
+
+    // The send surface fails fast before connect — no rig needed.
+
+    @Test
+    void testSendBeforeConnectFailsFast() {
+        var svc = TelnetClientService.builder("127.0.0.1", 23).build();
+        assertThatThrownBy(() -> svc.send("x"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("not connected");
+    }
+
+    @Test
+    void testSendBytesBeforeConnectFailsFast() {
+        var svc = TelnetClientService.builder("127.0.0.1", 23).build();
+        assertThatThrownBy(() -> svc.send(new byte[]{1}))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void testSendCommandBeforeConnectFailsFast() {
+        var svc = TelnetClientService.builder("127.0.0.1", 23).build();
+        assertThatThrownBy(() -> svc.sendCommand(ssg.legoflow.network.telnet.base.TelnetCommand.DM))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void testSendNegotiateBeforeConnectFailsFast() {
+        var svc = TelnetClientService.builder("127.0.0.1", 23).build();
+        assertThatThrownBy(() -> svc.sendNegotiate(ssg.legoflow.network.telnet.base.TelnetCommand.WILL, 0))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void testSendSubnegotiationBeforeConnectFailsFast() {
+        var svc = TelnetClientService.builder("127.0.0.1", 23).build();
+        assertThatThrownBy(() -> svc.sendSubnegotiation(24, new byte[]{0}))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     // Bounded connect failure is covered by TelnetServiceBranchE2ETest

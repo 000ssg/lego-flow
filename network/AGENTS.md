@@ -72,11 +72,11 @@ lego-flow (root)
 | ftp | 30 |
 | telnet-base | 5 |
 | telnet-negotiation | 9 |
-| telnet-gateway | 6 |
-| terminals-base | 12 |
-| terminals (emulators: vt52…xterm, tn3270, tn5250) | 14 |
+| telnet-gateway | 7 |
+| terminals-base | 13 |
+| terminals (emulators: vt52…xterm, tn3270, tn5250) | 15 |
 | cluster/core | 13 |
-| cluster/discovery | 10 |
+| cluster/discovery | 12 |
 
 ## Build Commands
 

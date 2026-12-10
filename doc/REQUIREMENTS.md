@@ -4436,3 +4436,101 @@ enables on push to master/productize or with the `run-coverage` PR label.
   redundant re-run vs Test 8 m 45 s; post-D-40 the gate is report-only.
 
 See WIP.md D-40.
+
+---
+
+## 2026-12-10: Coverage campaign — raise the six smallest sub-80 % modules above the 80 % floor (action 2 of D-40), decision D-41
+
+D-40 installed the per-module threshold gate with ratchet floors; this is
+the first campaign against it: for each of the six quickest
+sub-80 % modules, real tests were written, the module re-measured with
+the standard JaCoCo report (`test -PenableCoverage=true
+jacocoTestReport`, stale `test.exec` wiped first — the agent appends),
+and the floor in `build.gradle.kts` `coverageFloors` ratcheted to the
+measured value.
+
+### Results
+
+| Module | Baseline (D-40) | Now | Floor ratcheted | Tests added |
+|--------|-----------------|-----|-----------------|-------------|
+| auth/http-auth/spnego | 74.6 % | 80.95 % | 0.70 → 0.80 | 2 (SPNEGO wrapper: `NegTokenInit` extraction asserts `Challenge`/`Failure` — the established-context flow needs a real KDC, excluded from unit tests by module policy; broken-token `Failure` with exact "Invalid SPNEGO token format" reason) |
+| network/telnet/telnet-gateway | 79.6 % | 83.59 % | 0.80 → 0.83 | 12 (new L3 E2E socket-branch suite `TelnetSocketBranchE2ETest` — echo/CRLF normalization, IAC survival, handler+session-listener with server-socket port assertions, bounded 500 ms connect failure, double-start; 5 service-branch send-guard tests in `TelnetClientServiceTest` — all pre-connect sends fail fast) |
+| media/rtsp | 79.1 % | 85.30 % | 0.75 → 0.85 | 10 (new `RtspCodecStreamTest` — stream-oriented instance API: TCP reassembly across chunks, partial bodies, pipelined messages in one feed, buffered-data detection; decode error branches: invalid request line, empty/invalid status line, declared-but-absent body) |
+| network/terminals/xterm | 71.5 % | 97.45 % | 0.70 → 0.95 | 44 (new `XTERMTerminalCoverageTest` — factory registration lambdas, DEC no-op private-mode arms, unknown final byte, full SGR text-state surface, default/bright color resets, underline styles, extended-color error paths, DECRQSS mode queries. Known dead branch documented in the test javadoc and left uncovered: the DECRQSS cursor-shape arm `params.equals("$q")` can never match — the parameter part is the prefix BEFORE the "$q" marker) |
+| network/terminals/terminals-base | 77.1 % | 82.19 % | 0.75 → 0.80 | 11 (new `TerminalsBaseCoverageTest` — TermAttr/Character/Cursor object contracts incl. clone independence, KeyTranslator application-keypad + control-key tables, toString variants) |
+| network/cluster/discovery | 74.3 % | 95.80 % (Linux) | 0.70 → 0.95 | 28 (new `MdnsUnicastWireCoverageTest` + `DnsSdValueObjectsCoverageTest` — see below) |
+
+All six modules now clear the uniform 80 % floor. The remaining
+sub-80 % modules (sip, graphql, amqp, ldap, imap, service, upnp, acl,
+redis, dns, ssh) are the next campaign tier.
+
+### cluster-discovery: the unicast wire-path technique
+
+The module's live UDP receive paths (querier listener loop, responder
+query handling, browser event mapping, discovery node mapping) were all
+uncovered because true multicast loopback (224.0.0.251) is not reliable
+on the loopback interface — the old two-node discovery tests are
+`@Disabled` for that reason. The new suite drives them with UNICAST
+datagrams to 127.0.0.1:5353: the production sockets bind 0.0.0.0:5353,
+which receives unicast addressed to any local IP. Kernel probes
+(JDK 25, ubuntu container): a single wildcard-bound socket receives
+20/20 unicast datagrams; with two sockets on the port the LATEST-bound
+receives every datagram (Linux wildcard-socket matching walks the
+per-port hash from the newest entry) — the discovery test relies on
+that order (the browser's querier binds after the responder in
+`DnsSdDiscovery.start()`). The suite is `@EnabledOnOs(OS.LINUX)`: the
+macOS dev machine has Chrome + mDNSResponder holding sockets on
+*:5353 (BSD REUSEADDR delivery steals the packets — verified with
+`lsof`), so it runs on CI (ubuntu, where the coverage gate also runs)
+and is skipped locally. Verified end-to-end in an ubuntu container
+(temurin:25): full module suite green, 130 tests, 0 failures, coverage
+95.80 %. `DnsSdValueObjectsCoverageTest` is platform-agnostic:
+validation branches, object contracts, and the socket-creation FAILURE
+paths via a non-local bind address (192.0.2.1 — `setInterface +
+joinGroup` throws `SocketException("No network interface found ...")`
+deterministically on both Linux and macOS).
+
+### Two protocol bugs found by the new suite (fixed)
+
+1. **MdnsResponder answered on the wrong port.** `handleQuery` received
+   only `packet.getAddress()` and `respondToQuery` sent the reply to
+   `sender:5353` — the mDNS port — instead of the query source's
+   actual port. A unicast query from a client's ephemeral port was
+   NEVER answered (RFC 6762 §6.6: a unicast query gets a unicast reply
+   to the requester). The fix threads the full source
+   `InetSocketAddress` through `handleQuery`/`respondToQuery`.
+   Evidence: loopback request/response probes (container) + the
+   suite's responder tests, which time out before the fix and pass
+   after.
+2. **DnsSdDiscovery self-skip was case-sensitive.** The ADDED-event
+   handler compared `rec.instanceFqdn().equals(config.instanceFqdn())`
+   — but discovered FQDNs arrive in canonical (lowercase) form
+   (`DnsName.toCanonical()` lowercases and strips the root label), so a
+   looped-back self-announcement ("selfnode._disc._tcp.local") did not
+   match the config's "SelfNode._disc._tcp.local" and registered itself
+   as a foreign node. Fixed to `equalsIgnoreCase` (RFC 6762: instance
+   names are case-insensitive). Evidence: the discovery wire test
+   caught the self-node in `members()` on first container run.
+   (A related latent case issue in `MdnsResponder`'s A-record match —
+   compared the canonical name against a trailing-dot string, making
+   the branch unreachable — was fixed in the same pass.)
+
+### Residual uncovered lines (cluster-discovery, 32)
+
+Defensive catch branches that cannot be triggered deterministically
+(responder announcement/goodbye/stop catches, querier socket-error warn
+while running, conflict-resolver sendProbe catch), the unreachable
+`InetAddress.getByName("127.0.0.1")` catch, and
+`MdnsInterfaceManager` environment-dependent branches (down,
+non-multicast, virtual/alias, v6-only, loopback-fallback interfaces).
+
+### Verification
+
+- All six modules: full local suite green (macOS; the Linux-gated
+  cluster-discovery class skips locally) + cluster-discovery full
+  container run green with coverage 95.80 %.
+- Floors ratcheted in `build.gradle.kts` `coverageFloors` with the
+  measured values; the 90-95 % desired target remains documented, not
+  enforced.
+
+See WIP.md D-41.
