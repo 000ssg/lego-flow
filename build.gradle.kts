@@ -432,7 +432,7 @@ val coverageFloors = mapOf(
     "email/imap" to 0.70,                   // 74.4 %
     "iot/upnp" to 0.70,                     // 72.0 %
     "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)
-    "media/sip" to 0.75,                    // 76.2 %
+    "media/sip" to 0.86,                    // 86.8 % (D-41: stream codec + server wire suite + transport E2E, 2 codec bug fixes)
     "messaging/amqp" to 0.75,               // 77.2 %
     "network/cluster/discovery" to 0.95,    // 95.8 % (D-41: unicast wire-path suite — querier/responder/browser/discovery receive paths + two protocol bug fixes)
     "network/dns" to 0.65,                  // 68.1 %
@@ -441,7 +441,7 @@ val coverageFloors = mapOf(
     "network/telnet/telnet-gateway" to 0.83,   // 83.6 % (D-41: socket-branch E2E + service send-guard tests)
     "network/terminals/terminals-base" to 0.80,   // 82.19 % (D-41: value-object contracts, KeyTranslator keypad/control tables, accessor branches)
     "network/terminals/xterm" to 0.95,      // 97.5 % (D-41: factory lambdas, DEC no-op arms, SGR surface, DECRQSS queries; residual = dead DECRQSS $q branch)
-    "rpc/graphql" to 0.75,                  // 77.1 %
+    "rpc/graphql" to 0.82,                  // 82.1 % (D-41: HTTP client + WebSocket client wire E2E against self-started loopback servers)
     "service" to 0.65                       // 69.8 %
 )
 val coverageFloorOverride = findProperty("coverageFloorOverride")?.toString()?.toDoubleOrNull()

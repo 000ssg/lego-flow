@@ -1,8 +1,6 @@
 package ssg.legoflow.media.sip.protocol;
 
 import ssg.legoflow.media.sip.header.SipHeaders;
-import java.io.BufferedReader;
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Queue;
@@ -46,9 +44,6 @@ public final class SipCodec {
         }
 
         try {
-            // Use the buffer for encoding
-            buf.mark(); // Mark the position for reset if needed
-            
             // Encode request line
             String requestLine = request.requestLine();
             byte[] requestLineBytes = requestLine.getBytes(StandardCharsets.UTF_8);
@@ -68,22 +63,24 @@ public final class SipCodec {
                 byte[] body = request.body();
                 // Verify we have enough capacity
                 if (buf.capacity() < headerLength + body.length) {
-                    // Reallocate a larger buffer - increase by 50% to reduce reallocations
-                    ByteBuffer newBuf = ByteBuffer.allocate(Math.max(headerLength + body.length, buf.capacity() * 3 / 2));
-                    buf.reset(); // Reset to mark
-                    newBuf.put(buf.array(), 0, headerLength); // Copy existing data
-                    buf = newBuf;
+                    // Reallocate a larger buffer - increase by 50% to reduce reallocations.
+                    // Copy from the backing array (not the buffer window) so no mark is
+                    // needed on either side: the replacement buffer has none, and a
+                    // buf.reset() on it would throw InvalidMarkException.
+                    byte[] existing = buf.array();
+                    buf = ByteBuffer.allocate(Math.max(headerLength + body.length, buf.capacity() * 3 / 2));
+                    buf.put(existing, 0, headerLength); // Copy existing data
                 }
                 buf.put(body);
                 result = new byte[buf.position()];
-                buf.reset(); // Reset position to beginning
+                buf.position(0); // Rewind for the copy-out
                 buf.get(result); // Copy to the result array
             } else {
                 result = new byte[buf.position()];
-                buf.reset(); // Reset position to beginning
+                buf.position(0); // Rewind for the copy-out
                 buf.get(result); // Copy to the result array
             }
-            
+
             return result;
         } finally {
             // Return buffer to pool if space available
@@ -110,9 +107,6 @@ public final class SipCodec {
         }
 
         try {
-            // Use the buffer for encoding
-            buf.mark(); // Mark the position for reset if needed
-            
             // Encode status line
             String statusLine = response.statusLine();
             byte[] statusLineBytes = statusLine.getBytes(StandardCharsets.UTF_8);
@@ -132,22 +126,24 @@ public final class SipCodec {
                 byte[] body = response.body();
                 // Verify we have enough capacity
                 if (buf.capacity() < headerLength + body.length) {
-                    // Reallocate a larger buffer - increase by 50% to reduce reallocations
-                    ByteBuffer newBuf = ByteBuffer.allocate(Math.max(headerLength + body.length, buf.capacity() * 3 / 2));
-                    buf.reset(); // Reset to mark
-                    newBuf.put(buf.array(), 0, headerLength); // Copy existing data
-                    buf = newBuf;
+                    // Reallocate a larger buffer - increase by 50% to reduce reallocations.
+                    // Copy from the backing array (not the buffer window) so no mark is
+                    // needed on either side: the replacement buffer has none, and a
+                    // buf.reset() on it would throw InvalidMarkException.
+                    byte[] existing = buf.array();
+                    buf = ByteBuffer.allocate(Math.max(headerLength + body.length, buf.capacity() * 3 / 2));
+                    buf.put(existing, 0, headerLength); // Copy existing data
                 }
                 buf.put(body);
                 result = new byte[buf.position()];
-                buf.reset(); // Reset position to beginning
+                buf.position(0); // Rewind for the copy-out
                 buf.get(result); // Copy to the result array
             } else {
                 result = new byte[buf.position()];
-                buf.reset(); // Reset position to beginning
+                buf.position(0); // Rewind for the copy-out
                 buf.get(result); // Copy to the result array
             }
-            
+
             return result;
         } finally {
             // Return buffer to pool if space available
@@ -290,13 +286,6 @@ public final class SipCodec {
     }
 
     /**
-     * Returns true if there is buffered data awaiting more input.
-     *
-     * @return true if the internal accumulator has remaining bytes
-     * @since 0.1.0
-     */
-
-    /**
      * Parses a complete SIP response from assembled bytes.
      */
     private SipResponse parseResponseData(byte[] data) {
@@ -338,11 +327,14 @@ public final class SipCodec {
             headers.add(prevName, prevValue.toString());
         }
         int s1 = statusLine.indexOf(' ');
+        if (s1 < 0) return null;
+        // The reason phrase is optional (RFC 3261 section 8.1): an absent or
+        // empty reason still leaves the status code unambiguous.
         int s2 = statusLine.indexOf(' ', s1 + 1);
-        if (s1 < 0 || s2 < 0) return null;
+        int codeEnd = (s2 >= 0) ? s2 : statusLine.length();
         int statusCode;
-        try { statusCode = Integer.parseInt(statusLine.substring(s1 + 1, s2).trim()); } catch (NumberFormatException e) { return null; }
-        String reason = s2 + 1 < statusLine.length() ? statusLine.substring(s2 + 1).trim() : "";
+        try { statusCode = Integer.parseInt(statusLine.substring(s1 + 1, codeEnd).trim()); } catch (NumberFormatException e) { return null; }
+        String reason = (s2 >= 0 && s2 + 1 < statusLine.length()) ? statusLine.substring(s2 + 1).trim() : "";
         return new SipResponse(SipMessage.VERSION, statusCode, reason, headers, body);
     }
 
@@ -426,51 +418,6 @@ public final class SipCodec {
         return 0;
     }
 
-    // ---- Static methods (backward compatible) ----
-
-    /**
-     * Reads and unfolds headers from a reader.
-     *
-     * <p>Handles multi-line header folding per RFC 3261 section 7.3.1:
-     * lines beginning with SP or HT are folded into the previous line.
-     */
-    private static SipHeaders readHeaders(BufferedReader reader) throws IOException {
-        var headers = new SipHeaders();
-        String previousName = null;
-        StringBuilder previousValue = null;
-
-        String line;
-        while ((line = reader.readLine()) != null && !line.isEmpty()) {
-            // Check for header folding (line starts with SP or HT)
-            if ((line.charAt(0) == ' ' || line.charAt(0) == '\t') && previousName != null) {
-                // Continuation line: append to previous header value
-                previousValue.append(' ').append(line.strip());
-                continue;
-            }
-
-            // Flush previous header
-            if (previousName != null) {
-                headers.add(previousName, previousValue.toString());
-            }
-
-            int colon = line.indexOf(':');
-            if (colon > 0) {
-                previousName = line.substring(0, colon).strip();
-                previousValue = new StringBuilder(line.substring(colon + 1).strip());
-            } else {
-                previousName = null;
-                previousValue = null;
-            }
-        }
-
-        // Flush last header
-        if (previousName != null) {
-            headers.add(previousName, previousValue.toString());
-        }
-
-        return headers;
-    }
-
     /**
      * Extracts the body from the raw data based on content length.
      */
@@ -489,21 +436,5 @@ public final class SipCodec {
         byte[] body = new byte[len];
         System.arraycopy(data, bodyStart, body, 0, len);
         return body;
-    }
-    
-    // Performance enhancement: Add optimized buffer pool management
-    private static ByteBuffer getBufferFromPool(int requiredSize) {
-        ByteBuffer buffer = BUFFER_POOL.poll();
-        if (buffer == null || buffer.capacity() < requiredSize) {
-            return ByteBuffer.allocate(requiredSize);
-        }
-        buffer.clear();
-        return buffer;
-    }
-    
-    private static void returnBufferToPool(ByteBuffer buffer) {
-        if (buffer != null && BUFFER_POOL.size() < MAX_BUFFER_POOL_SIZE) {
-            BUFFER_POOL.offer(buffer);
-        }
     }
 }

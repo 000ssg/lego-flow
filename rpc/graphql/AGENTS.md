@@ -87,5 +87,6 @@ The `graphql` module implements a GraphQL query language engine for the Lego Flo
 - Mutation execution tests: serial execution, input objects, CRUD operations
 - Validation tests: all 5 rules, valid and invalid queries, edge cases
 - DemoGraphqlAll test: comprehensive 13-section demo covering all major GraphQL features with `Results` record for programmatic verification
-- All tests use in-memory schemas (no external services required)
-- Test count: 135
+- Transport client E2E: `GraphQLHttpClientE2ETest` (JDK HttpServer on loopback answering canned GraphQL-over-HTTP responses: data / server-errors / non-object JSON / connection failure / optional parts) and `GraphQLWebSocketClientE2ETest` (a minimal scripted RFC 6455 server in the test performs the 101 handshake + unmasked text frames while the client speaks graphql-transport-ws: handshake, next/complete, error, subscription + unsubscribe, close both directions). A bare TCP close does not reliably fire the JDK client's `onClose` on Linux — send a proper close frame first.
+- All tests use in-memory schemas; transport E2E self-starts loopback servers (no external services)
+- Test count: 320 (22 files)

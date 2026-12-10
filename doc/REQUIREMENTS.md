@@ -4534,3 +4534,100 @@ non-multicast, virtual/alias, v6-only, loopback-fallback interfaces).
   enforced.
 
 See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-41 mid tier part 1 — sip and graphql raised above the 80% floor (continuation of D-40 action 2)
+
+Two more sub-80% modules taken over the floor with real tests, the same
+discipline as the quick-win batch: measured on the CI platform (temurin:25
+ubuntu container), floors ratcheted to the measured value.
+
+| Module      | Baseline | Now     | Floor  | Tests added |
+|-------------|----------|---------|--------|-------------|
+| media/sip   | 76.19 %  | 86.80 % | 0.75→0.86 | 64 (3 new files) |
+| rpc/graphql | 77.07 %  | 82.07 % | 0.75→0.82 | 85 (2 new files) |
+
+### sip (76.19 % → 86.80 %, 1447/1667)
+
+New suites:
+- `SipCodecStreamTest` (20 tests) — the stateful stream path: partial
+  header / partial body accumulation, pipelined messages in one feed
+  (request and response), compact `l` content-length framing, header
+  folding, header line without colon, unknown method, single-token
+  request line, header-only malformed messages, no Content-Length,
+  invalid status code, empty reason phrase, `encode(SipMessage)`
+  dispatch, buffer-pool reuse, and the >1 KB body reallocation path.
+- `SipServerTest` (6 tests) — the socket-branch server was at 0 %:
+  accept → read → decode → handler on a loopback-free port, decode-error
+  swallowing (non-numeric Content-Length), double start/close no-ops,
+  RST-closed client covering the connection IOException catch.
+- `SipTransportWireE2ETest` (8 tests) — two transports per protocol on
+  127.0.0.1, send → receive in both directions (TCP + UDP), double start
+  throws, TCP send to unreachable destination, close with active client,
+  oversize UDP datagram, and the in-memory transport pair.
+
+Protocol bugs found and fixed (evidence: tests fail before, pass after):
+1. **`SipCodec.encode` threw `InvalidMarkException` for any request or
+   response whose body grew the encode buffer beyond 1024 bytes** — the
+   reallocation branch replaced `buf` with a fresh buffer that had no
+   mark, and the follow-up `buf.reset()` threw. Every SDP offer, every
+   multipart body, was broken on the encode path. Fixed by copying the
+   existing bytes from the backing array (no mark needed on either side)
+   and rewinding with `position(0)`.
+2. **`SipCodec` rejected grammatically valid status lines with an empty
+   reason phrase** — `statusLine.trim()` stripped the RFC 3261 §8.1 SP
+   that precedes an (optionally empty) reason phrase, so the
+   second-space search failed and the message was dropped. The status
+   code is still unambiguous; the reason is now parsed as `""` when
+   absent.
+3. Dead code removed: unused private `readHeaders` (34 lines),
+   `getBufferFromPool`/`returnBufferToPool`, and the orphaned
+   `buf.mark()` calls — 27 executable lines the pool rewrite left
+   stranded.
+
+Test-side platform note: a wildcard local address (the no-arg transport
+constructor) is not a sendable destination — macOS throws
+`NoRouteToHostException` on a UDP send to 0.0.0.0:port — so the wire
+tests bind transports to 127.0.0.1.
+
+Residual (220 lines): the service-branch cluster
+(SipClientService/SipServerService/channel handlers ≈ 67), SipUri parse
+branches (23), AddressHeader (18), SipUserAgent (17), and a long tail —
+90-95 % territory, not the 80 % floor.
+
+### graphql (77.07 % → 82.07 %, 2083/2538)
+
+Both transport clients were at 0 %; both are now fully covered by
+wire tests against self-started loopback servers (the precedent the
+upnp tests set with JDK HttpServer):
+- `GraphQLHttpClientE2ETest` (5 tests) — data path, server errors mapped
+  to `GraphQLError`, non-object JSON body (the "Invalid JSON response"
+  branch — `JsonCodec.decodeObject` returns null for valid JSON that is
+  not a map, and throws for non-JSON, which propagates: documented,
+  left as-is), connection failure, optional operationName/variables/
+  custom headers.
+- `GraphQLWebSocketClientE2ETest` (6 tests) — a minimal scripted RFC
+  6455 server (raw socket: 101 handshake, masked client frames,
+  unmasked server frames) while the client speaks the full
+  graphql-transport-ws protocol through the JDK WebSocket: handshake +
+  pong ignore, next/complete delivery, error delivery, subscription +
+  unsubscribe, client close frame, server close, unreachable endpoint.
+  Platform note: a bare TCP close from the server does not reliably fire
+  the JDK client's `onClose` on Linux; the test sends a proper close
+  frame first.
+
+Residual (455 lines): SchemaParser (96), IntrospectionResolver (61),
+ExecutionEngine (58), GraphQLLexer (25), SchemaPrinter (24), ScalarType
+(21) — mostly parser/execution edge branches; 90-95 % territory.
+
+### Verification
+
+- sip: 227 tests green locally (macOS) and in the temurin:25 ubuntu
+  container with coverage; graphql: 320 tests green locally and in the
+  container with coverage.
+- `mvn compile` green for both modules.
+- Floors ratcheted in `build.gradle.kts` `coverageFloors` to the
+  measured values; module AGENTS.md + aggregator tables updated.
+
+See WIP.md D-41.
