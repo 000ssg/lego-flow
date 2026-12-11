@@ -430,7 +430,7 @@ val coverageFloors = mapOf(
     "auth/http-auth/spnego" to 0.80,        // 80.95 % (D-41: SPNEGO wrapper paths tested; the KDC-bound GSS exchange stays uncovered)
     "database/redis" to 0.70,               // 71.7 %
     "email/imap" to 0.92,                   // 92.49 % (D-41: session command-surface + codec/fetch parse suites, FetchHandler + InMemoryByteTransport bug fixes)
-    "iot/upnp" to 0.70,                     // 72.0 %
+    "iot/upnp" to 0.82,                     // 82.2 % (D-41: DeviceProxy/MediaRendererProxy SOAP wire suites + ControlPoint SSDP L3 E2E; FailedDevice null-message fix)
     "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)
     "media/sip" to 0.86,                    // 86.8 % (D-41: stream codec + server wire suite + transport E2E, 2 codec bug fixes)
     "messaging/amqp" to 0.82,               // 82.9 % (D-41: type-codec large forms + array shared-constructor suite, frame codec encode/lifecycle/accumulator-bounds suite, 2 codec bug fixes)

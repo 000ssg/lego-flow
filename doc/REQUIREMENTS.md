@@ -5136,3 +5136,86 @@ make the CI-mode convention mandatory).
 - Full-repo `./gradlew test` gate before the commit; Maven compile clean.
 - `service/AGENTS.md` records the empty-send guard + the full-close
   pair shape; WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 2 — upnp raised above the 80 % floor (70.84 % → 82.21 %); FailedDevice null-message fix
+
+The controlpoint package's remote surface was almost untested
+(ControlPoint 29 %, DeviceProxy 12 %, MediaRendererProxy 26 %): the
+SOAP invocation path, the control-URL resolution, and the whole SSDP
+discovery pipeline had no wire/L3 tests. Three new suites cover them.
+Measured in CI mode (temurin:25 container, `CI=true`, agent attached —
+the module's eval tests make the CI-mode convention mandatory).
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| iot/upnp | 70.84 % (2376/3354) | 82.21 % (2758/3355) | 0.70 → 0.82 | 30 (3 new suites; 458 → 488) |
+
+ControlPoint 95/327 (29 %) → 251/328 (76 %), DeviceProxy 13/101 (12 %) →
+98/101 (97 %), MediaRendererProxy 43/164 (26 %) → 152/164 (92 %).
+
+### Bugs found and fixed
+
+1. **`ControlPoint` failed-device record with a null error message
+   (upnp)** — the JDK `HttpClient` throws `ConnectException` WITHOUT a
+   message for a refused connection (repro: standalone main, Temurin 25),
+   so a device whose description URL is unreachable was recorded with
+   `FailedDevice.errorMessage == null` — the "Unrecognized" UI category
+   had nothing to show. `fetchAndRegisterDevice` now falls back to the
+   exception class name when `e.getMessage()` is null.
+
+### New suites
+
+- `DeviceProxySoapTest` (9, loopback wire, no gate) — the remote
+  `invokeAction` surface against a self-started SOAP endpoint: success
+  output parsing, the fault branch (SOAP fault 401 → exception with the
+  fault text), the transport-error branch (refused connection), service
+  resolution by id / type URN / short form / not-found (with the
+  available-services list), all four control-URL resolution arms
+  (relative, slash-less base, absolute path, absolute URL), the lazy
+  description-parse arms (null / empty / malformed XML), the message-log
+  captures, equals/hashCode/toString.
+- `MediaRendererProxyRemoteTest` (10, loopback wire, no gate) — every
+  typed remote method drives a recorded SOAP action: `playItem`
+  (SetAVTransportURI with DIDL-Lite metadata — the extension and
+  mime= query inference arms — then Play), play/pause/stop/seek/next/
+  previous, the volume/mute round trip, the "action unavailable"
+  fallbacks (UPnP fault 606 → -1/false), GetTransportInfo/
+  GetPositionInfo/GetMediaInfo output parsing, `inferMimeType`
+  (query parameter + the full extension table + unknown → null), the
+  remote no-op `subscribeTransportEvents`.
+- `ControlPointSsdpE2ETest` (11, L3 — REAL multicast on
+  239.255.255.250:1900 between a device-side `SsdpService` and a
+  `ControlPoint(iface)`, loopback HTTP for the description XML; gated
+  like `SsdpServiceBranchE2ETest`: no multicast IPv4 interface or a
+  held :1900 → skip). Covers the discovery pipeline the unit tests
+  cannot reach: `handleSsdpEvent` dispatch, USN→UDN extraction,
+  description fetch + classification, the multi-service arms (renderer
+  + ContentDirectory → secondary server proxy; server + AVTransport →
+  secondary renderer proxy; generic + ContentDirectory / + AVTransport),
+  embedded devices (a child whose UDN equals the parent's is skipped
+  and must not overwrite the parent's cache entry), the UDN-alias key
+  (SSDP UDN ≠ description UDN → dedupe in `getDevices`, alias-key
+  removal), the failed-device record + refresh retry, the
+  SearchReceived log arm (the CP's own M-SEARCH loops back through the
+  joined group), and the idempotent stop/close. The M-SEARCH 200-OK
+  response arm is deliberately untested: the unsolicited unicast to
+  (hostIp, 1900) is delivered by the kernel to ONE of the co-located
+  :1900 sockets (a kernel property, not a branch property — pinned in
+  `SsdpServiceBranchE2ETest`).
+
+**Findings (no code change)**: a child device WITHOUT a UDN cannot
+reach `registerEmbeddedDevices`' UDN-less arm through a fetched
+description — `DeviceDescription.parseXml` rejects UDN-less nested
+devices ("Missing required field: UDN") before the control point sees
+them (the arm is defensive; noted in the E2E javadoc).
+
+### Verification
+
+- `:lego-flow-upnp:test`: 488/488 green (local, incl. the L3 E2E).
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 82.21 % line (2758/3355).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `iot/upnp/AGENTS.md` records the FailedDevice fix + the new suites;
+  WIP.md D-41.

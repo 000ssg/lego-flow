@@ -1,0 +1,470 @@
+package ssg.legoflow.upnp.controlpoint;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import ssg.legoflow.upnp.ssdp.SsdpService;
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+
+/**
+ * L3 E2E for the socket-branch {@link ControlPoint}: REAL multicast SSDP
+ * on 239.255.255.250:1900 (loopback ON) between a device-side
+ * {@link SsdpService} (NOTIFY alive/byebye, M-SEARCH) and a
+ * {@code ControlPoint(iface)} on the same host, with the device
+ * description XML fetched over loopback HTTP. Covers the whole
+ * discovery pipeline that the unit tests cannot reach:
+ * {@code handleSsdpEvent} dispatch, the USN→UDN extraction, the
+ * description fetch/classification, the multi-service and embedded-device
+ * registration, the UDN-alias dedupe, the failed-device record +
+ * refresh retry, the SearchReceived log arm, and the stop/close
+ * teardown of the SSDP service.
+ *
+ * <p>The identities are unique per test instance (random UUIDs) so real
+ * UPnP stacks on the network cannot answer for us. Skipped (not failed)
+ * where the environment cannot run it: no multicast-capable IPv4
+ * interface, or port 1900 held by the host's own UPnP stack — the same
+ * gate as {@code SsdpServiceBranchE2ETest}. The M-SEARCH 200-OK response
+ * leg is deliberately not asserted: it is an unsolicited unicast to
+ * (hostIp, 1900) and the kernel delivers it to ONE of the co-located
+ * :1900 sockets (a kernel property, not a branch property — see that
+ * test's javadoc). Group delivery (NOTIFY, byebye, M-SEARCH) reaches
+ * every joined :1900 socket and IS asserted.
+ */
+@Timeout(90)
+class ControlPointSsdpE2ETest {
+
+    private static final String SERVER_ID = "LegoFlow/0.2";
+    private static final int MAX_AGE = 1800;
+
+    private final UUID id = UUID.randomUUID();
+    private final String nt = "upnp:legoflow-cp-e2e-" + id;
+
+    private NetworkInterface iface;
+    private SsdpService device;
+    private ControlPoint cp;
+    private HttpServer server;
+
+    @BeforeEach
+    void startRig() throws IOException {
+        var iface = multicastIface();
+        Assumptions.assumeTrue(iface != null,
+                "no multicast-capable IPv4 interface (e.g. Windows) — SSDP E2E skipped");
+        // Probe :1900 before wiring anything: the host's own UPnP stack
+        // (ControlCenter & co.) can hold the port.
+        var probe = new SsdpService(iface);
+        probe.start();
+        probe.close();
+        this.iface = iface;
+
+        device = new SsdpService(iface);
+        device.start();
+
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            var bytes = descriptionFor(exchange.getRequestURI().getPath())
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/xml; charset=\"UTF-8\"");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        server.start();
+
+        cp = new ControlPoint(iface);
+        cp.getMessageLog().setEnabled(true);
+        cp.start();
+    }
+
+    @AfterEach
+    void stopRig() {
+        if (cp != null) {
+            try { cp.close(); } catch (Exception ignored) {}
+        }
+        if (device != null) {
+            try { device.close(); } catch (IOException ignored) {}
+        }
+        if (server != null) server.stop(0);
+    }
+
+    private String location(String path) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + path;
+    }
+
+    private String usn(String suffix) {
+        return "uuid:cp-e2e-" + suffix + "-" + id + "::" + nt;
+    }
+
+    /** Three advertises — per-datagram loss is normal, the latch waits for the first. */
+    private void announce(String path, String usn) throws IOException {
+        var loc = location(path);
+        for (int i = 0; i < 3; i++) {
+            device.advertise(loc, nt, usn, SERVER_ID, MAX_AGE);
+        }
+    }
+
+    private CountDownLatch awaitUdn(String udn) {
+        var latch = new CountDownLatch(1);
+        cp.addDeviceListener(new DeviceListener() {
+            @Override
+            public void onDeviceAdded(DeviceProxy d) {
+                if (d.getUdn().equals(udn)) latch.countDown();
+            }
+
+            @Override
+            public void onDeviceRemoved(DeviceProxy d) {
+                if (d.getUdn().equals(udn)) latch.countDown();
+            }
+        });
+        return latch;
+    }
+
+    @Test
+    void notifyAliveDiscoversAMediaServer() throws Exception {
+        var udn = "uuid:cp-e2e-server-" + id;
+        var latch = awaitUdn(udn);
+        announce("/server.xml", usn("server"));
+
+        assertThat(latch.await(30, TimeUnit.SECONDS))
+                .describedAs("NOTIFY alive → description fetch → proxy must land")
+                .isTrue();
+        var servers = cp.discoverMediaServers();
+        assertThat(servers).hasSize(1);
+        var proxy = servers.getFirst();
+        assertThat(proxy.getFriendlyName()).isEqualTo("Rig Server");
+        assertThat(proxy.getDeviceType()).isEqualTo("urn:schemas-upnp-org:device:MediaServer:1");
+        assertThat(proxy.getBaseUrl().toString()).isEqualTo(location("") + "/");
+        assertThat(cp.getDevices()).contains(proxy);
+    }
+
+    @Test
+    void twoServiceUsnsForOneUdnRegisterOnce() throws Exception {
+        var udn = "uuid:cp-e2e-renderer-" + id;
+        var latch = awaitUdn(udn);
+        // A renderer announces every service USN — same UDN, extra datagrams.
+        announce("/renderer.xml", usn("renderer"));
+        var serviceUsn = udn + "::urn:schemas-upnp-org:service:AVTransport:1";
+        device.advertise(location("/renderer.xml"), nt, serviceUsn, SERVER_ID, MAX_AGE);
+
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        var renderers = cp.discoverMediaRenderers();
+        assertThat(renderers)
+                .as("duplicate USNs for one UDN must register the proxy once")
+                .hasSize(1);
+        assertThat(renderers.getFirst().getFriendlyName()).isEqualTo("Rig Renderer");
+        // Multi-service device: a renderer that also offers ContentDirectory
+        // is additionally registered as a media server.
+        assertThat(cp.discoverMediaServers()).hasSize(1);
+    }
+
+    @Test
+    void mediaServerWithAvTransportGetsASecondaryRenderer() throws Exception {
+        var udn = "uuid:cp-e2e-savt-" + id;
+        var latch = awaitUdn(udn);
+        announce("/server-avt.xml", usn("savt"));
+
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(cp.discoverMediaServers()).hasSize(1);
+        var renderers = cp.discoverMediaRenderers();
+        assertThat(renderers).hasSize(1);
+        assertThat(renderers.getFirst().getFriendlyName()).isEqualTo("Rig Server AVT (Renderer)");
+    }
+
+    @Test
+    void genericDeviceWithContentDirectoryRegisteredAsServer() throws Exception {
+        var udn = "uuid:cp-e2e-gcd-" + id;
+        var latch = awaitUdn(udn);
+        announce("/generic-cd.xml", usn("gcd"));
+
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(cp.discoverMediaServers()).hasSize(1);
+        assertThat(cp.discoverMediaRenderers()).isEmpty();
+        assertThat(cp.getDevices()).hasSize(1);
+    }
+
+    @Test
+    void genericDeviceWithAvTransportRegisteredAsRenderer() throws Exception {
+        var udn = "uuid:cp-e2e-gavt-" + id;
+        var latch = awaitUdn(udn);
+        announce("/generic-avt.xml", usn("gavt"));
+
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(cp.discoverMediaRenderers()).hasSize(1);
+        assertThat(cp.discoverMediaServers()).isEmpty();
+        assertThat(cp.getDevices()).hasSize(1);
+    }
+
+    @Test
+    void embeddedDevicesRegisterUnderTheirOwnUdns() throws Exception {
+        // Note: a child WITHOUT a UDN cannot be exercised through this
+        // path — DeviceDescription.parseXml rejects UDN-less devices
+        // ("Missing required field: UDN"), so the UDN-less arm of
+        // registerEmbeddedDevices is unreachable via a fetched description.
+        var parentUdn = "uuid:cp-e2e-parent-" + id;
+        var childUdn = "uuid:cp-e2e-child-1-" + id;
+        var latch = new CountDownLatch(2); // parent + child-1
+        cp.addDeviceListener(new DeviceListener() {
+            @Override
+            public void onDeviceAdded(DeviceProxy d) {
+                if (d.getUdn().equals(parentUdn) || d.getUdn().equals(childUdn)) {
+                    latch.countDown();
+                }
+            }
+
+            @Override
+            public void onDeviceRemoved(DeviceProxy d) {
+            }
+        });
+        announce("/embedded.xml", usn("parent"));
+
+        assertThat(latch.await(30, TimeUnit.SECONDS))
+                .describedAs("parent + child-1 must both register")
+                .isTrue();
+        var udns = cp.getDevices().stream().map(DeviceProxy::getUdn).toList();
+        assertThat(udns).contains(parentUdn, childUdn);
+        // The child whose UDN equals the parent's is skipped (already
+        // cached) — it must not overwrite the parent's cache entry.
+        var parent = cp.getDevices().stream()
+                .filter(d -> d.getUdn().equals(parentUdn)).findFirst().orElseThrow();
+        assertThat(parent.getFriendlyName()).isEqualTo("Rig Parent");
+    }
+
+    @Test
+    void udnMismatchRegistersAnAliasKeyAndRemovesBoth() throws Exception {
+        var ssdpUdn = "uuid:cp-e2e-ssdp-" + id;
+        var descUdn = "uuid:cp-e2e-desc-" + id;
+        var latch = awaitUdn(descUdn);
+        announce("/alias.xml", usn("ssdp"));
+
+        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        // The proxy is cached under BOTH UDNs but deduplicated in getDevices.
+        assertThat(cp.getDevices()).hasSize(1);
+        assertThat(cp.getDevices().getFirst().getUdn()).isEqualTo(descUdn);
+
+        var removed = new CountDownLatch(1);
+        cp.addDeviceListener(new DeviceListener() {
+            @Override
+            public void onDeviceAdded(DeviceProxy d) {
+            }
+
+            @Override
+            public void onDeviceRemoved(DeviceProxy d) {
+                removed.countDown();
+            }
+        });
+        cp.removeDevice(ssdpUdn); // remove via the alias key
+        assertThat(removed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(cp.getDevices()).as("the alias key removal drops every entry").isEmpty();
+    }
+
+    @Test
+    void fetchFailureIsRecordedAndRefreshClearsIt() throws Exception {
+        int deadPort;
+        try (var probe = new ServerSocket(0)) {
+            deadPort = probe.getLocalPort();
+        }
+        var usn = usn("fail");
+        var loc = "http://127.0.0.1:" + deadPort + "/nope.xml";
+        for (int i = 0; i < 3; i++) {
+            device.advertise(loc, nt, usn, SERVER_ID, MAX_AGE);
+        }
+
+        // The fetch runs on a virtual thread — poll the failure record.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (cp.getFailedDevices().isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertThat(cp.getFailedDevices())
+                .describedAs("an unreachable description must be recorded, not lost")
+                .hasSize(1);
+        var failed = cp.getFailedDevices().getFirst();
+        assertThat(failed.udn()).isEqualTo("uuid:cp-e2e-fail-" + id);
+        assertThat(failed.location()).isEqualTo(loc);
+        assertThat(failed.errorMessage()).isNotNull();
+        assertThat(failed.responseText()).isNull(); // the HTTP leg itself failed
+
+        cp.refresh(); // clears failed + pending so a retry is possible
+        assertThat(cp.getFailedDevices()).isEmpty();
+        assertThat(cp.isRunning()).isTrue();
+    }
+
+    @Test
+    void notifyByebyeRemovesTheDevice() throws Exception {
+        // The USN carries the SSDP UDN ("bye"); the description XML carries
+        // the SERVER UDN. The proxy is registered under the description UDN
+        // with the SSDP UDN as an alias — and the byebye's DeviceLost
+        // resolves the SSDP UDN, exercising the alias-key removal.
+        var ssdpUdn = "uuid:cp-e2e-bye-" + id;
+        var udn = "uuid:cp-e2e-server-" + id; // the UDN the proxy carries
+        var addedLatch = awaitUdn(udn);
+        announce("/server.xml", usn("bye"));
+        assertThat(addedLatch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(cp.getDevices()).hasSize(1);
+
+        var removed = new CountDownLatch(1);
+        cp.addDeviceListener(new DeviceListener() {
+            @Override
+            public void onDeviceAdded(DeviceProxy d) {
+            }
+
+            @Override
+            public void onDeviceRemoved(DeviceProxy d) {
+                if (d.getUdn().equals(udn)) removed.countDown();
+            }
+        });
+        device.sendByebye(nt, usn("bye")); // USN → ssdpUdn → alias removal
+        assertThat(removed.await(30, TimeUnit.SECONDS))
+                .describedAs("NOTIFY byebye must remove the device and notify")
+                .isTrue();
+        assertThat(cp.getDevices()).isEmpty();
+    }
+
+    @Test
+    void receivedMsearchIsLogged() throws Exception {
+        // The CP's own M-SEARCH (refresh) loops back through the joined
+        // group; the SearchReceived arm must log it.
+        cp.refresh();
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        AtomicReference<String> entry = new AtomicReference<>();
+        while (entry.get() == null && System.nanoTime() < deadline) {
+            entry.set(cp.getMessageLog().getEntries().stream()
+                    .filter(e -> e.protocol().equals("SSDP") && e.summary().contains("M-SEARCH (ST="))
+                    .map(e -> e.summary()).findFirst().orElse(null));
+            if (entry.get() == null) Thread.sleep(100);
+        }
+        assertThat(entry.get())
+                .describedAs("the SearchReceived arm logs the incoming M-SEARCH")
+                .isNotNull();
+    }
+
+    @Test
+    void stopAndCloseAreIdempotent() {
+        cp.stop();
+        assertThat(cp.isRunning()).isFalse();
+        assertThatCode(cp::stop).doesNotThrowAnyException();
+        assertThatCode(cp::close).doesNotThrowAnyException();
+    }
+
+    /** Per-run descriptions: the UDNs embed the instance UUID. */
+    private String descriptionFor(String path) {
+        var udn = "uuid:cp-e2e-" + switch (path) {
+            case "/server.xml" -> "server";
+            case "/renderer.xml" -> "renderer";
+            case "/server-avt.xml" -> "savt";
+            case "/generic-cd.xml" -> "gcd";
+            case "/generic-avt.xml" -> "gavt";
+            case "/embedded.xml" -> "parent";
+            case "/alias.xml" -> "desc";
+            default -> "unknown";
+        } + "-" + id;
+
+        var serviceList = switch (path) {
+            case "/renderer.xml" ->
+                    services("AVTransport:1", "urn:upnp-org:serviceId:AVTransport", "avt/control")
+                    + services("ContentDirectory:1", "urn:upnp-org:serviceId:ContentDirectory", "cd/control");
+            case "/server-avt.xml", "/generic-avt.xml" ->
+                    services("AVTransport:1", "urn:upnp-org:serviceId:AVTransport", "avt/control");
+            default ->
+                    services("ContentDirectory:1", "urn:upnp-org:serviceId:ContentDirectory", "cd/control");
+        };
+
+        var deviceType = switch (path) {
+            case "/renderer.xml" -> "urn:schemas-upnp-org:device:MediaRenderer:1";
+            case "/server-avt.xml" -> "urn:schemas-upnp-org:device:MediaServer:1";
+            case "/generic-cd.xml", "/generic-avt.xml" -> "urn:device:rig:1";
+            default -> "urn:schemas-upnp-org:device:MediaServer:1";
+        };
+
+        var friendlyName = switch (path) {
+            case "/server.xml" -> "Rig Server";
+            case "/renderer.xml" -> "Rig Renderer";
+            case "/server-avt.xml" -> "Rig Server AVT";
+            case "/generic-cd.xml" -> "Rig Generic";
+            case "/generic-avt.xml" -> "Rig Generic AVT";
+            case "/embedded.xml" -> "Rig Parent";
+            case "/alias.xml" -> "Rig Alias";
+            default -> "Rig Unknown";
+        };
+
+        var deviceList = "/embedded.xml".equals(path)
+                ? """
+                  <deviceList>
+                  <device>
+                  <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+                  <friendlyName>Child One</friendlyName>
+                  <UDN>uuid:cp-e2e-child-1-%s</UDN>
+                  </device>
+                  <device>
+                  <deviceType>urn:device:rig:1</deviceType>
+                  <friendlyName>Child Dup</friendlyName>
+                  <UDN>%s</UDN>
+                  </device>
+                  </deviceList>
+                  """.formatted(id, udn)
+                : "";
+
+        return """
+                <?xml version="1.0"?>
+                <root xmlns="urn:schemas-upnp-org:device-1-0">
+                <specVersion><major>1</major><minor>0</minor></specVersion>
+                <device>
+                <deviceType>%s</deviceType>
+                <friendlyName>%s</friendlyName>
+                <manufacturer>Rig</manufacturer>
+                <modelName>Rig</modelName>
+                <UDN>%s</UDN>
+                <serviceList>
+                %s
+                </serviceList>
+                %s
+                </device>
+                </root>
+                """.formatted(deviceType, friendlyName, udn, serviceList, deviceList);
+    }
+
+    private static String services(String type, String serviceId, String controlUrl) {
+        return """
+                <service>
+                <serviceType>urn:schemas-upnp-org:service:%s</serviceType>
+                <serviceId>%s</serviceId>
+                <SCPDURL>/s.xml</SCPDURL>
+                <controlURL>%s</controlURL>
+                <eventSubURL>/s/event</eventSubURL>
+                </service>
+                """.formatted(type, serviceId, controlUrl);
+    }
+
+    /** A multicast-capable, up, non-loopback interface with an IPv4 address. */
+    private static NetworkInterface multicastIface() throws SocketException {
+        var ifaces = NetworkInterface.getNetworkInterfaces();
+        while (ifaces.hasMoreElements()) {
+            var ni = ifaces.nextElement();
+            if (!ni.isUp() || ni.isLoopback() || !ni.supportsMulticast()) {
+                continue;
+            }
+            var addresses = ni.getInetAddresses();
+            while (addresses.hasMoreElements()) {
+                if (addresses.nextElement() instanceof Inet4Address i4
+                        && !i4.isLoopbackAddress()) {
+                    return ni;
+                }
+            }
+        }
+        return null;
+    }
+}
