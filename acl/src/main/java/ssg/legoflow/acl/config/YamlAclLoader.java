@@ -32,49 +32,64 @@ public final class YamlAclLoader {
 
         // Domain config
         var domain = (LinkedHashMap) doc.get("domain");
+        if (domain == null) throw new IllegalArgumentException("Missing required section: domain");
         builder.name((String) domain.get("name"));
-        builder.keySize((int) domain.getOrDefault("keySize", 2048));
-        builder.validityYears((long) domain.getOrDefault("validityYears", 10));
+        // parseScalar returns Long for numbers — unbox through Number, an (int)/(long)
+        // cast on a Long would throw ClassCastException.
+        builder.keySize(((Number) domain.getOrDefault("keySize", 2048)).intValue());
+        builder.validityYears(((Number) domain.getOrDefault("validityYears", 10)).longValue());
         if (Boolean.TRUE.equals(domain.get("withCerts"))) builder.withCerts();
 
         // Roles
-        for (var r : (List) domain.get("roles")) {
-            var role = (LinkedHashMap) r;
-            var name = (String) role.get("name");
-            var perms = toSet(role.get("permissions"));
-            builder.role(name, perms.isEmpty() ? null : perms);
+        var roleList = (List<?>) domain.get("roles");
+        if (roleList != null) {
+            for (var r : roleList) {
+                var role = (LinkedHashMap) r;
+                var name = (String) role.get("name");
+                var perms = toSet(role.get("permissions"));
+                builder.role(name, perms.isEmpty() ? null : perms);
+            }
         }
 
         // Groups
-        for (var g : (List) domain.get("groups")) {
-            var group = (LinkedHashMap) g;
-            var name = (String) group.get("name");
-            var roles = toSet(group.get("roles"));
-            var members = toSet(group.get("members"));
-            builder.group(name, roles, members, null);
+        var groupList = (List<?>) domain.get("groups");
+        if (groupList != null) {
+            for (var g : groupList) {
+                var group = (LinkedHashMap) g;
+                var name = (String) group.get("name");
+                var roles = toSet(group.get("roles"));
+                var members = toSet(group.get("members"));
+                builder.group(name, roles, members, null);
+            }
         }
 
         // ACLs
-        for (var a : (List) domain.get("acls")) {
-            var acl = (LinkedHashMap) a;
-            var name = (String) acl.get("name");
-            var uri = (String) acl.get("uri");
-            var desc = acl.get("description") != null ? acl.get("description").toString() : null;
-            var control = AclRule.Control.valueOf(acl.getOrDefault("control", "ALLOW").toString());
-            var level = AclRule.AccessLevel.valueOf(acl.getOrDefault("accessLevel", "READ").toString());
-            var aRoles = toSet(acl.get("roles"));
-            if (aRoles.isEmpty()) builder.acl(name, uri, desc, control, level);
-            else builder.acl(name, uri, desc, control, level, aRoles);
+        var aclList = (List<?>) domain.get("acls");
+        if (aclList != null) {
+            for (var a : aclList) {
+                var acl = (LinkedHashMap) a;
+                var name = (String) acl.get("name");
+                var uri = (String) acl.get("uri");
+                var desc = acl.get("description") != null ? acl.get("description").toString() : null;
+                var control = AclRule.Control.valueOf(acl.getOrDefault("control", "ALLOW").toString());
+                var level = AclRule.AccessLevel.valueOf(acl.getOrDefault("accessLevel", "READ").toString());
+                var aRoles = toSet(acl.get("roles"));
+                if (aRoles.isEmpty()) builder.acl(name, uri, desc, control, level);
+                else builder.acl(name, uri, desc, control, level, aRoles);
+            }
         }
 
         // Users
-        for (var u : (List) domain.get("users")) {
-            var user = (LinkedHashMap) u;
-            var username = (String) user.get("username");
-            var password = (String) user.get("password");
-            var roles = toSet(user.get("roles"));
-            var groups = toSet(user.get("groups"));
-            builder.user(username, password, roles, groups, null);
+        var userList = (List<?>) domain.get("users");
+        if (userList != null) {
+            for (var u : userList) {
+                var user = (LinkedHashMap) u;
+                var username = (String) user.get("username");
+                var password = (String) user.get("password");
+                var roles = toSet(user.get("roles"));
+                var groups = toSet(user.get("groups"));
+                builder.user(username, password, roles, groups, null);
+            }
         }
 
         return builder.build();
@@ -146,11 +161,15 @@ public final class YamlAclLoader {
                     }
                 }
             }
-            // Key: value
-            else if (valuePart.contains(": ")) {
-                var kv = valuePart.split(": ", 2);
-                var key = kv[0].trim();
-                var val = kv[1].trim();
+            // Key: value — the value may be EMPTY ("key:" with nothing after the
+            // colon), introducing a nested block or list on the following indented
+            // lines. The old check required ": " (colon + space), so empty-value
+            // keys — the only way the parser ever saw a nested structure — were
+            // silently dropped and every non-flat document parsed to nothing.
+            else if (valuePart.contains(":")) {
+                var colon = valuePart.indexOf(':');
+                var key = valuePart.substring(0, colon).trim();
+                var val = valuePart.substring(colon + 1).trim();
                 if (val.isEmpty()) {
                     // Nested block or list
                     if (i + 1 < lines.size()) {

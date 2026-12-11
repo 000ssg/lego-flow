@@ -426,7 +426,7 @@ tasks.register("jacocoAggregateReportOnly", JacocoAggregateReportTask::class) {
 // leaves room to climb toward the 80 % uniform target (desired 90-95 %).
 // Override any floor for tuning: -PcoverageFloorOverride=0.90
 val coverageFloors = mapOf(
-    "acl" to 0.50,                          // 51.5 %
+    "acl" to 0.89,                          // 89.1 % (D-41: config-package loader contract suites — Json/Properties/Xml/Yaml; the JSON loader parsed its documented schema as positional Lists (never worked), the XML attr() off-by-one dropped the first character of every attribute, the YAML parser dropped every empty-value key so no nested document ever parsed, the YAML keySize (int) cast CCE'd on a Long; User/Group membership made bidirectional)
     "auth/http-auth/spnego" to 0.80,        // 80.95 % (D-41: SPNEGO wrapper paths tested; the KDC-bound GSS exchange stays uncovered)
     "database/redis" to 0.70,               // 71.7 %
     "email/imap" to 0.92,                   // 92.49 % (D-41: session command-surface + codec/fetch parse suites, FetchHandler + InMemoryByteTransport bug fixes)

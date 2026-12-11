@@ -5219,3 +5219,97 @@ them (the arm is defensive; noted in the E2E javadoc).
 - Full-repo `./gradlew test` gate before the commit; Maven compile clean.
 - `iot/upnp/AGENTS.md` records the FailedDevice fix + the new suites;
   WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 3 — acl raised above the 80 % floor (51.55 % → 89.14 %); three of the four config loaders fixed (they had never executed)
+
+The acl `config` package — four hand-rolled parsers (JSON, YAML, XML,
+Properties) — had **zero coverage**: the loaders had never been executed by
+the test suite. Measured in CI mode (temurin:25 container, `CI=true`):
+51.55 % line (516/1001), config package 0/400.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| acl | 51.55 % (516/1001) | 89.14 % (903/1013) | 0.50 → 0.89 | 24 (4 new suites; 105 → 129) |
+
+Config package 0/400 → 372/406 (91.6 %): PropertiesAclLoader 51/51 (100 %),
+JsonAclLoader 105/108 (97.2 %), XmlAclLoader 81/90 (90.0 %),
+YamlAclLoader 135/157 (86.0 % — residual is the minimal parser's defensive
+multi-line list branch + the unused `lastKey` helper). model: User 44/49,
+Group 20/25 (both changed by the membership fix below).
+
+### Bugs found and fixed (three of the four loaders could not parse their documented format)
+
+1. **`JsonAclLoader.parseJson` read its documented schema as positional
+   Lists** — the manual parser returns `Map`s for objects, but the loader
+   cast `obj.get("domain")` to a `List` and read `domainObj.get(0)`/`get(1)`,
+   and the same for every roles/groups/acls/users item — a
+   `ClassCastException` on any input matching the documented schema.
+   `parseJson` is rewritten for the documented shape: a nested object for
+   `domain`, arrays of objects for the sections, `Number` unboxing for
+   keySize/validityYears (the parser yields `Long`), only the `domain`
+   section required. The tokenizer is now quote-aware — a comma, bracket or
+   brace inside a quoted string no longer splits the token or moves the
+   nesting depth.
+2. **`XmlAclLoader.SimpleXmlParser.attr()` off-by-one** — the space-preceded
+   branch (the one well-formed XML always hits) skipped
+   `key.length() + 3` instead of `+ 2` past the key start: EVERY attribute
+   value silently lost its first character (`name="Test"` → `"est"`,
+   `keySize="2048"` → `48`, a user password `"admin"` → `"dmin"`). Both
+   branches now land exactly on the key start before skipping `key="`.
+3. **`YamlAclLoader.parseBlock` dropped every empty-value key** — the branch
+   matched `contains(": ")` (colon + space), so `domain:`, `roles:`,
+   `users:` — the very lines that introduce a nested block or list — were
+   silently ignored and every non-flat document parsed to nothing (then a
+   `ClassCastException` at the `(LinkedHashMap) doc.get("domain")` cast).
+   The branch now matches `contains(":")` and splits on the FIRST colon
+   (scalar values may contain colons). Also: an explicit `keySize` was
+   unboxed through `(int)` on a `Long` (`parseScalar` yields `Long`) — a
+   `ClassCastException` whenever the field was present; now through
+   `Number`. Missing sections are now tolerated like in the other loaders
+   (they NPE'd on the raw cast).
+4. **The `User`↔`Group` association was one-directional and duplicated** —
+   `User.joinGroup` added the group to the user's `memberOfGroups` (a
+   `CopyOnWriteArrayList`) and nothing ever added the user to
+   `Group.members`, so `Group.members()` was ALWAYS empty (a dead accessor)
+   while the domain builder's user-side and group-side wiring passed added
+   the SAME group to the List twice. `joinGroup`/`leaveGroup` are now
+   bidirectional (`Group.addMember`, idempotent) and `memberOfGroups` is a
+   Set.
+
+### New suites (24 tests)
+
+- `JsonAclLoaderTest` (6) — the full documented schema (roles with
+  permission sets, a group with roles + member, four ACLs incl. a
+  DENY-over-ALLOW pair on the same URI, users with password hashing and
+  role/group wiring), end-to-end `isAllowed` (ALLOW/ALL grant, DENY
+  precedence, uncovered access level, no match), a comma INSIDE a string
+  description (quote-aware tokenizer regression), defaults (control ALLOW /
+  level READ, empty permission sets, omitted sections), missing domain
+  section → IAE, withCerts (CA + one signed cert per user),
+  load(File)/load(Path).
+- `PropertiesAclLoaderTest` (8) — the full javadoc format, builder defaults,
+  `load(Properties)`, the three `require` error branches (domain.name,
+  `<acl>.uri`, `<user>.password` → IAE naming the missing key), withCerts,
+  loadFile/loadPath.
+- `XmlAclLoaderTest` (4) — the full nested document with CHARACTER-EXACT
+  attribute assertions (the off-by-one regression guard: domain name,
+  permission strings, and `checkPassword("admin")` — which fails if the
+  password was read as `"dmin"`), defaults (ALLOW/READ/null description/
+  empty roles; a role without a permissions attribute), withCerts,
+  load(File)/load(Path).
+- `YamlAclLoaderTest` (6) — the full nested document (the minimal parser's
+  supported subset: block mappings, list items with continuation keys,
+  scalar items; multi-value fields are single scalars), an explicit numeric
+  keySize/validityYears (the CCE regression), omitted domain fields →
+  builder defaults, missing domain section → IAE, a stray top-level
+  `- key: value` item is tolerated, withCerts, load(File)/load(Path).
+
+### Verification
+
+- `:lego-flow-acl:test`: 129/129 green (local).
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 89.14 % line (903/1013).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `acl/AGENTS.md` records the loader fixes + the new suites; WIP.md D-41.
