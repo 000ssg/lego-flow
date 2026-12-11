@@ -5054,3 +5054,85 @@ already compliant.
   follow-up note is closed); WIP.md D-42.
 
 See WIP.md D-42.
+
+## 2026-12-11: D-41 heavy tier part 1 — service raised above the 80 % floor (70.03 % → 81.64 %); InMemoryByteHeadBuffer empty-send guard fix
+
+The channel package's generic surface (BufferPool, InMemoryByteHeadBuffer,
+PipelineTransport, TransportStreamAdapter, WireCaptureInterceptor,
+TcpServer/TcpClient, the InMemoryTransport pair) and the TLS pipeline
+transport had no contract suites; the new suites cover them. One latent
+bug found in the kafka/nats/xmpp transport base. Measured in CI mode
+(temurin:25 container, `CI=true`, agent attached — the module's eval tests
+make the CI-mode convention mandatory).
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| service | 70.03 % (1804/2576) | 81.64 % (2104/2577) | 0.65 → 0.81 | 61 (9 new suites; 396 → 457) |
+
+### Bugs found and fixed
+
+1. **`InMemoryByteHeadBuffer.send()` empty-buffer ambiguity (service —
+   the kafka/nats/xmpp base)** — the same latent bug D-41 fixed in
+   `InMemoryByteTransport`: a zero-length send enqueued one empty buffer,
+   which `receiveWithTimeout` treats as the close poison marker → a
+   spurious EOF on an open connection. Verified kafka/nats/xmpp have no
+   deliberate empty sends; the guard makes a zero-length send a no-op
+   (pinned by `emptySendEnqueuesNothing`).
+
+### New suites
+
+- `BufferPoolTest` (14) — named-pool validation, allocation sizing
+  (≥1 KB), zero-capacity empty buffer, same-instance-reuse-cleared, the
+  100-buffer pool cap (discarded beyond), null/unknown-name handling,
+  metrics (gets/allocs/hits/pooled/hitRatio/reset), accessors, an 8×200
+  virtual-thread concurrency smoke on DEFAULT_POOL.
+- `InMemoryByteHeadBufferTest` (11) — the defining head-buffer property
+  (a partially-read buffer stays at the HEAD, so its remainder drains
+  before any later send), FIFO multi-buffer order, timeout-while-open is
+  not EOF, close delivers data-then-EOF / wakes a parked reader /
+  interrupts to -1 / idempotent, send-after-close ignored, send copies,
+  the empty-send no-op.
+- `PipelineTransportTest` (10) — over a `FakeChannel`
+  (queue-backed `DataChannel`, no selector): send-through, a write
+  IOException closes the transport, send-after-close ignored,
+  receive returns inbound data, zero-read starts the background reader
+  which closes on channel EOF, read IOException closes + -1, idempotent
+  close, isOpen reflects channel state, getChannel.
+- `SslPipelineByteTransportTest` (5) — loopback E2E of the production TLS
+  pipeline: two transports over non-blocking socket channels driven by
+  manual pumps (read → onRead → onWrite; a blocking read would park both
+  pumps before the client hello ever leaves — the handshake gate times
+  out). Handshake completes both ways + plaintext round-trip in both
+  directions, send-before-handshake throws, flushHandshake times out
+  against a silent peer (silence is not a TLS failure), a garbage record
+  (content type 0x7F) latches the failure and surfaces from onRead/send.
+- `TcpServerTest` (6) — bind/dispatch/echo on loopback, double-start
+  guard, idempotent stop, close stops accepting, getPort before/after
+  start, the accept loop survives a client close.
+- `TcpClientTest` (3) — connect/connectChannel on loopback with the
+  remote-port check, connection-refused on a closed port for both.
+- `TransportStreamAdapterTest` (5) — stream/channel accessors, byte
+  round-trips both ways over the channels, close closes the socket,
+  constructor rejects a closed socket.
+- `WireCaptureInterceptorTest` (4) — captures both directions of a loopback
+  pair (direction/connection/data/timestamp, reader position untouched),
+  getEntries is an unmodifiable copy, size/clear.
+- `InMemoryTransportPairTest` (3) — the generic service pair: both
+  directions with NONE (synchronous) semantics, the DEFAULT-async
+  data-then-EOF order (D-41), direction independence with a 4 KB send.
+  Documents the pair's full-close shape: a side that observes the peer's
+  EOF is itself closed (its sends drop), so two-direction exchanges must
+  send before either close — the same shape as `Socket.close()`.
+
+### Verification
+
+- `:lego-flow-service:test`: 457/457 green in CI mode.
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 81.64 % line (2104/2577) — the channel package
+  went 60.8 % → 84 %; the residual is the manager package
+  (SelectableChannelManager/ServiceGroup E2E paths, 75 %).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `service/AGENTS.md` records the empty-send guard + the full-close
+  pair shape; WIP.md D-41.

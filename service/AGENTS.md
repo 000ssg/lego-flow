@@ -77,9 +77,21 @@ Protocol cores plug into the service layer through `ByteTransport`:
   (the D-42 guard; guards against any manual two-queue construction). Every
   protocol module's `InMemory*Transport.createPair()` factory uses the same
   four-deque wiring — the last twelve (mqtt, service, rtp, rtsp, sip, amqp,
-  stomp, ssh, grpc, http, http2, http3) were migrated in D-42. Regression:
+  stomp, ssh, grpc, http, http3) were migrated in D-42. Regression:
   `InMemoryByteTransportCloseOrderingTest` (5 of its 7 tests fail on the
   pre-D-41 code) + `InMemoryByteTransportSharedQueueGuardTest` (D-42).
+- `InMemoryByteHeadBuffer` — the kafka/nats/xmpp base (plain queues, no
+  delivery thread, synchronous `send` → peer inbound). The defining
+  property: a partially-read buffer is **held at the head** of the stream
+  (`headBuffer`, not re-queued) so its remainder drains before any later
+  send — byte-stream order. A zero-length `send()` enqueues nothing —
+  an empty buffer is indistinguishable from the close poison marker
+  (the same D-41 contract as `InMemoryByteTransport`; the guard landed
+  in the D-41 heavy tier, kafka/nats/xmpp audited for deliberate empty
+  sends). Like `InMemoryByteTransport` it is a **full-close** stream: a
+  side that reads the peer's EOF marker is itself closed (its sends drop)
+  — two-direction exchanges must send before either close, the
+  `Socket.close()` shape. Regression: `InMemoryByteHeadBufferTest` (11).
 - `ByteTransportStreamAdapter` — `java.io` stream view of any `ByteTransport`
   for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once
@@ -137,6 +149,22 @@ holding a complete reply line; `PipelineByteTransportShortReadTest`
 pins the contract). Dual-channel pipelines (FTP, and later dual-channel
 protocols): control-side handlers are bound to their channel(s) — the
 pipeline fires every event at every handler.
+
+**Channel-package contract suites** (D-41 heavy tier, 61 tests):
+`BufferPoolTest` (14 — sizing, reuse, the 100-buffer cap, metrics, a
+virtual-thread concurrency smoke), `InMemoryByteHeadBufferTest` (11),
+`PipelineTransportTest` (10 — over a queue-backed `FakeChannel` with no
+selector; `registerOps` is a no-op when `getSelectionKey()` is null, so
+manual pump rigs need no production selector), `SslPipelineByteTransportTest`
+(5 — loopback E2E; drive it with **non-blocking** socket channels and a
+read → onRead → onWrite pump: a blocking read parks both pumps before the
+client hello ever leaves and `flushHandshake` times out; a garbage record
+with an invalid content type latches the filter failure, which then
+surfaces from `onRead`/`send`), `TcpServerTest` (6), `TcpClientTest` (3),
+`TransportStreamAdapterTest` (5), `WireCaptureInterceptorTest` (4),
+`InMemoryTransportPairTest` (3 — the generic `InMemoryTransport` pair;
+deterministic two-direction tests use `TcpSemantics.NONE`, the
+data-then-EOF order is pinned on DEFAULT-async).
 
 ## Dependencies
 - blocks (core DP/DF framework)

@@ -442,7 +442,7 @@ val coverageFloors = mapOf(
     "network/terminals/terminals-base" to 0.80,   // 82.19 % (D-41: value-object contracts, KeyTranslator keypad/control tables, accessor branches)
     "network/terminals/xterm" to 0.95,      // 97.5 % (D-41: factory lambdas, DEC no-op arms, SGR surface, DECRQSS queries; residual = dead DECRQSS $q branch)
     "rpc/graphql" to 0.82,                  // 82.1 % (D-41: HTTP client + WebSocket client wire E2E against self-started loopback servers)
-    "service" to 0.65                       // 69.8 %
+    "service" to 0.81                       // 81.6 % (D-41: channel-package contract suites — BufferPool, InMemoryByteHeadBuffer, PipelineTransport, SslPipelineByteTransport E2E, TcpServer/TcpClient, WireCaptureInterceptor, InMemoryTransport pair; InMemoryByteHeadBuffer empty-send guard fix)
 )
 val coverageFloorOverride = findProperty("coverageFloorOverride")?.toString()?.toDoubleOrNull()
 
