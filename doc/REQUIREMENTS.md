@@ -5410,3 +5410,129 @@ pinned by `ClientPipelinesTest`.
   + `jacocoTestReport`): 90.88 % line (3257/3584).
 - Full-repo `./gradlew test` gate before the commit; Maven compile clean.
 - `database/redis/AGENTS.md` records the new suites; WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 5 — dns raised above the 80 % floor (67.53 % → 83.97 %); DNSSEC canonical-RDATA fix (real signatures verifiable for the first time) + inverted ZoneFile SOA guard fixed
+
+The dns module measured 67.53 % line (1662/2461) in CI mode
+(temurin:25 container, `CI=true`; transport-eval excluded per D-36); the
+gaps were the untested record types (DNSKEY/RRSIG/DS/NSEC/CAP/NAPTR/OPT),
+the resolver/lookup client (never exercised over a wire), the ZoneFile
+parser (existing suites asserted only `isNotNull()`), the DnsServer error
+paths, and the record-class value contracts (equals/hashCode never
+called). Ten new contract suites (77 tests) were added against
+self-started loopback servers and hand-rolled spec data; four protocol
+bugs found by the new suites were fixed.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| network/dns | 67.53 % (1662/2461) | 83.97 % (2074/2470) | 0.65 → 0.83 | 77 (10 new suites; 442 → 519, 43 → 53 files) |
+
+### Bugs found and fixed
+
+1. **`DnssecValidator.canonicalRData` re-encoded the FULL DNS message as
+   RDATA** — header, questions and all — into the signed data, so no
+   signature produced by real DNSSEC tooling could ever verify (and the
+   module's own validation would accept a signature computed over the
+   wrong bytes only if the attacker also controlled the message framing).
+   It now calls `DnsCodec.encodeRDataCanonical` (RFC 4034 §6.2:
+   uncompressed RDATA, embedded names lowercased); `DnsCodec` gained the
+   public `encodeRDataCanonical` / the lowercase, non-compressing
+   `encodeName` path for it. `DnssecValidatorCryptoTest` proves the
+   round trip against signatures the test HAND-ROLLS per RFC 4035 §6.2
+   (independent of the validator's construction) — RSA/SHA-256 over A
+   and CNAME RRsets, ECDSA-P256 over CNAME, plus the negative arms
+   (tampered signature, RRset mismatch, key-tag mismatch, algorithm
+   mismatch) and the DER conversion branches (leading-zero / high-bit
+   r||s).
+2. **`ZoneFile`'s SOA field-count guard was inverted** —
+   `if (idx + 6 < parts.length) continue;` dropped EVERY well-formed SOA
+   line (7 fields) and proceeded with malformed ones (≤6 fields) into an
+   `ArrayIndexOutOfBoundsException`. The existing suites never noticed
+   because they assert only `isNotNull()`: the record after the skipped
+   SOA created the zone with a synthetic default SOA. The guard now
+   requires the 7 fields and throws `DnsFormatException("Malformed SOA
+   record ...")`. `ZoneFileParseContentTest` asserts the PARSED SOA
+   values (mname/rname qualification, serial/refresh/retry/expire/
+   minimum, parenthesized multi-line form, relative names).
+3. **`DnsCodec` RRSIG decode computed the signature length from a dead
+   heuristic** (a never-assigned `sigLen` + dead `sigStart`/`rdEnd`
+   locals) and could read the wrong tail of the RDATA; the signature is
+   now whatever RDATA bytes remain after the signer name.
+4. **`DnsCodec.decode` leaked raw `BufferUnderflowException`** on packets
+   truncated mid-record; the section loops are wrapped in a guard that
+   rethrows `DnsFormatException("Message truncated mid-record")`.
+
+### New suites (77 tests)
+
+- `DnsCodecWireRoundTripTest` (17) — encode→decode round-trip for the
+  record types the existing suites left untested: DNSKEY, RRSIG
+  (incl. the signature-length computation), DS, NSEC/NSEC3/NSEC3PARAM
+  (bitmaps), CAA, NAPTR, OPT (EDNS options), type-ANY RawRData, name
+  compression pointers, the raw-RDATA fallback for unknown types, the
+  canonical (lowercase) RDATA encoding, truncated packets, truncated
+  compression pointers, pointer loops, the TXT >255 B encode guard.
+- `DnssecValidatorCryptoTest` (8) — positive-path verification against
+  hand-rolled RFC 4035 §6.2 signed data (see bug 1) + negative arms.
+- `DnssecValidatorEdgeTest` (5) — unsupported algorithm, undecodable
+  RSA signature (clean false, not a throw), the RFC 3110 16-bit
+  exponent-length key encoding, the ECDSA signature-length guard
+  (caught → false), and the canonical RRset sort's RDATA-length
+  tie-break (byte-prefix TXT records, signed over the canonical order,
+  presented unsorted).
+- `RecursiveResolverWireTest` (8) — iterative resolution over real
+  loopback UDP with scripted root handlers: FORMERR (no question), cache
+  hit, authoritative answer (query-ID rebuild), NXDOMAIN propagation,
+  all-servers-unreachable → SERVFAIL, referral-with-glue and
+  referral-from-cache follow-up, idempotent close.
+- `DnsLookupE2ETest` (7) — the convenience API against a zone-based
+  self-started server: A/AAAA, MX and SRV sorting (deliberately
+  inserted in reverse order), TXT, reverse lookups for IPv4
+  (in-addr.arpa) and IPv6 (RFC 3596 nibble names, computed
+  independently).
+- `ZoneFileParseContentTest` (15) — parsed-value verification (see bug
+  2), per-type records-before-SOA (each record type as the FIRST record
+  creates the zone with the synthetic default SOA — the later SOA line
+  must not replace it), short/typeless line skipping, type-keyword lines
+  inheriting the last name, implicit-name fallback to origin, TTL time
+  suffixes (+ the unknown-suffix fallback), quoted-TXT joining, MX/SRV
+  field values, the IO-error → DnsFormatException wrap.
+- `AuthoritativeZoneEdgeTest` (6) — the within-zone guard on
+  `addRecord`, ANY lookups, the defensive copy returned for CNAME
+  lookups (mutation must not affect the zone), handleQuery FORMERR
+  (no question) / REFUSED (outside zone), TXT string order.
+- `RDataEqualityTest` (4) — the hand-rolled equals/hashCode of RRSIG /
+  NSEC3 / DS / DNSKEY (these are NOT records because their RDATA carries
+  arrays) + `isTemporallyValid` / `isOptOut`.
+- `DnsServerRobustnessTest` (6) — bounded bind-retry with state rollback
+  on a contested port (D-31; same instance retries successfully after
+  the port frees), handler exception → SERVFAIL over UDP, malformed
+  datagram → SERVFAIL with transaction-ID echo, UDP truncation (60 A
+  records > 512 B) → TC → the `DnsClient` TCP fallback returns the full
+  RRset (covering `TcpTransport`'s wire path + close), the async query
+  API, the host-string constructor.
+- `UdpTransportStrayDatagramTest` (1) — the receive loop ignores an
+  undecodable datagram and a decodable-but-wrong-ID datagram (RFC 1035
+  §4.1) and still returns the real answer: driven by a scripted
+  responder socket feeding garbage → wrong-ID → answer in order.
+
+### Verification
+
+- `:lego-flow-dns:test`: 519/519 green (local), 0 failures.
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`, stale exec wiped): 83.97 % line (2074/2470).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `network/dns/AGENTS.md` records the new suites; WIP.md D-41.
+
+### Residual (documented)
+
+- Legacy dead cluster — root `DnsMessage`/`DnsRecord`/`DnsQuestion`,
+  `codec/DnsCodec` (a simplified non-standard wire format),
+  `channel/DnsChannelHandler` — referenced only by
+  `benchmarks/BufferPoolingBenchmark`; left in place as documented
+  residual (a test would pin the broken format).
+- DoH/DoT transports (32 + 28 missed — external RFC 8484/7858 endpoints;
+  the service-branch classes behind them), the DnsServer send/accept
+  error paths, and the codec's unreachable OPT guard (5 lines, "handled
+  specially" by design).

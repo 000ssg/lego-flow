@@ -120,4 +120,19 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   emits greppable `EVAL dns <branch> <metric> <value> <unit>` lines; it
   asserts correctness + sanity only, never an A/B ordering — the numbers in
   `doc/plans/enforce_dpdf/WIP.md` are the decision evidence.
-- Test count: 442
+- **D-41 contract suites (2026-12-11)** — 77 tests in 10 suites, all
+  against self-started loopback servers or hand-rolled spec data:
+  `DnsCodecWireRoundTripTest` (17 — DNSKEY/RRSIG/DS/NSEC/NSEC3/NSEC3PARAM/
+  CAA/NAPTR/OPT/ANY round-trips, canonical lowercase encoding, pointer +
+  truncation guards), `DnssecValidatorCryptoTest` (8 — verification
+  against signatures the test HAND-ROLLS per RFC 4035 §6.2, independent
+  of the validator's construction; the canonical-RDATA fix this exposed
+  is a protocol bug — the old code signed the full message),
+  `DnssecValidatorEdgeTest` (5), `RecursiveResolverWireTest` (8),
+  `DnsLookupE2ETest` (7), `ZoneFileParseContentTest` (15 — the inverted
+  SOA guard this exposed: well-formed SOA lines were silently dropped),
+  `AuthoritativeZoneEdgeTest` (6), `RDataEqualityTest` (4),
+  `DnsServerRobustnessTest` (6 — contested-port rollback, SERVFAIL paths,
+  TC→TCP fallback), `UdpTransportStrayDatagramTest` (1). Module line
+  coverage 67.53 → 83.97 % (CI mode), floor 0.83.
+- Test count: 519 (53 files)

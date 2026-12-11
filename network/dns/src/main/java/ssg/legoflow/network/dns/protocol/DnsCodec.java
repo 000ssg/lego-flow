@@ -3,6 +3,7 @@ package ssg.legoflow.network.dns.protocol;
 import ssg.legoflow.network.dns.rdata.*;
 import ssg.legoflow.network.dns.rdata.dnssec.*;
 import java.io.ByteArrayOutputStream;
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -66,23 +67,28 @@ public final class DnsCodec {
 
         DnsMessage.Builder builder = DnsMessage.builder().header(header);
 
-        for (int i = 0; i < qdCount; i++) {
-            DnsName name = decodeName(data, buf);
-            int qtype = buf.getShort() & 0xFFFF;
-            int qclass = buf.getShort() & 0xFFFF;
-            RecordType type = RecordType.fromValue(qtype);
-            RecordClass rclass = RecordClass.fromValue(qclass);
-            builder.addQuestion(new DnsQuestion(name, type, rclass));
-        }
+        try {
+            for (int i = 0; i < qdCount; i++) {
+                DnsName name = decodeName(data, buf);
+                int qtype = buf.getShort() & 0xFFFF;
+                int qclass = buf.getShort() & 0xFFFF;
+                RecordType type = RecordType.fromValue(qtype);
+                RecordClass rclass = RecordClass.fromValue(qclass);
+                builder.addQuestion(new DnsQuestion(name, type, rclass));
+            }
 
-        for (int i = 0; i < anCount; i++) {
-            builder.addAnswer(decodeRecord(data, buf));
-        }
-        for (int i = 0; i < nsCount; i++) {
-            builder.addAuthority(decodeRecord(data, buf));
-        }
-        for (int i = 0; i < arCount; i++) {
-            builder.addAdditional(decodeRecord(data, buf));
+            for (int i = 0; i < anCount; i++) {
+                builder.addAnswer(decodeRecord(data, buf));
+            }
+            for (int i = 0; i < nsCount; i++) {
+                builder.addAuthority(decodeRecord(data, buf));
+            }
+            for (int i = 0; i < arCount; i++) {
+                builder.addAdditional(decodeRecord(data, buf));
+            }
+        } catch (BufferUnderflowException e) {
+            // a record/rdata length ran past the end of the packet
+            throw new DnsFormatException("Message truncated mid-record", e);
         }
 
         return builder.build();
@@ -125,6 +131,7 @@ public final class DnsCodec {
 
     private static RData decodeRData(RecordType type, byte[] packet, ByteBuffer buf,
                                       int rdLength, int classVal, long ttl) {
+        int rdStart = buf.position();
         return switch (type) {
             case A -> {
                 byte[] addr = new byte[4];
@@ -225,14 +232,9 @@ public final class DnsCodec {
                 long incSecs = buf.getInt() & 0xFFFFFFFFL;
                 int keyTag = buf.getShort() & 0xFFFF;
                 DnsName signerName = decodeName(packet, buf);
-                int sigLen = rdLength - (buf.position() - (buf.position() - rdLength)); // remaining
-                // Calculate remaining bytes from rdStart
-                int consumed = buf.position() - (buf.position()); // Need to track start
-                // simpler: read remaining
-                int sigStart = buf.position();
-                int rdEnd = buf.position() + (rdLength - (sigStart - (sigStart - 18 - signerName.wireLength())));
-                // Use rdLength directly by computing what we've read
-                byte[] sig = new byte[rdLength - 18 - signerName.wireLength()];
+                // signature = whatever RDATA bytes remain after the signer name
+                int consumed = buf.position() - rdStart;
+                byte[] sig = new byte[rdLength - consumed];
                 buf.get(sig);
                 yield new RrsigRecord(
                         RecordType.fromValue(typeCoveredVal), algorithm, labels,
@@ -427,28 +429,51 @@ public final class DnsCodec {
         writeShort(out, record.recordClass().value());
         writeInt(out, (int) record.ttl());
 
-        byte[] rdata = encodeRData(record.rdata(), compressionMap, out.size());
+        byte[] rdata = encodeRData(record.rdata(), false);
         writeShort(out, rdata.length);
         out.write(rdata, 0, rdata.length);
     }
 
-    private static byte[] encodeRData(RData rdata, Map<String, Integer> compressionMap,
-                                       int currentOffset) {
+    /**
+     * Encodes a record's RDATA in wire format without name compression.
+     *
+     * @param rdata the RDATA to encode
+     * @return the encoded RDATA bytes
+     * @since 0.1.0
+     */
+    public static byte[] encodeRData(RData rdata) {
+        return encodeRData(rdata, false);
+    }
+
+    /**
+     * Encodes a record's RDATA in canonical wire form (RFC 4034 section 6.2):
+     * no compression, embedded names lowercased. Used by DNSSEC signed-data
+     * construction (RFC 4035 section 6.2).
+     *
+     * @param rdata the RDATA to encode
+     * @return the canonical RDATA bytes
+     * @since 0.1.0
+     */
+    public static byte[] encodeRDataCanonical(RData rdata) {
+        return encodeRData(rdata, true);
+    }
+
+    private static byte[] encodeRData(RData rdata, boolean canonical) {
         ByteArrayOutputStream rdOut = new ByteArrayOutputStream();
 
         switch (rdata) {
             case ARecord a -> rdOut.write(a.address().getAddress(), 0, 4);
             case AaaaRecord aaaa -> rdOut.write(aaaa.address().getAddress(), 0, 16);
-            case NsRecord ns -> encodeName(rdOut, ns.nameServer(), new HashMap<>());
-            case CnameRecord cn -> encodeName(rdOut, cn.cname(), new HashMap<>());
-            case PtrRecord ptr -> encodeName(rdOut, ptr.domainName(), new HashMap<>());
+            case NsRecord ns -> encodeName(rdOut, ns.nameServer(), new HashMap<>(), canonical);
+            case CnameRecord cn -> encodeName(rdOut, cn.cname(), new HashMap<>(), canonical);
+            case PtrRecord ptr -> encodeName(rdOut, ptr.domainName(), new HashMap<>(), canonical);
             case MxRecord mx -> {
                 writeShort(rdOut, mx.preference());
-                encodeName(rdOut, mx.exchange(), new HashMap<>());
+                encodeName(rdOut, mx.exchange(), new HashMap<>(), canonical);
             }
             case SoaRecord soa -> {
-                encodeName(rdOut, soa.mname(), new HashMap<>());
-                encodeName(rdOut, soa.rname(), new HashMap<>());
+                encodeName(rdOut, soa.mname(), new HashMap<>(), canonical);
+                encodeName(rdOut, soa.rname(), new HashMap<>(), canonical);
                 writeInt(rdOut, (int) soa.serial());
                 writeInt(rdOut, soa.refresh());
                 writeInt(rdOut, soa.retry());
@@ -469,7 +494,7 @@ public final class DnsCodec {
                 writeShort(rdOut, srv.priority());
                 writeShort(rdOut, srv.weight());
                 writeShort(rdOut, srv.port());
-                encodeName(rdOut, srv.target(), new HashMap<>());
+                encodeName(rdOut, srv.target(), new HashMap<>(), canonical);
             }
             case NaptrRecord naptr -> {
                 writeShort(rdOut, naptr.order());
@@ -477,7 +502,7 @@ public final class DnsCodec {
                 encodeCharacterString(rdOut, naptr.flags());
                 encodeCharacterString(rdOut, naptr.service());
                 encodeCharacterString(rdOut, naptr.regexp());
-                encodeName(rdOut, naptr.replacement(), new HashMap<>());
+                encodeName(rdOut, naptr.replacement(), new HashMap<>(), canonical);
             }
             case CaaRecord caa -> {
                 rdOut.write(caa.flags());
@@ -507,7 +532,7 @@ public final class DnsCodec {
                 writeInt(rdOut, (int) rrsig.expiration().getEpochSecond());
                 writeInt(rdOut, (int) rrsig.inception().getEpochSecond());
                 writeShort(rdOut, rrsig.keyTag());
-                encodeName(rdOut, rrsig.signerName(), new HashMap<>());
+                encodeName(rdOut, rrsig.signerName(), new HashMap<>(), canonical);
                 byte[] sig = rrsig.signature();
                 rdOut.write(sig, 0, sig.length);
             }
@@ -519,7 +544,7 @@ public final class DnsCodec {
                 rdOut.write(digest, 0, digest.length);
             }
             case NsecRecord nsec -> {
-                encodeName(rdOut, nsec.nextDomainName(), new HashMap<>());
+                encodeName(rdOut, nsec.nextDomainName(), new HashMap<>(), canonical);
                 byte[] bitmaps = nsec.encodeTypeBitMaps();
                 rdOut.write(bitmaps, 0, bitmaps.length);
             }
@@ -574,7 +599,23 @@ public final class DnsCodec {
      */
     public static void encodeName(ByteArrayOutputStream out, DnsName name,
                                    Map<String, Integer> compressionMap) {
+        encodeName(out, name, compressionMap, false);
+    }
+
+    public static void encodeName(ByteArrayOutputStream out, DnsName name,
+                                   Map<String, Integer> compressionMap, boolean lowercase) {
         if (name.isRoot()) {
+            out.write(0);
+            return;
+        }
+
+        if (lowercase) {
+            // canonical form: lowercased labels, no compression
+            for (String label : name.labels()) {
+                byte[] lb = label.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII);
+                out.write(lb.length);
+                out.write(lb, 0, lb.length);
+            }
             out.write(0);
             return;
         }

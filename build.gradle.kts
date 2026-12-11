@@ -435,7 +435,7 @@ val coverageFloors = mapOf(
     "media/sip" to 0.86,                    // 86.8 % (D-41: stream codec + server wire suite + transport E2E, 2 codec bug fixes)
     "messaging/amqp" to 0.82,               // 82.9 % (D-41: type-codec large forms + array shared-constructor suite, frame codec encode/lifecycle/accumulator-bounds suite, 2 codec bug fixes)
     "network/cluster/discovery" to 0.95,    // 95.8 % (D-41: unicast wire-path suite — querier/responder/browser/discovery receive paths + two protocol bug fixes)
-    "network/dns" to 0.65,                  // 68.1 %
+    "network/dns" to 0.83,               // 83.97 % (D-41: DNSSEC validation over hand-rolled RFC 4035 signed data — the canonical-RDATA fix made real signatures verifiable; codec wire round-trips, RecursiveResolver over loopback UDP, DnsLookup E2E, ZoneFile content verification (inverted SOA guard fix), DnsServer robustness paths (bind-retry rollback, SERVFAIL on malformed datagrams, TC→TCP fallback), record equality/validity contracts)
     "network/ldap" to 0.85,                 // 85.5 % (D-41: filter BER round-trips + in-memory backend surface + full message round-trips/stream API, 13 record-equality fixes + compare case-sensitivity fix)
     "network/ssh" to 0.70,                  // 73.8 %
     "network/telnet/telnet-gateway" to 0.80,   // 83.3 % CI-mode (D-41: socket-branch E2E + service send-guard tests; floor = floor5 of the CI measurement — CI excludes transport-eval, and a 2-line measurement variance was observed)
