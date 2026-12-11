@@ -33,7 +33,7 @@ lego-flow (root)
 
 | Module | Test Files |
 |--------|------------|
-| redis | 26 |
+| redis | 32 |
 | postgresql | 25 |
 | mysql | 32 |
 

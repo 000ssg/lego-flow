@@ -428,7 +428,7 @@ tasks.register("jacocoAggregateReportOnly", JacocoAggregateReportTask::class) {
 val coverageFloors = mapOf(
     "acl" to 0.89,                          // 89.1 % (D-41: config-package loader contract suites — Json/Properties/Xml/Yaml; the JSON loader parsed its documented schema as positional Lists (never worked), the XML attr() off-by-one dropped the first character of every attribute, the YAML parser dropped every empty-value key so no nested document ever parsed, the YAML keySize (int) cast CCE'd on a Long; User/Group membership made bidirectional)
     "auth/http-auth/spnego" to 0.80,        // 80.95 % (D-41: SPNEGO wrapper paths tested; the KDC-bound GSS exchange stays uncovered)
-    "database/redis" to 0.70,               // 71.7 %
+    "database/redis" to 0.90,               // 90.9 % (D-41: streams/server-commands/pubsub/transactions/cluster client/pipeline+codec suites; StreamStore sentinel bounds + XTRIM MINID + pubsub bare-unsubscribe name bugs fixed, RedisCodec wired through its buffer pool)
     "email/imap" to 0.92,                   // 92.49 % (D-41: session command-surface + codec/fetch parse suites, FetchHandler + InMemoryByteTransport bug fixes)
     "iot/upnp" to 0.82,                     // 82.2 % (D-41: DeviceProxy/MediaRendererProxy SOAP wire suites + ControlPoint SSDP L3 E2E; FailedDevice null-message fix)
     "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)

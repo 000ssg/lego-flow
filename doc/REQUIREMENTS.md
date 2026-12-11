@@ -5313,3 +5313,100 @@ Group 20/25 (both changed by the membership fix below).
   + `jacocoTestReport`): 89.14 % line (903/1013).
 - Full-repo `./gradlew test` gate before the commit; Maven compile clean.
 - `acl/AGENTS.md` records the loader fixes + the new suites; WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 4 — redis raised above the 80 % floor (71.74 % → 90.88 %); stream sentinel bounds, XTRIM MINID, and pub/sub bare-unsubscribe names fixed
+
+The redis module measured 71.74 % line (2562/3571) in CI mode
+(temurin:25 container, `CI=true`); 339 tests, 0 failures. The gaps were
+concentrated in the stream/server-command surface (StreamCommands 6.5 %,
+ServerCommands 50.6 %), the pub/sub pair (PubSubCommands 59 + PubSubManager
+55 missed), and the client-side classes at 0 % (ClusterClient, RedisSubscriber,
+RedisCodec, RedisPipeline, RedisChannelHandler). Six new contract suites were
+added against self-started loopback servers (the module's established test
+pattern); the cluster redirect loop is driven by a scripted
+`ServerSocket` responder that answers every request with a redirect pointing
+at its own bound port.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| database/redis | 71.74 % (2562/3571) | 90.88 % (3257/3584) | 0.70 → 0.90 | 64 (6 new suites; 339 → 403, 26 → 32 files) |
+
+### Bugs found and fixed
+
+1. **`StreamStore.range`/`revRange` mapped the `-` sentinel to `""`** — the
+   `ConcurrentSkipListMap` comparator parses every key it touches, so
+   `Long.parseLong("")` errored on the CANONICAL full-range form
+   (`XRANGE key - +` returned `ERR For input string: ""`). The minimum bound
+   is now `"0-0"` (the lowest parseable ID); the `+` bound was already a
+   parseable sentinel.
+2. **`StreamStore.read`** — the same `""` bound crash hit XREAD with `"0"`,
+   and XREAD `"$"` (only-newer semantics) fed `"$"` straight into the
+   comparator. `"0"`/`"0-0"` now bound at `"0-0"`; `"$"` bounds at the
+   current last ID (an empty stream returns nothing).
+3. **`XTRIM ... MINID <id>` parsed the entry ID with `getLong`** — every
+   valid MINID input errored with `For input string`, and the unknown-strategy
+   path was a silent 0. The strategy-specific threshold is now parsed per
+   strategy; MINID routes to a new `StreamStore.trimMinId` (removes entries
+   strictly older than the ID, returns the removed count).
+4. **`PubSubCommands` bare `UNSUBSCRIBE`/`PUNSUBSCRIBE` reported empty
+   channel/pattern names** — the handler captured the names from the
+   connection's subscription set AFTER the manager removed them (real Redis
+   reports each channel in its confirmation). The target snapshot is now
+   taken before the removal.
+
+### RedisCodec wired through its buffer pool
+
+`encode()` carried inline pool logic while `getBufferFromPool`/
+`returnBufferToPool` were dead code — and the inline path always allocated
+1024 B, so any command encoding >1 KB would have hit a `BufferOverflowException`.
+`encode` now sizes the request from the estimated payload and goes through
+the two helpers. The exact-bytes contract (`*3\r\n$3\r\nSET\r\n...`) is
+pinned by `ClientPipelinesTest`.
+
+### New suites (64 tests)
+
+- `StreamCommandsTest` (16) — XADD auto/explicit/partial IDs, MAXLEN/NOMKSTREAM
+  arms, XRANGE/XREVRANGE + COUNT + out-of-range, XREAD from `0`/`$`/multi
+  stream + COUNT, XGROUP CREATE/MKSTREAM/duplicate/missing/BOGUS,
+  XREADGROUP `>`-then-`0` delivery + per-consumer pending, XPENDING summary
+  shape (count/min/max/per-consumer counts, null bulks when empty),
+  XCLAIM consumer move, XGROUP DESTROY/DELCONSUMER counts, XTRIM
+  MAXLEN (exact + `~`) / MINID / missing stream.
+- `ServerCommandsTest` (14) — PING (± message), ECHO, INFO sections
+  (all/memory/keyspace/unknown → empty), DBSIZE + FLUSHDB, SELECT across the
+  16 databases + out-of-range errors, CLIENT ID/SETNAME/GETNAME/LIST/unknown
+  (+ fresh-connection null name), CONFIG GET/`*`/SET/RESETSTAT/unknown,
+  DEBUG SLEEP/no-op, HELLO RESP2 flat array (proto at index 5) + RESP3 map +
+  HELLO SETNAME + unsupported-version error, RESET (SimpleString, db 0, no
+  name), EVAL/EVALSHA unsupported errors, COMMAND list/COUNT/DOCS/unknown,
+  CLUSTER INFO/MYID/NODES/SLOTS/KEYSLOT (hash-tag equivalence)/unknown, QUIT.
+- `PubSubTest` (8) — confirmation semantics pinned: a confirmation carries
+  the client's TOTAL remaining subscriptions (channels + patterns) after the
+  operation; bare unsubscribe/punsubscribe answer one message per remaining
+  channel/pattern in order (the name-capture regression guard);
+  PUBLISH counts exact + pattern-matched subscribers; multi-channel
+  isolation, pmessage pattern field, PUBSUB NUMSUB/CHANNELS/NUMPAT/unknown,
+  the onMessage handler (dual delivery to the poll queue).
+- `TransactionsTest` (7) — MULTI/EXEC round trip, EXEC/DISCARD without MULTI,
+  nested MULTI + WATCH inside MULTI errors, DISCARD rollback, WATCH conflict
+  abort across two clients (null array, queued write never ran),
+  WATCH-without-conflict, UNWATCH.
+- `ClientPipelinesTest` (8) — RedisPipeline in-order execution/reuse/
+  discard-never-runs, RedisCodec exact RESP array bytes (command
+  upper-casing, no-args form), the documented decode stub,
+  RedisChannelHandler read forwarding / null-and-exhausted-buffer no-op /
+  write-failure routing over a fake `DataChannel` (+ lifecycle no-ops).
+- `ClusterClientTest` (8) — seed topology + slotForKey (hash tags),
+  key-routed + keyless execute, MOVED self-redirect → `Too many redirects`
+  (MAX_REDIRECTS=5), ASK variant (exercises the ASKING arm) → same,
+  plain-error passthrough without redirect, idempotent close, null host.
+
+### Verification
+
+- `:lego-flow-redis:test`: 403/403 green (local), 0 failures.
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 90.88 % line (3257/3584).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `database/redis/AGENTS.md` records the new suites; WIP.md D-41.

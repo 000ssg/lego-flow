@@ -286,10 +286,12 @@ public final class StreamCommands {
         int i = 2;
         String strategy = args.getString(i++).toUpperCase();
         if ("~".equals(args.getString(i))) i++; // approximate
-        long threshold = args.getLong(i);
 
         if ("MAXLEN".equals(strategy)) {
-            return new RespType.Integer(stream.trim(threshold));
+            return new RespType.Integer(stream.trim(args.getLong(i)));
+        }
+        if ("MINID".equals(strategy)) {
+            return new RespType.Integer(stream.trimMinId(args.getString(i)));
         }
         return new RespType.Integer(0);
     }

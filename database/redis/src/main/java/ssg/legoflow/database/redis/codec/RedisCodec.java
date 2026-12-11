@@ -29,14 +29,14 @@ public final class RedisCodec {
      * @since 0.1.0
      */
     public static byte[] encode(RedisCommand command) {
-        // Try to get a buffer from the pool
-        ByteBuffer buf = BUFFER_POOL.poll();
-        if (buf == null) {
-            buf = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE);
-        } else {
-            buf.clear();
+        // Estimated payload: *count header + one $len header per argument
+        String cmd = command.getCommand();
+        int estimated = 8 + cmd.length() + 10;
+        for (String arg : command.getArguments()) {
+            estimated += arg.length() + 10;
         }
-        
+        ByteBuffer buf = getBufferFromPool(estimated);
+
         try {
             // RESP array format: *<number of arguments + 1>\r\n
             int argCount = command.getArgumentCount() + 1; // +1 for command name
@@ -45,7 +45,6 @@ public final class RedisCodec {
             buf.put("\r\n".getBytes(StandardCharsets.US_ASCII));
             
             // Encode command name
-            String cmd = command.getCommand();
             buf.put("$".getBytes(StandardCharsets.US_ASCII));
             buf.put(String.valueOf(cmd.length()).getBytes(StandardCharsets.US_ASCII));
             buf.put("\r\n".getBytes(StandardCharsets.US_ASCII));
@@ -68,10 +67,7 @@ public final class RedisCodec {
             
             return result;
         } finally {
-            // Return buffer to pool if space available
-            if (BUFFER_POOL.size() < MAX_BUFFER_POOL_SIZE) {
-                BUFFER_POOL.offer(buf);
-            }
+            returnBufferToPool(buf);
         }
     }
     
