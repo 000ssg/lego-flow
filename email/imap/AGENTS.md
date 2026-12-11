@@ -78,6 +78,7 @@ THREAD=REFERENCES MOVE LIST-EXTENDED LITERAL+ UNSELECT
 - **Single-reader architecture**: the session reads command lines AND literals (APPEND bodies) through the SAME `BufferedReader` over the adapter stream (`ImapCodec.readLiteral(reader, size)`) — there is no separate raw stream, so no over-read hazard (differs from smtp's BDAT `LineReader`, same principle).
 - **Inbound feeds the ring** (`onRead` → `transport.onRead`); the session's stream view parks in the bounded read — the ring IS the consumer here. Per-client service state is created idempotently from BOTH `onConnect` and the first `onRead` (WIP.md D-16).
 - **IDLE push race (E2E)**: a server-side notify before the session's `IdleNotifier` registration is LOST — E2E tests wait for `listenerCount(mailbox) > 0` before pushing.
+- **In-memory pair close contract** (`InMemoryImapTransport` over the service module's `InMemoryByteTransport`): `close()` drains the queued outbound into the peer's inbound IN ORDER before the EOF marker (data-then-EOF, TCP FIN semantics), so a session that LOGOUTs delivers BYE + tagged OK before the client sees EOF. The queues are deques so a partial read re-queues its tail at the HEAD. A session test must close BOTH ends of the pair (the session closes only the end it owns) or the client's delivery thread leaks — see `service/AGENTS.md` (WIP.md D-41).
 
 ## Testing Practices
 
@@ -85,9 +86,13 @@ THREAD=REFERENCES MOVE LIST-EXTENDED LITERAL+ UNSELECT
 - `ImapCommandTest`: parse all commands case-insensitive, unknown command rejection, state requirements per command category
 - `ImapTagTest`: default/custom prefix, sequential generation, reset, counter inspection, constant values
 - Stream adapter tests: zero-length sentinel read, line-by-line parse, delayed-data retry, silent-peer bounded timeout (SOTE at the cap), closed-peer EOF, the re-armable IDLE read bound (`ImapTransportStreamAdapterTest`)
+- `ImapSessionCommandTest` (62) — full command surface over a live session on the in-memory pair: every handler, the UID-prefix dispatch, state validation, the APPEND literal path, IDLE registration/termination, the LOGOUT end-of-session path (BYE + tagged OK, then client EOF), the session-end callback, the accessors. The test-side `Rig.exchange()` FAILS on EOF before the tagged response (a null-spin there churned the line list to out-of-memory under full-suite load — D-41)
+- `ImapCodecParseTest` (17) — codec parse arms: literal reads across short reads + EOF failure, sequence-set forms, paren-list forms, command-line shapes, quote/unquote escape forms, non-ASCII literal encoding
+- `ImapResponseParseTest` (9) — tagged/untagged/continuation factory + parse arms, status predicates, the wire/value contract
+- `FetchResultParseTest` (9) + `FetchHandlerItemsTest` (17) — the FETCH parse side and the server FETCH render side (all data items, BODY sections incl. HEADER.FIELDS[.NOT], partials, BODYSTRUCTURE variants, the [FLAGS] mark-seen arm)
 - Service-branch unit suites: `ImapClientServiceTest` / `ImapServerServiceTest` (builder, state, descriptor; mail-store-required at build; bounded-failure covered by the E2E rig)
 - L3 E2E: `ImapServiceBranchE2ETest` — service client ↔ service server over loopback (LOGIN in the connect handshake, SELECT/FETCH round trip with verified data, verified flags, the IDLE push path with the RFC 2177 accommodation, concurrent sessions, session teardown via the onDisconnected listener, bounded LOGIN failure and bounded non-listening-server failure); manager rig torn down with clients BEFORE the rig
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-29, asserts correctness/sanity only, never an A/B ordering
 - All tests use loopback transport (no external IMAP server required)
 - All tests use JUnit 5 + AssertJ
-- Test count: 370 (31 files)
+- Test count: 484 (36 files)

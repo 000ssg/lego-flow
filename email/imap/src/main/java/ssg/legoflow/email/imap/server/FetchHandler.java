@@ -103,10 +103,14 @@ public final class FetchHandler {
             data = msg.getHeaders();
         } else if (section.equalsIgnoreCase("TEXT")) {
             data = msg.getBody();
+        } else if (section.toUpperCase().startsWith("HEADER.FIELDS.NOT")) {
+            // Must be tested BEFORE the HEADER.FIELDS branch: "HEADER.FIELDS.NOT (...)"
+            // also starts with "HEADER.FIELDS", so the reversed order made the NOT
+            // branch unreachable and a NOT request silently returned only the listed
+            // fields (the complement of what the client asked for).
+            data = fetchHeaderFieldsNot(msg, section);
         } else if (section.toUpperCase().startsWith("HEADER.FIELDS")) {
             data = fetchHeaderFields(msg, section);
-        } else if (section.toUpperCase().startsWith("HEADER.FIELDS.NOT")) {
-            data = fetchHeaderFieldsNot(msg, section);
         } else {
             // MIME part number (e.g., "1", "1.2")
             data = fetchMimePart(msg, section);

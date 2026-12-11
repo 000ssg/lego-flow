@@ -61,7 +61,20 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `createPair()` uses **four distinct queues** (one per direction); do not
   re-share a queue between a transport's outbound and the peer's inbound —
   with async delivery the delivery thread would poll and re-offer the same
-  queue and reorder multi-chunk streams (WIP.md D-5).
+  queue and reorder multi-chunk streams (WIP.md D-5). Close contract
+  (WIP.md D-41): `close()` delivers **all queued bytes in order before the
+  EOF marker** — it stops the delivery thread (letting the in-flight offer
+  finish), drains the remaining outbound into the peer's inbound, THEN offers
+  the poison pill; an EOF-first ordering truncates the peer's stream. A
+  zero-length `send()` enqueues nothing (an empty buffer on the wire is
+  indistinguishable from the poison pill). The queues are deques so a
+  partial read re-queues its tail at the HEAD — a tail offer delivers the
+  remainder behind later chunks. Regression: `InMemoryByteTransportCloseOrderingTest`
+  (5 of its 7 tests fail on the pre-D-41 code). NOTE: the protocol modules'
+  own `InMemory*Transport.createPair()` factories still build
+  `LinkedBlockingQueue`s (the deque head-requeue then falls back to a tail
+  offer — latent, not hit by the ≥8 KB line-based readers); rolling those
+  factories over to `LinkedBlockingDeque` is the service-tier D-41 follow-up.
 - `ByteTransportStreamAdapter` — `java.io` stream view of any `ByteTransport`
   for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once

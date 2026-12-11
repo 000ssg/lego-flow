@@ -4,7 +4,7 @@ import ssg.legoflow.service.channel.InMemoryByteTransport;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 
 /**
  * In-memory transport for testing the IMAP protocol without TCP sockets.
@@ -30,14 +30,15 @@ public final class InMemoryImapTransport extends InMemoryByteTransport implement
      * @return an array of two connected transports
      */
     public static InMemoryImapTransport[] createPair() {
-        var aIn = new LinkedBlockingQueue<ByteBuffer>();
-        var aOut = new LinkedBlockingQueue<ByteBuffer>();
-        var bIn = new LinkedBlockingQueue<ByteBuffer>();
-        var bOut = new LinkedBlockingQueue<ByteBuffer>();
+        var aIn = new LinkedBlockingDeque<ByteBuffer>(); // deque: partial-read tails re-queue at the head
+        var aOut = new LinkedBlockingDeque<ByteBuffer>();
+        var bIn = new LinkedBlockingDeque<ByteBuffer>();
+        var bOut = new LinkedBlockingDeque<ByteBuffer>();
         var a = new InMemoryImapTransport(aIn, aOut);
         var b = new InMemoryImapTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryImapTransport[]{a, b};
+
     }
 }

@@ -2,7 +2,7 @@ package ssg.legoflow.service.channel;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -52,10 +52,13 @@ public class InMemoryByteTransport implements ByteTransport {
         // wiring) made the async delivery thread poll and re-offer the same
         // queue it was delivering to, rotating it under a concurrent reader
         // and reordering bytes.
-        var aIn = new LinkedBlockingQueue<ByteBuffer>();
-        var aOut = new LinkedBlockingQueue<ByteBuffer>();
-        var bIn = new LinkedBlockingQueue<ByteBuffer>();
-        var bOut = new LinkedBlockingQueue<ByteBuffer>();
+        // Deques (not plain queues): a partial read must re-queue its tail at
+        // the HEAD of the inbound — a tail offer delivers the remainder behind
+        // later chunks (and behind the close EOF marker), reordering bytes.
+        var aIn = new LinkedBlockingDeque<ByteBuffer>();
+        var aOut = new LinkedBlockingDeque<ByteBuffer>();
+        var bIn = new LinkedBlockingDeque<ByteBuffer>();
+        var bOut = new LinkedBlockingDeque<ByteBuffer>();
         var a = new InMemoryByteTransport(aIn, aOut);
         var b = new InMemoryByteTransport(bIn, bOut);
         a.peerRef = b;
@@ -117,6 +120,8 @@ public class InMemoryByteTransport implements ByteTransport {
         // With TCP semantics, data.get(chunk) would also mutate the caller's position.
         int pos = data.position();
         int lim = data.limit();
+        if (lim == pos) return; // zero-length send: enqueue nothing (an empty
+        // buffer on the wire is indistinguishable from the close poison marker)
         var copy = ByteBuffer.allocate(lim - pos);
         copy.put(data);
         copy.flip();
@@ -212,8 +217,17 @@ public class InMemoryByteTransport implements ByteTransport {
             buffer.put(data);
             data.limit(limit);
             if (data.hasRemaining()) {
-                // Re-queue the tail for the next read (partial read)
-                inbound.offer(data);
+                // Re-queue the tail for the next read (partial read) — at the
+                // HEAD of the queue: later chunks (and the close EOF marker)
+                // may already be queued behind it, and a tail offer would
+                // deliver this remainder out of order.
+                if (inbound instanceof LinkedBlockingDeque<?> deque) {
+                    @SuppressWarnings("unchecked")
+                    var head = (java.util.concurrent.BlockingDeque<ByteBuffer>) deque;
+                    head.addFirst(data);
+                } else {
+                    inbound.offer(data);
+                }
             }
             return n;
         }
@@ -224,28 +238,49 @@ public class InMemoryByteTransport implements ByteTransport {
         if (open.compareAndSet(true, false)) {
             // Wake this side's blocked reader and deliver EOF.
             inbound.offer(ByteBuffer.allocate(0));
-            // Notify the peer that we closed — send poison pill so the peer
-            // gets EOF on its next receive(), but do NOT close the peer itself.
-            // The peer remains open until it reads and observes EOF.
+            // Stop the delivery thread BEFORE the EOF marker reaches the peer:
+            // the thread may hold a chunk mid-delivery, so let it finish the
+            // in-flight offer (the loop exits on !open) rather than interrupting
+            // between poll and offer (the chunk would be lost).
+            stopDeliveryThread();
+            // Notify the peer that we closed — but ONLY after every queued byte
+            // has been delivered: drain the remaining outbound chunks into the
+            // peer's inbound in FIFO order, then the poison pill. Mirrors TCP:
+            // buffered data is delivered before FIN. Offering the pill first
+            // makes the peer see EOF before (or instead of) the tail of the
+            // stream — a premature, non-recoverable EOF for line-based readers.
             var p = peerRef;
             if (p != null) {
+                ByteBuffer rest;
+                while ((rest = outbound.poll()) != null) {
+                    p.inbound.offer(rest);
+                    outboundQueueSize.decrementAndGet();
+                }
                 p.inbound.offer(ByteBuffer.allocate(0));
             }
-            // Stop delivery thread if running
-            stopDeliveryThread();
         }
     }
 
     /**
-     * Stops the async delivery thread.
+     * Stops the async delivery thread. Joins first so the thread finishes its
+     * in-flight offer (close() set {@code open=false}, so the loop exits
+     * naturally within one poll cycle); interrupts only as a backstop if the
+     * join times out.
      */
     private synchronized void stopDeliveryThread() {
         if (deliveryThread != null) {
-            deliveryThread.interrupt();
             try {
                 deliveryThread.join(500);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            }
+            if (deliveryThread.isAlive()) {
+                deliveryThread.interrupt();
+                try {
+                    deliveryThread.join(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
             deliveryThread = null;
         }

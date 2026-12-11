@@ -4863,3 +4863,116 @@ lifecycle; 85.49 % clears the floor with 9 lines of margin.
   the suites + equality correctness notes.
 
 See WIP.md D-41.
+
+## 2026-12-11: D-41 mid tier part 4 — imap raised above the 80 % floor (74.35 % → 92.49 %); full-suite OOM root-caused, four transport/session bugs fixed
+
+The session command surface, the codec parse arms, and the FETCH parse/render
+sides were untested; the new suites cover them. Writing the suite
+(`ImapSessionCommandTest`, a live `ImapSession` driven over the in-memory
+transport pair) deterministically OOMed the FULL suite (16th test of the
+class, `logoutTerminatesSessionAndFiresCallback`, 512 MB AND 2 GB workers,
+local and container) while passing in isolation — root-caused via JFR
+allocation stacks + mid-storm histograms + a standalone 512 MB repro.
+Measured in CI mode.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| email/imap | 74.35 % (2000/2690) | 92.49 % (2488/2690) | 0.70 → 0.92 | 114 (5 new suites; 370/31 files → 484/36 files) |
+
+### OOM root cause (the D-41 imap blocker)
+
+- **Signature**: deterministic death at the LOGOUT exchange; live set 6 M →
+  909 M with Full GCs freeing nothing; GC log: doubling-interval
+  "G1 Humongous Allocation" pauses; mid-storm histogram: 3,225
+  `[Ljava.lang.Object;` arrays = 97.7 % of live, constant count with 10×
+  byte growth; JFR: 18.4 GB `HeapByteBuffer` (`wrap ← read ← StreamDecoder`)
+  + 1.1 GB `Object[]` (`copyOf ← grow ← add` = `ArrayList` churn) over the
+  ~11 s storm; test worker spinning in `BufferedReader.readLine` inside
+  `Rig.exchange` at full CPU.
+- **Mechanism**: (1) `InMemoryByteTransport.close()` offered the EOF poison
+  pill to the peer's inbound immediately while its own outbound chunks were
+  still in flight — the pill won the race, the peer observed EOF with data
+  still owed, and the remaining chunks were ABANDONED (the delivery thread
+  exits on `!open`). (2) `Rig.exchange()`'s read loop did not break on a
+  `null` line — on the premature EOF it spun `readLine()` (each call a
+  fresh buffer wrap + instant null) and `lines.add(null)` forever: the
+  ArrayList churn IS the Object[] population, the read wraps IS the
+  HeapByteBuffer churn. Isolation passed because the delivery thread won
+  the race there; the full suite (15 leaked delivery threads waking every
+  100 ms + GC load) biased it to the pill-first interleaving.
+- **Repro**: a standalone main looping the LOGOUT flow at 512 MB hit the
+  null-spin on iteration 3 of 60 pre-fix (nulls=99,999, bytes frozen,
+  `clientOpen=false`); 30/30 iterations byte-exact post-fix.
+
+### Bugs found and fixed
+
+1. **`InMemoryByteTransport.close()` ordering + data loss (service module)**
+   — the pill could reach the peer before queued data, and the in-flight
+   tail was abandoned. Now: stop the delivery thread (letting the in-flight
+   offer finish), drain the remaining outbound into the peer's inbound in
+   FIFO order, THEN the pill — data-then-EOF (TCP FIN semantics). Affects
+   every protocol's in-memory pair (all `InMemory*Transport` extend this
+   class).
+2. **`InMemoryByteTransport.send()` empty-buffer ambiguity (service)** — a
+   zero-length send enqueued one empty buffer, indistinguishable from the
+   pill → spurious EOF. Now a no-op.
+3. **`InMemoryByteTransport` partial-read tail re-queued at the TAIL
+   (service)** — with a reader buffer smaller than the 256 B chunk, the
+   remainder was delivered behind later chunks (and behind the pill). The
+   queues are now deques (`createPair()`); the tail re-queues at the HEAD.
+   The protocol modules' own `createPair()` factories still build
+   `LinkedBlockingQueue`s (head-requeue falls back to a tail offer — latent
+   for the ≥8 KB line-based readers); rolling those over is the service-tier
+   D-41 follow-up.
+4. **`FetchHandler` HEADER.FIELDS[.NOT] (imap)** — the NOT request hit the
+   plain FIELDS branch and returned the complement of what was asked. The
+   NOT branch is now checked first.
+5. **Test-rig landmines (imap, `ImapSessionCommandTest`)** — `Rig.exchange()`
+   now FAILS on EOF before the tagged response instead of null-spinning;
+   `Rig.close()` closes the client transport (the session closes only the
+   end it owned — one leaked delivery thread per test before).
+
+### New suites
+
+- `ImapSessionCommandTest` (62) — full command surface over a live session on
+  the in-memory pair: every handler, the UID-prefix dispatch, state
+  validation, the APPEND literal path, IDLE registration/termination, the
+  LOGOUT end-of-session path (BYE + tagged OK, then client EOF), the
+  session-end callback, the accessors.
+- `ImapCodecParseTest` (17) — literal reads across short reads + EOF failure,
+  sequence-set forms, paren-list forms, command-line shapes, quote/unquote
+  escape forms, non-ASCII literal encoding.
+- `ImapResponseParseTest` (9) — tagged/untagged/continuation factory + parse
+  arms, status predicates, the wire/value contract.
+- `FetchResultParseTest` (9) + `FetchHandlerItemsTest` (17) — the FETCH parse
+  side and the server FETCH render side (all data items, BODY sections incl.
+  HEADER.FIELDS[.NOT], partials, BODYSTRUCTURE variants, the [FLAGS]
+  mark-seen arm).
+- Service: `InMemoryByteTransportCloseOrderingTest` (7) — data-then-EOF for
+  multi-chunk sends closed mid-flight, single-chunk, no-data, idempotent
+  close, send-after-close, the empty-send no-op, NONE semantics; the reader
+  deliberately uses a 128 B buffer (smaller than the 256 B chunk) to
+  exercise the partial-read head re-queue on every read. **5 of 7 fail on
+  the pre-D-41 code.**
+
+### Residual (202 missed lines): ImapSession 32, ImapClient 19,
+SearchEngine 15, ImapServerChannelHandler 14, ImapClientService 13,
+ImapServerService 16, IdleManager 12, SocketImapTransport 12, ImapServer 11,
+ImapClientChannelHandler 8 — service-branch handler lifecycle, the socket
+branch, IDLE management arms; 92.49 % clears the floor with 12.5 points of
+margin.
+
+### Verification
+
+- 480 tests green in the temurin:25 container in CI mode (0 failures; the
+  4 `transport-eval` tests are D-36-excluded in CI mode — 484 total).
+- Full suite at the DEFAULT 512 MB worker: BUILD SUCCESSFUL in 4 m 58 s
+  (pre-fix: deterministic OOM at test 16 of ImapSessionCommandTest).
+- Service channel package: 89 tests, 0 failures (incl. the 7 new).
+- `email/AGENTS.md` table: imap 31 → 36 files; imap AGENTS.md records the
+  suites + the in-memory pair close contract; `service/AGENTS.md` records
+  the close/send/requeue contract + the factory follow-up.
+
+See WIP.md D-41.

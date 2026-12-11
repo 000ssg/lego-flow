@@ -429,7 +429,7 @@ val coverageFloors = mapOf(
     "acl" to 0.50,                          // 51.5 %
     "auth/http-auth/spnego" to 0.80,        // 80.95 % (D-41: SPNEGO wrapper paths tested; the KDC-bound GSS exchange stays uncovered)
     "database/redis" to 0.70,               // 71.7 %
-    "email/imap" to 0.70,                   // 74.4 %
+    "email/imap" to 0.92,                   // 92.49 % (D-41: session command-surface + codec/fetch parse suites, FetchHandler + InMemoryByteTransport bug fixes)
     "iot/upnp" to 0.70,                     // 72.0 %
     "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)
     "media/sip" to 0.86,                    // 86.8 % (D-41: stream codec + server wire suite + transport E2E, 2 codec bug fixes)
