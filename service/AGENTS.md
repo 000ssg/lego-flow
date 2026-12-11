@@ -61,7 +61,8 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `createPair()` uses **four distinct queues** (one per direction); do not
   re-share a queue between a transport's outbound and the peer's inbound —
   with async delivery the delivery thread would poll and re-offer the same
-  queue and reorder multi-chunk streams (WIP.md D-5). Close contract
+  queue and reorder multi-chunk streams (WIP.md D-5), and the `close()`
+  drain would spin on it forever (WIP.md D-42). Close contract
   (WIP.md D-41): `close()` delivers **all queued bytes in order before the
   EOF marker** — it stops the delivery thread (letting the in-flight offer
   finish), drains the remaining outbound into the peer's inbound, THEN offers
@@ -69,12 +70,16 @@ Protocol cores plug into the service layer through `ByteTransport`:
   zero-length `send()` enqueues nothing (an empty buffer on the wire is
   indistinguishable from the poison pill). The queues are deques so a
   partial read re-queues its tail at the HEAD — a tail offer delivers the
-  remainder behind later chunks. Regression: `InMemoryByteTransportCloseOrderingTest`
-  (5 of its 7 tests fail on the pre-D-41 code). NOTE: the protocol modules'
-  own `InMemory*Transport.createPair()` factories still build
-  `LinkedBlockingQueue`s (the deque head-requeue then falls back to a tail
-  offer — latent, not hit by the ≥8 KB line-based readers); rolling those
-  factories over to `LinkedBlockingDeque` is the service-tier D-41 follow-up.
+  remainder behind later chunks. `close()` skips the drain when it detects
+  the shared-queue wiring (`outbound == peer.inbound`) — there the queued
+  bytes are already in the peer's inbound ahead of the pill, so the drain is
+  a no-op, and running it would poll-and-re-offer the same queue forever
+  (the D-42 guard; guards against any manual two-queue construction). Every
+  protocol module's `InMemory*Transport.createPair()` factory uses the same
+  four-deque wiring — the last twelve (mqtt, service, rtp, rtsp, sip, amqp,
+  stomp, ssh, grpc, http, http2, http3) were migrated in D-42. Regression:
+  `InMemoryByteTransportCloseOrderingTest` (5 of its 7 tests fail on the
+  pre-D-41 code) + `InMemoryByteTransportSharedQueueGuardTest` (D-42).
 - `ByteTransportStreamAdapter` — `java.io` stream view of any `ByteTransport`
   for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once

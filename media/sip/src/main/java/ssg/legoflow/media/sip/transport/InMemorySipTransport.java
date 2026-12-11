@@ -4,7 +4,7 @@ import ssg.legoflow.service.channel.InMemoryByteTransport;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 
 /**
  * In-memory byte transport for SIP testing.
@@ -22,10 +22,16 @@ public final class InMemorySipTransport extends InMemoryByteTransport {
     }
 
     public static InMemorySipTransport[] createPair() {
-        var q1 = new LinkedBlockingQueue<ByteBuffer>();
-        var q2 = new LinkedBlockingQueue<ByteBuffer>();
-        var a = new InMemorySipTransport(q1, q2);
-        var b = new InMemorySipTransport(q2, q1);
+        // Four distinct queues — one per direction (WIP.md D-5): sharing the
+        // outbound with the peer's inbound makes the async delivery thread
+        // poll and re-offer the same queue, and the close() drain spins on
+        // it (CI 131707457502). Deques: partial-read tails re-queue at head.
+        var aIn = new LinkedBlockingDeque<ByteBuffer>();
+        var aOut = new LinkedBlockingDeque<ByteBuffer>();
+        var bIn = new LinkedBlockingDeque<ByteBuffer>();
+        var bOut = new LinkedBlockingDeque<ByteBuffer>();
+        var a = new InMemorySipTransport(aIn, aOut);
+        var b = new InMemorySipTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemorySipTransport[]{a, b};

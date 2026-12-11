@@ -2,7 +2,7 @@ package ssg.legoflow.service.channel;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
 
 /**
  * Generic in-memory transport for testing any {@link ByteTransport}-based protocol.
@@ -39,10 +39,16 @@ public final class InMemoryTransport extends InMemoryByteTransport {
      * @return an array of two connected transports [client, server]
      */
     public static InMemoryTransport[] createPair() {
-        BlockingQueue<ByteBuffer> q1 = new LinkedBlockingQueue<>();
-        BlockingQueue<ByteBuffer> q2 = new LinkedBlockingQueue<>();
-        InMemoryTransport a = new InMemoryTransport(q1, q2);
-        InMemoryTransport b = new InMemoryTransport(q2, q1);
+        // Four distinct queues — one per direction (WIP.md D-5): sharing the
+        // outbound with the peer's inbound makes the async delivery thread
+        // poll and re-offer the same queue, and the close() drain spins on
+        // it (CI 131707457502). Deques: partial-read tails re-queue at head.
+        var aIn = new LinkedBlockingDeque<ByteBuffer>();
+        var aOut = new LinkedBlockingDeque<ByteBuffer>();
+        var bIn = new LinkedBlockingDeque<ByteBuffer>();
+        var bOut = new LinkedBlockingDeque<ByteBuffer>();
+        InMemoryTransport a = new InMemoryTransport(aIn, aOut);
+        InMemoryTransport b = new InMemoryTransport(bIn, bOut);
         a.peerRef = b;
         b.peerRef = a;
         return new InMemoryTransport[]{a, b};

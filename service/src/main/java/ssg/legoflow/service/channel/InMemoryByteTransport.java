@@ -251,10 +251,19 @@ public class InMemoryByteTransport implements ByteTransport {
             // stream — a premature, non-recoverable EOF for line-based readers.
             var p = peerRef;
             if (p != null) {
-                ByteBuffer rest;
-                while ((rest = outbound.poll()) != null) {
-                    p.inbound.offer(rest);
-                    outboundQueueSize.decrementAndGet();
+                // Shared-queue wiring (outbound == peer.inbound, the D-5
+                // violation): the queued bytes are ALREADY in the peer's
+                // inbound ahead of the pill that follows, so the drain is a
+                // no-op — and skipping it is mandatory, because the loop
+                // below would poll and re-offer the SAME queue forever
+                // (CI 131707457502: mqtt demo + bridge tests hung, two
+                // close() callers spinning at this drain).
+                if (outbound != p.inbound) {
+                    ByteBuffer rest;
+                    while ((rest = outbound.poll()) != null) {
+                        p.inbound.offer(rest);
+                        outboundQueueSize.decrementAndGet();
+                    }
                 }
                 p.inbound.offer(ByteBuffer.allocate(0));
             }

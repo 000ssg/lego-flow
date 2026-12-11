@@ -4976,3 +4976,81 @@ margin.
   the close/send/requeue contract + the factory follow-up.
 
 See WIP.md D-41.
+
+## 2026-12-11: D-42 — CI run 131707457502 hang root-caused: twelve
+InMemory transport factories still on the legacy two-queue wiring; all
+migrated to the D-5 four-queue contract
+
+### Background
+
+The first CI run containing the D-41 `InMemoryByteTransport.close()`
+drain (data-then-EOF) hung two jobs:
+
+- **Job 6** (Protocol Tests, messaging): `InMemoryMqttBridgeTest` — stuck
+  29 min until the job timeout.
+- **Job 7** (Test ubuntu): the demos mqtt tests —
+  `IoTSensorDemoTest.testSingleSensorPublishesData` parked in
+  `MqttClient.close` (`disconnect().join()`); the 45-min watchdog
+  hard-killed the daemon.
+
+Watchdog thread dumps + a local repro jstack showed the same shape in
+both: two `close()` callers RUNNABLE at the drain loop with ~99 % CPU
+(the client's disconnect task + the broker's `ClientConnection.close`),
+plus an `inmemory-delivery` thread ping-ponging a queue at ~94 %.
+
+### Root cause
+
+Twelve `InMemoryByteTransport` factories — `InMemoryMqttTransport`
+(mqtt), `InMemoryTransport` (service), `InMemoryRtpTransport`,
+`InMemoryRtspTransport`, `InMemorySipTransport`, `InMemoryTransport`
+(amqp), `InMemoryTransport` (stomp), `InMemorySshTransport`,
+`InMemoryGrpcTransport`, `InMemoryHttpTransport`,
+`InMemoryHttp2Transport`, `InMemoryHttp3Transport` — still wired their
+pairs with the **legacy two shared queues**
+(`a.outbound == b.inbound`), violating the D-5 contract that the base
+`createPair()` enforces (four distinct queues, one per direction).
+With the shared wiring, the D-41 drain loop
+(`while ((rest = outbound.poll()) != null) p.inbound.offer(rest)`) polls
+and re-offers the **same** queue forever — a permanent spin whenever a
+buffer is queued at close time (the mqtt demo's DISCONNECT). The
+pre-D-41 pill-first `close()` had no drain loop, so the shared wiring
+"worked" (while paying the D-5 delivery-thread ping-pong) — which is why
+it survived until the first CI run with the new `close()`.
+
+### Fix
+
+1. **All twelve factories migrated** to four distinct
+   `LinkedBlockingDeque`s — the base contract: D-5 ordering (no
+   shared queue) + D-41 deque head re-queue for partial-read tails.
+2. **`close()` guard**: when `outbound == peer.inbound` (shared wiring),
+   the drain is skipped — the queued bytes are already in the peer's
+   inbound ahead of the EOF pill, so the drain is a no-op, and running
+   it would spin. Guards against any future manual two-queue
+   construction (a factory reintroducing the wiring can no longer hang
+   CI; it degrades to the documented D-5 hazard instead).
+3. **Regression**: `InMemoryByteTransportSharedQueueGuardTest` (2) —
+   `close()` terminates with queued data / without, on a manually built
+   two-queue pair; the first spins forever on the pre-guard code.
+
+**Fleet audit** (every remaining InMemory transport checked):
+kafka/nats/xmpp extend `InMemoryByteHeadBuffer` (a separate base,
+untouched by D-41); the mqtt-codec, stomp-demo and wamp-demo
+transports implement `ByteTransport`/`WampTransport` directly (own
+synchronous queues, no delivery thread, no drain); the eight four-queue
+factories (mysql, postgresql, redis, smtp, dns, ftp, ldap, imap) were
+already compliant.
+
+### Verification
+
+- The hung `IoTSensorDemoTest`: 5/5 in CI mode in seconds (pre-fix:
+  90 s+ hang, jstack'd with both close() callers at the drain).
+- `:lego-flow-mqtt:test` + `:lego-flow-service:test`: green (incl.
+  `InMemoryMqttBridgeTest` and the 2 new guard tests).
+- Full-repo `./gradlew test`: BUILD SUCCESSFUL in 6 m 7 s, 0 failures
+  (61 test tasks re-executed across the changed chain + dependents).
+- Maven compile of the 12 changed modules: clean.
+- `service/AGENTS.md` records the guard + the fleet-wide factory
+  contract (the D-41 "factories still build LinkedBlockingQueues"
+  follow-up note is closed); WIP.md D-42.
+
+See WIP.md D-42.
