@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-25-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-519-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 DNS protocol module for the Lego Flow framework, providing a complete Domain Name System implementation with authoritative server, resolvers, and client.
@@ -115,13 +115,15 @@ DnsMessage response = doh.send(DnsMessage.query("example.com", RecordType.A));
     - resolver/ — Resolvers: DnsResolver interface, StubResolver, RecursiveResolver, DnsCache
     - client/ — Client: DnsClient (UDP+TCP, sync+async), DnsLookup (high-level convenience)
     - transport/ — Transports: UdpTransport, TcpTransport, DohTransport, DotTransport
-    - demo/ — Demo applications: DnsServerDemo, ZoneManagementDemo
 ```
 
 ## Demo Applications
 
-1. **DnsServerDemo** -- Creates an authoritative server with example.com zone, adds various record types (A, AAAA, NS, MX, TXT, SRV, CNAME), and resolves queries against it
-2. **ZoneManagementDemo** -- Parses a BIND-format zone file, queries the zone for A, MX, and nonexistent records (NXDOMAIN)
+The demo applications live in the top-level `demos` module (`ssg.legoflow.network.dns.demo`):
+
+1. **DemoDnsAll** — Full feature tour (query types, zone management, DNSSEC, transports)
+2. **DnsServerDemo** -- Creates an authoritative server with example.com zone, adds various record types (A, AAAA, NS, MX, TXT, SRV, CNAME), and resolves queries against it
+3. **ZoneManagementDemo** -- Parses a BIND-format zone file, queries the zone for A, MX, and nonexistent records (NXDOMAIN)
 
 ## Dependencies
 

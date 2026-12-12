@@ -129,11 +129,7 @@ that core and are verified against each other:
 3. SMNT accepts root mount point only — mounting arbitrary paths is not supported
 
 ## Test Coverage Summary
-- Total compliance tests: 386 (per CLAUDE.md)
+- Total module tests: 542 (36 test classes)
 - Key unit test classes: `FtpProtocolCodecTest`, `FtpCommandTest`, `FtpReplyCodeTest`, `FtpReplyTest`, `FtpCommandHandlerTest`, `FtpSessionTest`, `FtpServerTest`, `FtpClientTest`, `FtpListParserTest`, `MlsdParserTest`, `ActiveDataConnectionTest`, `PassiveDataConnectionTest`, `DataTransferTest`, `InMemoryFileSystemTest`, `LocalFileSystemTest`, `FtpsHandlerTest`
-- Key demo/integration test classes: `ClientServerIntegrationTest`, `FileTransferDemoTest`, `FtpServerDemoTest`, `FtpsIntegrationTest`, `SimpleFtpClientDemoTest`
-- Sections fully covered: RFC 959 commands, Reply codes, Feature negotiation (RFC 2389), IPv6 extensions (RFC 2428), FTP extensions (RFC 3659), FTPS/TLS (RFC 4217)
-
----
-
-**Last Updated**: 2026-06-26
+- Key demo/integration test classes (in the `demos` module): `DemoFtpAllTest`, `ClientServerIntegrationTest`, `FileTransferDemoTest`, `FtpServerDemoTest`, `FtpsIntegrationTest`, `SimpleFtpClientDemoTest`
+- Sections fully covered: RFC 959 commands, Reply codes, Feature negotiation (RFC 2389), IPv6 extensions (RFC 2428), FTP extensions (RFC 3659), FTPS/TLS (RFC 4217), cross-branch E2E (`FtpServiceBranchE2ETest`)

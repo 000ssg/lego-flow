@@ -45,7 +45,8 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 | `server.service` | Service-branch server: SshServerService, SshServerServiceHandler |
 | `sftp` | SFTP subsystem: packet types, codec, file attributes, client, server |
 | `scp` | SCP protocol: file upload/download, directory upload |
-| `demo` | Demo applications: simple connect, terminal, port forwarding, SCP, SFTP, server |
+
+Demo applications (simple connect, terminal, port forwarding, SFTP, SCP, server, `DemoSshAll`) live in the top-level `demos` module (`ssg.legoflow.ssh.demo`), not in this module.
 
 ## Transport Branches (DP/DF/service effort)
 

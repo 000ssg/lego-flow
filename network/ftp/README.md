@@ -121,7 +121,8 @@ active modes, in both directions and service↔service).
 | `server` | FTP server, filesystem implementations |
 | `service` | DP/DF/service branch: client/server services, auxiliary data-channel plumbing |
 | `transport` | Transport SPI (`FtpTransport` = `ByteTransport` + address view, in-memory pair) |
-| `demo` | Example applications |
+
+Demo applications (`DemoFtpAll`, `FtpServerDemo`, `FileTransferDemo`, `FtpsDemo`, `VirtualFsDemo`) live in the top-level `demos` module (`ssg.legoflow.ftp.demo`).
 
 ## Dependencies
 

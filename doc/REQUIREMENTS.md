@@ -5911,3 +5911,22 @@ Part of the protocol-documentation review (user request: fix inconsistencies in 
 ### Verification
 
 Every changed claim re-checked against source (`grep`/class listing) and the local test XMLs (per-class counts match; all 0 failures). No code changed — docs only.
+
+## 2026-12-12: Docs — network-core batch (58b): ssh/dns/ftp/ldap/syslog doc accuracy (snmp/modbus/common verified clean)
+
+### Background
+
+Second batch of the protocol-documentation review. Ground truth: per-module local test XMLs (all green: ssh 938/98, dns 519/53, ftp 540/36, ldap 262/23, snmp 321/26, syslog 152/17, modbus 127/14, common 192/9) + source inspection. Declared counts higher than local by ≤4 are platform-gated and kept (snmp 325, modbus 131, ftp 542, syslog 154); declared counts LOWER than local are stale and fixed.
+
+### Changes
+
+- **ssh**: README badge 430 → 940 (AGENTS canonical), `demo/` tree line removed (demos live in the `demos` module, `ssg.legoflow.ssh.demo`, incl. `DemoSshAll`), Testing section 430 → 940 across 99 classes + the D-41 contract-suite / service-branch E2E / OpenSSH-interop lines; AGENTS `demo` package row → demos-module note; COMPLIANCE — removed the stale Known Limitation "ChaCha20-Poly1305 uses SHA-256-based approximation" (the module ships a real 5-limb Poly1305, `cipher/ChaCha20Poly1305.java`, byte-for-byte verified against OpenSSH 8.9p1) and total 430 → 940.
+- **dns**: README badge 25 → 519 (the 25 predates everything except the first two test classes), `demo/` tree line removed + Demo list → the 3 actual demos in the `demos` module (incl. `DemoDnsAll`); AGENTS `demo` package row → demos-module note; COMPLIANCE Test Coverage Summary rewritten — the old "Key areas needing tests" list (DnsCodec, ZoneFile, RecursiveResolver, DNSSEC validation, transports) is all implemented and tested: 519 tests / 53 classes grouped by area.
+- **ftp**: AGENTS `demo` row + README package-table `demo` row → demos-module notes (5 actual demos incl. `DemoFtpAll`); COMPLIANCE total 386 → 542 (36 classes), demo-test list → the 6 actual test classes in the `demos` module (added `DemoFtpAllTest`), `FtpServiceBranchE2ETest` added to fully-covered sections, `Last Updated` stamp removed (current-state-only rule).
+- **ldap**: README badge 181 → 262; COMPLIANCE summary rewritten (total 90 → 262 / 23 classes, grouped by codec / DN+filter / protocol+control / server / client+service+transport).
+- **syslog**: README gained the standard badge row (had none) + Tests-154, Architecture tree rewritten (added the `service/` branch package, `SyslogFrameDecoder`/`SyslogFraming`, `SyslogTransport` SPI + `InMemorySyslogTransport`), new Demos section (`DemoSyslogAll` in the `demos` module); COMPLIANCE summary rewritten (75 → 154 / 18 classes incl. the service-branch and TLS cross-branch E2E classes and the D-36-excluded `transport-eval` harness).
+- **snmp / modbus / common**: verified — package trees match the source, no stale demo lines, counts kept per the platform-gate convention; no changes. `network/` parent Test Files table re-verified against `find src/test -name "*.java"` — all 8 exact, no change.
+
+### Verification
+
+Every changed claim re-checked against source (`grep`/`find`) and the local test XMLs (per-class counts, all 0 failures). No code changed — docs only.

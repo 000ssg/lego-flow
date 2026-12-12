@@ -1,5 +1,11 @@
 # Lego Flow Syslog
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-154-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 RFC 5424 structured syslog protocol implementation with UDP (RFC 5426), TCP (RFC 6587), and TLS (RFC 5425) transports.
 
 ## Features
@@ -52,24 +58,32 @@ collector.start(msg -> {
 
 ```
 - ssg.legoflow.network.syslog
+    - SyslogSender — High-level send API (socket branch)
+    - SyslogCollector — High-level collect API (socket branch)
     - protocol/
-    - Facility — 24 syslog facility codes
-    - Severity — 8 severity levels
-    - StructuredData — SD-ELEMENT with ID and params
-    - SyslogMessage — Complete RFC 5424 message record
-    - SyslogCodec — Encode/decode RFC 5424 format
-    - SyslogParseException
-    - transport/
-    - FramingMode — OCTET_COUNTING, NON_TRANSPARENT
-    - UdpSender — UDP datagram sender
-    - UdpCollector — UDP datagram receiver
-    - TcpSender — TCP stream sender
-    - TcpCollector — TCP stream receiver
-    - TlsSender — TLS encrypted sender
-    - TlsCollector — TLS encrypted receiver
-    - SyslogSender — High-level send API
-    - SyslogCollector — High-level collect API
+        - Facility — 24 syslog facility codes
+        - Severity — 8 severity levels
+        - StructuredData — SD-ELEMENT with ID and params
+        - SyslogMessage — Complete RFC 5424 message record
+        - SyslogCodec — Encode/decode RFC 5424 format
+        - SyslogParseException
+    - transport/ — socket branch
+        - FramingMode — OCTET_COUNTING, NON_TRANSPARENT
+        - SyslogFraming — outbound framing; SyslogFrameDecoder — shared inbound stream parser
+        - UdpSender / UdpCollector — UDP datagrams (RFC 5426)
+        - TcpSender / TcpCollector — TCP stream (RFC 6587)
+        - TlsSender / TlsCollector — TLS (RFC 5425)
+        - SyslogTransport — byte-level SPI (extends ByteTransport); InMemorySyslogTransport for tests
+    - service/ — DP/DF/service branch
+        - SyslogSenderService + SyslogSenderChannelHandler (bounded connect, TLS via shared SslPipelineByteTransport)
+        - SyslogCollectorService + SyslogCollectorChannelHandler (accept path, per-client frame decoders)
 ```
+
+## Demo Applications
+
+The demo application lives in the top-level `demos` module (`ssg.legoflow.network.syslog.demo`):
+
+1. **DemoSyslogAll** — End-to-end send/collect tour: UDP and TCP transports, RFC 5424 encoding, structured data, all facilities/severities (default: in-house `SyslogCollector`; optionally an external rsyslog/syslog-ng)
 
 ## Documentation
 

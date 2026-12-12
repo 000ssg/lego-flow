@@ -31,7 +31,8 @@ The `ftp` module implements FTP (RFC 959) and FTPS (RFC 4217) protocols from scr
 | `server` | FTP server, session management, command handler, filesystem implementations |
 | `service` | DP/DF/service branch: `FtpClientService`/`FtpServerService`, auxiliary data-channel plumbing (`FtpServiceDataHandler`, `ServiceDataConnection{,Source}`) |
 | `transport` | Transport SPI (`FtpTransport` = `ByteTransport` + address view, in-memory pair) |
-| `demo` | Example applications: client, server, FTPS, file transfer, virtual FS |
+
+Demo applications (client, server, FTPS, file transfer, virtual FS, `DemoFtpAll`) live in the top-level `demos` module (`ssg.legoflow.ftp.demo`), not in this module.
 
 ## FTP-Specific Coding Conventions
 

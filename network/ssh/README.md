@@ -3,7 +3,7 @@
 ![Java](https://img.shields.io/badge/Java-24%2B-blue)
 ![Maven](https://img.shields.io/badge/Maven-3.9%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Tests](https://img.shields.io/badge/Tests-430-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-940-brightgreen)
 ![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-orange)
 
 SSH-2 protocol implementation (RFC 4251-4256) for the Lego Flow framework. Provides complete client and server APIs with support for modern cryptographic algorithms, channel multiplexing, port forwarding, SFTP, and SCP.
@@ -77,8 +77,9 @@ ssh/
     server/        -- SSH server API with virtual threads
     sftp/          -- SFTP v3 subsystem (client + server)
     scp/           -- SCP file transfer (client + server)
-    demo/          -- Example applications
 ```
+
+Demo applications (connect, terminal, port forwarding, SFTP, SCP, server) live in the top-level `demos` module (`ssg.legoflow.ssh.demo`), including `DemoSshAll`.
 
 ## Supported Algorithms
 
@@ -99,22 +100,17 @@ ssh/
 
 ## Testing
 
-430 tests covering all components:
-- Transport layer encoding/decoding
-- Key exchange shared secret agreement
-- Cipher encrypt/decrypt roundtrip
-- MAC compute/verify
-- Compression compress/decompress
-- Host key sign/verify
-- Authentication encoding
-- GSSAPI authentication encoding
-- SFTP packet codec
-- SCP server file I/O
-- Client/server configuration
-- SSH agent identity management and signing
-- Agent protocol codec encode/decode roundtrip
+940 tests across 99 test classes covering all components:
+- Transport layer encoding/decoding, incl. golden vectors pinned to captured OpenSSH bytes
+- Key exchange shared secret agreement + exchange-hash recomputation
+- Cipher encrypt/decrypt roundtrip, MAC compute/verify, compression
+- Host key sign/verify, authentication encoding, GSSAPI authentication encoding
+- SFTP packet codec, SCP client/server (incl. loopback E2E), client/server configuration
+- SSH agent identity management, agent protocol codec, agent-forwarding E2E
 - X11 forwarding configuration and channel
 - Certificate parsing, encoding, issuance, and verification
+- Service-branch E2E (self-started in-process counterpart over loopback TCP with the production selector)
+- `SshOpenSshClientInteropTest` (30 tests) — assumption-gated on a live OpenSSH sshd, skipped when absent
 
 ## Documentation
 

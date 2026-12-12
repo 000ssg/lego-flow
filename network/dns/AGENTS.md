@@ -37,7 +37,8 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 | `resolver` | Resolvers: `DnsResolver` interface, `StubResolver` (forwarding with caching), `RecursiveResolver` (iterative from root hints, referral following), `DnsCache` (TTL-based, thread-safe) |
 | `client` | Client: `DnsClient` (UDP-first with TCP fallback, sync+async), `DnsClientService` (DP/DF/service branch), `DnsLookup` (high-level A/AAAA/MX/SRV/TXT/PTR convenience) |
 | `transport` | Transport layers: `UdpTransport` (RFC 1035), `TcpTransport` (2-byte length prefix), `DohTransport` (RFC 8484, POST+GET), `DotTransport` (RFC 7858, TLS on port 853) |
-| `demo` | Demo applications: `DnsServerDemo`, `ZoneManagementDemo` |
+
+Demo applications (`DnsServerDemo`, `ZoneManagementDemo`, `DemoDnsAll`) live in the top-level `demos` module (`ssg.legoflow.network.dns.demo`), not in this module.
 
 ## DNS-Specific Coding Conventions
 

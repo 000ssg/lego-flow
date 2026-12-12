@@ -102,7 +102,11 @@
 - **No connection pooling** — each `LdapClient` instance uses a single socket connection
 
 ## Test Coverage Summary
-- Total compliance tests: 90
-- Key unit test classes: `LdapCodecTest`, `DnParserTest`, `FilterParserTest`, protocol tests, client-server integration tests
-- Sections fully covered: All 17 protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec
+- Total module tests: 262 (23 test classes)
+- Codec: `LdapCodecTest`, `LdapCodecExtendedTest`, `LdapCodecMessageRoundTripTest`, `LdapFilterCodecRoundTripTest`, `LdapCodecExceptionTest`
+- DN/filter: `DistinguishedNameTest`, `DnParserTest`, `RdnTest`, `FilterParserTest`, `FilterParserExtendedTest`, `LdapFilterExtendedTest`, `SearchFilterTest`, `FilterParseExceptionTest`
+- Protocol/control: `LdapMessagesTest`, `LdapProtocolTest`, `LdapControlsTest`, `SortControlTest`
+- Server: `InMemoryDirectoryBackendTest`
+- Client/service/transport: `LdapClientExceptionTest`, `LdapClientServiceTest`, `LdapServiceTest`, `LdapServiceBranchE2ETest`, `InMemoryLdapTransportTest`
+- Sections fully covered: All 17 protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec, service-branch E2E
 - Key areas needing improvement: SASL authentication, TLS/StartTLS, referral chasing, schema validation
