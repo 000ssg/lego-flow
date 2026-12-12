@@ -132,7 +132,7 @@ graph TD
     Note2["TCP: 2-byte length prefix"]
 ```
 
-- The server binds to both UDP and TCP on the same address
+- The server binds to both UDP and TCP on the same address — with a port-0 request the UDP bind gets a kernel-assigned ephemeral port and the TCP listener is pinned to it; the pair is not atomic, so both branches retry the whole bind up to 3 times on `BindException` (under parallel load another socket can take the port in the gap — socket branch: run 129734488109, service branch: run 131857053074)
 - Each incoming query is dispatched to a virtual thread
 - UDP responses exceeding 512 bytes are truncated with the TC flag set
 - TCP uses the standard 2-byte big-endian length prefix

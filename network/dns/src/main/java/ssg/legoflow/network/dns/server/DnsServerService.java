@@ -8,6 +8,8 @@ import ssg.legoflow.service.channel.DataChannel;
 import ssg.legoflow.service.channel.ServerDataChannel;
 import ssg.legoflow.service.channel.TcpDataChannel;
 import ssg.legoflow.service.channel.UdpDataChannel;
+import java.io.IOException;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
@@ -15,6 +17,8 @@ import java.nio.channels.DatagramChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.time.Duration;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Service-based DNS server (DP/DF/service branch).
@@ -51,6 +55,7 @@ import java.util.List;
 public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuffer> {
 
     private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 5000;
+    private static final Logger LOG = LoggerFactory.getLogger(DnsServerService.class);
 
     private final String bindHost;
     private final int configuredPort;
@@ -87,17 +92,48 @@ public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuff
         // the processor to CONNECTING — do not transition again here.
         try {
             // 1. The service owns the sockets: non-blocking UDP + TCP.
-            var rawUdp = DatagramChannel.open();
-            this.udpChannel = new UdpDataChannel(rawUdp);
-            udpChannel.bind(new InetSocketAddress(bindHost, configuredPort));
+            //
+            // The UDP→TCP bind pair is not atomic: under parallel load another
+            // socket can take the UDP-allocated port for TCP in the gap between
+            // the two binds (observed: BindException in doConnect on a loaded
+            // CI runner, run 131857053074). Retry the whole pair with a fresh
+            // kernel-assigned port — the same fix the socket branch's
+            // DnsServer.start() carries (run 129734488109); the channels are
+            // registered only after BOTH binds succeeded, so no loop ever runs
+            // against a doomed channel.
+            IOException last = null;
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                UdpDataChannel udp = null;
+                ServerDataChannel tcp = null;
+                try {
+                    var rawUdp = DatagramChannel.open();
+                    udp = new UdpDataChannel(rawUdp);
+                    udp.bind(new InetSocketAddress(bindHost, configuredPort));
 
-            // Pin the TCP listener to the port UDP actually bound: with a
-            // port-0 request two independent binds would land on different
-            // kernel-assigned ephemeral ports (mirrors DnsServer.start()).
-            var bound = (InetSocketAddress) udpChannel.getLocalAddress();
-            var serverSocketChannel = ServerSocketChannel.open();
-            serverSocketChannel.bind(new InetSocketAddress(bound.getAddress(), bound.getPort()));
-            this.serverChannel = new ServerDataChannel(serverSocketChannel);
+                    // Pin the TCP listener to the port UDP actually bound: with a
+                    // port-0 request two independent binds would land on different
+                    // kernel-assigned ephemeral ports (mirrors DnsServer.start()).
+                    var bound = (InetSocketAddress) udp.getLocalAddress();
+                    var serverSocketChannel = ServerSocketChannel.open();
+                    serverSocketChannel.bind(new InetSocketAddress(bound.getAddress(), bound.getPort()));
+                    tcp = new ServerDataChannel(serverSocketChannel);
+                    this.udpChannel = udp;
+                    this.serverChannel = tcp;
+                    break;
+                } catch (BindException e) {
+                    last = e;
+                    LOG.warn("DNS server service bind contention, attempt {}: {}", attempt, e.toString());
+                    closeQuietly(udp);
+                    closeQuietly(tcp);
+                } catch (Exception e) {
+                    closeQuietly(udp);
+                    closeQuietly(tcp);
+                    throw e;
+                }
+            }
+            if (udpChannel == null) {
+                throw new RuntimeException("DNS server service failed to start", last);
+            }
 
             // 2. Register both with the manager; one handler serves the UDP
             //    datagrams and the accepted TCP connections (both flow
@@ -191,6 +227,16 @@ public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuff
             }
         }
         return null;
+    }
+
+    private static void closeQuietly(AutoCloseable c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Exception ignored) {
+                // best-effort teardown of a bind that already failed
+            }
+        }
     }
 
     @Override

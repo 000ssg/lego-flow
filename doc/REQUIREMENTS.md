@@ -5634,3 +5634,58 @@ error paths of the full connection lifecycle (these run in the
 evidence base for that surface), the GSS-API auth path (no Kerberos
 credential in the container), the service-branch lifecycle error arms,
 and SftpClient/Server handle-error branches.
+
+## 2026-12-12: D-43 — CI run 131857053074 (post-D-41 heavy tier):
+`DnsServerServiceEndToEndTest.serviceServerHandlesTcpFallbackOnTruncation`
+failed with `BindException: Address already in use` in
+`DnsServerService.doConnect` — the service-branch UDP→TCP bind pair is
+non-atomic; the socket branch's 3-attempt bind retry (D-31-era fix, run
+129734488109) ported over
+
+### Background
+
+The first CI run containing the full D-41 heavy tier failed in exactly
+one place: the main `Test (ubuntu-24.04, Java 25)` job, `:lego-flow-dns:test`
+— `DnsServerServiceEndToEndTest.serviceServerHandlesTcpFallbackOnTruncation`
+(440 tests completed, 1 failed, 4 skipped; `RuntimeException: DNS server
+service failed to start` ← `java.net.BindException: Address already in
+use` at `DnsServerService.doConnect:99`). Every other job was green
+(ssh suite, protocol auth/web/messaging, compile-once) — and all
+D-41 campaign work (dns 83.97 %, ssh 81.21 %, redis, acl, upnp, service)
+passed its suites in this run.
+
+### Root cause
+
+`DnsServerService.doConnect` (service branch) binds a non-blocking UDP
+socket with a port-0 request (the kernel assigns an ephemeral port P),
+then binds the non-blocking TCP listener to that SAME P. The pair is
+**not atomic**: nothing holds TCP/P, so in the µs–ms window between the
+two binds another process on the loaded CI runner (an outgoing
+connection from one of the parallel test workers) can claim P as its
+local ephemeral port → `ServerSocketChannel.bind` throws
+`BindException`. The socket-branch `DnsServer.start()` carries the
+identical pattern AND the fix for exactly this race — run 129734488109
+(Windows CI) hit the same `BindException` there, and `start()` retries
+the whole bind pair 3× with a fresh kernel-assigned port, starting its
+loops only after BOTH binds succeed. The service branch (added later,
+D-12) copied the pin-to-UDP-port pattern but not the retry.
+
+### Fix
+
+Ported the socket-branch retry into `DnsServerService.doConnect`: up to
+3 attempts; on `BindException` close both channels and retry (a fresh
+kernel-assigned port when port 0 was requested — a genuinely occupied
+fixed port fails fast as before after the attempts); any other
+exception fails immediately as before; the channels are registered with
+the service manager only after BOTH binds succeeded, so the handler is
+never wired to a doomed channel; a `LOG.warn` per contention attempt
+(the class had no logger — added one). No test changes; the existing
+`DnsServerRobustnessTest` contested-port retry coverage stays on the
+socket branch, and the E2E class is the regression surface for this
+branch.
+
+**Verification**: full `:lego-flow-dns` suite (440 tests, 0 failures)
+green locally. The race is load-dependent (it fired on the parallel CI
+runner, not on a quiet dev machine), so the CI re-run is the
+confirmation; the retry makes a single contention a log line, not a
+red build.
