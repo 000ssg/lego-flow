@@ -81,7 +81,7 @@ This pattern is common across Lego Flow protocol codecs that operate over TCP by
 - QoS downgrade tests: broker delivers at min(pub QoS, subscriber max QoS)
 - Keep-alive timeout tests: broker disconnects silent clients after 1.5x interval
 - All tests use loopback transport (no external broker required)
-- Test count: 193
+- Test count: 363
 
 ### MQTT-Specific Testing
 

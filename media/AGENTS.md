@@ -36,8 +36,8 @@ lego-flow (root)
 | Module | Test Files |
 |--------|------------|
 | common | 20 |
-| rtsp | 21 |
-| rtp | 9 |
+| rtsp | 22 |
+| rtp | 10 |
 | sip | 20 |
 
 ## Build Commands

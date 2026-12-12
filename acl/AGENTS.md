@@ -1,6 +1,8 @@
-# ACL Module
+# acl — Module-Specific Notes
 
-Module-specific conventions. See [root AGENTS.md](../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+>
+> This file only covers module-specific details not covered by the root guide.
 
 ## Package Structure
 

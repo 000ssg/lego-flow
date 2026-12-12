@@ -161,7 +161,7 @@ The `kafka` module implements the Apache Kafka wire protocol (binary protocol ov
 - Admin client tests: topic CRUD, group management, config describe/alter, partition creation, record deletion
 - Demo tests: end-to-end scenarios (produce/consume, admin, transactional)
 - All tests use ephemeral ports (port=0) and loopback transport (no external broker required)
-- Test count: 399
+- Test count: 1321 across 162 test classes (includes the codec wire-format coverage suites)
 
 ## Dependencies
 

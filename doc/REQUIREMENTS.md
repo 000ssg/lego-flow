@@ -5783,3 +5783,51 @@ always-on runner for little.
 YAML validates; the partition was checked against the local run's 60
 test tasks (59 + ssh) — exact cover. Effectiveness is confirmed by the
 next CI run's `Test (ubuntu-24.04, a/b)` wall times.
+
+## 2026-12-12: AGENTS.md hierarchy cleanup — Quick Reference
+generalized, acl header normalized, ten stale test counts refreshed
+
+### Background
+
+The user asked to review the per-agent documentation ("ADMIN-md") and
+re-organize it: generic info in the root once, module files carrying
+only module-specific statements, without overloading the root.
+
+### Audit result
+
+The hierarchy already matches the target shape: the root `AGENTS.md`
+holds the generic conventions (requirements/doc rules, commit practice,
+coding conventions, testing rules, CI behavior); every one of the 45
+module files starts with the standard header pointer and its body
+carries only module-specific content (key interfaces, package breakdown,
+protocol conventions, test counts). No generic-rule duplication was
+found in any module body — so no content was moved between levels.
+
+### Changes
+
+1. **Root Quick Reference table**: the three individual protocol-module
+   rows (amqp / mqtt / stomp) are replaced by three pointer rows —
+   `Service patterns`, `Protocol module template` (amqp as the
+   reference implementation for new modules), and a generic
+   `Module-specific notes` row that points at `<module>/AGENTS.md` for
+   every module. The table no longer needs a row per protocol.
+2. **acl/AGENTS.md**: header normalized from the old two-line style to
+   the standard three-line header used by the other modules.
+3. **Stale test counts** — every declared value re-verified against the
+   2026-12-12 local CI-mode run (test-results XML) and actual test
+   source file counts; declared HIGHER than local actual by 2-4 =
+   platform-gated tests, left as is; declared LOWER = stale, updated:
+   - leaf `Test count:` lines: rpc/grpc 298→380, messaging/nats
+     271→346, messaging/kafka 399→1321 across 162 test classes,
+     messaging/xmpp 268→284, messaging/mqtt 193→363, media/rtp
+     102→108 (all D-41 coverage-campaign additions)
+   - parent `Test Files` tables: media rtsp 21→22 / rtp 9→10 (D-41
+     coverage suites), rpc/grpc 31→32, web http 64→65 / http2 17→18 /
+     http3 24→25 (the InMemory transport test files added in e3f561e1)
+   - the network, messaging, email and database parent tables verified
+     exact and left unchanged
+
+### Verification
+
+Every updated value matches an on-disk count; the six untouched parent
+tables were re-counted and confirmed to match their declarations.

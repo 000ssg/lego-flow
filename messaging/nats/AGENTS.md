@@ -87,5 +87,5 @@ Key: Value\r\n
 - Queue group tests: round-robin distribution, member add/remove
 - Demo functional tests: PubSub, RequestReply, QueueGroup, JetStream
 - All tests use loopback transport (no external NATS server required)
-- Test count: 271
+- Test count: 346
 

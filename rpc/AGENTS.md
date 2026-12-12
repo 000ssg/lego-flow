@@ -31,7 +31,7 @@ lego-flow (root)
 
 | Module | Test Files |
 |--------|------------|
-| grpc | 31 |
+| grpc | 32 |
 | graphql | 22 |
 
 ## Build Commands

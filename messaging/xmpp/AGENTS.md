@@ -88,4 +88,4 @@ This pattern is common across Lego Flow protocol codecs that operate over TCP by
 - IoT extension tests: sensor data read/subscribe, control set, device discovery
 - Stream management tests: ack counting, resume after disconnect
 - All tests use in-memory transport (no external XMPP server required)
-- Test count: 268
+- Test count: 284

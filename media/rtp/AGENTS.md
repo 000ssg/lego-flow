@@ -83,4 +83,4 @@ The `rtp` module implements RTP (Real-time Transport Protocol) and RTCP (RTP Con
 - RTCP interval calculator tests: deterministic and randomized interval computation, EWMA update
 - Participant tests: send/receive statistics tracking, jitter update
 - Transport tests: bind, send/receive, close lifecycle
-- Test count: 102
+- Test count: 108

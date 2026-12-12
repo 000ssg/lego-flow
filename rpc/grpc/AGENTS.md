@@ -79,4 +79,4 @@ All 17 gRPC status codes are in `GrpcStatus`: OK (0), CANCELLED (1), UNKNOWN (2)
 - Client tests: channel, stub, call options, request/response encoding, trailer processing
 - Demo tests: end-to-end for Calculator (unary), FileDownload (server streaming), Upload (client streaming), Chat (bidi streaming)
 - All tests use loopback transport (no external server required)
-- Test count: 298
+- Test count: 380

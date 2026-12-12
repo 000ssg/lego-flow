@@ -37,9 +37,9 @@ lego-flow (root)
 
 | Module | Test Files |
 |--------|------------|
-| http | 64 |
-| http2 | 17 |
-| http3 | 24 |
+| http | 65 |
+| http2 | 18 |
+| http3 | 25 |
 | web-services | 13 |
 | http-proxy | 17 |
 

@@ -10,11 +10,9 @@ This document describes the development practices, patterns, and conventions use
 | Protocol accuracy rules | [doc/AGENTS_protocol_accuracy.md](doc/AGENTS_protocol_accuracy.md) | Protocol tests, wire format, interop debugging |
 | Interop groups & SSH scope | [interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md) | Interop tests, CI interop jobs |
 | SSH cycling prevention | [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md) | Before touching SSH protocol code |
-| AMQP module notes | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | AMQP-specific work |
-| MQTT module notes | [messaging/mqtt/AGENTS.md](messaging/mqtt/AGENTS.md) | MQTT-specific work |
-| STOMP module notes | [messaging/stomp/AGENTS.md](messaging/stomp/AGENTS.md) | STOMP-specific work |
-| Protocol client implementation | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | New protocol module |
 | Service patterns | [service/AGENTS.md](service/AGENTS.md) | Service layer work |
+| Protocol module template | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | New protocol module |
+| Module-specific notes | `<module>/AGENTS.md` (symlinked as `<module>/CLAUDE.md`) | Before touching that module — every module has one; they carry only module-specific details (key interfaces, package breakdown, protocol conventions, test counts) and reference this file for everything else |
 
 ---
 
