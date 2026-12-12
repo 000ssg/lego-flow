@@ -4,7 +4,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-380-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 Pure JDK implementation of the gRPC protocol over HTTP/2 with runtime protobuf encoding.
 No external dependencies, no `.proto` code generation -- all descriptors are built at runtime.

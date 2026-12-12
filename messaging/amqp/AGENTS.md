@@ -98,17 +98,15 @@ The container's `handleConnection(ByteTransport)` method is public, allowing dir
 - All tests use InMemoryTransport or loopback TCP (no external broker required)
 - Test count: 446 (28 files)
 
-### Codec correctness notes (found by the large-forms suites)
+### Codec invariants
 
-- **`AmqpType.Binary` equality** — the record default compared the `byte[]`
-  by reference: a value decoded from the wire never equaled an equivalent
-  locally-built value, and `Binary` keys in `AmqpMap` could not resolve by
-  content. Fixed with content-based `equals`/`hashCode` (`Arrays.equals` /
-  `Arrays.hashCode`).
-- **`AmqpFrameCodecImpl.encode` double flip** — `TypeCodec.encode` returns a
-  flipped (readable) buffer; the second `flip()` left `remaining()==0`, so
-  the performative body was silently dropped from the encoded frame. The
-  redundant flip is removed; the stream test pins the full wire layout.
+- **`AmqpType.Binary` equality** — content-based `equals`/`hashCode`
+  (`Arrays.equals` / `Arrays.hashCode`): a value decoded from the wire equals
+  an equivalent locally-built value, and `Binary` keys in `AmqpMap` resolve by
+  content.
+- **`AmqpFrameCodecImpl.encode`** — performs a single `flip()` after
+  `TypeCodec.encode` (which returns a readable buffer) so the performative body
+  is present in the encoded frame; the stream test pins the full wire layout.
 
 ### AMQP-Specific Testing
 

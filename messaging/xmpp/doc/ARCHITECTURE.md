@@ -224,8 +224,7 @@ graph LR
     Trim --> Match
 ```
 
-- **Matcher.end() position tracking**: after extracting a complete stanza, the buffer is trimmed at the exact position reported by `Matcher.end()`, rather than using fragile `lastIndexOf("</message>")` string search
-- **Why position tracking is better**: the previous `lastIndexOf` approach only worked for `</message>` stanzas, could break with nested elements or content containing `</message>` substrings, and did not generalize to `<presence>` or `<iq>` stanzas
+- **Matcher.end() position tracking**: after extracting a complete stanza, the buffer is trimmed at the exact position reported by `Matcher.end()`, rather than closing-tag string search — correct for all stanza types (`<message>`, `<presence>`, `<iq>`), including nested elements and stanza content containing closing-tag substrings
 - **hasBufferedData()**: returns whether the codec holds incomplete stanza data, useful for connection cleanup and diagnostics
 
 ## Integration with Lego Flow
@@ -243,7 +242,3 @@ The XMPP module follows the framework's dual API convention: XmppClient and all 
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-07-06

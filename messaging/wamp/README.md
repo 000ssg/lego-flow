@@ -70,35 +70,54 @@ The **core** layer contains pure WAMP protocol logic with no transport dependenc
 ### Simple RPC (Caller/Callee)
 
 ```java
-var router = new WampRouter();
-var realm = router.getOrCreateRealm("default");
+var dealer = new Dealer();
+var callerPair = InMemoryTransport.createPair();   // [0] caller side, [1] router side
+var calleePair = InMemoryTransport.createPair();
+var caller = new Caller(callerPair[0]);
+var callee = new Callee(calleePair[0]);
 
-// Register a procedure (Callee)
-realm.register("com.example.add", (args) -> {
-    int a = (int) args[0];
-    int b = (int) args[1];
-    return a + b;
+// Register a procedure (Callee) — the Register message routes through the Dealer
+callee.register("com.example.add", args -> {
+    int a = ((Number) args.get(0)).intValue();
+    int b = ((Number) args.get(1)).intValue();
+    return List.of(a + b);
 });
+var registerMsg = (WampMessage.Register) calleePair[1].receive();
+calleePair[1].send(dealer.handleRegister(registerMsg, calleePair[1]));
+callee.handleRegistered((WampMessage.Registered) calleePair[0].receive());
 
-// Call the procedure (Caller)
-var result = realm.call("com.example.add", 3, 4);
-// result == 7
+// Call the procedure (Caller) — the Call dispatches to the Callee
+var future = caller.call("com.example.add", List.of(3, 4));
+var callMsg = (WampMessage.Call) callerPair[1].receive();
+dealer.handleCall(callMsg, callerPair[1]);
+callee.handleInvocation((WampMessage.Invocation) calleePair[0].receive());
+dealer.handleYield((WampMessage.Yield) calleePair[1].receive());
+caller.handleResult((WampMessage.Result) callerPair[0].receive());
+// future.join().args() == [7]
 ```
 
 ### Simple Pub/Sub (Publisher/Subscriber)
 
 ```java
-var router = new WampRouter();
-var realm = router.getOrCreateRealm("default");
+var broker = new Broker();
+var subPair = InMemoryTransport.createPair();
+var pubPair = InMemoryTransport.createPair();
+var subscriber = new Subscriber(subPair[0]);
+var publisher = new Publisher(pubPair[0]);
 
-// Subscribe to a topic
-realm.subscribe("com.example.events", (event) -> {
-    System.out.println("Received: " + event);
-});
+// Subscribe to a topic — the Subscribe is confirmed by the Broker
+subscriber.onEvent(event -> System.out.println("Received: " + event.args()));
+subscriber.subscribe("com.example.events");
+var subscribeMsg = (WampMessage.Subscribe) subPair[1].receive();
+subPair[1].send(broker.handleSubscribe(subscribeMsg, subPair[1]));
+subscriber.handleSubscribed((WampMessage.Subscribed) subPair[0].receive());
 
-// Publish an event
-realm.publish("com.example.events", "Hello, WAMP!");
-// Subscriber prints: Received: Hello, WAMP!
+// Publish an event — the Broker delivers it to the subscriber
+publisher.publish("com.example.events", List.of("Hello, WAMP!"));
+var publishMsg = (WampMessage.Publish) pubPair[1].receive();
+broker.handlePublish(publishMsg, pubPair[1]);
+subscriber.handleEventMessage(subPair[0].receive());
+// Prints: Received: [Hello, WAMP!]
 ```
 
 ## Demos

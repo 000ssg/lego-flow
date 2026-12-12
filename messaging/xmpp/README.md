@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-284-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 XMPP protocol module for the Lego Flow framework, providing presence, messaging, roster management, and IoT extensions.
 
@@ -80,15 +80,17 @@ client.flushOutbound();   // bytes land in the peer's in-memory queue
 ### Manage presence
 
 ```java
-client.setPresence(PresenceShow.AVAILABLE, "Online and ready");
-client.onPresence(presence ->
+var pm = client.getPresenceManager();
+pm.addPresenceListener((jid, presence) ->
     System.out.println(presence.from() + " is " + presence.show()));
+pm.sendPresence(PresenceShow.AVAILABLE, "Online and ready");
 ```
 
 ### Read IoT sensor data (XEP-0323)
 
 ```java
-var sensorData = client.iot().readSensorData("sensor@example.com");
+var sensorData = client.getSensorManager()
+    .requestSensorData(new JID("sensor", "example.com", null)).join();
 sensorData.fields().forEach(field ->
     System.out.println(field.name() + " = " + field.value() + " " + field.unit()));
 ```
@@ -96,8 +98,9 @@ sensorData.fields().forEach(field ->
 ### Control an IoT device (XEP-0325)
 
 ```java
-client.iot().controlSet("actuator@example.com",
-    ControlField.of("targetTemperature", 22.5));
+client.getControlManager().sendControl(
+    new JID("actuator", "example.com", null),
+    List.of(ControlParameter.ofDouble("targetTemperature", 22.5))).join();
 ```
 
 ## Package Structure

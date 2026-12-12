@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-363-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 MQTT protocol module for the Lego Flow framework, providing publish/subscribe messaging with broker and client implementations.
 
@@ -84,7 +84,7 @@ client.publish("home/thermostat/status", "online".getBytes(), QoS.AT_LEAST_ONCE,
 ## Package Structure
 
 ```
-- ssg.legoflow.mqtt/
+- ssg.legoflow.messaging.mqtt/
     - protocol/ — Packet types (15), QoS enum, ReasonCode, MqttProperties, MqttVersion, will message model
     - broker/ — Broker implementation: client registry, session store, topic tree routing, auth/ACL
     - broker.service/ — MqttBrokerService + MqttBrokerChannelHandler (TCP service layer)

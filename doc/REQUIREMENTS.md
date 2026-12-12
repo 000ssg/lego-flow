@@ -6147,3 +6147,20 @@ Every job in the new section checked against `.github/workflows/ci.yml` (job lis
 Test counts re-derived from today's local test-results XML (transport-eval + assumption-gated interop tests account for the ≤4 deltas that were KEPT: dns 519, snmp 325, syslog 154, modbus 131, ssh 940, ftp 548).
 
 No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed).
+
+## 2026-12-12: Docs — messaging + rpc category freshness sweep
+
+### Changes by module (current-state docs corrected against code; historical narrative stripped)
+
+- `messaging/kafka` — "Last Updated" removed; 37 API keys / 57 error codes / 74+2 protocol records re-verified.
+- `messaging/amqp` — AGENTS.md "Codec correctness notes (found by the large-forms suites)" archaeology → current-state "Codec invariants"; 9 performatives / 22 AmqpType records / 6 delivery states re-verified.
+- `messaging/stomp` — "Last Updated" + run-by-run parenthetical removed; 3 stale per-class counts fixed (StompAuth 5→4, StompAcl 5→4, StompSelector 6→5; total 242 matches XML).
+- `messaging/nats` — "NatsServer with TCP accept loop" → headless `handleConnection` (code: "opens no sockets, no accept loop"); version badge 0.1.0 → 0.2.0-SNAPSHOT (pom); `auth/` → `server/auth/` package path; missing `NatsClusterBusDemo` + `NatsClusterConfig` added to the demo list.
+- `messaging/mqtt` — version badge → 0.2.0-SNAPSHOT; package root `ssg.legoflow.mqtt` → `ssg.legoflow.messaging.mqtt`.
+- `messaging/xmpp` — version badge → 0.2.0-SNAPSHOT; three stale quick-start snippets replaced with the real API (`getPresenceManager().addPresenceListener/sendPresence`, `getSensorManager().requestSensorData(JID).join()`, `getControlManager().sendControl(JID, List<ControlParameter>)` — the old `setPresence`/`onPresence`/`client.iot()`/`ControlField` do not exist in the source); "previous lastIndexOf" archaeology → current bullet.
+- `messaging/wamp` — README quick starts replaced (the `realm.register/call/subscribe/publish` facade does not exist — `Realm` exposes `getBroker/getDealer/addSession`); new samples mirror the current Caller/Callee/Dealer + Publisher/Subscriber/Broker message-exchange pattern; unterminated mermaid fence closed.
+- `rpc/grpc` — version badge → 0.2.0-SNAPSHOT; "Last Updated" removed; 17 GrpcStatus codes / 7 FieldValue records re-verified.
+- `rpc/graphql` — "all 19 directive locations" → **18** (the `Directive.Location` enum + `__DirectiveLocation` both have 18; no `VARIABLE_DEFINITION` in source); nonexistent in-module `demo/` package line removed (demos live in the `demos` module); version badge → 0.2.0-SNAPSHOT.
+- `messaging/AGENTS.md`, `rpc/AGENTS.md` (category parents) — Test Files tables re-verified row-by-row (all rows match).
+
+No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed).

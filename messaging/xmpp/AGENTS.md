@@ -76,7 +76,7 @@ Demo applications (simple chat, presence, MUC, IoT sensor/control/discovery) liv
 
 XmppCodec accumulates incoming TCP data and uses regex matching to detect complete XML stanza boundaries. Key points:
 
-- **Buffer cleanup**: uses `Matcher.end()` position tracking to trim processed stanzas from the buffer, replacing the previous fragile `lastIndexOf("</message>")` approach
+- **Buffer cleanup**: uses `Matcher.end()` position tracking to trim processed stanzas from the buffer
 - **hasBufferedData()**: checks whether the codec holds incomplete stanza data
 - **Position tracking advantage**: works correctly for all stanza types (`<message>`, `<presence>`, `<iq>`), handles nested elements, and does not break when stanza content contains closing-tag substrings
 

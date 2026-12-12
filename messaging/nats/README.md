@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-346-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 NATS protocol module for the Lego Flow framework, providing cloud-native messaging with core pub/sub and JetStream persistent streaming.
 
@@ -140,12 +140,12 @@ var client = clientService.getClient();
     - protocol/ — Protocol codec: 12 operations, ConnectOptions, ServerInfo, NatsHeaders, NatsStatus
     - client/ — Client: connect, pub/sub, request/reply, inbox management, subscriptions (transport-injected)
     - server/ — Server: headless core, client connections, message routing, queue groups
-    - auth/ — Authentication: Authenticator interface, token, user/pass
+    - server/auth/ — Authentication: Authenticator interface, token, user/pass
     - subject/ — Subject engine: Subject model, SubjectMatcher (wildcards), SubscriptionRegistry
     - transport/ — ByteTransport implementations: InMemoryNatsTransport (tests/demos), PipelineNatsTransport (production)
     - service/ — NatsService / NatsServerService: the only layer that owns (manager-managed) channels
     - jetstream/ — JetStream: streams, consumers, pull subscriptions, ack policies, stream store
-    - cluster/ — Cluster bus: NatsClusterBus, NatsDistributedPubSub, NatsClusterHealthBus
+    - cluster/ — Cluster bus: NatsClusterBus, NatsDistributedPubSub, NatsClusterHealthBus, NatsClusterConfig
 ```
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.nats.demo`).
@@ -156,6 +156,7 @@ The demo applications live in the top-level `demos` module (`ssg.legoflow.messag
 2. **RequestReplyDemo** -- Service pattern with request/reply and timeout handling
 3. **QueueGroupDemo** -- Queue group load balancing across multiple subscribers
 4. **JetStreamDemo** -- Persistent streaming with streams, consumers, and pull subscriptions
+5. **NatsClusterBusDemo** -- Cluster bus over NATS (distributed pub/sub, health bus)
 
 ## Dependencies
 

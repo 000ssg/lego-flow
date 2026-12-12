@@ -155,9 +155,9 @@ client.subscribe("/topic/individual", "client-individual", msg -> {
 - StompEventListener (10 tests): event firing, latch factories
 - HeartbeatMonitor (17 tests): parsing, negotiation, timer management
 - StompBroker (20 tests): pub/sub, ack modes, transactions, receipts, error handling
-- StompAuth (5) / StompAcl (5): login/passcode validation, destination ACL checks
+- StompAuth (4) / StompAcl (4): login/passcode validation, destination ACL checks
 - StompPersistence (5 tests): persistence adapter round-trips
-- StompSelector (6 tests): message selector filtering
+- StompSelector (5 tests): message selector filtering
 - StompClient (14 tests): connect, subscribe, transactions, disconnect
 - StompMessage + message codec (15 tests): application message type and codec
 - InMemoryTransport (8) / PipelineTransport (8): transport pairs, stream reassembly

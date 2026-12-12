@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-320-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 GraphQL query language module for the Lego Flow framework, providing schema definition, query parsing, validation, execution, introspection, and transport bindings over HTTP and WebSocket.
 
@@ -145,10 +145,11 @@ wsHandler.registerSubscription(session, subscriptionId, publisher);
     - transport/ — Transport SPI: GraphQLTransport, JsonCodec
     - transport/http/ — HTTP: GraphQLHttpHandler (server), GraphQLHttpClient (client)
     - transport/websocket/ — WebSocket: GraphQLWebSocketHandler, GraphQLWebSocketClient
-    - demo/ — Demo schemas: StarWarsSchema, TodoSchema, ChatSchema
 ```
 
 ## Demo Applications
+
+The demo applications and demo schemas live in the top-level `demos` module (`ssg.legoflow.rpc.graphql.demo`).
 
 1. **StarWarsSchema** -- Classic Star Wars example with Character interface, Human/Droid types, Episode enum, SearchResult union, hero/human/droid/search queries
 2. **TodoSchema** -- CRUD application with mutations (addTodo, toggleTodo, deleteTodo, clearCompleted), input objects, enum filtering

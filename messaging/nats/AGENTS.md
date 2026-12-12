@@ -11,7 +11,7 @@ The `nats` module implements the NATS protocol (core pub/sub + JetStream persist
 
 ## Key Interfaces
 
-- `NatsServer` — server with TCP accept loop, virtual threads, client registry, authentication, message routing, JetStream
+- `NatsServer` — headless server core (connections handed in via `handleConnection(ByteTransport)`), virtual threads, client registry, authentication, message routing, JetStream
 - `NatsClient` — client with connect, pub/sub, request/reply, headers, auto-inbox management
 - `NatsCodec` — text protocol parser/serializer for all 12 operations (INFO, CONNECT, PUB, HPUB, SUB, UNSUB, MSG, HMSG, PING, PONG, +OK, -ERR)
 - `SubjectMatcher` — subject matching with `*` (single-token) and `>` (multi-level) wildcards
@@ -26,7 +26,7 @@ The `nats` module implements the NATS protocol (core pub/sub + JetStream persist
 |---------|---------|
 | `protocol` | Protocol constants, text codec (encode/decode all 12 ops), ConnectOptions, ServerInfo, NatsHeaders, NatsStatus |
 | `client` | Client implementation: connect, publish, subscribe, request/reply, inbox management, auto-unsubscribe |
-| `server` | Server implementation: TCP accept, client connections, message routing, queue groups, authentication |
+| `server` | Server implementation: headless connection handling, client connections, message routing, queue groups, authentication |
 | `server.auth` | Authentication: Authenticator interface, TokenAuthenticator, UserPassAuthenticator |
 | `subject` | Subject engine: Subject model, SubjectMatcher (wildcards `*` and `>`), SubscriptionRegistry |
 | `jetstream` | JetStream: streams, consumers, pull subscriptions, ack policies, retention, StreamStore |

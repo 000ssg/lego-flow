@@ -194,6 +194,7 @@ graph TD
     E3 --> RW3
     E4 --> RW1
     E4 --> RW4
+```
 
 ## Extension: Adding a New Transport Adapter
 
@@ -210,7 +211,3 @@ graph TD
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-06-16

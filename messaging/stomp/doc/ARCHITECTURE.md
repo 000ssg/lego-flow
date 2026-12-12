@@ -190,7 +190,7 @@ A TCP read can deliver a partial frame, several complete frames, or both — the
 - A partial frame (`FrameIncompleteException`) waits for the next read instead of throwing at the caller.
 - A read timeout with no data does not end the caller's receive loop; only transport close returns `null`.
 
-This applies to both the client (background receiver thread) and the broker (per-connection loop). Without it, batched TCP reads silently dropped trailing frames (e.g. 4 of 5 rapid messages in an interop run).
+This applies to both the client (background receiver thread) and the broker (per-connection loop). Without it, batched TCP reads silently drop trailing frames.
 
 ## TCP via the Service Layer
 
@@ -233,7 +233,3 @@ The WebSocket adapter leverages WebSocket message boundaries:
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-09-18

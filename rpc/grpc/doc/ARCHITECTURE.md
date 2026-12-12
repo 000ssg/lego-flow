@@ -252,7 +252,3 @@ The gRPC module is self-contained for protobuf and gRPC framing. Remote gRPC cal
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-
----
-
-**Last Updated**: 2026-07-07
