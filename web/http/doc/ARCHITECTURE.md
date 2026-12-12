@@ -39,11 +39,9 @@ ssg.legoflow.http/
   config/          — HttpServerConfig, HttpClientConfig
   server/          — HttpServer, HttpRouter, request dispatching
   client/          — HttpClient, request sending, response handling
-  demo/
-    server/        — server demos: MinimalServer, StaticFileServer, UserManagementServer, SecureServer, WebSocketServer, CachingServer, FullFeaturedServer
-    client/        — client demos: MinimalClient, AdaptiveClient, RangeClient, SecureClient, WebSocketClient
-    multi/         — multi-component demos: MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo
 ```
+
+Demo applications live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
 
 ## Data Flow — HTTP Request Lifecycle
 
@@ -156,7 +154,7 @@ New `HttpFeature` implementations can be registered with `HttpFeatureRegistry` t
 
 ## Demo Architecture
 
-Demos are organized into three sub-packages under `demo/` reflecting progressive complexity:
+Demos live in the top-level `demos` module (`ssg.legoflow.http.demo`, plus `DemoHttpAll`) and are organized into three sub-packages reflecting progressive complexity:
 
 | Sub-package | Demos | Purpose |
 |---|---|---|

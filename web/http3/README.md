@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-313_passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-353-brightgreen.svg)]()
 
 Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC 9000) with QPACK header compression (RFC 9204). Provides stream multiplexing without head-of-line blocking, 0-RTT connection establishment, connection migration, and server push. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 
@@ -125,20 +125,21 @@ var featureSet = HttpFeatureSet.builder()
 | `client/`     | Http3Client, QuicSessionCache                                      |
 | `feature/`    | Http3Feature, AltSvcHandler                                        |
 | `config/`     | Http3Config, Http3Profiles                                         |
-| `demo/`       | SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, MigrationDemo, ServerPushDemo |
 
 ## Demo Programs
+
+The demo applications live in the top-level `demos` module (`ssg.legoflow.http3.demo`):
 
 | Demo                | Description                                              |
 |---------------------|----------------------------------------------------------|
 | SimpleHttp3Server   | Minimal HTTP/3 server — hello world over QUIC            |
 | MultiplexingDemo    | Multiple concurrent streams without head-of-line blocking|
 | ZeroRttDemo         | 0-RTT connection resumption with early data              |
-| MigrationDemo       | Connection migration across network changes              |
+| ConnectionMigrationDemo | Connection migration across network changes           |
 | ServerPushDemo      | Server push with HTTP/3 PUSH_PROMISE                     |
 | DemoHttp3All        | Comprehensive demo: all features including TLS handshake, QPACK dynamic table |
 
-Each demo has a corresponding test class in `src/test/java/.../demo/`.
+Each demo has a corresponding test class in the `demos` module.
 
 ## Build
 

@@ -50,8 +50,9 @@ ssg.legoflow.http2/
   client/        — Http2Client
   feature/       — Http2Feature, Http2UpgradeHandler
   config/        — Http2Config, Http2Profiles
-  demo/          — SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgradeDemo, FlowControlDemo
 ```
+
+Demo applications (SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgradeDemo, FlowControlDemo, `DemoHttp2All`) live in the top-level `demos` module (`ssg.legoflow.http2.demo`), not in this module.
 
 ## Key Design Decisions
 

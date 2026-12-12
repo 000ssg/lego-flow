@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-542_passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-606-brightgreen.svg)]()
 
 Full RFC 2616 HTTP/1.1 implementation with a pluggable feature system, SSL/TLS support, WebSocket upgrade, static content serving, and standard profiles for server and client configurations.
 
@@ -75,15 +75,16 @@ var server = HttpServer.builder()
 
 ## Demo Programs
 
-Runnable demos are organized under `demo/` by complexity tier:
+Runnable demos live in the top-level `demos` module (`ssg.legoflow.http.demo`), organized by complexity tier:
 
 | Category | Demos |
 |----------|-------|
-| **Server** | SecureServer (SSL+HSTS), WebSocketServer, CachingServer, FullFeaturedServer |
-| **Client** | AdaptiveClient (runtime profile switching), RangeClient, SecureClient, WebSocketClient |
+| **All** | DemoHttpAll (full feature tour) |
+| **Server** | MinimalServer, StaticFileServer, UserManagementServer, SecureServer (SSL+HSTS), WebSocketServer, CachingServer, FullFeaturedServer |
+| **Client** | MinimalClient, AdaptiveClient (runtime profile switching), RangeClient, SecureClient, WebSocketClient |
 | **Multi** | MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo |
 
-Each demo has a corresponding test class exercising it end-to-end.
+Each demo has a corresponding test class in the `demos` module exercising it end-to-end.
 
 ## Protocol Codec Design
 

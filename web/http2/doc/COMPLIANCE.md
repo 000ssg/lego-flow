@@ -62,7 +62,7 @@
 - Sensitive headers (Authorization, Cookie, etc.) are automatically encoded as "never indexed" per RFC 7541 Section 7.1.3; custom sensitive headers can be configured via `HpackEncoder.setSensitiveHeaders()`
 
 ## Test Coverage Summary
-- Total compliance tests: 180 (per CLAUDE.md)
+- Total module tests: 222
 - Test breakdown: frame=27, hpack=42, stream=48, connection=26, server=16, demo=21
 - Key unit test classes: `Http2FrameTest`, `Http2FrameCodecTest`, `HpackDecoderTest`, `HpackEncoderTest`, `HpackHuffmanTest`, `HpackStaticTableTest`, `Http2StreamTest`, `Http2StreamManagerTest`, `Http2FlowControlTest`, `Http2SettingsTest`, `Http2ConnectionTest`, `Http2RequestAdapterTest`, `Http2ServerTest`
 - Key demo test classes: `SimpleHttp2DemoTest`, `MultiplexingDemoTest`, `ServerPushDemoTest`, `H2cUpgradeDemoTest`, `FlowControlDemoTest`

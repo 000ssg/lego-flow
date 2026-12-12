@@ -48,8 +48,9 @@ ssg.legoflow.http.proxy/
   reverse/       -- reverse proxy, load balancers, health checker, routes
   cache/         -- caching proxy, cache store, in-memory LRU
   auth/          -- proxy authentication (Basic, handler)
-  demo/          -- demo forward/reverse/caching/load-balanced proxies
 ```
+
+Demo applications (`DemoHttpProxyAll`, `SimpleForwardProxyDemo`, `ReverseProxyDemo`, `CachingProxyDemo`, `LoadBalancedProxyDemo`) live in the top-level `demos` module (`ssg.legoflow.http.proxy.demo`), not in this module.
 
 ## Dependencies
 

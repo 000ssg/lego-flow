@@ -94,7 +94,7 @@
 - QUIC ACK frame generation is simplified (no ACK ranges or ECN counters)
 
 ## Test Coverage Summary
-- Total compliance tests: 313 (per CLAUDE.md)
+- Total module tests: 353
 - Test breakdown: quic=121, qpack=45, frame=22, stream=35, connection=30, server=24, client=18, demo=18
 - Key unit test classes: `QuicConnectionTest`, `QuicStreamTest`, `QuicStreamManagerTest`, `QuicFlowControlTest`, `QuicPacketCodecTest`, `QuicSettingsTest`, `QpackEncoderTest`, `QpackDecoderTest`, `QpackHuffmanTest`, `QpackStaticTableTest`, `QpackDynamicTableTest`, `Http3FrameCodecTest`, `Http3SettingsTest`, `Http3ConnectionTest`, `Http3ClientTest`, `Http3RequestAdapterTest`, `Http3ServerTest`
 - Key demo test classes: `SimpleHttp3DemoTest`, `MultiplexingDemoTest`, `ServerPushDemoTest`, `ZeroRttDemoTest`, `ConnectionMigrationDemoTest`

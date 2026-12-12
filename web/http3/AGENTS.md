@@ -63,8 +63,9 @@ ssg.legoflow.http3/
   client/            — Http3Client, QuicSessionCache
   feature/           — Http3Feature, AltSvcHandler
   config/            — Http3Config, Http3Profiles
-  demo/              — SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, MigrationDemo, ServerPushDemo
 ```
+
+Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionMigrationDemo, ServerPushDemo, `DemoHttp3All`) live in the top-level `demos` module (`ssg.legoflow.http3.demo`), not in this module.
 
 ## Key Design Decisions
 

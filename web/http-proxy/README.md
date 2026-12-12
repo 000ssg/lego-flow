@@ -2,8 +2,8 @@
 
 ![Version](https://img.shields.io/badge/version-0.1.0-SNAPSHOT-blue)
 ![JDK](https://img.shields.io/badge/JDK-25-orange)
-![Tests](https://img.shields.io/badge/tests-252%20passing-brightgreen)
-![License](https://img.shields.io/badge/license-proprietary-lightgrey)
+![Tests](https://img.shields.io/badge/Tests-237-brightgreen)
+![License](https://img.shields.io/badge/License-MIT-green)
 
 HTTP forward and reverse proxy module for the Lego Flow framework. Plugs into the existing HTTP server/client infrastructure via `HttpRequestHandler` and `HttpRouter`.
 

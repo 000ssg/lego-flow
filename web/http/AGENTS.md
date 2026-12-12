@@ -100,8 +100,9 @@ ssg.legoflow.http/
   config/         — server/client configuration
   server/         — HTTP server implementation
   client/         — HTTP client implementation
-  demo/           — demo servers and clients
 ```
+
+Demo applications (servers, clients, multi-component, `DemoHttpAll`) live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
 
 ## Testing
 

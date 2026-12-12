@@ -1,5 +1,11 @@
 # Lego Flow gRPC -- Google Remote Procedure Call Protocol
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-380-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 Pure JDK implementation of the gRPC protocol over HTTP/2 with runtime protobuf encoding.
 No external dependencies, no `.proto` code generation -- all descriptors are built at runtime.
 
@@ -13,8 +19,10 @@ ssg.legoflow.rpc.grpc/
   common/        -- Shared types (MethodDescriptor, MethodType, StatusException)
   server/        -- gRPC server with service registry, interceptors, and call handlers
   client/        -- gRPC client with channel, dynamic stub, interceptors, and call options
-  demo/          -- Demo services (Calculator, FileDownload, Upload, Chat)
+  cluster/       -- Client-side load balancing (round-robin, least-request, consistent-hash), subchannels, health checking
 ```
+
+Demo applications and the demo services (Calculator, FileDownload, Upload, Chat, `DemoGrpcAll`) live in the top-level `demos` module (`ssg.legoflow.rpc.grpc.demo`), not in this module.
 
 ## Call Types
 

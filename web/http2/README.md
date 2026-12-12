@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-180_passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-222-brightgreen.svg)]()
 
 Full HTTP/2 implementation compliant with RFC 7540 and RFC 9113. Provides binary framing, HPACK header compression, stream multiplexing with flow control, server push, and H2c upgrade. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 
@@ -105,19 +105,21 @@ var server = Http2Server.builder()
 | `client/`     | Http2Client                                                        |
 | `feature/`    | Http2Feature, Http2UpgradeHandler                                 |
 | `config/`     | Http2Config, Http2Profiles                                        |
-| `demo/`       | SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgradeDemo, FlowControlDemo |
 
 ## Demo Programs
 
+The demo applications live in the top-level `demos` module (`ssg.legoflow.http2.demo`):
+
 | Demo                | Description                                              |
 |---------------------|----------------------------------------------------------|
+| DemoHttp2All        | Full feature tour                                         |
 | SimpleHttp2Server   | Minimal HTTP/2 server — hello world over TLS             |
 | MultiplexingDemo    | Multiple concurrent streams over a single connection     |
 | ServerPushDemo      | Server push with PUSH_PROMISE frames                     |
 | H2cUpgradeDemo      | HTTP/1.1 → HTTP/2 cleartext upgrade                      |
 | FlowControlDemo     | Connection and stream flow control with large payloads   |
 
-Each demo has a corresponding test class in `src/test/java/.../demo/`.
+Each demo has a corresponding test class in the `demos` module.
 
 ## Build
 

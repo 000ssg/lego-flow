@@ -5967,3 +5967,22 @@ Fourth batch of the protocol-documentation review. Every terminal leaf module's 
 ### Verification
 
 Counts from the local test XMLs (per-module sums, all 0 failures); class names/roles from the sources themselves (javadocs read for all 8 classes of the two new doc sets); badge values match the per-module ground truth. No code changed — docs only.
+
+## 2026-12-12: Docs — web+rpc batch (58e): stale badges/totals, demo relocation, grpc cluster gap
+
+### Background
+
+Fifth batch of the protocol-documentation review. Ground truth: local test XMLs (all green: http 606/65, http2 222/18, http3 353/25, web-services 114/10, http-proxy 237/17, grpc 380/44, graphql 320/22). The web modules' docs still pointed at an in-module `demo/` package (removed when demos moved to the `demos` module), and the grpc docs did not mention the `cluster` package (client-side load balancing).
+
+### Changes
+
+- **Badges** (README, verified counts): http 542 → 606, http2 180 → 222, http3 313 → 353, web-services 81 → 114, http-proxy `tests-252%20passing` → Tests-237 (and the wrong `license-proprietary` badge → MIT, matching every other module), graphql 135 → 320, grpc gained the standard badge row (380 — it had none).
+- **COMPLIANCE totals**: http 542 → 606, http2 180 → 222, http3 313 → 353, web-services "81 (69 existing + 12 new)" → 114, http-proxy 251 → 237, grpc 295 → 380.
+- **graphql**: Test Coverage Summary rewritten — the old "Key areas needing improvement: SDL parser tests, transport layer integration tests" are all implemented (22 classes / 320 tests, grouped by language/schema/execution/introspection/transport incl. HTTP + WebSocket loopback E2E; only subscriptions + schema extensions remain).
+- **Demo relocation**: every in-module `demo/` reference in http (README + ARCHITECTURE tree + Demo Architecture section + AGENTS tree), http2 (README package table + Demo Programs + AGENTS tree), http3 (README package table + Demo Programs + AGENTS tree), web-services (ARCHITECTURE tree — 3 demo services are test-scope copies in `src/test`, all 7 live in the `demos` module), and http-proxy (AGENTS tree) now points at the `demos` module with the actual demo lists (incl. `DemoHttpAll`, `DemoHttp2All`, `DemoHttp3All`, `DemoHttpProxyAll`); "test class in `src/test/java/.../demo/`" wording fixed; http3's `MigrationDemo` corrected to the actual class name `ConnectionMigrationDemo`.
+- **grpc**: the `cluster` package (7 classes: `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`, `ClusterSubchannel`, `AddressSource`, `GrpcHealthChecker`) was undocumented — added to the AGENTS package table + Key Interfaces, the README tree, and a new Advanced-matrix row in COMPLIANCE (8 test classes incl. `GrpcClusterIntegrationTest`; the "No xDS load balancing" limitation stays accurate with a clarifying note); the stale `demo` package row → demos-module note (5 demo services + `DemoGrpcAll`, verified present in `demos` with 5 test classes).
+- **Parent tables**: `web/AGENTS.md` Test Files (65/18/25/13/17) and `rpc/AGENTS.md` Test Files (32/22) re-verified against `find src/test` — all exact, no change.
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures); demo inventories from `find` over the `demos` module; the grpc `cluster` classes + 8 test classes verified against the sources. No code changed — docs only.
