@@ -5930,3 +5930,22 @@ Second batch of the protocol-documentation review. Ground truth: per-module loca
 ### Verification
 
 Every changed claim re-checked against source (`grep`/`find`) and the local test XMLs (per-class counts, all 0 failures). No code changed — docs only.
+
+## 2026-12-12: Docs — telnet+cluster batch (58c): stale test counts corrected
+
+### Background
+
+Third batch of the protocol-documentation review. Ground truth: local test XMLs (all green: telnet-base 60/5, telnet-negotiation 104/9, telnet-gateway 100/6, cluster-core 116/11, cluster-discovery 130/12 — discovery includes 20 assumption-skipped tests on this platform).
+
+### Changes
+
+- **telnet-base**: AGENTS `Total tests: ~28` → `Test count: 60 (5 test files)` (the ~28 predates the parser/state-machine test growth).
+- **telnet-negotiation**: AGENTS `Total tests: ~21` → `Test count: 104 (9 test files)` (its doc/REQUIREMENTS.md keeps the historical ~21 — append-only).
+- **telnet-gateway**: README badge 92 → 100 and AGENTS `104 (7 files)` → `100 (7 files)` — the suite has no platform-gated tests (no `@Disabled`/OS assumptions), so the local 100 IS the count; the old 104 matched the negotiation module's number (copy artifact).
+- **cluster-core**: README badge `125_passing` → 116 (no platform-gated tests; 125 was stale).
+- **cluster-discovery**: README badge `102_passing` → 130 (AGENTS already declared 130/12 — the badge lagged).
+- Key-Interface spot checks: all named classes exist (`ClusterMembership`, `ClusterManager`, `ConsistentHashRing`, `ClusterTransport`, `ClusterHealthChecker`, `DnsSdDiscovery`, `MdnsResponder`, ...); gateway Demos section already matches the `demos` module (`GatewayDemo`, `NegotiationDemo`, `TelnetDemo`).
+
+### Verification
+
+Counts re-derived from the local test XMLs (per-module sums, all 0 failures); class names verified by `find` against `src/main`. No code changed — docs only.

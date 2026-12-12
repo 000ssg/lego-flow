@@ -60,4 +60,4 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 - L3 E2E socket branch: `TelnetSocketBranchE2ETest` — socket client ↔ socket server over loopback (echo round trip with CRLF normalization, IAC byte survival, connection handler + session listener with server-socket port assertions, builder/accessor surface, bounded 500 ms connect failure, double-start)
 - Service-branch send guards: `TelnetClientServiceTest` — send/sendBytes/sendCommand/sendNegotiate/sendSubnegotiation before connect all fail fast ("not connected")
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-24, asserts correctness/sanity only, never an A/B ordering
-- Test count: 104 (7 files)
+- Test count: 100 (7 files)
