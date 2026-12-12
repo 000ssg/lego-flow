@@ -6091,3 +6091,21 @@ No submodule code or submodule doc changes — pipeline-only, so there are no su
 ### Verification
 
 YAML validates; the 3-part list is a disjoint exact cover (3 + 5 + 51 = 59) checked programmatically against `settings.gradle.kts`; artifacts stay keyed by `matrix.part` (`build-logs-ubuntu-{a,b,c}`, `test-results-ubuntu-{a,b,c}`); the coverage-exec merge is unchanged. Expected CI: max part ≈ 4:30 wall (vs 6:22 post-D-45) — the next run's a/b/c wall times confirm.
+
+## 2026-12-12: Documentation ownership rule — submodule change ⇒ owning REQUIREMENTS.md update
+
+### Request
+
+The user asked for a hard rule: changes to sub-modules MUST update the requirements document of that sub-module (or the nearest module that owns all affected sub-modules); the top requirements document keeps references to related sub-module updates per commit and detailed info only if the change is global.
+
+### Rule (now in root AGENTS.md §1)
+
+- A change to a submodule MUST update THAT submodule's `doc/REQUIREMENTS.md`; a commit touching several submodules adds an entry to EACH affected submodule, scoped to its own changes (category parents have no `doc/` — leaf modules are the owners).
+- The top `doc/REQUIREMENTS.md` entry keeps summary + references (module path + one line each); detailed info only for GLOBAL changes (build system, CI, cross-module behavior, new modules).
+- Current-state docs (README / ARCHITECTURE / COMPLIANCE / USAGE) carry no historical narrative (no dates, "as of", branch refs, "moved from X", run-by-run accounts) — history lives in git history + REQUIREMENTS.md.
+
+### Changes
+
+- `AGENTS.md` (root; CLAUDE.md symlink) — §1 Requirements Documentation now states the ownership rule.
+
+Global governance change — no submodule code/docs touched, so there are no submodule entries to reference.

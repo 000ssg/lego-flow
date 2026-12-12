@@ -49,7 +49,12 @@ run: mvn -B verify --no-daemon -DskipInteropTests=false ...
 
 ### 1. Requirements Documentation
 
-All requirements, design decisions, and their evolution MUST be tracked in `doc/REQUIREMENTS.md` (append-only, commit-based).
+All requirements, design decisions, and their evolution MUST be tracked in the requirements documents (append-only, commit-based).
+
+**Ownership rule**:
+- A change to a submodule MUST update THAT submodule's `doc/REQUIREMENTS.md`. A commit touching several submodules adds an entry to EACH affected submodule's `doc/REQUIREMENTS.md`, scoped to that module's own changes (category parents like `network/` or `email/` have no `doc/` — the affected leaf modules are the owners).
+- The TOP `doc/REQUIREMENTS.md` entry for a commit keeps only the summary plus REFERENCES to the submodule entries (module path + one line each) — and carries detailed information only when the change is GLOBAL (build system, CI pipeline, cross-module behavior, new modules).
+- Current-state docs (README / ARCHITECTURE / COMPLIANCE / USAGE) describe the CURRENT state only — no dates, no "as of", no branch references, no "moved from X", no run-by-run narrative. History lives in git history and in the REQUIREMENTS.md documents.
 
 ### 2. Architecture Documentation
 
