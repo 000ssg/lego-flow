@@ -17,6 +17,11 @@
 #     each extra platform is another runner on a limited self-hosted
 #     pool and another flake surface (130410383915: macos multicast-route
 #     failure, windows CRLF checkout defeating the whole warm cache).
+#   • The ubuntu suite runs as TWO parallel parts (build-split a/b, D-45):
+#     one 4-worker job wall'd at ~8.5 min behind the E2E-heavy anchors
+#     (smtp/imap/ftp); the parts are balanced 50/50 on measured module
+#     duration, so each walls at ~half. macos/windows stay single-job
+#     until the split proves out on ubuntu.
 #   • Full-suite jobs cap --max-workers BY PHYSICAL RAM: gradle.properties
 #     pins org.gradle.workers.max=10 (a local-dev setting) — with
 #     --parallel that spawned 10 concurrent test-worker JVMs (~1 GB each)
@@ -186,9 +191,26 @@ jobs:
   #    worker count is therefore derived from the runner's physical RAM
   #    (~1 GB per worker + ~3 GB daemon/OS headroom, clamped to cores and
   #    [1, 6]) and logged, so a future OOM names its machine.
+  #
+  #    SPLIT (D-45): the ubuntu suite runs as TWO parallel parts (a/b) on
+  #    two runners instead of one 4-worker job. The single job wall'd at
+  #    ~8.5 min because three E2E-heavy anchors — :lego-flow-smtp,
+  #    :lego-flow-imap, :lego-flow-ftp (the D-38 30 s-budget E2E regimes)
+  #    — serialize behind each other's 4-worker slots. The parts are
+  #    balanced to ~50/50 of measured local module duration (D-45), so
+  #    each part walls at ~half: the slowest part A anchor is smtp, the
+  #    slowest part B anchors are imap+ftp. Each part keeps its own
+  #    4-worker cap (RAM formula unchanged per runner), its own 429
+  #    retry/watchdog, and uploads its exec files under the SAME
+  #    coverage-exec-data artifact name (upload-artifact v6 merges
+  #    same-named artifacts from multiple jobs — the same mechanism
+  #    ssh-tests already relies on), so the Coverage Gate is unchanged
+  #    except that it needs both parts. macOS/Windows stay single-job
+  #    until the split proves out on ubuntu (then the same a/b split
+  #    applies, per the D-41 coverage-campaign CI policy).
   # ──────────────────────────────────────────────
-  build:
-    name: "Test (ubuntu-24.04, Java 25)"
+  build-split:
+    name: "Test (ubuntu-24.04, ${{ matrix.part }}, Java 25)"
     runs-on: ubuntu-24.04
     needs: build-once
     # Hard backstop: the GitHub default is 360 minutes. A hung test or a
@@ -196,9 +218,21 @@ jobs:
     # mystery (CI run 127964976985). 90 (not 45) because ANY build-script
     # change invalidates the Gradle build-cache key and forces a one-time
     # near-cold full test run, which on a 2-vCPU runner + --parallel takes
-    # well over 45 minutes (the CPU-heavy :lego-flow-mysql suite dominates
-    # the tail). Normal runs are cache-warm and take a few minutes.
+    # well over 45 minutes (the E2E-heavy email/ftp anchors dominate the
+    # tail). Normal runs are cache-warm and take a few minutes.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # D-45: ~50/50 by measured local module duration (per-task
+          # wall, CI mode, 2026-12-12). Part A anchor: smtp (319 s local);
+          # part B anchors: imap (298 s) + ftp (140 s). ssh excluded —
+          # dedicated ssh-tests job.
+          - part: a
+            modules: ":lego-flow-smtp:test :lego-flow-mqtt:test :demos:test :lego-flow-acl:test :lego-flow-service:test :lego-flow-stomp:test :lego-flow-upnp:test :lego-flow-redis:test :lego-flow-dns:test :lego-flow-postgresql:test :lego-flow-syslog:test :lego-flow-http-auth-sso:test :lego-flow-gssapi:test :lego-flow-http-auth-oauth:test :lego-flow-ldap:test :lego-flow-sip:test :lego-flow-http-proxy:test :lego-flow-http-auth-core:test :lego-flow-email-common:test :lego-flow-snmp:test :lego-flow-http:test :lego-flow-http-auth-spnego:test :lego-flow-xmpp:test :lego-flow-network-common:test :lego-flow-blocks:test :lego-flow-rtp:test :lego-flow-vt100:test :lego-flow-telnet-base:test :lego-flow-vt200:test :lego-flow-telnet-negotiation:test :lego-flow-xterm:test :lego-flow-vt500:test"
+          - part: b
+            modules: ":lego-flow-imap:test :lego-flow-ftp:test :lego-flow-mysql:test :lego-flow-nats:test :lego-flow-amqp:test :lego-flow-cluster-discovery:test :lego-flow-cluster-core:test :lego-flow-kafka:test :lego-flow-grpc:test :lego-flow-graphql:test :lego-flow-modbus:test :lego-flow-cluster-coordination:test :lego-flow-http3:test :lego-flow-coap:test :lego-flow-http2:test :lego-flow-http-auth-basic-digest:test :lego-flow-telnet-gateway:test :lego-flow-media-common:test :lego-flow-rtsp:test :lego-flow-ansi:test :lego-flow-wamp:test :lego-flow-vt400:test :lego-flow-tn3270:test :lego-flow-tn5250:test :lego-flow-terminals-base:test :lego-flow-web-services:test :lego-flow-vt52:test"
 
     steps:
       - name: Checkout repository
@@ -292,7 +326,7 @@ jobs:
             echo "Build attempt $attempt of $max"
             watchdog &
             watchpid=$!
-            if ./gradlew test -x :lego-flow-ssh:test -PskipInteropTests=true -PenableCoverage=${COVERAGE} --parallel --continue --no-daemon --max-workers=$workers 2>&1 | tee build-attempt-$attempt.log; then
+            if ./gradlew -PskipInteropTests=true -PenableCoverage=${COVERAGE} --parallel --continue --no-daemon --max-workers=$workers ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
               kill $watchpid 2>/dev/null || true
               exit 0
             fi
@@ -317,7 +351,7 @@ jobs:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
           # D-40: the JaCoCo agent attaches only for coverage runs — the
-          # Coverage Gate consumes this job's exec files instead of
+          # Coverage Gate consumes these jobs' exec files instead of
           # re-running the whole instrumented suite a second time.
           COVERAGE: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
@@ -325,7 +359,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: build-logs-ubuntu
+          name: build-logs-ubuntu-${{ matrix.part }}
           path: build-attempt-*.log
           retention-days: 7
 
@@ -335,13 +369,17 @@ jobs:
       - name: Upload test results
         uses: actions/upload-artifact@v6
         with:
-          name: test-results-ubuntu
+          name: test-results-ubuntu-${{ matrix.part }}
           path: build/reports/tests/test/index.html
           retention-days: 30
 
       # D-40: per-module JaCoCo exec files for the Coverage Gate. The
       # upload preserves workspace-relative paths, so the gate job
-      # restores them to <module>/build/jacoco/test.exec verbatim.
+      # restores them to <module>/build/jacoco/test.exec verbatim. Both
+      # parts upload under the same artifact name (upload-artifact v6
+      # merges same-named artifacts from multiple jobs; the parts' module
+      # sets are disjoint, so the merge is a plain union — the same
+      # mechanism ssh-tests already relies on).
       - name: Upload coverage exec data
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
         uses: actions/upload-artifact@v6
@@ -637,8 +675,8 @@ jobs:
   #    Enabled on PR only with 'run-coverage' label (disabled by default).
   #    Runs automatically on push to master/productize branches.
   #    Does NOT run tests: the instrumented exec files arrive as the
-  #    coverage-exec-data artifact (uploaded by the ubuntu Test job and
-  #    the ssh-tests job), `classes` restores FROM-CACHE, and
+  #    coverage-exec-data artifact (uploaded by both ubuntu Test parts
+  #    and the ssh-tests job), `classes` restores FROM-CACHE, and
   #    jacocoTestReport / jacocoAggregateReportOnly / jacocoCoverageGate
   #    are all report-only tasks (no test-task dependency). Pre-D-40 this
   #    job re-ran the whole instrumented suite — 7 m 8 s of redundant
@@ -653,7 +691,11 @@ jobs:
     name: "Coverage Gate"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: [build, ssh-tests, build-once]
+    # D-45: `build` is now the two-part `build-split` matrix — `needs` on
+    # the job key waits for BOTH parts, so the gate sees every module's
+    # exec file (the two parts + ssh-tests upload under one artifact
+    # name, merged by upload-artifact v6).
+    needs: [build-split, ssh-tests, build-once]
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
     steps:
@@ -677,10 +719,10 @@ jobs:
           restore-keys: |
             lego-gradle-warm-v1-
 
-      # The exec files uploaded by the Test job (build) + the ssh-tests
-      # job, merged under one artifact name (upload-artifact v6 merges
-      # same-named artifacts). `needs` above guarantees both uploads are
-      # done before this job starts.
+      # The exec files uploaded by the Test job (both build-split parts)
+      # + the ssh-tests job, merged under one artifact name (upload-
+      # artifact v6 merges same-named artifacts). `needs` above
+      # guarantees all three uploads are done before this job starts.
       - name: Download coverage exec data
         uses: actions/download-artifact@v6
         with:
@@ -835,7 +877,7 @@ jobs:
     name: "Interop (${{ matrix.group }})"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: [build, build-once]
+    needs: [build-split, build-once]
     # Enable on PR by adding the 'run-interop' label (disabled by default).
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
     strategy:
@@ -945,7 +987,7 @@ jobs:
     name: "SSH Interop (lego-flow client + server)"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: [build, build-once]
+    needs: [build-split, build-once]
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
 
     steps:

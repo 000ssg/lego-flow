@@ -5731,3 +5731,55 @@ the graphql module.
 
 **Verification**: full `:lego-flow-graphql` suite green (E2E class
 6/6, 0 failures).
+
+## 2026-12-12: D-45 — CI wall time: the ubuntu Test job split into two
+parallel parts (build-split a/b) — ~8.5 min → ~half per part
+
+### Background
+
+The user asked to split the ubuntu test job into several parallel jobs to
+cut the ~8.5 min wall (run 132288014536: Test job 8m 08s, the pipeline's
+critical path) and to identify the time-consuming suites.
+
+### The time-consuming suites (measured)
+
+Per-module test-task wall, local CI-mode run (15 k tests, per-task timing
+init script; the CI log's D-36 STARTED timestamps are burst-flushed —
+e.g. six seconds-long dns E2E tests "start" within 454 µs — so the CI log
+cannot measure durations; local measurement is the source of truth):
+the three E2E anchors are `:lego-flow-smtp` (319 s),
+`:lego-flow-imap` (298 s), `:lego-flow-ftp` (140 s) — all D-38
+30 s-budget E2E regimes — then mqtt (34 s), demos (23 s), acl (18 s),
+service (17 s). Total ≈ 1066 s (59 modules, ssh excluded — dedicated
+job). On one 4-worker runner the anchors serialize through the slots and
+wall the job at ~8.5 min.
+
+### Decision
+
+Two parallel parts (a/b) on two ubuntu-24.04 runners, the
+`protocol-tests` matrix shape. The parts carry DISJOINT explicit module
+lists balanced to exactly 50/50 of the measured local duration (part a
+533 s / 32 modules — anchor smtp; part b 533 s / 27 modules — anchors
+imap + ftp; validated programmatically: the union is exactly the 59
+modules the run executes, no overlap). Each part keeps its own RAM-clamped
+worker count (formula unchanged — per runner, not per pipeline), its own
+429 retry wrapper and hang watchdog, and uploads its `test.exec` under
+the SAME `coverage-exec-data` artifact name (upload-artifact v6 merges
+same-named artifacts from multiple jobs — the mechanism ssh-tests already
+relies on; the parts' module sets are disjoint so the merge is a union).
+`coverage-gate` needs `[build-split, ssh-tests, build-once]` (a matrix
+job key waits for all instances); the interop jobs need `build-split`.
+Expected: each part walls at ~half of the old job (≈ 4–4.5 min incl. the
+anchor's share of the stall regime); the pipeline total is max(parts,
+ssh, protocol jobs) so the critical path drops from ~8.5 min to ~4.5 min.
+macos/windows stay single-job until the split proves out on ubuntu in CI,
+then take the same a/b partition (the measurement is machine-relative;
+re-measure if a platform's anchor weights differ). 3-way was considered
+and rejected: the marginal gain (~3 min → ~2.5 min) costs a third
+always-on runner for little.
+
+### Verification
+
+YAML validates; the partition was checked against the local run's 60
+test tasks (59 + ssh) — exact cover. Effectiveness is confirmed by the
+next CI run's `Test (ubuntu-24.04, a/b)` wall times.
