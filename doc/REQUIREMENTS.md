@@ -6057,3 +6057,37 @@ CI run 132357596061 — the first run with the D-45 a/b split live: part a, all 
 ### Verification
 
 Local: `DataConnectionReadTimeoutTest` 6/6, `FtpServiceBranchE2ETest` 6/6, full `:lego-flow-ftp` 548/0 (was 542), full `:lego-flow-service` 457/0. CI confirmation next run. The load-dependent server-side trigger of the silent death is not recoverable from the run's logs; with the bounded data read plus loop survival, the same failure mode is now a logged error plus a fast bounded SOTE, not a 40-minute job killer.
+
+## 2026-12-12: D-48 — CI wall time, round 2: the ubuntu `build-split` grows from two parts to three (a/b/c); macos/windows stay single
+
+### Background
+
+The user asked: 6 min (post-D-45 part a, run 132450128821) is still too much — split the platform test job into 3-4 sub-jobs, not just 2; macos/windows may stay sequential since they are on-demand (run-macos / run-windows labels). D-45's 3-way rejection ("marginal gain vs a third always-on runner") is superseded by the explicit request.
+
+### Re-measurement
+
+Local CI-mode run with the per-task timing init script, 4 workers (mirrors the CI runner regime; the CI log's D-36 STARTED timestamps are burst-flushed and cannot measure durations): **947 s total over the 59 non-ssh modules**. Anchors: smtp 318.8 s, imap 295.1 s, ftp 93.2 s (D-47's bounded data reads cut the ftp suite from D-45's 140 s); then demos 32.5 s, mqtt 30.5 s, stomp 25.7 s, service 15.5 s, upnp 13.9 s; the remaining 52 modules ≈ 136 s combined. 16 modules had to be force-rerun (UP-TO-DATE tasks fire no `doFirst`/`doLast` hooks — forced via `outputs.upToDateWhen { false }`).
+
+### Decision
+
+**Anchor-first sizing, not equal-sum**: a part's wall is `max(anchor, rest/3 free workers)`, so balancing module-time sums buys nothing — part a walls at the smtp anchor whatever the free workers carry. Partition (disjoint, exact cover of the 59 modules, validated programmatically against the `settings.gradle.kts` leaf set minus `:lego-flow-ssh`):
+
+| Part | Modules | Module-time sum | Wall estimate |
+|------|---------|-----------------|---------------|
+| a | smtp + demos + mqtt (3) | 381.8 s | ≈ 340 s (smtp anchor) |
+| b | imap + stomp + nats + redis + mysql (5) | 347.6 s | ≈ 313 s (imap anchor) |
+| c | ftp + the 50 remaining (51) | 218.0 s | ≈ 160 s + fork overhead |
+
+4-way rejected with a proof, not a hunch: equalizing parts A/B/C is infeasible (the smtp anchor alone exceeds part C's entire budget — `3x = −509 s`), so the pipeline floor is the smtp suite itself and a 4th part cannot lower it; the ~90 s per-job setup is the floor for small parts. Runner pool: run 132450128821 (all green, interop enabled) shows 6 jobs starting within one second (a, b, ssh, 3× protocol) and a second wave of 5 (gate + 4 interop) — the pool carries ≥ 6 concurrent; 3-way peaks at 7 after build-once — accepted per the explicit ask (if the pool queues a part, the next run's wall times will show it). **macOS/Windows stay single jobs by design** (on-demand labels): the ~1.5 min saving does not pay for a second always-on runner on a platform that runs only when labelled.
+
+### Changes
+
+- `.github/workflows/ci.yml` — `build-split` matrix a/b → a/b/c with the rebalanced module lists; header, SPLIT, coverage-exec, and coverage-gate comments updated; each part keeps its own RAM-clamped workers, 429 retry, and watchdog; all three upload `coverage-exec-data` under the same artifact name (v6 merges same-named artifacts; disjoint module sets ⇒ union); `coverage-gate` needs the `build-split` job key (waits for all instances).
+- `AGENTS.md` (root; CLAUDE.md symlink) — the D-45 CI bullet is now the three-part D-48 policy (anchor-first sizing, 4-way proof, macos/windows single by design, re-balance procedure).
+- `doc/plans/enforce_dpdf/WIP.md` — D-48 decision row.
+
+No submodule code or submodule doc changes — pipeline-only, so there are no submodule REQUIREMENTS entries to point at in this commit.
+
+### Verification
+
+YAML validates; the 3-part list is a disjoint exact cover (3 + 5 + 51 = 59) checked programmatically against `settings.gradle.kts`; artifacts stay keyed by `matrix.part` (`build-logs-ubuntu-{a,b,c}`, `test-results-ubuntu-{a,b,c}`); the coverage-exec merge is unchanged. Expected CI: max part ≈ 4:30 wall (vs 6:22 post-D-45) — the next run's a/b/c wall times confirm.

@@ -17,11 +17,15 @@
 #     each extra platform is another runner on a limited self-hosted
 #     pool and another flake surface (130410383915: macos multicast-route
 #     failure, windows CRLF checkout defeating the whole warm cache).
-#   • The ubuntu suite runs as TWO parallel parts (build-split a/b, D-45):
-#     one 4-worker job wall'd at ~8.5 min behind the E2E-heavy anchors
-#     (smtp/imap/ftp); the parts are balanced 50/50 on measured module
-#     duration, so each walls at ~half. macos/windows stay single-job
-#     until the split proves out on ubuntu.
+#   • The ubuntu suite runs as THREE parallel parts (build-split a/b/c,
+#     D-48, from the D-45 two-part split): one 4-worker job wall'd at
+#     ~8.5 min behind the E2E-heavy anchors (smtp 319 s / imap 295 s /
+#     ftp 93 s, local-measured). Part wall is anchor-dominated
+#     (max(anchor, rest/workers)), so parts are sized ANCHOR-FIRST, not
+#     equal-sum: a = smtp (+demos/mqtt on the free workers), b = imap,
+#     c = ftp + the rest. macos/windows stay SINGLE jobs by design
+#     (on-demand labels — the ~1.5 min saving is not worth a second
+#     always-on runner on a platform that runs only when labelled).
 #   • Full-suite jobs cap --max-workers BY PHYSICAL RAM: gradle.properties
 #     pins org.gradle.workers.max=10 (a local-dev setting) — with
 #     --parallel that spawned 10 concurrent test-worker JVMs (~1 GB each)
@@ -192,22 +196,28 @@ jobs:
   #    (~1 GB per worker + ~3 GB daemon/OS headroom, clamped to cores and
   #    [1, 6]) and logged, so a future OOM names its machine.
   #
-  #    SPLIT (D-45): the ubuntu suite runs as TWO parallel parts (a/b) on
-  #    two runners instead of one 4-worker job. The single job wall'd at
-  #    ~8.5 min because three E2E-heavy anchors — :lego-flow-smtp,
-  #    :lego-flow-imap, :lego-flow-ftp (the D-38 30 s-budget E2E regimes)
-  #    — serialize behind each other's 4-worker slots. The parts are
-  #    balanced to ~50/50 of measured local module duration (D-45), so
-  #    each part walls at ~half: the slowest part A anchor is smtp, the
-  #    slowest part B anchors are imap+ftp. Each part keeps its own
-  #    4-worker cap (RAM formula unchanged per runner), its own 429
-  #    retry/watchdog, and uploads its exec files under the SAME
+  #    SPLIT (D-45 two parts → D-48 three parts): the ubuntu suite runs
+  #    as THREE parallel parts (a/b/c) on three runners instead of one
+  #    4-worker job. The single job wall'd at ~8.5 min because three
+  #    E2E-heavy anchors — :lego-flow-smtp, :lego-flow-imap,
+  #    :lego-flow-ftp (the D-38 30 s-budget E2E regimes) — serialize
+  #    behind each other's 4-worker slots. D-45's equal-sum 50/50 split
+  #    cut the wall to ~6.4 min but the parts were still anchored
+  #    (part wall = max(anchor, rest/workers)): re-measured 2026-12-12
+  #    (947 s total over 59 modules; D-47's bounded data reads cut the
+  #    ftp suite 140 s → 93 s) and sized anchor-first — part a carries
+  #    the smtp anchor with demos+mqtt on the free workers, part b the
+  #    imap anchor, part c ftp + the 50 remaining modules (walls at
+  #    ~160 s, well below a/b). A 4th part would not help: the smtp
+  #    suite alone is the wall floor. Each part keeps its own 4-worker
+  #    cap (RAM formula unchanged per runner), its own 429 retry/
+  #    watchdog, and uploads its exec files under the SAME
   #    coverage-exec-data artifact name (upload-artifact v6 merges
   #    same-named artifacts from multiple jobs — the same mechanism
   #    ssh-tests already relies on), so the Coverage Gate is unchanged
-  #    except that it needs both parts. macOS/Windows stay single-job
-  #    until the split proves out on ubuntu (then the same a/b split
-  #    applies, per the D-41 coverage-campaign CI policy).
+  #    except that it needs all three parts. macOS/Windows stay SINGLE
+  #    jobs by design (D-48, on-demand labels): the split's ~1.5 min
+  #    saving only pays where the job always runs.
   # ──────────────────────────────────────────────
   build-split:
     name: "Test (ubuntu-24.04, ${{ matrix.part }}, Java 25)"
@@ -225,14 +235,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # D-45: ~50/50 by measured local module duration (per-task
-          # wall, CI mode, 2026-12-12). Part A anchor: smtp (319 s local);
-          # part B anchors: imap (298 s) + ftp (140 s). ssh excluded —
-          # dedicated ssh-tests job.
+          # D-48: anchor-first sizing on the 2026-12-12 re-measurement
+          # (local CI-mode, per-task wall, 4 workers; 947 s total over
+          # the 59 non-ssh modules — D-47's bounded ftp data reads cut
+          # that suite 140 s → 93 s since D-45). Part wall =
+          # max(anchor, rest/3 free workers), so: a = the smtp anchor
+          # (319 s) with demos (33 s) + mqtt (30 s) riding the free
+          # workers; b = the imap anchor (295 s) + stomp/nats/redis/
+          # mysql; c = ftp (93 s) + the 50 remaining modules (~218 s
+          # total, walls at ~160 s). Disjoint and complete: 3 + 5 + 51
+          # = 59 (validated against the settings.gradle.kts leaf set
+          # minus :lego-flow-ssh, which has its dedicated ssh-tests job).
+          # Rebalance when a module's measured weight changes.
           - part: a
-            modules: ":lego-flow-smtp:test :lego-flow-mqtt:test :demos:test :lego-flow-acl:test :lego-flow-service:test :lego-flow-stomp:test :lego-flow-upnp:test :lego-flow-redis:test :lego-flow-dns:test :lego-flow-postgresql:test :lego-flow-syslog:test :lego-flow-http-auth-sso:test :lego-flow-gssapi:test :lego-flow-http-auth-oauth:test :lego-flow-ldap:test :lego-flow-sip:test :lego-flow-http-proxy:test :lego-flow-http-auth-core:test :lego-flow-email-common:test :lego-flow-snmp:test :lego-flow-http:test :lego-flow-http-auth-spnego:test :lego-flow-xmpp:test :lego-flow-network-common:test :lego-flow-blocks:test :lego-flow-rtp:test :lego-flow-vt100:test :lego-flow-telnet-base:test :lego-flow-vt200:test :lego-flow-telnet-negotiation:test :lego-flow-xterm:test :lego-flow-vt500:test"
+            modules: ":lego-flow-smtp:test :demos:test :lego-flow-mqtt:test"
           - part: b
-            modules: ":lego-flow-imap:test :lego-flow-ftp:test :lego-flow-mysql:test :lego-flow-nats:test :lego-flow-amqp:test :lego-flow-cluster-discovery:test :lego-flow-cluster-core:test :lego-flow-kafka:test :lego-flow-grpc:test :lego-flow-graphql:test :lego-flow-modbus:test :lego-flow-cluster-coordination:test :lego-flow-http3:test :lego-flow-coap:test :lego-flow-http2:test :lego-flow-http-auth-basic-digest:test :lego-flow-telnet-gateway:test :lego-flow-media-common:test :lego-flow-rtsp:test :lego-flow-ansi:test :lego-flow-wamp:test :lego-flow-vt400:test :lego-flow-tn3270:test :lego-flow-tn5250:test :lego-flow-terminals-base:test :lego-flow-web-services:test :lego-flow-vt52:test"
+            modules: ":lego-flow-imap:test :lego-flow-stomp:test :lego-flow-nats:test :lego-flow-redis:test :lego-flow-mysql:test"
+          - part: c
+            modules: ":lego-flow-ftp:test :lego-flow-acl:test :lego-flow-service:test :lego-flow-upnp:test :lego-flow-dns:test :lego-flow-postgresql:test :lego-flow-syslog:test :lego-flow-http-auth-sso:test :lego-flow-gssapi:test :lego-flow-http-auth-oauth:test :lego-flow-ldap:test :lego-flow-sip:test :lego-flow-http-proxy:test :lego-flow-http-auth-core:test :lego-flow-email-common:test :lego-flow-snmp:test :lego-flow-http:test :lego-flow-http-auth-spnego:test :lego-flow-xmpp:test :lego-flow-network-common:test :lego-flow-blocks:test :lego-flow-rtp:test :lego-flow-vt100:test :lego-flow-telnet-base:test :lego-flow-vt200:test :lego-flow-telnet-negotiation:test :lego-flow-xterm:test :lego-flow-vt500:test :lego-flow-amqp:test :lego-flow-cluster-discovery:test :lego-flow-cluster-core:test :lego-flow-kafka:test :lego-flow-grpc:test :lego-flow-graphql:test :lego-flow-modbus:test :lego-flow-cluster-coordination:test :lego-flow-http3:test :lego-flow-coap:test :lego-flow-http2:test :lego-flow-http-auth-basic-digest:test :lego-flow-telnet-gateway:test :lego-flow-media-common:test :lego-flow-rtsp:test :lego-flow-ansi:test :lego-flow-wamp:test :lego-flow-vt400:test :lego-flow-tn3270:test :lego-flow-tn5250:test :lego-flow-terminals-base:test :lego-flow-web-services:test :lego-flow-vt52:test"
 
     steps:
       - name: Checkout repository
@@ -375,7 +395,7 @@ jobs:
 
       # D-40: per-module JaCoCo exec files for the Coverage Gate. The
       # upload preserves workspace-relative paths, so the gate job
-      # restores them to <module>/build/jacoco/test.exec verbatim. Both
+      # restores them to <module>/build/jacoco/test.exec verbatim. All
       # parts upload under the same artifact name (upload-artifact v6
       # merges same-named artifacts from multiple jobs; the parts' module
       # sets are disjoint, so the merge is a plain union — the same
@@ -691,10 +711,10 @@ jobs:
     name: "Coverage Gate"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # D-45: `build` is now the two-part `build-split` matrix — `needs` on
-    # the job key waits for BOTH parts, so the gate sees every module's
-    # exec file (the two parts + ssh-tests upload under one artifact
-    # name, merged by upload-artifact v6).
+    # D-45/D-48: `build` is now the three-part `build-split` matrix —
+    # `needs` on the job key waits for ALL parts, so the gate sees every
+    # module's exec file (the three parts + ssh-tests upload under one
+    # artifact name, merged by upload-artifact v6).
     needs: [build-split, ssh-tests, build-once]
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
