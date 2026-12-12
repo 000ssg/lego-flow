@@ -5986,3 +5986,21 @@ Fifth batch of the protocol-documentation review. Ground truth: local test XMLs 
 ### Verification
 
 Counts from the local test XMLs (per-module sums, all 0 failures); demo inventories from `find` over the `demos` module; the grpc `cluster` classes + 8 test classes verified against the sources. No code changed — docs only.
+
+## 2026-12-12: Docs — email+database+iot batch (58f): counts, demo relocation, upnp demo section rewrite
+
+### Background
+
+Sixth batch of the protocol-documentation review. Ground truth: local test XMLs (all green: smtp 474/33, imap 480/36, email-common 260/22, mysql 352/32, postgresql 333/25, redis 399/32, coap 224/23, upnp 488/43). The email/database/iot READMEs still pointed at in-module `demo/` packages (removed when demos moved to the `demos` module), several badges and COMPLIANCE totals were stale, and the upnp README's Demo Applications section listed five demo class names that do not exist anywhere in the repo.
+
+### Changes
+
+- **Badges** (README, verified counts): redis 343 → 403, imap 370 → 484, upnp 461 → 488. smtp 478, postgresql 337, mysql 356, redis 403, coap 228, upnp 488 kept where the declared value runs ≤4 above the local actual (platform-gated tests convention).
+- **Demo relocation (README)**: smtp, redis, postgresql — the in-module `demo/` package-structure line removed, the Demo Applications section now points at the `demos` module with the verified class lists (`DemoSmtpAll` + 3, `DemoRedisAll` + 3, `DemoPostgreSqlAll` + `PostgreSqlDemo`); upnp — Demo Applications rewritten: the five nonexistent names replaced by the five actual demos (`SimpleMediaServerDemo`, `SimpleMediaRendererDemo`, `MediaControllerDemo`, `DlnaPlayerDemo`, `MultiRoomDemo`, verified from their javadocs) with the two Media Control Center (Swing/Web) entries preserved.
+- **AGENTS package tables**: the stale `demo` package row removed from redis, smtp, postgresql, and upnp, replaced with a demos-module note carrying the verified class lists (upnp incl. the `mcc`/`mccweb` apps; no `DemoUpnpAll` exists — verified by listing the demos module).
+- **COMPLIANCE**: imap "Total tests: 370 (31 files)" → 484 (36 files); redis 343 (26 files) → 403 (32 files); upnp "Total compliance tests: 412" → "Total module tests: 488 (43 files)" and its demo test classes annotated as living in the `demos` module; mysql's `DemoMysqlAllTest` annotated as living in the `demos` module; coap "(23 files, module suite 2026-12-08)" → "(23 files)" (the date stamp is history, not current state).
+- **Parent tables**: `email/AGENTS.md` Test Files (common 22 / smtp 33 / imap 36) and `database/AGENTS.md` (redis 32 / postgresql 25 / mysql 32) re-verified against `find src/test` — all exact, no change. No `iot/AGENTS.md` exists (the parent has no doc file).
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures); demo inventories from `find` over the `demos` module (class lists read, not assumed); the module transport SPIs referenced in the docs verified present in source. No code changed — docs only.

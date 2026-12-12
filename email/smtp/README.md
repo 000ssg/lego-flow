@@ -167,14 +167,16 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
     - service/ — Service-branch client and server: SmtpClientService + SmtpClientChannelHandler, SmtpServerService + SmtpServerChannelHandler
     - transport/ — SmtpTransport SPI, PipelineSmtpTransport, InMemorySmtpTransport, SmtpTransportStreamAdapter (bounded stream view)
     - dsn/ — Delivery Status Notifications: report model and MIME generator
-    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
 
-1. **SimpleSmtpDemo** -- Local server and client exchanging a single plain text message
-2. **MultiRecipientDemo** -- Sending a message to multiple recipients in one transaction
-3. **AuthSmtpDemo** -- Server with authentication requirement and domain-based relay restrictions
+The demo applications live in the top-level `demos` module (`ssg.legoflow.email.smtp.demo`):
+
+1. **DemoSmtpAll** — Full feature tour
+2. **SimpleSmtpDemo** -- Local server and client exchanging a single plain text message
+3. **MultiRecipientDemo** -- Sending a message to multiple recipients in one transaction
+4. **AuthSmtpDemo** -- Server with authentication requirement and domain-based relay restrictions
 
 ## Dependencies
 

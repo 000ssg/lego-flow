@@ -35,7 +35,8 @@ The `postgresql` module implements the PostgreSQL v3 frontend/backend wire proto
 | `protocol` | Wire protocol: `PgMessage`/`FrontendMessage`/`BackendMessage` (sealed record hierarchy), `PgCodec` (encode/decode), `PgType` (type OIDs), `TransactionStatus` |
 | `server` | Server implementation: `PgServer` (socket-branch acceptor + the branch-neutral `handleConnection(PgTransport)` seam), `ClientSession` (per-client lifecycle, shared), `QueryExecutor`, `InMemoryDatabase` (with aggregates, GROUP BY, HAVING, JOINs), `PreparedStatement`, `Portal`, `ResultSet`, `CopyHandler`, `NotificationManager`, `PgServerService` + `PgServerChannelHandler` (service branch) |
 | `transport` | Byte-level transport SPI: `PgTransport`, `PipelinePgTransport` (DataChannel), `InMemoryPgTransport` (in-memory pair), `PgTransportStreamAdapter` (bounded stream view) |
-| `demo` | Demo application: `PostgreSqlDemo` (full lifecycle: simple query, extended query, COPY, LISTEN/NOTIFY) |
+
+Demo applications (`DemoPostgreSqlAll`, `PostgreSqlDemo`) live in the top-level `demos` module (`ssg.legoflow.database.postgresql.demo`), not in this module.
 
 ## PostgreSQL-Specific Coding Conventions
 

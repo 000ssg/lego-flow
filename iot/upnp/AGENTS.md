@@ -36,7 +36,8 @@ The `upnp` module implements UPnP Device Architecture (UDA) and DLNA guidelines 
 | `mediaserver` | Media server implementation: ContentDirectory provider, ConnectionManager, DIDL-Lite generation |
 | `mediarenderer` | Media renderer implementation: AVTransport state machine, RenderingControl channel management |
 | `controlpoint` | Control point: device discovery flow, description cache, action invocation helpers, subscription lifecycle |
-| `demo` | Demo applications: discovery, browsing, playback, events, server |
+
+Demo applications (`SimpleMediaServerDemo`, `SimpleMediaRendererDemo`, `MediaControllerDemo`, `DlnaPlayerDemo`, `MultiRoomDemo`, plus the `mcc`/`mccweb` Media Control Center apps) live in the top-level `demos` module (`ssg.legoflow.upnp.demo`), not in this module.
 
 ## UPnP-Specific Coding Conventions
 

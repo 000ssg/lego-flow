@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-343-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-403-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 Redis RESP2/RESP3 wire protocol module for the Lego Flow framework, providing a complete Redis-compatible server and client library.
@@ -184,14 +184,16 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
     - cluster/ — Cluster support: HashSlot (CRC16), ClusterInfo (topology, redirects)
     - service/ — Service-branch client and server: RedisClientService + RedisClientChannelHandler, RedisServerService + RedisServerChannelHandler
     - transport/ — RedisTransport SPI, SocketRedisTransport, PipelineRedisTransport, InMemoryRedisTransport, RedisTransportStreamAdapter (bounded stream view)
-    - demo/ — Demo applications: RedisCacheDemo, RedisPubSubDemo, RedisStreamDemo
 ```
 
 ## Demo Applications
 
-1. **RedisCacheDemo** -- SET/GET with TTL, atomic counters (INCR/DECR), hash-based object storage, MSET/MGET batch operations
-2. **RedisPubSubDemo** -- Multi-channel pub/sub with subscriber and publisher on virtual threads
-3. **RedisStreamDemo** -- Stream entries (XADD), consumer groups (XGROUP CREATE), group reading (XREADGROUP)
+The demo applications live in the top-level `demos` module (`ssg.legoflow.database.redis.demo`):
+
+1. **DemoRedisAll** — Full feature tour
+2. **RedisCacheDemo** -- SET/GET with TTL, atomic counters (INCR/DECR), hash-based object storage, MSET/MGET batch operations
+3. **RedisPubSubDemo** -- Multi-channel pub/sub with subscriber and publisher on virtual threads
+4. **RedisStreamDemo** -- Stream entries (XADD), consumer groups (XGROUP CREATE), group reading (XREADGROUP)
 
 ## Dependencies
 

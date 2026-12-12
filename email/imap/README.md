@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-370-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-484-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 IMAP protocol module for the Lego Flow framework, providing IMAP4rev2 (RFC 9051) server and client implementations for email mailbox access. The protocol core (`ImapClient` / `ImapConnection` on the client side, the `ImapSession` command set + `MailStore` on the server side) is transport-agnostic and layers on the `ImapTransport` byte seam, so both the direct-socket branch and the DP/DF/service branch share one core:

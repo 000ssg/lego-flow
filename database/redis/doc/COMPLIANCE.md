@@ -281,7 +281,7 @@ with `SocketTimeoutException`; -1 only when closed and drained).
 
 ## Test Coverage Summary
 
-- Total tests: 343 (26 files)
+- Total module tests: 403 (32 files)
 - Key unit test classes: `RespCodecTest`, `RespParserTest`, `RedisClientTest`, `ClusterInfoTest`, `RedisCommandTest`, `GeoCommandsTest`, per-category command suites, `AuthenticationTest`, `RedisTransportStreamAdapterTest`, `InMemoryRedisTransportTest`, `RedisClientServiceTest`, `RedisServerServiceTest`, `RedisServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`)
 - Sections fully covered: all 15 RESP wire types (codec round-trip, RESP2 + RESP3), streaming parser (partial reads, inline commands, null sentinels), the full command surface (string/list/set/sorted-set/hash/key/pub-sub/streams/transactions/server/HyperLogLog/geo), AUTH, the stream adapter's bounded-read contract, the service-branch client and server over loopback (L3 E2E incl. AUTH, concurrent sessions, session teardown, bounded failures), and the A/B transport evaluation
 - Key areas needing improvement: TLS/SSL, Lua scripting, ACL, persistence, replication, multi-node cluster server

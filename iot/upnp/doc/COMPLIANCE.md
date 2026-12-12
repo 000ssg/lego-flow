@@ -168,7 +168,7 @@
 - **DIDL-Lite generation uses simplified XML** — manually constructed rather than using a proper XML builder, which could produce invalid XML for edge-case metadata values
 
 ## Test Coverage Summary
-- Total compliance tests: 412
+- Total module tests: 488 (43 files)
 - Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`
-- Key demo test classes: `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
+- Key demo test classes (in the top-level `demos` module, `ssg.legoflow.upnp.demo`): `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
 - All compliance matrix items: ✅ Implemented

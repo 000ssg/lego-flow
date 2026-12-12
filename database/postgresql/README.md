@@ -149,12 +149,13 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
         NotificationManager, PgServerService + PgServerChannelHandler (service branch)
     - transport/ — PgTransport SPI, PipelinePgTransport, InMemoryPgTransport,
         PgTransportStreamAdapter (bounded stream view)
-    - demo/ — Demo application: PostgreSqlDemo
 ```
 
-## Demo Application
+## Demo Applications
 
-**PostgreSqlDemo** — demonstrates the full lifecycle of a PostgreSQL wire protocol session:
+The demo applications live in the top-level `demos` module (`ssg.legoflow.database.postgresql.demo`):
+
+**DemoPostgreSqlAll** — full feature tour, and **PostgreSqlDemo** — demonstrates the full lifecycle of a PostgreSQL wire protocol session:
 1. Start an embedded server on an ephemeral port
 2. Simple query: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE
 3. Extended query: prepared statements with parameter binding

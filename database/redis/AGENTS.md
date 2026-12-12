@@ -35,7 +35,8 @@ The `redis` module implements the Redis RESP2/RESP3 wire protocol. It provides a
 | `cluster` | Cluster support: `HashSlot` (CRC16-CCITT, hash tag extraction), `ClusterInfo` (topology, MOVED/ASK redirect parsing) |
 | `service` | Service-branch client and server: `RedisClientService` + `RedisClientChannelHandler`, `RedisServerService` + `RedisServerChannelHandler` |
 | `transport` | Byte-level transport SPI: `RedisTransport`, `SocketRedisTransport` (socket branch), `PipelineRedisTransport` (DataChannel), `InMemoryRedisTransport` (in-memory pair), `RedisTransportStreamAdapter` (bounded stream view) |
-| `demo` | Demo applications: `RedisCacheDemo`, `RedisPubSubDemo`, `RedisStreamDemo` |
+
+Demo applications (`DemoRedisAll`, `RedisCacheDemo`, `RedisPubSubDemo`, `RedisStreamDemo`) live in the top-level `demos` module (`ssg.legoflow.database.redis.demo`), not in this module.
 
 ## Redis-Specific Coding Conventions
 

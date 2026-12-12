@@ -34,7 +34,8 @@ The `smtp` module implements the Simple Mail Transfer Protocol (RFC 5321) with E
 | `service` | Service-branch client and server: `SmtpClientService` + `SmtpClientChannelHandler`, `SmtpServerService` + `SmtpServerChannelHandler` |
 | `transport` | Byte-level transport SPI: `SmtpTransport`, `PipelineSmtpTransport` (DataChannel), `InMemorySmtpTransport` (in-memory pair), `SmtpTransportStreamAdapter` (bounded stream view) |
 | `dsn` | Delivery Status Notifications: `DeliveryStatus` (RFC 3464 report model), `DsnGenerator` (multipart/report MIME generation for bounce/delay/success) |
-| `demo` | Demo applications: simple send, multi-recipient, authenticated SMTP |
+
+Demo applications (`DemoSmtpAll`, `SimpleSmtpDemo`, `MultiRecipientDemo`, `AuthSmtpDemo`) live in the top-level `demos` module (`ssg.legoflow.email.smtp.demo`), not in this module.
 
 ## SMTP-Specific Coding Conventions
 

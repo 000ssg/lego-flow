@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-461-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-488-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 UPnP/DLNA module for the Lego Flow framework, providing device discovery, media sharing, and playback control on local networks.
@@ -130,16 +130,17 @@ renderingControl.setMute(0, "Master", false);
     - mediaserver/ — Media server (ContentDirectory, ConnectionManager)
     - mediarenderer/ — Media renderer (AVTransport, RenderingControl)
     - controlpoint/ — Control point orchestration (discover, describe, invoke, subscribe)
-    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
 
-1. **DeviceDiscoveryDemo** — Discovers all UPnP devices on the local network and prints their details
-2. **MediaBrowserDemo** — Connects to a media server and browses its content library hierarchy
-3. **MediaPlaybackDemo** — Discovers a renderer, selects content from a server, and plays it
-4. **EventSubscriptionDemo** — Subscribes to AVTransport and RenderingControl events, logs state changes
-5. **MediaServerDemo** — Exposes a local directory as a UPnP/DLNA media server on the network
+The demo applications live in the top-level `demos` module (`ssg.legoflow.upnp.demo`):
+
+1. **SimpleMediaServerDemo** — UPnP media server hosting a sample content library
+2. **SimpleMediaRendererDemo** — Media renderer that logs playback events (AVTransport + RenderingControl)
+3. **MediaControllerDemo** — DLNA control point: discovers servers and renderers, browses content, plays it
+4. **DlnaPlayerDemo** — Full end-to-end DLNA playback
+5. **MultiRoomDemo** — Multi-room audio: one server, multiple renderers (rooms), synchronized playback
 6. **Media Control Center (Swing)** — Full desktop GUI with dark theme matching the web variant (slate color palette, flat three-column layout, 1px separators). Device list with Servers/Renderers/All tabs (accent-underlined active tab, emoji device icons, green selection border). Content browser (tree+table) with dark styling and drag-and-drop from both tree and table. Circular playback control buttons (⏮⏪▶⏸⏹⏩⏭) with hover effects. Local player with real image display (ImageIO, aspect-ratio scaling), WAV/AIFF/MP3/FLAC audio playback (via SPI), and metadata panels for unsupported formats. Gradient album art in Now Playing panel with seek-on-click progress bar. Scans real network via SSDP with Refresh button. All device types shown including routers. Drag-and-drop from content browser (tree or table) to renderer or local player; cross-sync between renderer and local player. Per-type device details: server protocol info, renderer transport state, generic device services. Remote media server browsing via SOAP. Diagnostic error messages on browse/search failures. Proper JVM exit on window close.
 7. **Media Control Center (Web)** — React SPA served by TCP HTTP server with virtual threads: same features as Swing variant with REST API. Three-tab device panel (Servers/Renderers/All), content browser, transport controls, volume. Real network scanning with refresh. HTML5 drag-and-drop for playing content on renderer or local player. Per-type device details panel with manufacturer/model/services info. **Browser playback mode**: Renderer/Browser toggle switches between DLNA renderer control and in-browser HTML5 playback via media proxy. Independent column scrolling for devices, content, and player areas. Accessible at `http://host:port/` (URL printed on startup).
 

@@ -115,7 +115,7 @@
 - **FETCH, PATCH, iPATCH methods** — defined in `CoapCode` but not exercised by server routing (RFC 8132)
 
 ## Test Coverage Summary
-- Total tests: 228 (23 files, module suite 2026-12-08)
+- Total tests: 228 (23 files)
 - Key unit test classes: `CoapMessageTest`, `CoapCodeTest`, `CoapCodecTest`, `CoapOptionTest`, `CoapOptionCodecTest`, `ContentFormatTest`, `BlockOptionTest`, `BlockTransferTest`, `ObserveRegistryTest`, `ObserveRelationTest`, `LinkFormatParserTest`, `WellKnownCoreResourceTest`, `CoapResourceTest`, `CoapServerTest`, `CoapServerExtendedTest`, `CoapClientTest`, `CoapClientConfigTest`, `CoapDiscoveryTest`
 - Service-branch suites: `CoapClientServiceTest`, `CoapServerServiceTest` (L1), `CoapServiceBranchE2ETest` (L3 loopback UDP round trips + observe push + bounded failure), `TransportEvaluationTest` (tag `transport-eval`, the D-30 A/B evidence — asserts correctness/sanity only)
 - Sections fully covered: Message format (§3), Message types CON/NON/ACK/RST (§4), Request methods GET/POST/PUT/DELETE (§5.2), Response codes (§5.9), Options processing (§5.4), Content-Format (§5.10), Observe (RFC 7641 — registration/deregistration/notification/ordering; expiry not implemented), Block-wise transfers (RFC 7959), CoRE Link Format (RFC 6690)
