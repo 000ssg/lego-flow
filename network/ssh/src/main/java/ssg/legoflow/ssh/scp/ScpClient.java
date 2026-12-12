@@ -135,6 +135,13 @@ public final class ScpClient {
         if (headerData == null || headerData.length == 0) {
             throw new IOException("No SCP header received");
         }
+        // Error response: real scp answers byte 1 or 2 + "scp: ..." message.
+        // Check the RAW first byte — String.trim() strips it (U+0001 <= U+0020),
+        // which used to make every server error look like a silent success.
+        if (headerData[0] == 1 || headerData[0] == 2) {
+            String msg = new String(headerData, StandardCharsets.UTF_8).trim();
+            throw new IOException("SCP error: " + msg);
+        }
         String header = new String(headerData, StandardCharsets.UTF_8).trim();
 
         // Parse T command if present (timestamp preservation)
@@ -190,8 +197,10 @@ public final class ScpClient {
 
             LOG.debug("Downloaded {} ({} bytes) from {}", localPath.getFileName(),
                     fileSize, remotePath);
-        } else if (header.startsWith("") || header.startsWith("")) {
-            throw new IOException("SCP error: " + header.substring(1));
+        } else {
+            // any other header (not T/C) is a protocol error; server error
+            // responses (leading byte 1/2) were already rejected above
+            throw new IOException("Unexpected SCP header: " + header);
         }
     }
 

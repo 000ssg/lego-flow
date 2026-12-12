@@ -68,7 +68,7 @@ lego-flow (root)
 | snmp | 27 |
 | syslog | 19 |
 | modbus | 15 |
-| ssh | 89 |
+| ssh | 99 |
 | ftp | 30 |
 | telnet-base | 5 |
 | telnet-negotiation | 9 |

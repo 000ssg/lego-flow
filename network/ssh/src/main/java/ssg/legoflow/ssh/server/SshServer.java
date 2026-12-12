@@ -944,10 +944,28 @@ public final class SshServer implements AutoCloseable {
         Path scpRoot = rootDirectory != null ? rootDirectory : Path.of(System.getProperty("java.io.tmpdir"));
         ScpServer scpServer = new ScpServer(scpRoot);
 
-        // Parse SCP command: scp [-tp|-f|-pf] <path>
-        boolean isSink = command.contains(" -t ") || command.contains(" -tp ");
-        boolean isSource = command.contains(" -f ") || command.contains(" -pf ");
-        String remotePath = command.substring(command.lastIndexOf(' ') + 1);
+        // Parse SCP command: scp [flags] <path>, where flags are any
+        // combination/combination-abbreviations of -r -p -t -f (e.g. "-rt",
+        // "-tp", "-rpt"). 't' = sink (upload), 'f' = source (download);
+        // the first non-flag token is the remote path.
+        boolean sink = false;
+        boolean source = false;
+        String path = null;
+        for (String token : command.substring(4).trim().split("\\s+")) {
+            if (token.startsWith("-")) {
+                if (token.indexOf('t') >= 0) sink = true;
+                if (token.indexOf('f') >= 0) source = true;
+            } else if (path == null) {
+                path = token;
+            }
+        }
+        if (path == null) {
+            LOG.debug("SCP command without path: {}", command);
+            return;
+        }
+        final boolean isSink = sink;
+        final boolean isSource = source;
+        final String remotePath = path;
 
         // Set up piped streams for SCP protocol communication
         PipedOutputStream scpInWrite;

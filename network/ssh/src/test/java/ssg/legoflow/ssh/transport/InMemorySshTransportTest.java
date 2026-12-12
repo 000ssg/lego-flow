@@ -20,6 +20,33 @@ class InMemorySshTransportTest {
     }
 
     @Test
+    void testSshPairCarriesBytesBothWays() {
+        // the SSH-flavored factory wires four distinct queues (D-5) and
+        // cross-links the peers — verify a round trip in each direction
+        var pair = InMemorySshTransport.createPair();
+        assertThat(pair).hasSize(2);
+
+        pair[0].send(ByteBuffer.wrap(new byte[]{1, 2, 3}));
+        ByteBuffer in1 = ByteBuffer.allocate(8);
+        int n1 = pair[1].receive(in1);
+        in1.flip();
+        assertThat(n1).isEqualTo(3);
+        byte[] r1 = new byte[n1];
+        in1.get(r1);
+        assertThat(r1).containsExactly(1, 2, 3);
+
+        pair[1].send(ByteBuffer.wrap(new byte[]{9}));
+        ByteBuffer in2 = ByteBuffer.allocate(8);
+        int n2 = pair[0].receive(in2);
+        in2.flip();
+        assertThat(n2).isEqualTo(1);
+        assertThat(in2.get()).isEqualTo((byte) 9);
+
+        pair[0].close();
+        pair[1].close();
+    }
+
+    @Test
     void testSendReceive() {
         var pair = InMemoryByteTransport.createPair();
         byte[] data = {1, 2, 3, 4, 5};

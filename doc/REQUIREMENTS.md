@@ -5536,3 +5536,101 @@ bugs found by the new suites were fixed.
   the service-branch classes behind them), the DnsServer send/accept
   error paths, and the codec's unreachable OPT guard (5 lines, "handled
   specially" by design).
+
+## 2026-12-12: D-41 heavy tier part 6 — ssh raised above the 80 % floor (73.41 % → 81.21 %); three SCP protocol fixes
+
+The final heavy-tier module. Baseline: 73.41 % (4094/5577, CI mode) with the
+biggest missed pools in SshServer (259), SshTransportCodec (123), ScpClient
+(111), SshConnection (120), SshTransport (103). Target pools chosen for
+in-process testability: the codec's cipher/MAC dispatch (unit-testable with
+directly configured ciphers), the SCP client (E2E-able — SshServer already
+dispatches `scp -t/-f` exec to ScpServer), the agent-forwarding channel
+(driveable over a cleartext-phase SshTransport with captured output), and the
+pure-crypto/message classes.
+
+**New suites (90 tests in 10 files, all lego-only: loopback servers,
+in-memory streams, hand-rolled spec data):**
+
+- `SshTransportCodecCipherModesTest` (17) — pins the wire layout per
+  negotiated cipher/MAC: legacy AES-CTR + HMAC (length INSIDE ciphertext,
+  MAC over cleartext), encrypt-then-MAC (length clear, MAC over
+  seq‖len‖ct), AES-256/128-GCM (length clear as AAD, tag in ciphertext,
+  macLength()==0), ChaCha20-Poly1305 payload-only (length field CIPHERTEXT,
+  Poly1305 frame), no-cipher KEX phase, strict-KEX fixed packet size;
+  error arms: tampered ciphertext → MAC failure, truncated ciphertext →
+  size mismatch, corrupted GCM AAD length → authentication failure,
+  oversized packet/payload/string/binary lengths, the legacy first-block
+  probe (`headerPacketLength` — probe cipher from the CURRENT CTR IV,
+  live cipher state unaffected), accessors/sequence-number plumbing.
+- `ScpClientE2ETest` (7) — full client state machine against a
+  self-started loopback SshServer (exec → ScpServer sink/source): file
+  upload/download round-trips, timestamp-preserving upload (T command →
+  applied mtime verified byte-exact), directory upload (D/C/E exchange),
+  missing-file download → SCP error, non-directory uploadDirectory guard.
+- `AgentForwardingChannelE2ETest` (7) — agent requests (RequestIdentities,
+  SignRequest, RemoveAllIdentities, malformed type) driven into
+  `onData` over a real cleartext-phase SshTransport whose output is
+  captured; responses decoded back through the codec and the agent codec;
+  fragmented frames reassembled; the sign response verified with JCA
+  Ed25519. Requires the peer's channel window to be set (what
+  CHANNEL_OPEN_CONFIRMATION carries) — `sendData` otherwise blocks on the
+  30 s window deadline.
+- `EcdhExchangeHashTest` (8) — P-256/384/521 `computeExchangeHash`
+  asserted against an INDEPENDENT recomputation of the frozen kex_gen_hash
+  layout (V_C‖V_S‖I_C‖I_S‖K_S‖Q_C‖Q_S‖mpint(K), FREEZE-F4 — the assertion
+  re-derives the digest inside the test, it does not re-call the method);
+  P-384/P-521 point encoding sizes; compressed-point rejection;
+  `encodeEcPointCompressed` parity prefix; `toFixedLength` strip/pad.
+- `SshDisconnectReasonTest` (3) — all 27 RFC 4253 §11/§12 constants carry
+  their codes, codes unique, `fromCode` round-trips / unknown → null.
+- `SshCipherDefaultsTest` (4) — the interface's default methods: inert
+  state setters, `isPayloadOnly` false, zero `makeNonce`, and
+  `UnsupportedOperationException` from the six operations a cipher that
+  overrides only the abstract members cannot provide.
+- `PublicKeyAuthTest` (3) — RFC 4252 §7: request layout (msg 50,
+  username/service/"publickey"/bool/alg/blob/sig) + the signed data
+  (session_id ‖ msg 50 ‖ …) verified with JCA Ed25519 against an
+  independently rebuilt buffer; tampered data does not verify.
+- `AuthBannerWireTest` (3) — msg 53 encode/decode round-trip, `of` factory
+  empty-language, wrong-type rejection.
+- `BaseCtrEdgeTest` (6), `ChaCha20Poly1305EdgeTest` (9) — capability
+  constants, use-before-init, IV/frame/length validation, the RFC 8439
+  §2.3.2 keystream block golden vector (the package-private block
+  generator pinned so a core regression cannot hide behind round trips).
+- `InMemorySshTransportTest` +1 — the SSH-flavored `createPair()`
+  (four-queue D-5 wiring) round-trips bytes both ways.
+
+**Three SCP protocol bugs found and fixed (the new E2E would not pass
+without them):**
+
+1. `ScpServer.handleSink` accepted only a single C entry — a directory
+   upload (the client's `uploadDirectory` sends the D/C/E exchange that
+   real scp -r uses) hit `!header.startsWith("C")` → error byte, and no
+   file was ever written. Added `handleSinkDirectory` (D pushes the
+   current dir + depth, C writes into it, T is acked + applied to the
+   following file, E pops; ends at the top-level close) and split the
+   single-entry logic into `handleSinkFile` (shared by the single-file
+   and directory paths).
+2. `ScpClient.download` checked the error response with
+   `header.startsWith("\u0001")` AFTER `String.trim()` — trim strips
+   U+0001 (≤ U+0020), so EVERY server error (leading byte 1/2 + message)
+   fell through both branches and the download reported SUCCESS. The raw
+   first byte is now checked before any trimming; any other non-T/C
+   header throws instead of silently succeeding.
+3. `SshServer.handleScpCommand` matched the direction flag with
+   `command.contains(" -t ")`/`" -f "` — combined flags (`scp -rt`, the
+   exact form the directory client sends) matched neither, so the
+   command reached no handler and the client talked to silence. Replaced
+   with per-token flag parsing (`t` → sink, `f` → source, first
+   non-flag token = path), which handles `-t`, `-tp`, `-rt`, `-rpt`, …
+
+**Floor** `build.gradle.kts`: `network/ssh` 0.70 → 0.81 (81.21 % CI-mode,
+truncated). Full module suite: 940 tests, 0 failures (99 classes); the
+CI-mode container run (CI=true, transport-eval excluded per D-36) produced
+the 81.21 % measurement. Residual (documented): SshServer 217 /
+SshConnection 120 / SshTransport 103 missed lines — the E2E negative/
+error paths of the full connection lifecycle (these run in the
+`ssh-tests` CI job; the interop matrix in `interop-tests` is the
+evidence base for that surface), the GSS-API auth path (no Kerberos
+credential in the container), the service-branch lifecycle error arms,
+and SftpClient/Server handle-error branches.
