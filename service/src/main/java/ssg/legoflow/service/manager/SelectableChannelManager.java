@@ -341,6 +341,16 @@ public class SelectableChannelManager extends AbstractServicesManager {
             } catch (ClosedSelectorException e) {
                 LOG.debug("Selector closed, exiting event loop");
                 break;
+            } catch (RuntimeException e) {
+                // D-47: a non-IOException escaping dispatchKey (handler bug,
+                // null attachment, ...) must not kill the loop — an uncaught
+                // exception in the selector-loop virtual thread dies SILENTLY
+                // and takes every channel of this manager with it, leaving
+                // peers blocked on open sockets (CI run 132357596061: the
+                // FTP E2E server died mid-transfer and the client's then
+                // unbounded data read pinned the build for 40 min). Log and
+                // keep serving the other channels.
+                LOG.error("Error in selector event loop — continuing", e);
             } catch (IOException e) {
                 if (running.get()) {
                     LOG.error("Error in selector event loop", e);

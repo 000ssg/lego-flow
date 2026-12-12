@@ -273,3 +273,15 @@ connections (FTP, and the later SMTP/IMAP phases) hit it.
   exchange over a persistent stream, timeout-while-empty still -1 (raw)
   / `SocketTimeoutException` (adapter).
 - Regression: service 381, ssh 872, dns 442, syslog 154, ftp 542 green.
+
+## Commit: Selector Event-Loop Survival on Handler Errors (2026-12-12, D-47)
+
+### Background
+CI run 132357596061: the service-branch FTP E2E server died mid-transfer — `SelectableChannelManager.eventLoop()` caught only `IOException`/`ClosedSelectorException`, so a non-IOException escaping `dispatchKey` propagated out of the `selector-loop` virtual thread, which died silently (an uncaught virtual-thread exception is logged nowhere the CI captures for a still-"running" test). Every channel of the manager stopped being served, with sockets left open, and the unbounded peer-side data read hung the build for 40 minutes until the watchdog.
+
+### Changes
+- `SelectableChannelManager.eventLoop()` catches `RuntimeException` per cycle: `LOG.error("Error in selector event loop — continuing", e)` and the loop keeps serving the remaining channels. The error is surfaced (log with full stack), not swallowed; `ClosedSelectorException` (shutdown) and `IOException` handling are unchanged.
+
+### Verification
+- Full `:lego-flow-service` suite 457/0.
+- With the ftp bounded data-socket reads (D-47, `network/ftp`), the same failure mode is now a logged error plus a fast bounded SOTE in the peer, not a 40-minute job killer.

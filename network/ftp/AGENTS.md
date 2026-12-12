@@ -99,4 +99,11 @@ Demo applications (client, server, FTPS, file transfer, virtual FS, `DemoFtpAll`
 - A/B transport evaluation (`TransportEvaluationTest`, tag
   `transport-eval`): greppable `EVAL ftp ...` lines; excludable by tag
   (excluded on CI by default — D-36; `-PrunTransportEval` to include)
-- Test count: 542
+- Data socket bounded reads (D-47, CI run 132357596061): the accepted/connected
+  data socket in `ActiveDataConnection`/`PassiveDataConnection` carries a
+  30 s `SO_TIMEOUT` (the D-38 scale; per-read inactivity cap) — a peer that
+  dies mid-transfer fails the transfer with `SocketTimeoutException` instead
+  of pinning the thread in an unbounded native read (that unbounded read
+  hung the E2E 40 min and killed the CI job; JUnit's same-thread
+  `@Timeout` cannot interrupt a native read). Contract: `DataConnectionReadTimeoutTest`.
+- Test count: 548 (31 files)

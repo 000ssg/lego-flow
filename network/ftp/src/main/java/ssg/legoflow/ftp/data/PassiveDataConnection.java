@@ -30,10 +30,21 @@ public final class PassiveDataConnection implements DataConnection {
 
     private static final long ACCEPT_TIMEOUT_MS = 30_000;
     private static final long CONNECT_TIMEOUT_MS = 10_000;
+    /**
+     * Bounded data-read cap (D-47, D-38 30 s scale): a silent or dead peer
+     * fails the transfer with {@link java.net.SocketTimeoutException} at the
+     * cap instead of pinning the calling thread in an unbounded socket read
+     * (CI run 132357596061: a server that died mid-GET left the socket open
+     * and the client's read blocked 40 min, killing the whole build job).
+     * Per-read inactivity cap — a long transfer that keeps flowing never
+     * trips it.
+     */
+    public static final int DEFAULT_READ_TIMEOUT_MS = 30_000;
 
     private final InetAddress address;
     private final int port;
     private final boolean serverSide;
+    private final int readTimeoutMs;
     private volatile Socket socket;
     private volatile ServerSocket serverSocket;
 
@@ -47,9 +58,27 @@ public final class PassiveDataConnection implements DataConnection {
      * @throws java.io.UncheckedIOException if the server-side listener cannot be bound
      */
     public PassiveDataConnection(InetAddress address, int port, boolean serverSide) {
+        this(address, port, serverSide, DEFAULT_READ_TIMEOUT_MS);
+    }
+
+    /**
+     * Creates a passive data connection with a custom data-read cap.
+     *
+     * @param address       the address (server's bind address for server side, server's address for client side)
+     * @param port          the port (0 for ephemeral on server side, server's data port on client side)
+     * @param serverSide    {@code true} if this is the server side (listens for client),
+     *                      {@code false} if client side (connects to server)
+     * @param readTimeoutMs cap on a silent data read/write (D-47); must be positive
+     * @throws java.io.UncheckedIOException if the server-side listener cannot be bound
+     */
+    public PassiveDataConnection(InetAddress address, int port, boolean serverSide, int readTimeoutMs) {
+        if (readTimeoutMs <= 0) {
+            throw new IllegalArgumentException("readTimeoutMs must be positive: " + readTimeoutMs);
+        }
         this.address = Objects.requireNonNull(address, "address");
         this.port = port;
         this.serverSide = serverSide;
+        this.readTimeoutMs = readTimeoutMs;
         if (serverSide) {
             // Listener binds at construction: localPort() must be available
             // before the peer connects (the PASV reply carries it).
@@ -78,6 +107,11 @@ public final class PassiveDataConnection implements DataConnection {
             socket.connect(new InetSocketAddress(address, port), (int) CONNECT_TIMEOUT_MS);
             LOG.debug("Passive mode: client connected to server at {}:{}", address.getHostAddress(), port);
         }
+        // Bounded data path (D-47): the accepted/connected socket has NO read
+        // timeout of its own — a peer that dies mid-transfer (socket left
+        // open) would otherwise pin the transfer thread in an unbounded
+        // native read.
+        socket.setSoTimeout(readTimeoutMs);
     }
 
     @Override

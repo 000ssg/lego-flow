@@ -81,3 +81,16 @@ delta justifies it; provide layered tests for both transport branches.
   27 files pre-effort)
 - Shared-code regression (service transport short-read fix): service 381,
   ssh 872, dns 442, syslog 154 green
+
+## 2026-12-12: Bounded data-socket reads (D-47, CI run 132357596061)
+
+### Background
+CI run 132357596061 (first post-D-45 run): the Test (ubuntu, b) job was killed when `FtpServiceBranchE2ETest.testSocketClientAgainstServiceServerActive` hung 40 minutes. The 45-min watchdog thread dump shows the client pinned in an unbounded `DataTransfer.receiveBinary` data-socket read while the service-branch server had died mid-transfer (its `selector-loop` virtual thread absent from the dump — a non-IOException escaping `dispatchKey` kills the loop silently), leaving the data socket open with no EOF. The data socket had never been given a read timeout (only the accept/connect phases were bounded), and JUnit's same-thread `@Timeout(300)` cannot interrupt a native socket read.
+
+### Changes
+- `ActiveDataConnection` / `PassiveDataConnection`: `open()` now sets `SO_TIMEOUT` on the accepted/connected data socket — default 30 s (`DEFAULT_READ_TIMEOUT_MS`, the D-38 load-tolerance scale), per-read inactivity cap (a flowing transfer never trips it); a dead or silent peer fails the transfer with `SocketTimeoutException` instead of pinning the thread. New 4-arg constructor takes the cap (positive, validated); the existing 3-arg constructor delegates with the default.
+- `DataConnectionReadTimeoutTest` (6 tests): silent-peer SOTE on all four sides (client/server × active/passive, short 200 ms cap in the tests), flowing-data-then-silence (byte delivered, next read fails at the cap), non-positive cap rejected.
+
+### Verification
+- `DataConnectionReadTimeoutTest` 6/6, `FtpServiceBranchE2ETest` 6/6, full `:lego-flow-ftp` suite 548/0 (was 542).
+- The E2E class javadoc's claimed "data read 30 s" budget now exists; the 90 s control-read detector and 300 s class backstop are unchanged.

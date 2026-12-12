@@ -6041,3 +6041,19 @@ Eighth (final) batch of the protocol-documentation review, covering the root-lev
 ### Verification
 
 Counts from the local test XMLs (per-module sums, all 0 failures) where the suites were fully on disk; demos 771 from the last full local run with the file count (176) re-verified against `src/test`; demo main/test class counts (`find` over `demos/src`) checked before writing the AGENTS bullet; no stale count strings (66/194/230/168_passing) remain in the touched files. No code changed — docs only.
+
+## 2026-12-12: D-47 — CI 132357596061 (first post-D-45 run): FTP E2E unbounded data read + silent selector-loop death killed Test (b)
+
+### Background
+
+CI run 132357596061 — the first run with the D-45 a/b split live: part a, all three protocol jobs, and the ssh job were green; `Test (ubuntu-24.04, b)` failed. `:lego-flow-ftp:test` `FtpServiceBranchE2ETest`: (1) `testServiceClientAgainstServiceServerActive` failed with `SocketTimeoutException` at the 90 s client control-read detector in `mlsd` (the D-38 detector working as designed under full-graph load); (2) the next test, `testSocketClientAgainstServiceServerActive`, then hung 40 minutes. The 45-min watchdog dump shows the Test worker pinned in `SocketDispatcher.read0` inside `DataTransfer.receiveBinary` (the GET data read) with NO application threads at all — the service-branch manager's `selector-loop` virtual thread and every session thread are gone (the server died mid-transfer: `eventLoop()` catches only `IOException`/`ClosedSelectorException`, so a non-IOException escaping `dispatchKey` kills the loop silently, and an uncaught virtual-thread exception is logged nowhere the CI captures for a still-"running" test). The dead server left the active-mode data socket open (no EOF) and the client's data socket had NO `SO_TIMEOUT` (only the accept/connect phases were ever bounded), so the read blocked in a native call forever — JUnit's same-thread `@Timeout(300)` cannot interrupt a native read — and the 45-min watchdog hard-killed the daemon. The E2E javadoc already claimed a "data read 30 s" budget that never existed.
+
+### Changes
+
+- **Bounded data socket** (`network/ftp`): `open()` in `ActiveDataConnection` and `PassiveDataConnection` now sets `SO_TIMEOUT` on the accepted/connected data socket — default `DEFAULT_READ_TIMEOUT_MS` = 30 s (the D-38 scale; per-read inactivity cap, a flowing transfer never trips it) — so a dead/silent peer fails the transfer with `SocketTimeoutException` instead of pinning the thread, on all four sides (client/server × active/passive). New 4-arg constructor takes the cap (positive, validated); the 3-arg constructor delegates with the default.
+- **Selector-loop survival** (`service`): `SelectableChannelManager.eventLoop()` catches `RuntimeException` per cycle (LOG.error with full stack, loop continues serving the remaining channels) — a handler bug must not silently take down every channel of the manager.
+- **Contract test**: new `DataConnectionReadTimeoutTest` (6 tests, short 200 ms cap): silent-peer SOTE on all four sides, flowing-data-then-silence (byte delivered, next read fails at the cap), non-positive cap rejected.
+
+### Verification
+
+Local: `DataConnectionReadTimeoutTest` 6/6, `FtpServiceBranchE2ETest` 6/6, full `:lego-flow-ftp` 548/0 (was 542), full `:lego-flow-service` 457/0. CI confirmation next run. The load-dependent server-side trigger of the silent death is not recoverable from the run's logs; with the bounded data read plus loop survival, the same failure mode is now a logged error plus a fast bounded SOTE, not a 40-minute job killer.
