@@ -30,6 +30,16 @@ import static org.assertj.core.api.Assertions.*;
  * WebSocket. Each test scripts its own server behavior: connection
  * handshake, next/complete delivery, error delivery, subscription +
  * unsubscribe, ping/pong, and the close handshake in both directions.
+ *
+ * <p>Load-tolerance scale (D-31/D-38): the positive-path detectors (the
+ * subscription-event latch, the client→server close-frame latch, the
+ * post-teardown connected-state poll) run 30 s — a healthy loopback
+ * exchange is sub-millisecond, but whole-JVM stalls under full-graph CI
+ * load outlast the 10 s budgets they originally carried (CI run
+ * 132288014536: the 10 s post-teardown poll expired mid-stall while the
+ * client was in fact disconnected moments later). The class backstop
+ * (120 s) outlasts a single stall regime; {@code execute()} waits 30 s
+ * internally.
  */
 @Timeout(120)
 class GraphQLWebSocketClientE2ETest {
@@ -230,7 +240,8 @@ class GraphQLWebSocketClientE2ETest {
                 });
                 assertThat(id).isNotBlank();
 
-                assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+                // 30 s scale (D-38): positive-path receive latch must outlast a whole-JVM stall.
+                assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
                 @SuppressWarnings("unchecked")
                 var data = (Map<String, Object>) last.get().getData();
                 assertThat(data).containsEntry("event", "e1");
@@ -270,7 +281,8 @@ class GraphQLWebSocketClientE2ETest {
             try (var client = new GraphQLWebSocketClient("ws://127.0.0.1:" + server.port())) {
                 client.connect();
                 client.close();
-                assertThat(server.closeFrameSeen.await(10, TimeUnit.SECONDS)).isTrue();
+                // 30 s scale (D-38): the server's read loop also needs CPU under a stall.
+                assertThat(server.closeFrameSeen.await(30, TimeUnit.SECONDS)).isTrue();
             }
         }
     }
@@ -297,8 +309,10 @@ class GraphQLWebSocketClientE2ETest {
         try (server) {
             try (var client = new GraphQLWebSocketClient("ws://127.0.0.1:" + server.port())) {
                 client.connect(); // returns only after connection_ack — was connected
-                // server close frame + socket teardown: the JDK client fires onClose
-                awaitUntil(() -> !client.isConnected(), 10, TimeUnit.SECONDS);
+                // server close frame + socket teardown: the JDK client fires onClose.
+                // 30 s scale (D-38): teardown state poll must outlast a whole-JVM stall
+                // (CI 132288014536 failed this test at the 10 s budget).
+                awaitUntil(() -> !client.isConnected(), 30, TimeUnit.SECONDS);
                 assertThat(client.isConnected()).isFalse();
             }
         }

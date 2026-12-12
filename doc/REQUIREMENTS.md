@@ -5689,3 +5689,45 @@ green locally. The race is load-dependent (it fired on the parallel CI
 runner, not on a quiet dev machine), so the CI re-run is the
 confirmation; the retry makes a single contention a log line, not a
 red build.
+
+## 2026-12-12: D-44 — CI run 132288014536 (post-D-43):
+`GraphQLWebSocketClientE2ETest.serverSideCloseMarksClientDisconnected`
+failed — 10 s teardown state poll expired under full-graph CI load; the
+class's positive-path detectors scaled to the 30 s policy (D-38)
+
+### Background
+
+The run's only failure (all five other jobs green; the D-43 dns bind
+retry held — the dns suite passed in this run): `:lego-flow-graphql:test`,
+`GraphQLWebSocketClientE2ETest.serverSideCloseMarksClientDisconnected` —
+`Expecting value to be false but was true` at the `isConnected`
+assertion: the 10 s `awaitUntil` poll timed out while the client still
+reported connected.
+
+### Root cause
+
+A budget problem, not a protocol problem. The client's `onClose` sets
+`connected = false` (correct state tracking) and `execute()` already
+waits 30 s internally. But the test-side detectors in this class ran
+the 10 s scale: under the D-38 documented whole-JVM stall regime of
+the full-graph `--parallel` job (stalls exceed 15 s), a 10 s hang
+detector expires MID-stall even when the exchange completes moments
+later. The same failure class as every prior E2E flake in the saved CI
+history (sub-scale detector, not protocol bug — telnet, syslog, ssh,
+ssdp, ftp).
+
+### Fix
+
+Scaled the class's three positive-path detectors to the 30 s policy
+scale (class javadoc documents the scale now; the fail-fast
+`connectToUnreachableServerFails` contract is unchanged):
+- subscription-event receive latch (`subscribeReceivesEventsAndUnsubscribes`): 10 s → 30 s
+- client→server close-frame latch (`clientCloseSendsCloseFrame`): 10 s → 30 s (the server's read loop needs CPU under a stall too)
+- post-teardown connected-state poll (`serverSideCloseMarksClientDisconnected`): 10 s → 30 s
+
+The class backstop `@Timeout(120)` already outlasts a single stall
+regime. Audit: this class was the only sub-30 s E2E detector set in
+the graphql module.
+
+**Verification**: full `:lego-flow-graphql` suite green (E2E class
+6/6, 0 failures).
