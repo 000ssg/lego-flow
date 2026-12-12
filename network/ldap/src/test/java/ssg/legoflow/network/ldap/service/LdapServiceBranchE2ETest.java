@@ -100,7 +100,12 @@ class LdapServiceBranchE2ETest {
     private LdapClient connectClient(InMemoryDirectoryBackend backend) throws Exception {
         var server = LdapService.builder("127.0.0.1", 0).backend(backend).build();
         server.connect(ctx);
-        var service = LdapClientService.builder("127.0.0.1", server.localPort()).build();
+        // D-38 30 s policy scale: doConnect is connect-only (no gated
+        // reads inside it), so the connect detector rides the 30 s scale
+        // (the 5 s builder default is below scale; run 132310500806).
+        var service = LdapClientService.builder("127.0.0.1", server.localPort())
+                .connectTimeout(30_000)
+                .build();
         service.connect(ctx);
         // Wire the teardown back onto the server so every test cleans up.
         clientsToTearDown.add(new ServicePair(server, service));

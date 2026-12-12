@@ -5831,3 +5831,64 @@ found in any module body — so no content was moved between levels.
 
 Every updated value matches an on-disk count; the six untouched parent
 tables were re-counted and confirmed to match their declarations.
+
+## 2026-12-12: D-46 — CI 132310500806: redis pub/sub teardown race +
+sub-scale E2E connect detectors swept to the D-38 scale
+
+### Background
+
+CI run 132310500806 (the pre-D-45 single ubuntu Test job — 8m 10s,
+consistent with D-45's wall-time premise) failed two of ~15 k tests.
+
+### Failure 1 — demos `DemoLdapAllTest.testAllFeatures`
+
+`RuntimeException: LDAP connect timeout after 5000 ms` in
+`LdapClientService.doConnect` — the 5 s builder-default connect
+detector is below the D-38 30 s policy scale (doConnect is
+connect-only, no gated reads inside). Same flake class as every prior
+saved run; the flake migrates across classes.
+
+### Failure 2 — redis `PubSubTest.psubscribePatternDeliversPmessage`
+
+`expected 1L but was 2L` on the PUBLISH delivery count. The server
+removes a closed client (and its pub/sub subscriptions) on the
+session's virtual thread when IT observes the closed transport —
+asynchronously to the test's client-side `close()` in `@AfterEach`.
+Under full-graph load the teardown lagged into the next test, whose
+PUBLISH counted a stale `news.*` pattern subscription from the prior
+test's client (the confirmation showed the new client's single
+subscription; the double came from the other, still-registered
+client). Passes locally under low load — a teardown race widened by
+the D-38 stall regime, not a protocol bug.
+
+### Decision
+
+- `PubSubTest.@AfterEach` polls `server.connectedClients() == 0` on a
+  30 s budget before returning — the session's finally removes pub/sub
+  state BEFORE the client leaves the tracked set, so 0 ⇒ all
+  subscriptions gone; class backstop `@Timeout(60)` (D-38: the
+  backstop outlasts a single stall regime).
+- Sweep of all 7 service-branch client services for sub-scale E2E
+  connect detectors: ftp (30 s constant), stomp (30 s default) and the
+  mail/db E2E classes (explicit 90 s/30 s, D-39) already on scale.
+  Fixed: DemoLdapAll `.connectTimeout(30_000)`;
+  LdapServiceBranchE2ETest `.connectTimeout(30_000)` (the fast-fail
+  negative keeps its 2 s budget); DnsClientService `CONNECT_WAIT_MS`
+  5000 → 30_000 (the constant is the only lever — ftp-constant
+  precedent; refused-connection negatives fail immediately
+  regardless); XmmpServiceIntegrationTest `.timeoutMs(30_000)` × 2 +
+  two 5 s positive-path receive latches → 30 s + `@Timeout(90)`;
+  KafkaDemoClient `.timeoutMs(30_000)` (DemoKafkaAllTest is
+  CI-executed).
+- Not touched: the amqp demos (no test class references them — never
+  CI-executed), ssh (dedicated low-load job, no recent flake evidence),
+  coap (UDP local bind, no TCP handshake), and the 10 s amqp/kafka/xmpp
+  production builder defaults (D-39 precedent: budgets live in the
+  E2E/test sites).
+
+### Verification
+
+Local: redis PubSubTest 8/8; ldap module 262/0 (23 classes); xmpp
+integration 3/3; dns module 519/0 (53 classes); DemoLdapAllTest +
+DemoKafkaAllTest green. CI confirmation on the next run (which is also
+the first D-45 a/b split run).

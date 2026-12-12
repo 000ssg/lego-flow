@@ -8,6 +8,9 @@ import ssg.legoflow.database.redis.protocol.RespType;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -19,7 +22,12 @@ import static org.assertj.core.api.Assertions.*;
  * the {@link RedisSubscriber} is used for the published messages. Note the
  * manager's count semantics: a confirmation carries the client's TOTAL
  * remaining subscriptions (channels + patterns) after the operation.
+ *
+ * <p>Load-tolerance scale (D-31/D-38): the teardown-state poll in
+ * {@code @AfterEach} runs the 30 s scale and the class backstop
+ * outlasts a single stall regime (run 132310500806).
  */
+@Timeout(60)
 class PubSubTest {
 
     private static RedisServer server;
@@ -46,9 +54,32 @@ class PubSubTest {
     }
 
     @AfterEach
-    void disconnect() {
+    void disconnect() throws Exception {
         subClient.close();
         pubClient.close();
+        // The server removes a closed client (and its pub/sub subscriptions)
+        // on the session thread when it observes the closed transport —
+        // asynchronously to the client-side close(). Under full-graph
+        // --parallel CI load (D-38) that teardown can lag into the next
+        // test, whose PUBLISH would then count the stale subscription
+        // (run 132310500806: psubscribePatternDeliversPmessage expected
+        // 1 but was 2). Wait for both sessions to be gone — 30 s policy
+        // scale. The finally block removes pub/sub state before the
+        // client leaves the tracked set, so connectedClients()==0
+        // implies all subscriptions are gone.
+        awaitUntil(() -> server.connectedClients() == 0, 30, TimeUnit.SECONDS);
+    }
+
+    /** Bounded teardown-state poll (D-38 30 s scale); fails on expiry. */
+    private static void awaitUntil(BooleanSupplier condition, long timeout,
+                                   TimeUnit unit) throws InterruptedException {
+        var deadline = System.nanoTime() + unit.toNanos(timeout);
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) {
+                fail("teardown condition not met within " + timeout + " " + unit);
+            }
+            LockSupport.parkNanos(1_000_000L); // 1 ms
+        }
     }
 
     private static List<String> confirmation(RespType r) {

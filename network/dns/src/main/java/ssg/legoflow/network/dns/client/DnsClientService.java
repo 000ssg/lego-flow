@@ -61,7 +61,12 @@ import java.util.function.Consumer;
  */
 public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuffer> {
 
-    private static final long CONNECT_WAIT_MS = 5000;
+    // D-38 30 s policy scale for the E2E connect detector (the service
+    // branch E2E suites run under full-graph --parallel CI load; the
+    // 5 s value was below scale — same shape as the FtpClientService
+    // constant; run 132310500806 proved the 5 s regime flaky for the
+    // ldap demo's identical detector).
+    private static final long CONNECT_WAIT_MS = 30_000;
 
     private final String host;
     private final int port;

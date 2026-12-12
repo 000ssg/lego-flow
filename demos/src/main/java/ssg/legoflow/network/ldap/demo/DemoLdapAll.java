@@ -171,7 +171,12 @@ public final class DemoLdapAll {
      */
     private static void withClient(ServiceContext ctx, String host, int port,
                                    java.util.function.Consumer<LdapClient> body) throws Exception {
-        var svc = LdapClientService.builder(host, port).build();
+        var svc = LdapClientService.builder(host, port)
+                // D-38 30 s policy scale: the 5 s builder default connect
+                // detector timed out under full-graph --parallel CI load
+                // (run 132310500806: DemoLdapAllTest.testAllFeatures).
+                .connectTimeout(30_000)
+                .build();
         svc.connect(ctx);
         try {
             body.accept(svc.getClient());
