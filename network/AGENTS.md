@@ -74,7 +74,15 @@ lego-flow (root)
 | telnet-negotiation | 9 |
 | telnet-gateway | 7 |
 | terminals-base | 13 |
-| terminals (emulators: vt52…xterm, tn3270, tn5250) | 15 |
+| terminals/vt52 | 1 |
+| terminals/vt100 | 1 |
+| terminals/vt200 | 1 |
+| terminals/vt400 | 1 |
+| terminals/vt500 | 1 |
+| terminals/ansi | 1 |
+| terminals/xterm | 2 |
+| terminals/tn3270 | 5 |
+| terminals/tn5250 | 3 |
 | cluster/core | 13 |
 | cluster/discovery | 12 |
 

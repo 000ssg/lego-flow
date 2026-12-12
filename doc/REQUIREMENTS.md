@@ -5949,3 +5949,21 @@ Third batch of the protocol-documentation review. Ground truth: local test XMLs 
 ### Verification
 
 Counts re-derived from the local test XMLs (per-module sums, all 0 failures); class names verified by `find` against `src/main`. No code changed — docs only.
+
+## 2026-12-12: Docs — terminals batch (58d): count corrections + missing tn3270/tn5250 doc sets
+
+### Background
+
+Fourth batch of the protocol-documentation review. Every terminal leaf module's AGENTS.md still carried its INITIAL test count (e.g. vt100 "Total tests: 30" vs the current 71), none of the 8 existing terminal READMEs had the standard badge row, and the two mainframe modules (tn3270, tn5250 — added 2026-08-19 in `68309b55`) had ONLY doc/COMPLIANCE.md, missing the rest of the standard module doc set.
+
+### Changes
+
+- **AGENTS count corrections** (local test XMLs, all green): ansi 6 → 40, vt52 15 → 33, vt100 30 → 71, vt200 6 → 31, vt400 6 → 40, vt500 6 → 44 (terminals-base 176 and xterm 69 already correct).
+- **Badges**: the standard 5-badge row (Java/Maven/License/Tests/Version) added to all 8 terminal READMEs with the verified test counts.
+- **tn3270 doc set created** (5 files): README.md (field-structured model, grids incl. 52×80 lettermode — verified `TN3270Screen` is `TerminalConfig`-driven, 5-bit charset, keyboard map, control functions; "no demo applications" note — the module has none), AGENTS.md (5 key classes, flat package, 121 tests), doc/ARCHITECTURE.md (mermaid data-flow, design decisions: own parser / no `AbstractTerminal`, CD-markers as gateway responsibility, defensive parsing), doc/REQUIREMENTS.md (commit-based entry for `68309b55`), CLAUDE.md symlink → AGENTS.md.
+- **tn5250 doc set created** (5 files): README.md (24×80/52×80, 3-bit attribute byte, gateway-scope escape sequences; no demos), AGENTS.md (3 key classes, 75 tests), doc/ARCHITECTURE.md, doc/REQUIREMENTS.md, CLAUDE.md symlink. Both COMPLIANCE.md files already describe the current state accurately (screen/attribute/control tables, limitations with rationale, reference implementations) — left as is.
+- **network/AGENTS.md** Test Files table: the lumped "terminals (emulators) | 15" row (stale: 16 actual) replaced with per-module rows (vt52/vt100/vt200/vt400/vt500/ansi = 1, xterm = 2, tn3270 = 5, tn5250 = 3). Cluster rows verified exact (13/12).
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures); class names/roles from the sources themselves (javadocs read for all 8 classes of the two new doc sets); badge values match the per-module ground truth. No code changed — docs only.

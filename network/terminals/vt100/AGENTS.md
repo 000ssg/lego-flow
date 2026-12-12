@@ -48,4 +48,4 @@ VT100 terminal emulator. Extends AbstractTerminal with VT100-specific CSI sequen
 - Test scroll region changes
 - Test cursor save/restore
 
-Total tests: 30
+Total tests: 71

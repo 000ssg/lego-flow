@@ -1,5 +1,11 @@
 # Lego Flow Terminals — Base
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-176-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 Core terminal emulation abstractions: display model, screen buffer, cursor, text attributes, escape sequence parser, and the `Terminal` interface.
 
 ## Features
