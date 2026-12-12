@@ -30,7 +30,11 @@ The `nats` module implements the NATS protocol (core pub/sub + JetStream persist
 | `server.auth` | Authentication: Authenticator interface, TokenAuthenticator, UserPassAuthenticator |
 | `subject` | Subject engine: Subject model, SubjectMatcher (wildcards `*` and `>`), SubscriptionRegistry |
 | `jetstream` | JetStream: streams, consumers, pull subscriptions, ack policies, retention, StreamStore |
-| `demo` | Demo applications: pub/sub, request/reply, queue groups, JetStream |
+| `cluster` | Cluster bus over NATS: `NatsClusterBus`, `NatsDistributedPubSub`, `NatsClusterHealthBus`, `NatsClusterConfig` |
+| `service` | `NatsService` / `NatsServerService` + channel handlers — the only layer that owns (manager-managed) channels |
+| `transport` | `InMemoryNatsTransport` + `PipelineNatsTransport` (`ByteTransport` implementations), `TransportStreams` stream adapter |
+
+Demo applications (pub/sub, request/reply, queue groups, JetStream, cluster bus) live in the top-level `demos` module, not in this module.
 
 ## NATS-Specific Coding Conventions
 

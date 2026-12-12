@@ -17,7 +17,7 @@ graph TD
     L3["Message Router<br/>(subscription matching, queue group round-robin,<br/>echo suppression)"]
     L4["Subject Engine<br/>(Subject model, SubjectMatcher wildcards * and >,<br/>SubscriptionRegistry)"]
     L5["Protocol Codec<br/>(12 operations, text-based line protocol,<br/>CRLF framing, JSON payloads for INFO/CONNECT)"]
-    L6["NatsTransport SPI<br/>(byte-level, transport-injected)"]
+    L6["ByteTransport SPI<br/>(byte-level, transport-injected)"]
     L7["Service Layer<br/>(NatsService / NatsServerService + SelectableChannelManager,<br/>only place that owns sockets)"]
 
     L1 --> L2 --> L3 --> L4 --> L5 --> L6
@@ -25,7 +25,7 @@ graph TD
 ```
 
 The protocol core is **headless**: it never opens sockets. `NatsClient` and
-`NatsServer` are constructed with an injected `NatsTransport` (a byte-level SPI
+`NatsServer` are constructed with an injected `ByteTransport` (a byte-level SPI
 over which the line codec runs via the `TransportStreams` stream adapter). The
 service layer (`NatsService` / `NatsServerService`) is the only component that
 touches NIO — it opens non-blocking channels, registers them with
@@ -122,7 +122,7 @@ graph TD
     JSMgr --> Streams["Stream instances"]
 ```
 
-- **NatsServer**: headless core — no accept loop, no socket. Connections arrive via `handleConnection(NatsTransport)` (mirrors `StompBroker.accept(StompTransport)`); client registry (ConcurrentHashMap), JetStreamManager
+- **NatsServer**: headless core — no accept loop, no socket. Connections arrive via `handleConnection(ByteTransport)` (mirrors `StompBroker.accept(ByteTransport)`); client registry (ConcurrentHashMap), JetStreamManager
 - **ClientConnection**: per-client handler on a virtual thread; manages INFO/CONNECT handshake, authentication, protocol operation dispatch, cleanup on disconnect
 - **Authenticator**: pluggable interface with TokenAuthenticator and UserPassAuthenticator implementations
 - Each client connection maintains its own subscription map; cleanup removes all subscriptions on disconnect
@@ -132,7 +132,7 @@ graph TD
 ```mermaid
 graph TD
     App["Application Code"] --> Client["NatsClient<br/>(transport-injected)"]
-    Client --> Connect["connect()<br/>INFO/CONNECT + PING/PONG over NatsTransport"]
+    Client --> Connect["connect()<br/>INFO/CONNECT + PING/PONG over ByteTransport"]
     Client --> Pub["publish()<br/>PUB/HPUB"]
     Client --> Sub["subscribe()<br/>SUB + handler callback"]
     Client --> Req["request()<br/>inbox + SUB + PUB + CompletableFuture"]

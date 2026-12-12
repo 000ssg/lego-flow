@@ -4,8 +4,8 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-282-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-446-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 AMQP 1.0 protocol module for the Lego Flow framework, providing container (server) and client implementations for advanced message queuing.
 
@@ -37,17 +37,21 @@ graph TD
 - **Client** -- connect, create sessions, attach sender/receiver links, send/receive messages
 - **9 performatives** -- Open, Begin, Attach, Flow, Transfer, Disposition, Detach, End, Close
 - **Credit-based flow control** -- link-level credit grants, session-level incoming/outgoing windows
-- **Delivery semantics** -- at-most-once (pre-settled), at-least-once (settled on accept), exactly-once
+- **Delivery semantics** -- at-most-once (pre-settled), at-least-once (settled on accept)
 - **6 delivery states** -- Received, Accepted, Rejected, Released, Modified, TransactionalState
 - **Complete type system** -- 22 AMQP primitive types + list, map, array, described types
 - **SASL authentication** -- ANONYMOUS, PLAIN, EXTERNAL mechanisms with pluggable authenticator
 - **Message model** -- all 7 sections: header, delivery/message annotations, properties, application properties, body (data/value/sequence), footer
-- **Transport-agnostic core** -- AmqpTransport SPI with TCP and in-memory implementations
+- **Transport-agnostic core** -- ByteTransport SPI with pipeline (TCP) and in-memory implementations
 - **Virtual threads** -- container uses virtual thread executor for high-concurrency connection handling
 
 ## Quick Start
 
 ### Start a container
+
+The container core is headless — it opens no sockets. It serves connections through
+`handleConnection(ByteTransport)`; for real TCP the service layer (`AmqpContainerService`)
+drives a `PipelineTransport` over the `SelectableChannelManager`.
 
 ```java
 var config = ContainerConfig.defaults();
@@ -57,13 +61,18 @@ container.start();
 
 ### Connect a client and send a message
 
+The client takes the same seam — wire a fresh in-memory pair to the container, build the
+client on the other end:
+
 ```java
+var pair = InMemoryTransport.createPair();
+container.handleConnection(pair[0]);
+
 var config = ClientConfig.builder()
-    .host("localhost").port(5672)
     .containerId("my-app")
     .build();
 try (var client = new AmqpClient(config)) {
-    client.connect();
+    client.connect(pair[1]);
     AmqpSession session = client.createSession();
     SenderLink sender = client.createSender(session, "sender-1", "my-queue");
 
@@ -74,8 +83,11 @@ try (var client = new AmqpClient(config)) {
 ### Receive messages
 
 ```java
+var pair = InMemoryTransport.createPair();
+container.handleConnection(pair[0]);
+
 try (var client = new AmqpClient(config)) {
-    client.connect();
+    client.connect(pair[1]);
     AmqpSession session = client.createSession();
     ReceiverLink receiver = client.createReceiver(session, "receiver-1", "my-queue");
 
@@ -112,27 +124,29 @@ var config = ClientConfig.builder()
 
 ```
 - ssg.legoflow.messaging.amqp/
-    - client/ — Client: connect, session, sender/receiver links, SASL
-    - client/service/ — AmqpClientService (DP/DF-based service wrapper)
-    - container/ — Container (server): accept, route, session/link management
-    - container/service/ — AmqpContainerService (DP/DF-based service wrapper)
+    - client/ — Client: connect, session, sender/receiver links, SASL, BrokerMode
+    - client/service/ — AmqpClientService + channel handler (TCP service wrapper)
+    - container/ — Container (server): headless connection handling, route, session/link management
+    - server/service/ — AmqpContainerService + channel handler (TCP service wrapper)
     - common/ — Constants, error conditions, connection state, exceptions, event listener
     - delivery/ — Delivery tracking, delivery states (sealed), codec
     - link/ — Sender and receiver links with credit-based flow control
     - message/ — Message model (7 sections), message codec, header, properties
     - sasl/ — SASL mechanisms (ANONYMOUS, PLAIN, EXTERNAL), authenticator
     - session/ — Session multiplexing, flow control windows, link registry
-    - transport/ — Frame codec, performative codec, transport SPI, PipelineTransport
+    - transport/ — Frame codec, performative codec, AmqpFrame, InMemoryTransport + PipelineTransport
     - types/ — AMQP type system (22 types), binary codec, descriptors
-    - demo/ — Demo applications and examples
 ```
 
 ## Demo Applications
+
+The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.amqp.demo`):
 
 1. **SimpleSendReceiveDemo** -- Container + producer + consumer, basic message flow
 2. **PubSubDemo** -- One publisher, multiple subscribers on the same address
 3. **RequestReplyDemo** -- Request/reply pattern using correlation-id and reply-to properties
 4. **TransactionDemo** -- Transactional delivery states (commit/rollback)
+5. **DemoAmqpAll** -- All-in-one scenario
 
 ## Dependencies
 

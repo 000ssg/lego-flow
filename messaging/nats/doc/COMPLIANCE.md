@@ -172,7 +172,7 @@
 
 | Feature | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| NatsTransport SPI | Byte-level transport interface (connect, send, receiveWithTimeout, close); timeout ≠ EOF | ✅ Implemented | `NatsTransport`; `NatsTransportTest` |
+| ByteTransport SPI | Byte-level transport interface (connect, send, receiveWithTimeout, close); timeout ≠ EOF — the module's `InMemoryNatsTransport`/`PipelineNatsTransport` implement it | ✅ Implemented | `InMemoryNatsTransport`, `PipelineNatsTransport`; `NatsTransportTest` |
 | InMemoryNatsTransport | `createPair()` transport pair for tests/demos; drains queued bytes before EOF | ✅ Implemented | `InMemoryNatsTransport.createPair`; `NatsTransportTest` |
 | PipelineNatsTransport | Production transport: DataChannel ring + outbound queue, selector-thread driven | ✅ Implemented | `PipelineNatsTransport`; `NatsServiceIntegrationTest` |
 | Service client (NatsService) | Non-blocking SocketChannel + manager; owns the client connection lifecycle | ✅ Implemented | `NatsService`; `NatsServiceTest`, `NatsServiceIntegrationTest` |
@@ -208,8 +208,8 @@
 
 ## Test Coverage Summary
 
-- Total compliance tests: 343
-- Key unit test classes: `NatsCodecTest` (43), `JetStreamManagerTest` (22), `SubjectMatcherTest` (18), `NatsHeadersTest` (18), `NatsTransportTest` (17), `NatsServerTest` (17), `StreamStoreTest` (16), `NatsClusterBusTest` (14), `NatsDistributedPubSubTest` (12), `SubscriptionRegistryTest` (11), `StreamConfigTest` (11), `SubjectTest` (10), `AuthenticatorTest` (10), `NatsCodecReassemblyTest` (10), `ConsumerTest` (10), `SubscriptionTest` (10), `NatsMessageTest` (10), `ServerInfoTest` (9), `ConnectOptionsTest` (9), `StreamTest` (9), `PullSubscriptionTest` (8), `NatsClusterHealthBusTest` (7), `QueueGroupTest` (6), `ConsumerConfigTest` (6), `NatsServiceTest` (5), `NatsStatusTest` (5), `NatsClusterConfigTest` (5), `InboxManagerTest` (5), `NatsServerServiceTest` (4), `AckPolicyTest` (3), `NatsServiceIntegrationTest` (2)
-- Key demo test classes: `PubSubDemoTest`, `RequestReplyDemoTest`, `QueueGroupDemoTest` (2), `JetStreamDemoTest` (1)
+- Total compliance tests: 346
+- Key unit test classes: `NatsCodecTest` (43), `JetStreamManagerTest` (22), `SubjectMatcherTest` (18), `NatsHeadersTest` (18), `NatsTransportTest` (17), `NatsServerTest` (17), `StreamStoreTest` (16), `NatsClusterBusTest` (14), `NatsDistributedPubSubTest` (12), `SubscriptionRegistryTest` (11), `StreamConfigTest` (11), `SubjectTest` (10), `AuthenticatorTest` (10), `NatsCodecReassemblyTest` (10), `ConsumerTest` (10), `SubscriptionTest` (10), `NatsMessageTest` (10), `ServerInfoTest` (9), `ConnectOptionsTest` (9), `StreamTest` (9), `PullSubscriptionTest` (8), `NatsClusterHealthBusTest` (7), `QueueGroupTest` (6), `ConsumerConfigTest` (6), `NatsServiceTest` (5), `NatsStatusTest` (5), `NatsClusterConfigTest` (5), `InboxManagerTest` (5), `NatsServerServiceTest` (4), `AckPolicyTest` (3), `NatsServiceIntegrationTest` (6)
+- Key demo test classes (live in the `demos` module): `PubSubDemoTest`, `RequestReplyDemoTest`, `QueueGroupDemoTest` (2), `JetStreamDemoTest` (1)
 - Sections fully covered: All 12 protocol operations (codec), transport SPI + service layer, subject matching with wildcards, queue groups, request/reply, headers, authentication, JetStream streams/consumers/pull subscriptions
 - Key areas needing improvement: TLS transport, clustering, push subscriptions, key-value store, redelivery timers, file storage

@@ -14,6 +14,7 @@ The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscrib
 - `MqttBroker` — broker with client registry, topic tree, session store, message routing, TLS, keep-alive, session expiry
 - `MqttClient` — client with connect, subscribe, publish, auto-reconnect, keep-alive
 - `MqttCodec` — binary codec for all 15 MQTT control packet types with stream-oriented accumulator
+- `MqttTransport` — byte-level transport SPI (extends `ByteTransport`): in-memory, pipeline TCP, TLS, WebSocket implementations
 - `MqttBrokerService` / `MqttClientService` — service-layer wrappers for integration with `service` module
 - `TopicTree` — topic-based routing with wildcard matching (+, #)
 - `MqttSession` — session state: subscriptions, inflight messages, offline queue, expiry
@@ -30,6 +31,9 @@ The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscrib
 | `codec` | Stream-oriented packet codec: fixed header, variable header, payload encode/decode, internal accumulator for TCP stream reassembly |
 | `protocol` | Packet types (15), QoS enum, ReasonCode, MqttProperties, MqttVersion, TopicSubscription, WillMessage |
 | `topic` | Topic tree data structure, wildcard matching (+ single-level, # multi-level), retained message store (`RetainStore`) |
+| `transport` | `MqttTransport` SPI (extends `ByteTransport`): `InMemoryMqttTransport`, `MqttPipelineTransport`, `MqttTlsTransport`, `MqttWebSocketTransport` |
+| `bridge` | `MqttBridge` + `InMemoryMqttBridge` — cross-broker message bridging |
+| `persistence` | `MqttPersistenceAdapter` + `InMemoryPersistenceAdapter` — durable offline queues for persistent sessions |
 
 ## MQTT-Specific Coding Conventions
 

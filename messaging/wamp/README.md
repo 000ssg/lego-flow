@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-264_passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-279-brightgreen.svg)]()
 
 WAMP protocol implementation with a two-layer architecture: transport-agnostic invariant core and pluggable WebSocket adapter.
 
@@ -103,10 +103,15 @@ realm.publish("com.example.events", "Hello, WAMP!");
 
 ## Demos
 
+The demo applications live in the top-level `demos` module (`ssg.legoflow.wamp.demo`):
+
 ### In-process demos (`demo/base/`) — use InMemoryTransport, no network required
 
 | Demo | Description |
 |---|---|
+| `DemoWampAll` | Full feature tour of the WAMP module |
+| `SimpleRpcDemo` | Caller/Callee RPC: register an "add" procedure, call it through a Dealer |
+| `SimplePubSubDemo` | Publisher/Subscriber: subscribe to a topic, publish an event through a Broker |
 | `MultiRealmDemo` | Realm isolation: overlapping topic/procedure names in two independent realms |
 | `CalculatorServiceDemo` | RPC with add/subtract/multiply/divide and divide-by-zero error handling |
 | `ChatRoomDemo` | Pub/Sub fan-out with multiple subscribers and explicit unsubscribe lifecycle |

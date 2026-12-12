@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-193-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-363-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 MQTT protocol module for the Lego Flow framework, providing publish/subscribe messaging with broker and client implementations.
@@ -85,23 +85,29 @@ client.publish("home/thermostat/status", "online".getBytes(), QoS.AT_LEAST_ONCE,
 
 ```
 - ssg.legoflow.mqtt/
-    - broker/ — Broker implementation: client registry, session store, topic tree routing
+    - protocol/ — Packet types (15), QoS enum, ReasonCode, MqttProperties, MqttVersion, will message model
+    - broker/ — Broker implementation: client registry, session store, topic tree routing, auth/ACL
+    - broker.service/ — MqttBrokerService + MqttBrokerChannelHandler (TCP service layer)
     - client/ — Client implementation: connect, subscribe, publish, auto-reconnect
+    - client.service/ — MqttClientService + MqttClientChannelHandler (TCP service layer)
     - codec/ — Packet codec: encode/decode all 15 MQTT control packet types
-    - qos/ — QoS state machines: QoS 0/1/2 delivery flows, inflight tracking
-    - session/ — Session management: persistent/clean sessions, message queuing
     - topic/ — Topic engine: topic tree, wildcard matching (+, #), retained messages
-    - will/ — Last Will and Testament: will message storage and delivery
-    - demo/ — Demo applications and examples
+    - transport/ — MqttTransport SPI (extends ByteTransport): in-memory, pipeline TCP, TLS, WebSocket
+    - bridge/ — MqttBridge + InMemoryMqttBridge (cross-broker bridging)
+    - persistence/ — MqttPersistenceAdapter + InMemoryPersistenceAdapter (offline queues)
 ```
 
 ## Demo Applications
 
-1. **SimpleBrokerDemo** — Starts an MQTT broker, accepts connections, routes messages
-2. **PubSubDemo** — Client publish/subscribe with QoS levels and topic wildcards
-3. **RetainedMessageDemo** — Demonstrates retained messages and last will behavior
-4. **SessionPersistenceDemo** — Clean vs persistent sessions with offline message queuing
-5. **MultiClientDemo** — Multiple clients with different QoS levels and topic patterns
+The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.mqtt.demo`):
+
+1. **DemoMqttAll** — Full feature tour (send/receive, pub/sub, retained, sessions)
+2. **SimplePubSubDemo** — Client publish/subscribe with QoS levels
+3. **WildcardTopicsDemo** — Wildcard matching (+, #) with multiple clients
+4. **QoSLevelsDemo** — QoS 0/1/2 delivery flows
+5. **RetainedMessageDemo** — Demonstrates retained messages and last will behavior
+6. **SessionPersistenceDemo** — Clean vs persistent sessions with offline message queuing
+7. **IoTSensorDemo** — Sensor telemetry over MQTT topics
 
 ## Dependencies
 

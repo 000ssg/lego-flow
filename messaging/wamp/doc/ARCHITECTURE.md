@@ -47,17 +47,9 @@ This separation ensures that:
             virtual threads per session)
         - WampWebSocketFilter — AbstractDataFilter<ByteBuffer>; ENCODE/DECODE modes
             for WAMP JSON in WebSocket frames
-    - demo/
-    - base/ — in-process demos using InMemoryTransport
-        - InMemoryTransport — in-process transport for testing (no HTTP needed)
-        - MultiRealmDemo — realm isolation (overlapping names in separate realms)
-        - CalculatorServiceDemo — RPC with arithmetic procedures and error handling
-        - ChatRoomDemo — Pub/Sub fan-out with multiple subscribers
-    - websocket/ — end-to-end WebSocket demos
-        - WsRpcDemo — RPC over WebSocket transport
-        - WsPubSubDemo — Pub/Sub with two subscribers over WebSocket
-        - FullWampServerDemo — multi-realm concurrent RPC + Pub/Sub
 ```
+
+Demo applications (in-process and WebSocket) live in the top-level `demos` module (`ssg.legoflow.wamp.demo`), not in this module; `InMemoryTransport` for in-process testing is test-scope (plus a copy in the `demos` module).
 
 ## WampTransport SPI
 

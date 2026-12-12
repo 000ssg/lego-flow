@@ -3,7 +3,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-1320-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-1321-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 Apache Kafka wire protocol module for the Lego Flow framework, providing a single-node broker (with multi-broker simulation), producer, consumer, and admin client.
@@ -47,7 +47,7 @@ BrokerCluster (multi-broker simulation, leader election, reassignment)
 ## Quick Start
 
 The broker core is headless — it opens no sockets. It serves connections through the
-`KafkaTransport` SPI; the client does the same. For a deterministic in-process demo use the
+`ByteTransport` SPI; the client does the same. For a deterministic in-process demo use the
 in-memory transport pair, and for real TCP the service layer (`KafkaBrokerService` /
 `KafkaClientService`) drives a `PipelineKafkaTransport` over the `SelectableChannelManager`.
 
@@ -165,10 +165,12 @@ pair[1].close();
     - protocol/ — Request/response records: 74 record classes (37 request + 37 response)
     - record/ — Record batch: RecordBatch (v2), Record, Header, Compression
     - service/ — TCP I/O layer: KafkaBrokerService, KafkaClientService + channel handlers
-    - transport/ — Transport SPI: KafkaTransport, InMemoryKafkaTransport (tests), PipelineKafkaTransport (TCP)
+    - transport/ — ByteTransport implementations: InMemoryKafkaTransport (tests), PipelineKafkaTransport (TCP)
 ```
 
 ## Demo Applications
+
+The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.kafka.demo`):
 
 1. **SimpleProducerConsumerDemo** -- Starts broker, produces messages with string keys/values, consumes them with consumer group
 2. **AdminClientDemo** -- API version negotiation, topic create/delete, metadata inspection

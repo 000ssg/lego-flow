@@ -12,7 +12,14 @@ AMQP 1.0 (ISO 19464 / OASIS) is an open standard for business messaging. Unlike 
 
 ```mermaid
 graph TD
-    L8["Transport SPI<br/>(AmqpTransport interface:<br/>PipelineTransport, InMemoryTransport)"]
+    L1["Client / Container API"]
+    L2["Session Multiplexing"]
+    L3["Link Layer (credit-based flow)"]
+    L4["Delivery Management"]
+    L5["Performative Codec (9 types)"]
+    L6["Type System Codec (22 types)"]
+    L7["Frame Codec"]
+    L8["Transport SPI<br/>(ByteTransport interface:<br/>PipelineTransport, InMemoryTransport)"]
     L9["service module<br/>(SelectableChannelManager + virtual threads,<br/>ServiceContext, lifecycle)"]
     L10["blocks module<br/>(DP&lt;I,O&gt;, DF&lt;T&gt;, Context, State, Statistics)"]
 
@@ -141,7 +148,7 @@ Six delivery states modeled as a sealed interface:
 
 ```mermaid
 graph TD
-    TCP["TCP Listener<br/>(ServerSocketChannel)"] --> AH["Accept Handler<br/>(virtual thread per connection)"]
+    TCP["AmqpContainerService<br/>(SelectableChannelManager TCP listener,<br/>service layer)"] --> AH["handleConnection(ByteTransport)<br/>(virtual thread per connection)"]
     AH --> SASL["SASL Negotiation<br/>(optional)"]
     SASL --> PH["Protocol Header<br/>Exchange"]
     PH --> OL["Open Lifecycle<br/>(container-id, max-frame-size)"]
@@ -167,10 +174,10 @@ graph TD
 ## Client Architecture
 
 - Connection lifecycle: SASL negotiation (optional) -> header exchange -> open -> ready -> close
-- Background frame reader: virtual thread reads frames in a loop, dispatches to handleIncomingPerformative
-- Session creation: send begin, wait for begin response
-- Link attachment: send attach, wait for attach response, issue initial credit (receiver)
-- Synchronous wait: spin-wait with deadline for session begin and link attach responses
+- Single-reader architecture: no background read loop — all frame reads happen synchronously on the calling thread (`connect`, `createSession`, link attach, `ReceiverLink.receive`), dispatched to `handleIncomingPerformative`
+- Session creation: send begin, read frames until the begin response arrives
+- Link attachment: send attach, read frames until the attach response, issue initial credit (receiver)
+- Bounded waits: session begin and link attach responses are read with `waitForFrame(...)` deadlines
 
 ## Type System Architecture
 
@@ -211,16 +218,16 @@ graph TD
 
 ```mermaid
 graph TD
-    AT["AmqpTransport (interface)<br/>send(ByteBuffer), receive(ByteBuffer),<br/>close(), isOpen()"]
-    AT --> PT["PipelineTransport<br/>(selector-driven, DataChannel)"]
-    AT --> IM["InMemoryTransport<br/>(BlockingQueue pair)"]
+    AT["ByteTransport (service channel SPI)<br/>send(ByteBuffer), receiveWithTimeout(...),<br/>close(), isOpen()"]
+    AT --> PT["PipelineTransport<br/>(growable inbound buffer, DataChannel)"]
+    AT --> IM["InMemoryTransport<br/>(queue-backed pair)"]
     PT --> SM["SelectableChannelManager<br/>(server-side multiplexing)"]
     PT --> VC["Virtual thread + DataChannel<br/>(client via AmqpClientService)"]
 ```
 
-- **PipelineTransport**: primary transport for both client and server. Reads are driven by `SelectableChannelManager` (server) or `AmqpClientService` (client) via `DataChannel.fireRead()`. The transport only exposes the `AmqpTransport` SPI — it never touches `SocketChannel` directly.
-- **InMemoryTransport**: `createPair()` returns two connected transports using `LinkedBlockingQueue`
-- Container's `handleConnection(AmqpTransport)` is public, allowing direct injection of in-memory transports for testing
+- **PipelineTransport**: primary transport for both client and server. Reads are driven by `SelectableChannelManager` (server) or `AmqpClientService` (client) via `DataChannel.fireRead()`. The transport only exposes the `ByteTransport` SPI — it never touches `SocketChannel` directly.
+- **InMemoryTransport**: `createPair()` returns two connected transports
+- Container's `handleConnection(ByteTransport)` is public, allowing direct injection of in-memory transports for testing
 
 ## Integration with Lego Flow
 
@@ -235,8 +242,11 @@ The AMQP module follows the framework's conventions: AutoCloseable resources, fl
 
 | Broker | BrokerMode | Handshake | Auth |
 |--------|-----------|-----------|------|
+| Standard AMQP 1.0 | `STANDARD` | SASL-first (proto-3) | ANONYMOUS, PLAIN |
 | RabbitMQ | `RABBITMQ` | SASL-first (proto-3) | ANONYMOUS, PLAIN |
 | Apache Artemis | `ARTEMIS` | SASL-first (proto-3) | PLAIN |
+| Qpid Dispatch Router | `QPID_DISPATCH` | proto-0 first (no SASL exchange) | ANONYMOUS |
+| IBM MQ | `IBM_MQ` | SASL-first (proto-3), may send server-first OPEN | PLAIN, EXTERNAL, GSSAPI |
 
 ---
 

@@ -12,27 +12,31 @@ The `xmpp` module implements XMPP core (RFC 6120) and XMPP IM (RFC 6121) with Io
 ## Key Interfaces
 
 - `XmppClient` — client with connect, authenticate, send/receive stanzas, presence, roster
+- `XmppServer` — headless server core: stream handling, stanza dispatch to registered handlers, resource binding
 - `XmppStream` — XML stream lifecycle: open, feature negotiation, close
-- `StanzaRouter` — routes message, presence, iq stanzas to registered handlers
-- `RosterManager` — contact list management with subscription state machine
-- `PresenceEngine` — presence broadcast, directed presence, presence probes
-- `IoTManager` — IoT extensions: sensor data (XEP-0323), control (XEP-0325), discovery (XEP-0347)
-- `StreamManager` — XEP-0198 stanza acknowledgement and session resumption
+- `Roster` — contact list management with subscription state machine
+- `PresenceManager` — presence broadcast, directed presence, presence probes
+- `SensorManager` / `ControlManager` / `DiscoveryManager` — IoT extensions: sensor data (XEP-0323), control (XEP-0325), thing registration/discovery (XEP-0347)
+- `StreamManagement` — XEP-0198 stanza acknowledgement and session resumption
 
 ## Package Breakdown
 
 | Package | Purpose |
 |---------|---------|
-| `stream` | XML stream lifecycle: stream open/close, feature negotiation, error stanzas, stream restart |
+| `stream` | XML stream lifecycle: stream open/close, feature negotiation, error stanzas, stream restart; `XmppCodec` (stanza-boundary stream reassembly) |
 | `auth` | Authentication: SASL mechanisms (PLAIN, SCRAM-SHA-1, SCRAM-SHA-256), TLS/STARTTLS negotiation |
-| `stanza` | Stanza model: message (chat, groupchat, headline), presence (available, away, dnd, xa), iq (get, set, result, error) |
-| `roster` | Roster management: contact add/remove, subscription states (none, to, from, both), groups |
-| `presence` | Presence engine: initial presence, directed presence, presence probes, priority-based routing |
+| `core` | Stanza model: `Stanza` sealed hierarchy (message, presence, iq), `JID`, `StanzaError`, `StanzaType`, `XmppExtension` |
+| `roster` | `Roster` / `RosterItem` / `RosterListener`: contact add/remove, subscription states (none, to, from, both), groups |
+| `presence` | `PresenceManager` / `PresenceListener`: initial presence, directed presence, presence probes, priority-based routing |
 | `muc` | Multi-User Chat (XEP-0045): room creation, join/leave, nick, role/affiliation, room messages |
 | `pubsub` | Publish-Subscribe (XEP-0060): node creation/deletion, item publish, subscription management, notifications |
-| `iot` | IoT extensions: sensor data read/subscribe (XEP-0323), control set/get (XEP-0325), thing registration/discovery (XEP-0347) |
-| `sm` | Stream Management (XEP-0198): stanza counting, ack requests (<r/>/<a/>), session resumption, unacked queue |
-| `demo` | Demo applications: simple client, presence, MUC, IoT sensor, IoT control |
+| `iot` | IoT extensions: `SensorManager` read/subscribe (XEP-0323), `ControlManager` set/get (XEP-0325), `DiscoveryManager` thing registration/discovery (XEP-0347) |
+| `sm` | `StreamManagement` (XEP-0198): stanza counting, ack requests (<r/>/<a/>), session resumption, unacked queue |
+| `client` | `XmppClient` + `XmppClientConfig`, `MessageListener`; `client.service` — `XmppClientService` + `XmppClientChannelHandler` (TCP service layer) |
+| `server` | `XmppServer` headless core; `server.service` — `XmppServerService` + handler (TCP service layer) |
+| `transport` | `InMemoryXmppTransport` + `PipelineXmppTransport` (`ByteTransport` implementations) |
+
+Demo applications (simple chat, presence, MUC, IoT sensor/control/discovery) live in the top-level `demos` module, not in this module.
 
 ## XMPP-Specific Coding Conventions
 

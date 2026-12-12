@@ -5892,3 +5892,22 @@ Local: redis PubSubTest 8/8; ldap module 262/0 (23 classes); xmpp
 integration 3/3; dns module 519/0 (53 classes); DemoLdapAllTest +
 DemoKafkaAllTest green. CI confirmation on the next run (which is also
 the first D-45 a/b split run).
+
+## 2026-12-12: Docs — messaging batch (58a): scope, transport-SPI, demo, and test-count accuracy for kafka/amqp/stomp/nats/mqtt/xmpp/wamp
+
+### Background
+
+Part of the protocol-documentation review (user request: fix inconsistencies in scope, implemented flows, charts, functionality; ensure compliance docs reflect current state). Ground truth: per-module local CI-mode test runs (XML results, all green) + source inspection. The messaging modules had drifted from the shared-`ByteTransport` refactor (protocol-specific `*Transport` SPIs removed in favor of the `service`-module `ByteTransport` SPI + per-module `InMemory*`/`Pipeline*` implementations) and from the demo relocation (all demos now live in the top-level `demos` module; no `demo/` package in module sources).
+
+### Changes
+
+- **kafka / amqp / stomp** (4 docs each): renamed removed `*Transport` SPIs to the shared `ByteTransport` SPI; package trees updated (stomp: `adapter`/`tcp` removed — `StompFrameCodec.receiveBy(long)` is the current seam); demo sections point at the `demos` module with the actual demo classes; per-class test counts re-derived from the test XMLs (kafka's old 142/235 were stale; `KafkaServiceIntegrationTest` nested total 16); amqp scope correction — exactly-once dual-settlement is NOT implementable as documented because `ReceiverLink.settle()` hardcodes `settled=true` in the Disposition, so the doc now scopes it accurately instead of promising it.
+- **nats** (4 docs): AGENTS package table rewritten (removed stale `demo` row; added `cluster`, `service`, `transport` rows with the real classes); README badge 343 → 346, `NatsTransport` → `ByteTransport`, tree + demo list → the `demos` module reality; ARCHITECTURE L6 node + injected-transport paragraph + `StompBroker.accept(ByteTransport)` mirror reference; COMPLIANCE `NatsServiceIntegrationTest` (2) → (6) + ByteTransport SPI row + total 346.
+- **mqtt** (3 docs): COMPLIANCE total 229 → 363 + key-class list rewritten with verified per-class counts (`MqttV5FeatureTest` removed — no longer exists); README badge 193 → 363, package tree + demo list → actual (7 demos in the `demos` module); AGENTS key interfaces + `MqttTransport` (legitimately module-local, extends `ByteTransport`) + package rows for `transport`/`bridge`/`persistence`.
+- **xmpp** (4 docs): README badge 283 → 284, all `XmppTransport` references (the interface no longer exists) → `ByteTransport`, package tree rewritten (`stanza/` → `core/`, duplicate `service/` rows → `client.service`/`server.service`, `demo/` row → `demos`-module note), demo list → the 8 actual demo classes; ARCHITECTURE layered diagram + SPI subgraph + server/client bullets → `ByteTransport`; COMPLIANCE total 283 → 284 + transport-SPI table + demo-test list → the 7 actual test classes (`RosterDemo` has no dedicated test); AGENTS key interfaces rewritten against the real classes (the 5 names in the old table — `StanzaRouter`, `RosterManager`, `PresenceEngine`, `IoTManager`, `StreamManager` — do not exist).
+- **wamp** (4 docs): README badge 264 → 279, demo sections → the `demos` module (`ssg.legoflow.wamp.demo`, 9 demos incl. `DemoWampAll`/`SimpleRpcDemo`/`SimplePubSubDemo` which were missing from the list); ARCHITECTURE package tree `demo/` block removed (demos are in the `demos` module; `InMemoryTransport` is test-scope with a copy in `demos`); AGENTS test list collapsed from a stale 295-count breakdown (several per-class counts wrong: AdvancedDealer 13→12, NewMessageTypes 14→13, Cryptosign 5→6, CborEncoder 16→17, WampMessagePackSerializer 21→18) to the verified 279; COMPLIANCE total 294 → 279 + demo-test list → the 12 actual test classes (incl. the missing `DemoWampAllTest`). Wamp legitimately keeps its own `WampTransport` SPI (like `MqttTransport`) — verified, left as is.
+- **messaging/AGENTS.md** (parent): Test Files table re-verified against `find src/test -name "*.java"` — all 7 counts already accurate (68/28/24/32/41/36/32), no change.
+
+### Verification
+
+Every changed claim re-checked against source (`grep`/class listing) and the local test XMLs (per-class counts match; all 0 failures). No code changed — docs only.
