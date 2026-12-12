@@ -37,5 +37,5 @@
 | §4 | `WWW-Authenticate: Digest` with realm, nonce, algorithm, qop, opaque | ✅ Implemented | `DigestChallengeTest` |
 
 ## Test Coverage Summary
-- Total compliance tests: 87
+- Total module tests: 87 (6 files)
 - Key test classes: `BasicAuthSchemeTest`, `InMemoryUserStoreTest`, `HashedPasswordStoreTest`, `DigestAuthSchemeTest`, `NonceManagerTest`, `DigestChallengeTest`

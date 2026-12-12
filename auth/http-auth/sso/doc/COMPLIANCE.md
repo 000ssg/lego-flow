@@ -105,5 +105,5 @@
 - SAML parser uses string-based XML extraction rather than a full XML parser; sufficient for assertion parsing in typical SSO integrations
 
 ## Test Coverage Summary
-- Total compliance tests: 151
+- Total module tests: 151 (13 files)
 - Key test classes: `SsoManagerTest`, `SsoSessionTest`, `ReverseProxySsoTest`, `AuthHeaderInjectorTest`, `ReverseProxySsoConfigTest`, `SamlAssertionParserTest`, `SamlConfigTest`, `SamlAuthnRequestTest`, `SamlPostBindingTest`, `SamlSignatureValidatorTest`, `SamlLogoutTest`, `SamlEncryptedAssertionTest`

@@ -1,5 +1,11 @@
 # Lego Flow HTTP Auth OAuth
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-205-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 OAuth 2.0, OpenID Connect, Bearer tokens, and pre-configured OAuth providers for the Lego Flow framework.
 
 ## Features

@@ -42,7 +42,7 @@ ssg.legoflow.auth.gssapi/
 
 ## Testing
 
-- **Total tests**: 105
+- **Total tests**: 154 (8 files)
 - Tests run WITHOUT an actual KDC -- they verify parameter validation, OID values, SPNEGO token format, config building, and ASN.1 encoding
 - Key test classes: `GssOidsTest` (13), `GssConfigTest` (15), `GssContextFactoryTest` (13), `GssContextWrapperTest` (21), `SpnegoTokenHandlerTest` (30), `KerberosCredentialManagerTest` (13)
 

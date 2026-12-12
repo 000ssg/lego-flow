@@ -6004,3 +6004,22 @@ Sixth batch of the protocol-documentation review. Ground truth: local test XMLs 
 ### Verification
 
 Counts from the local test XMLs (per-module sums, all 0 failures); demo inventories from `find` over the `demos` module (class lists read, not assumed); the module transport SPIs referenced in the docs verified present in source. No code changed — docs only.
+
+## 2026-12-12: Docs — media+auth batch (58g): missing/stale badges, count corrections, rtsp demo relocation
+
+### Background
+
+Seventh batch of the protocol-documentation review. Ground truth: local test XMLs (all green: media-common 180/20, rtp 108/10, rtsp 262/21, sip 227/20, gssapi 154/8, http-auth core 132/14, basic-digest 87/6, oauth 205/19, spnego 70/3, sso 151/13). The media READMEs carried 1–2-generation-stale test counts (rtsp 163/203 vs 262 actual, sip 163 vs 227, rtp 102 vs 108, common 203 vs 180), gssapi had a short-style badge row with the wrong JDK ("Java-24+") and a stale 105 count (154 actual), and the five http-auth leaf READMEs had no badge row at all.
+
+### Changes
+
+- **Badges (README)**: media-common gained the standard 5-badge row (180 — it had none), rtp 102 → 108, rtsp 203 → 262, sip 163 → 227; gssapi's short-style row (Java-24+, no link targets) replaced with the standard 5-badge row (154); the five http-auth leaf READMEs (core 134, basic-digest 87, oauth 205, spnego 70, sso 151) gained the standard badge row.
+- **AGENTS counts**: rtsp "262 (22 files)" → "262 (21 files)" (actual file count); gssapi 105 → 154 (8 files). core's declared 134 kept (local 132, within the ≤4 platform-gate margin); basic-digest/oauth/spnego/sso already exact.
+- **COMPLIANCE totals**: the nine "Total [compliance] tests" lines rewritten as module totals with file counts — media-common 180 (20), rtsp 203 → 262 (21), sip 163 → 227 (20), gssapi 105 → 154 (8), core 134 (14), basic-digest 87 (6), oauth 205 (19), spnego 29 → 70 (3), sso 151 (13).
+- **rtsp demo relocation**: the in-module `demo/` package-structure line removed from the README; Demo Applications now points at the `demos` module with the verified list (`DemoRtspAll`, `StreamingServerDemo`, `ClientPlaybackDemo`); the AGENTS package-table `demo` row → demos-module note; the "demo functional tests" testing line and the COMPLIANCE "Key demo test classes" line now name the actual tests in `demos` (`StreamingServerDemoTest`, `DemoRtspAllTest` — no in-module demo tests exist).
+- **Parent tables**: `media/AGENTS.md` rtsp 22 → 21 (common/rtp/sip verified exact); `auth/AGENTS.md` gssapi 105 → 154 (all other rows exact); `auth/http-auth/AGENTS.md` Testing section — spnego (70) was missing from both the total (575 → 645) and the `mvn -pl` command; core's local 132 kept as declared there.
+- **gssapi README**: "All 105 tests run without an actual KDC" → 154. The doc/REQUIREMENTS.md entry recording "105 tests" is append-only history — left as is.
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures, 10 modules); demo inventories from `find` over the `demos` module (rtsp: 3 main + 2 test classes; the other 58g modules each have a single `Demo*All` in `demos`, none referenced from stale in-module paths); no `demo` package exists in any 58g module's `src/main`. No code changed — docs only.

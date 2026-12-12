@@ -149,7 +149,7 @@ stateDiagram-v2
 - **SDP negotiation delegated** — offer/answer handled by `media-common` module SDP parser/negotiator
 
 ## Test Coverage Summary
-- Total compliance tests: 163
+- Total module tests: 227 (20 files)
 - Key unit test classes: `SipCodecTest`, `SipHeadersTest`, `ViaHeaderTest`, `CSeqHeaderTest`, `AddressHeaderTest`, `ClientTransactionTest`, `ServerTransactionTest`, `TransactionStateTest`, `SipRegistrarTest`, `SipRegistrationClientTest`, `SipDialogTest`, `DialogStateTest`, `UdpSipTransportTest`, `TcpSipTransportTest`, `SipUserAgentTest`
 - Sections fully covered: All core SIP methods (INVITE through OPTIONS), message codec with auto-detection, transaction state machines, dialog lifecycle, registration bindings, dual transport, user agent
 - Key areas needing improvement: Extension methods, authentication, TLS, DNS SRV, proxy/forking, reliable provisional responses

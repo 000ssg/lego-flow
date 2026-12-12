@@ -1,5 +1,11 @@
 # Lego Flow HTTP Auth Core
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-134-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 Core authentication framework for the Lego Flow HTTP Auth module. Provides the pluggable authentication scheme architecture, session management, and JWT token handling.
 
 ## Features

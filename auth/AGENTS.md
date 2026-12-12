@@ -40,7 +40,7 @@ lego-flow (root)
 
 | Module | Tests |
 |--------|-------|
-| gssapi | 105 |
+| gssapi | 154 |
 | http-auth/core | 134 |
 | http-auth/basic-digest | 87 |
 | http-auth/oauth | 205 |
