@@ -6109,3 +6109,18 @@ The user asked for a hard rule: changes to sub-modules MUST update the requireme
 - `AGENTS.md` (root; CLAUDE.md symlink) — §1 Requirements Documentation now states the ownership rule.
 
 Global governance change — no submodule code/docs touched, so there are no submodule entries to reference.
+
+## 2026-12-12: Root docs actualized — CI/CD section rewritten to the real pipeline, stale narrative stripped
+
+### Request
+
+The user reported that architecture documents do not reflect the actual code/CI state and asked for ALL documentation to be actualized, with minimal "historical" content in current-state documents.
+
+### Changes (root level; module-level sweep follows)
+
+- `doc/ARCHITECTURE.md` — the CI/CD Infrastructure section described a pipeline that no longer exists ("Build & Test (ubuntu + macos)", a "Build Check" job, Maven `jacoco-coverage` profile, five protocol profiles, benchmarks as "non-blocking CI gates"). Rewritten to the actual pipeline: build-once / test-per-platform, the three-part `build-split` (D-48), `ssh-tests`, `protocol-tests` (3 profiles), `build-macos`/`build-windows` (on-demand, single jobs), `coverage-gate` (report-only over the uploaded exec files, per-module floors), the `run-interop` jobs. Benchmark section corrected (local-only, no CI gate). Dated/branch/historical artifacts removed: "Sprint 2026-08-06", "branch cluster_protocols / terminals", "Last Updated: 2026-08-18", "(moved from root)" ×5, "as of 2026-08-06", JDK-21/23 version claims (JDK 25 project), the stale terminal test-count table (now a pointer to the per-module AGENTS.md — single source of truth).
+- `README.md` — stale "Current test count: 430" → 15,015.
+
+### Verification
+
+Every job in the new section checked against `.github/workflows/ci.yml` (job list, matrix, labels, `needs`); all relative doc links in ARCHITECTURE.md resolve; no dates/branch refs remain (grep).

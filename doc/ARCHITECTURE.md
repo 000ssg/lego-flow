@@ -163,9 +163,9 @@ Each layer depends only on layers below it. No circular dependencies.
 
 ## Thread Safety Model
 
-- **Virtual threads** (JDK 21) for all I/O-bound operations
-- **Scoped Values** (JDK 23) for context propagation across virtual threads — replaces ThreadLocal
-- **Structured Concurrency** (JDK 23) for parallel service startup/shutdown with dependency ordering
+- **Virtual threads** for all I/O-bound operations
+- **Scoped Values** for context propagation across virtual threads — replaces ThreadLocal
+- **Structured Concurrency** for parallel service startup/shutdown with dependency ordering
 - **Concurrent collections** and **atomic counters** for shared state
 - **Pattern matching on sealed interfaces** for compile-time exhaustive dispatch
 
@@ -382,9 +382,9 @@ Seven messaging protocol modules covering message brokers, event streaming, pub/
 - **AMQP 1.0** — ISO 19464 framing (frames → sessions → links), type system encoding, delivery semantics (at-most-once, at-least-once, exactly-once), SASL
 - **STOMP 1.2** — Simple text-based messaging with heartbeats, receipts, transactions, TCP + WebSocket adapters
 - **NATS** — Cloud-native pub/sub with request/reply, queue groups, JetStream persistent streaming
-- **MQTT** — (moved from root) IoT pub/sub with QoS 0/1/2, topic wildcards, retained messages
-- **XMPP** — (moved from root) XML stream protocol with presence, messaging, IoT extensions
-- **WAMP** — (moved from root) Invariant core (RPC + Pub/Sub) with WebSocket adapter
+- **MQTT** — IoT pub/sub with QoS 0/1/2, topic wildcards, retained messages
+- **XMPP** — XML stream protocol with presence, messaging, IoT extensions
+- **WAMP** — Invariant core (RPC + Pub/Sub) with WebSocket adapter
 
 ### RPC Category (rpc/)
 
@@ -411,8 +411,8 @@ Ten network protocol modules including shared BER/ASN.1 codec and cluster protoc
 - **SNMP** — BER codec (shared network/common), PDU types, USM security, VACM, MIB OID tree
 - **Syslog** — RFC 5424 structured messages, UDP/TCP/TLS transports
 - **Modbus** — Function codes for coils/registers, MBAP header framing, TCP transport
-- **SSH** — (moved from root) Transport, kex, ciphers, auth, channels, SFTP, SCP
-- **FTP** — (moved from root) Client + server, TLS, REST, implicit FTPS
+- **SSH** — Transport, kex, ciphers, auth, channels, SFTP, SCP
+- **FTP** — Client + server, TLS, REST, implicit FTPS
 - **Cluster Core** — Membership SPI, event model, health checking, consistent hashing (Ketama)
 - **Cluster Discovery** — DNS-SD/mDNS zero-config peer discovery (RFC 6762/8305)
 
@@ -538,38 +538,45 @@ The integration points differ enough that a shared module would add coupling wit
 - [cluster-discovery](../network/cluster/discovery/doc/ARCHITECTURE.md)
 - [cluster-coordination](../service/cluster-coordination/doc/ARCHITECTURE.md)
 
-**Last Updated**: 2026-08-18
-
 ## CI/CD Infrastructure
 
-The project uses GitHub Actions for continuous integration with a multi-job pipeline that covers compilation, testing, coverage gating, protocol-specific test matrices, and interoperability validation.
-
-### Pipeline Jobs
+GitHub Actions (`.github/workflows/ci.yml`), build-once / test-per-platform: one job downloads all dependencies and compiles every module exactly once; the platform jobs restore the warm cache and run the test suites only (compilation FROM-CACHE, zero dependency downloads — the guard against Maven Central HTTP 429 bursts).
 
 ```mermaid
 graph LR
-    build["Build & Test<br/>(ubuntu + macos)"] --> coverage["Coverage Gate<br/>(JaCoCo thresholds)"]
-    build --> interop["Interoperability Tests<br/>(Docker services)"]
-    proto["Protocol Profiles<br/>(web, messaging, auth...)"] 
-    check["Build Check<br/>(fast validation)"]
-
-    build -->|depends on| coverage
-    build -->|depends on| interop
+    build_once["build-once<br/>compile once + warm cache<br/>+ JaCoCo agent"] --> split_a["Test a<br/>smtp anchor"]
+    build_once --> split_b["Test b<br/>imap anchor"]
+    build_once --> split_c["Test c<br/>ftp + the rest"]
+    build_once --> ssh_tests["SSH Suite<br/>dedicated job"]
+    build_once --> proto["Protocol Tests<br/>web / messaging / auth"]
+    build_once --> macos["Test macOS<br/>run-macos label"]
+    build_once --> windows["Test Windows<br/>run-windows label"]
+    split_a --> gate["Coverage Gate<br/>per-module floors"]
+    split_b --> gate
+    split_c --> gate
+    ssh_tests --> gate
+    split_a --> interop["Interop jobs<br/>run-interop label"]
+    split_b --> interop
+    split_c --> interop
+    build_once --> interop
 ```
 
-### Coverage Configuration
+| Job | Runs | When |
+|-----|------|------|
+| `build-once` | ubuntu-24.04 | Always — downloads all dependencies, compiles every module (`classes testClasses` + serialized `resolveTestRuntime`), primes the OS-agnostic warm cache (`modules-2` + `build-cache-1` + wrapper) and the JaCoCo agent jar |
+| `build-split` (a/b/c) | ubuntu-24.04 × 3 | Always — the full non-SSH suite as three disjoint parts, sized anchor-first on measured module wall (part wall = max(anchor, rest/workers)): a = smtp anchor, b = imap anchor, c = ftp + the remaining modules. Each part: RAM-clamped `--max-workers`, 429 exponential-backoff retry, 45-min hang watchdog |
+| `ssh-tests` | ubuntu-24.04 | Always — `:lego-flow-ssh:test` only (a duration outlier that stalls past its deadlines under full-graph `--parallel` load) |
+| `protocol-tests` | ubuntu-24.04 × 3 | Always — profiles `web-only` (blocks, service, http), `messaging-only` (+ mqtt), `auth-only` (+ gssapi, http-auth/*) |
+| `build-macos` / `build-windows` | macos-latest / windows-latest | On demand — `run-macos` / `run-windows` PR labels; single jobs (no split — the wall saving does not pay for an extra always-on runner on an on-demand platform) |
+| `coverage-gate` | ubuntu-24.04 | Push to `master`/`productize`, or PR with `run-coverage` — report-only tasks over the `test.exec` files the test jobs upload (see Coverage Gate) |
+| `interoperability-tests` | ubuntu-24.04 (Docker) | PR with `run-interop` — groups `interop-messaging-core` / `interop-kafka` / `interop-wamp`, per-group compose file, `failIfNoTests` guard |
+| `ssh-interop` | ubuntu-24.04 (Docker) | PR with `run-interop` — the 4-cell lego-flow × OpenSSH/MINA matrix |
 
-JaCoCo is configured as an optional profile (`jacoco-coverage`) to avoid blocking local builds when Maven Central is unavailable. In CI, the coverage gate job runs `mvn verify jacoco:check -P all,jacoco-coverage`.
+The ubuntu suite's per-part worker count is capped by the runner's physical RAM (~1 GB per worker over the daemon/OS floor, clamped to cores and [1, 6]); 429 retries use exponential backoff and only match the rate-limit signature (a real compile error fails immediately); a per-job hang watchdog SIGQUITs the Gradle JVMs after 45 minutes (thread dumps land in the build log) before hard-killing them. Test runs stream per-test progress with full failure stacks (gated on the `CI` env var; local runs stay quiet). `transport-eval` A/B evaluation tests are excluded from CI by default (`-PrunTransportEval` to include).
 
-### Protocol-Specific Test Profiles
+### Coverage Gate
 
-| Profile | Modules Tested | Purpose |
-|---------|---------------|---------|
-| web-only | blocks, service, web/* | HTTP protocol changes only |
-| messaging-only | blocks, service, messaging/* | MQTT/Kafka/AMQP changes only |
-| network-only | blocks, service, network/* | DNS/SSH/LDAP changes only |
-| auth-only | blocks, service, auth/* | OAuth/Basic/Digest changes only |
-| database-only | blocks, service, database/* | Redis/PostgreSQL/MySQL changes only |
+The standard JaCoCo plugin attaches only with `-PenableCoverage=true` (normal PR builds pay zero instrumentation cost); the test jobs then upload their per-module `test.exec` files under one `coverage-exec-data` artifact (upload-artifact v6 merges same-named artifacts from all parts — disjoint module sets, so the merge is a union). The gate downloads it, restores `classes` FROM-CACHE, and runs report-only tasks: per-module LINE floor (80 % default, ratchet floors for the modules below 80 %, aggregate floor 80 %; `demos` out of scope; `-PcoverageFloorOverride` overrides all floors). Raising a module's floor lives in `build.gradle.kts` `coverageFloors` once its coverage climbs.
 
 ### Interoperability Test Infrastructure
 
@@ -602,9 +609,9 @@ are local-only periodic verification. Full command table:
 
 ### Benchmark Infrastructure
 
-The `benchmarks` module provides JMH-based microbenchmarks for protocol throughput, latency, and serialization performance. Benchmarks run as non-blocking CI gates that warn on regression without failing the build. Results are published as artifacts for trend analysis.
+The `benchmarks` module provides JMH-based microbenchmarks for protocol throughput, latency, and serialization performance. Benchmarks run locally (`./gradlew :benchmarks:runBenchmarks` or the Maven shaded JAR) — they are not part of CI; results are diffed against `doc/COMPARISON.md` when evaluating a change.
 
-## DP/DF Service Compliance (Sprint 2026-08-06)
+## DP/DF Service Compliance
 
 ### Objective
 
@@ -813,7 +820,7 @@ The project includes JMH-based benchmarks for comparing standalone protocol impl
 | **Protocol Comparison** | Standalone vs service for each protocol | `benchmarks/src/main/java/ssg/legoflow/benchmarks/comparison/` |
 | **Service Composition** | ServicesManager orchestration cost | `benchmarks/src/main/java/ssg/legoflow/benchmarks/service/ServiceCompositionBenchmark.java` |
 
-### Key Findings (as of 2026-08-06)
+### Key Findings
 
 - **Pipeline overhead**: < 0.1 μs per operation — negligible relative to protocol codec costs
 - **Filter chain**: Pass-through filters add ~0.0001 μs each — effectively free
@@ -834,16 +841,16 @@ java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar ".*Compariso
 
 ---
 
-## Cluster Protocols (implemented — branch `cluster_protocols`)
+## Cluster Protocols
 
 Multi-node clustering support across 8 phases, enabling deployment of Lego Flow services in clusters without external infrastructure (or with optional etcd).
 
-**Completed phases** (branch `cluster_protocols`):
+**Phases 1–3:**
 - **Phase 1** — Core abstractions: `ClusterNode`, `ClusterEvent`, `ClusterMembership`, `ClusterManager`, `ClusterConfig`, `ClusterStatus`, `ClusterTransport`, `ConsistentHashRing` (116 tests)
 - **Phase 2** — DNS-SD/mDNS Discovery: `DnsSdDiscovery`, `DnsSdBrowser`, `MdnsResponder` (102 tests)
 - **Phase 3** — etcd/Raft Coordination: `EtcdClient`, `EtcdKVStore`, `EtcdLease`, `EtcdLock`, `EtcdElection`, `EtcdWatcher`, `EtcdDiscovery`, `RaftLeaderElection` (168 tests)
 
-**Completed phases** (Phases 4-8):
+**Phases 4–8:**
 - **Phase 4** — gRPC Cluster Resolver + LB: `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`, `ClusterSubchannel` (8 tests)
 - **Phase 5** — NATS Cluster Bus: `NatsClusterBus`, `NatsClusterHealthBus`, `NatsDistributedPubSub` (4 tests)
 - **Phase 6** — Sticky Sessions: `StickySessionRouter`, `SessionCookieBuilder`, `StickySessionHasher`, `StickySessionFeature` (5 tests)
@@ -911,7 +918,7 @@ graph LR
 
 ---
 
-## Terminal Emulation & Telnet Protocol (implemented — branch `terminals`)
+## Terminal Emulation & Telnet Protocol
 
 Reusable terminal emulation framework with 8 terminal types and Telnet protocol bridge, designed for use in SSH, Telnet servers, CLI applications, and web-based terminal emulators.
 
@@ -989,18 +996,4 @@ graph TD
 
 ### Test Coverage
 
-| Module | Tests | Coverage |
-|--------|-------|----------|
-| terminals-base | 159 unit | 76.6% |
-| vt52 | 15 unit | 92.7% |
-| vt100 | 30 unit | 88.5% |
-| vt200 | 6 unit | 97.8% |
-| vt400 | 6 unit | 98.7% |
-| vt500 | 6 unit | 95.6% |
-| ansi | 6 unit | 83.3% |
-| xterm | 25 unit | 73.5% |
-| telnet-base | 60 unit | 96.2% |
-| telnet-negotiation | 24 unit | 93.4% |
-| telnet-gateway | 9 unit | 76.9% |
-| demos | 35 demo | — |
-| **Total** | **679 unit + 35 demo = 714** | — |
+Per-module test counts and coverage: see each module's `AGENTS.md` (Test count line) and `doc/COMPLIANCE.md` — the per-module docs are the single source of truth.

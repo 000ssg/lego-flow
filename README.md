@@ -461,7 +461,7 @@ Each module includes:
 - **API style tests** covering procedural sync, procedural async, functional sync, functional async
 - **Interoperability integration tests** validating protocols against real servers (requires Docker)
 
-Current test count: **430** across 42 leaf modules in 9 categories + interop-tests
+Current test count: **15,015** across 42 leaf modules in 9 categories
 
 ---
 
