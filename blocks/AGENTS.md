@@ -27,5 +27,10 @@ The **blocks** module is the core data processing framework for Lego Flow. It de
 ### ProcessorState
 - IDLE → CONNECTING → READY → PAUSED → FAILED → STOPPED
 
+## Testing
+
+- **Framework**: JUnit 5 + AssertJ
+- **85 tests passing** (8 files)
+
 ## Dependencies
 - None (this is the base module)

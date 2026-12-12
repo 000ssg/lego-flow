@@ -166,6 +166,10 @@ surfaces from `onRead`/`send`), `TcpServerTest` (6), `TcpClientTest` (3),
 deterministic two-direction tests use `TcpSemantics.NONE`, the
 data-then-EOF order is pinned on DEFAULT-async).
 
+## Testing
+
+- **457 tests passing** (53 files)
+
 ## Dependencies
 - blocks (core DP/DF framework)
 - slf4j-api (logging)

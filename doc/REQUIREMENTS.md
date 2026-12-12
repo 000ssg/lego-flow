@@ -6023,3 +6023,21 @@ Seventh batch of the protocol-documentation review. Ground truth: local test XML
 ### Verification
 
 Counts from the local test XMLs (per-module sums, all 0 failures, 10 modules); demo inventories from `find` over the `demos` module (rtsp: 3 main + 2 test classes; the other 58g modules each have a single `Demo*All` in `demos`, none referenced from stale in-module paths); no `demo` package exists in any 58g module's `src/main`. No code changed — docs only.
+
+## 2026-12-12: Docs — root-level batch (58h): badge normalization, count corrections, missing count lines
+
+### Background
+
+Eighth (final) batch of the protocol-documentation review, covering the root-level modules: blocks, service (incl. the service/cluster-coordination sub-module), acl, demos, benchmarks. Ground truth: local test XMLs (all green: blocks 85/8, service 457/53, cluster-coordination 168/12, acl 129/12; the demos suite count 771/176 comes from the last full local run — the demos module's on-disk XMLs are only partial re-runs, and its 176 test-file count matches the current `src/test` exactly).
+
+### Changes
+
+- **Badges (README)**: blocks (2-badge row) and demos (2-badge row) were missing Maven/License/Tests — both now the standard 5-badge row (85 / 771); service's short-style 4-badge row with a stale `tests-230` → standard row (457); cluster-coordination's malformed `Tests-168_passing` → `Tests-168`; acl gained the standard row (129). benchmarks intentionally has no Tests badge — it has no unit tests (JMH only, excluded from the normal build; its AGENTS.md already says "Benchmarks use JMH, not JUnit").
+- **COMPLIANCE totals**: blocks "Total compliance tests: 66 (per CLAUDE.md)" → "Total module tests: 85 (8 files)"; service "194 (per CLAUDE.md)" → "Total module tests: 457 (53 files)". cluster-coordination's COMPLIANCE is a pure spec matrix with no total line — left as is.
+- **AGENTS count lines**: blocks and service had none — a short `## Testing` section added to each (85/8 files, 457/53 files); demos gained a "**Test count** — 771 tests (176 files)" bullet in Key Notes (the initial "one test class per demo" wording was dropped — 176 test classes vs 151 demo main classes, so the ratio is not 1:1).
+- **Verified exact, no change**: cluster-coordination AGENTS "168 tests passing", acl AGENTS "Test count: 129" (the only one of the six with a pre-existing count line).
+- **Missing COMPLIANCE.md** in acl/demos/benchmarks noted, not created: demos' AGENTS states compliance docs are not required (integration harness, "No source code published"); acl is a generic engine with no protocol spec to map; benchmarks has no test surface. All three keep README/AGENTS/ARCHITECTURE/REQUIREMENTS complete.
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures) where the suites were fully on disk; demos 771 from the last full local run with the file count (176) re-verified against `src/test`; demo main/test class counts (`find` over `demos/src`) checked before writing the AGENTS bullet; no stale count strings (66/194/230/168_passing) remain in the touched files. No code changed — docs only.
