@@ -1,8 +1,19 @@
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.gradle.jvm.tasks.Jar
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.testing.jacoco.plugins.JacocoPluginExtension
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
+import java.util.regex.Pattern
+
+// The jacoco plugin on the root project puts the plugin classes on the
+// script classpath (typed accessors for the subproject configuration
+// below) and registers nothing at the root that runs (no Test tasks).
+plugins { id("jacoco") }
 
 group = "ssg"
 version = property("legoFlowVersion") as String
@@ -62,6 +73,34 @@ subprojects {
 
         // JVM args for test forks
         jvmArgs("-XX:+UseG1GC")
+
+        // ── CI observability (run 130688521811) ────────────────────────
+        // The Test job's silent tail (4.5 min with no log lines) read as a
+        // hang: under --parallel, only failure events stream by default and
+        // passing tests are invisible until their task finishes. On CI,
+        // stream every test start (progress) and full failure stacks
+        // (the console one-line summary "java.io.IOException at
+        // FtpServiceBranchE2ETest.java:81" carries no message — the next
+        // failure must be diagnosable from the log alone).
+        if (System.getenv("CI") != null) {
+            testLogging {
+                events = setOf(TestLogEvent.STARTED, TestLogEvent.FAILED)
+                exceptionFormat = TestExceptionFormat.FULL
+            }
+        }
+
+        // ── transport-eval exclusion on CI (D-3 clause, run 130688521811) ─
+        // The A/B TransportEvaluationTest classes are the WIP.md evidence
+        // base — measurements are produced LOCALLY per phase (R-3: decisions
+        // cite the machine). On CI they are regression weight without
+        // evidentiary value (~17% of total test time; the per-class tail
+        // outliers on the 4-core agent). Exclude them on CI unless a phase
+        // explicitly needs the CI-runner numbers (-PrunTransportEval).
+        if (System.getenv("CI") != null && findProperty("runTransportEval") == null) {
+            useJUnitPlatform {
+                excludeTags("transport-eval")
+            }
+        }
     }
 
     repositories {
@@ -85,37 +124,91 @@ subprojects {
     }
 }
 
-// ── JaCoCo coverage configuration ─────────────────────────────────────
-// Gradle 9.x removed the built-in jacoco plugin.  This section provides
-// equivalent functionality using the org.jacoco:org.jacoco.agent artifact.
-//
-// Enable with: ./gradlew test -PenableCoverage=true
-// After tests, .exec files will be in each module's build/jacoco/ directory.
-// For full XML/HTML reports, Maven is still needed (jacoco-coverage profile).
-
+// ── JaCoCo coverage (standard Gradle plugin, D-40) ────────────────────
+// The standard plugin EXISTS in Gradle 9 (the old "removed in 9.x"
+// comment was wrong — verified in the gradle-jacoco-9.6.1.jar of the
+// distribution in use). The agent attaches ONLY with -PenableCoverage=true
+// (CI coverage runs + local measurement), so normal PR runs pay no
+// instrumentation cost. The exec file lands at the legacy path
+// (build/jacoco/test.exec); CI uploads it per job (ci.yml) and the
+// Coverage Gate generates reports WITHOUT re-running tests — the
+// jacocoTestReport / jacocoAggregateReportOnly / jacocoCoverageGate
+// tasks have no dependency on test tasks. Report scope mirrors the legacy
+// Maven profile: demo/examples packages excluded (pruned from the report
+// class directories — the agent filter alone does not remove them from
+// the report; unexecuted classes show up as 0 %).
+// Local:  ./gradlew test -PenableCoverage=true jacocoTestReport jacocoCoverageGate
 val enableCoverage = project.findProperty("enableCoverage")?.toString() == "true"
 
 if (enableCoverage) {
-    val jacocoAgentCfg = configurations.create("jacocoAgent")
-    dependencies.add("jacocoAgent", "org.jacoco:org.jacoco.agent:0.8.14:runtime")
-    
-    // Resolve agent during configuration phase (safe — no parallel execution at this point)
-    val agentJar = jacocoAgentCfg.files.firstOrNull()
-        ?: run {
-            logger.warn("JaCoCo agent not found; coverage instrumentation will be skipped")
-            null
+    subprojects.forEach { subproject ->
+        if (subproject.name in parentProjects) return@forEach
+        subproject.apply(plugin = "jacoco")
+        subproject.extensions.configure<JacocoPluginExtension> {
+            toolVersion = "0.8.14" // same GAV as the legacy manual agent
         }
-
-    if (agentJar != null) {
-        subprojects.forEach { subproject ->
-            if (subproject.name !in parentProjects) {
-                subproject.tasks.withType<Test> {
-                    val destFile = "${subproject.layout.buildDirectory.get().asFile}/jacoco/test.exec"
-                    jvmArgs("-javaagent:${agentJar.absolutePath}=includes=ssg.legoflow.**,output=file,destfile=${destFile}")
+        subproject.tasks.withType<Test> {
+            configure<JacocoTaskExtension> {
+                includes = listOf("ssg.legoflow.*") // the legacy agent class filter
+                excludes = listOf("*.demo.*", "*.examples.*")
+            }
+        }
+        subproject.tasks.withType<JacocoReport> {
+            reports.xml.required = true
+            classDirectories.setFrom(
+                subproject.fileTree(subproject.layout.buildDirectory.dir("classes/java/main")) {
+                    exclude("**/demo/**", "**/examples/**")
                 }
+            )
+        }
+        // CI warm-cache priming: the agent jar is resolved lazily at test
+        // EXECUTION — build-once never runs tests, so resolve it here or
+        // the Test job would download it on the Maven Central 429 surface.
+        subproject.tasks.register("primeJacocoAgent") {
+            group = "build"
+            description = "Resolve (download) this module's JaCoCo agent jar"
+            val cfg = subproject.configurations.named("jacocoAgent")
+            inputs.files(cfg)
+            doLast {
+                logger.lifecycle("primeJacocoAgent: ${subproject.path} -> ${cfg.get().files.size} artifact(s)")
             }
         }
     }
+    tasks.register("primeJacocoAgent") {
+        group = "build"
+        description = "Resolve every module's JaCoCo agent jar (CI warm-cache priming)"
+        dependsOn(subprojects.filter { it.name !in parentProjects }.map { it.tasks.named("primeJacocoAgent") })
+    }
+}
+
+// ── CI warm-cache priming: download every test-RUNTIME dependency ─────
+// `classes testClasses` resolves only the COMPILE classpaths. The
+// testRuntimeOnly dependencies (junit-platform-launcher, slf4j-simple,
+// each module's test-runtime extras) and the interop reference
+// implementations are downloaded by the first job that RUNS tests. In
+// CI that is the per-platform/ssh/protocol jobs — in parallel, on the
+// Maven Central HTTP 429 surface (run 130410383915: the ssh-tests job
+// 429'd three times on junit-platform-launcher while the warm cache
+// held everything else). The build-once job runs the root
+// resolveTestRuntime aggregator (per-module tasks below, the declared
+// input makes the resolution safe under Gradle 9) so the warm cache
+// holds every test-time artifact before any test job starts.
+subprojects {
+    if (name in parentProjects) return@subprojects
+    tasks.register("resolveTestRuntime") {
+        group = "build"
+        description = "Resolve (download) this module's test runtime classpath"
+        val cfg = configurations.named("testRuntimeClasspath")
+        inputs.files(cfg)
+        doLast {
+            logger.lifecycle("resolveTestRuntime: ${project.path} -> ${cfg.get().files.size} artifacts")
+        }
+    }
+}
+tasks.register("resolveTestRuntime") {
+    group = "build"
+    description = "Resolve (download) every module's test runtime classpath (CI warm-cache priming)"
+    dependsOn(subprojects.filter { it.name !in parentProjects }.map { it.tasks.named("resolveTestRuntime") })
 }
 
 // Configure benchmarks module: JMH + dependencies (mirrors benchmarks/pom.xml)
@@ -155,15 +248,32 @@ fun Project.setupBenchmarkModule() {
 }
 
 // Configure interop-tests module: protocol deps + Docker system properties (mirrors interop-tests/pom.xml)
-// Skip by default — only run when Docker services are available (-PskipInteropTests=false mirrors Maven)
+//
+// BUILD POLICY: interop-tests is NOT part of the normal build. It compiles and
+// runs only with explicit opt-in: -PskipInteropTests=false (CI interop jobs,
+// or a deliberate local periodic run). A plain `./gradlew test` never touches
+// it. (The 2026-12-04 CI failure — interop test sources compiled in the normal
+// build against an incomplete classpath — must not be able to recur.)
+//
+// DEPENDENCY MIRROR: the list below must stay in sync with interop-tests/pom.xml
+// (same lego modules + same external reference implementations). Adding an
+// interop test against a new protocol requires updating BOTH files.
 fun Project.setupInteropTestsModule() {
+    val interopEnabled = findProperty("skipInteropTests") == "false"
+
     // Protocol modules under test (mirrors interop-tests/pom.xml dependencies)
     dependencies {
+        // Core
+        "testImplementation"(project(":lego-flow-service"))
+        // P1 protocol modules
         "testImplementation"(project(":lego-flow-http"))
         "testImplementation"(project(":lego-flow-mqtt"))
         "testImplementation"(project(":lego-flow-redis"))
+        "testImplementation"(project(":lego-flow-mysql"))
         "testImplementation"(project(":lego-flow-postgresql"))
         "testImplementation"(project(":lego-flow-ssh"))
+        "testImplementation"(project(":lego-flow-http2"))
+        "testImplementation"(project(":lego-flow-http3"))
         "testImplementation"(project(":lego-flow-telnet-base"))
         "testImplementation"(project(":lego-flow-telnet-negotiation"))
         "testImplementation"(project(":lego-flow-telnet-gateway"))
@@ -171,32 +281,43 @@ fun Project.setupInteropTestsModule() {
         "testImplementation"(project(":lego-flow-xterm"))
         "testImplementation"(project(":lego-flow-tn3270"))
         "testImplementation"(project(":lego-flow-tn5250"))
-        // P2/P3 protocol modules (P2: AMQP, NATS, XMPP; P3: STOMP, LDAP)
+        // P2/P3 protocol modules (P2: AMQP, NATS, XMPP, IMAP; P3: STOMP, LDAP, SYSLOG)
         "testImplementation"(project(":lego-flow-amqp"))
         "testImplementation"(project(":lego-flow-nats"))
         "testImplementation"(project(":lego-flow-xmpp"))
+        "testImplementation"(project(":lego-flow-imap"))
         "testImplementation"(project(":lego-flow-stomp"))
+        "testImplementation"(project(":lego-flow-syslog"))
         "testImplementation"(project(":lego-flow-dns"))
         "testImplementation"(project(":lego-flow-smtp"))
         "testImplementation"(project(":lego-flow-ftp"))
         "testImplementation"(project(":lego-flow-ldap"))
-        // Kafka and WAMP (present in Maven POM, missing from Gradle config)
+        // P2 media + RPC modules
+        "testImplementation"(project(":lego-flow-coap"))
+        "testImplementation"(project(":lego-flow-rtsp"))
+        "testImplementation"(project(":lego-flow-rtp"))
+        "testImplementation"(project(":lego-flow-sip"))
+        "testImplementation"(project(":lego-flow-grpc"))
+        // Kafka and WAMP
         "testImplementation"(project(":lego-flow-kafka"))
         "testImplementation"(project(":lego-flow-wamp"))
+        // External reference implementations (mirrors interop-tests/pom.xml)
+        "testImplementation"("org.apache.sshd:sshd-core:2.14.0")
+        "testImplementation"("org.apache.sshd:sshd-mina:2.14.0")
+        "testImplementation"("com.rabbitmq:amqp-client:5.22.0")
+        "testImplementation"("org.apache.qpid:proton-j:0.34.0")
+        // Required by MINA SSHD's generator host-key provider (in-process SSH server)
+        "testImplementation"("org.bouncycastle:bcprov-jdk18on:1.80")
         // SLF4J for interop test logging
         "testRuntimeOnly"("org.slf4j:slf4j-simple:$slf4jSimpleVersion")
     }
 
-    // Always compile interop test sources so they are discoverable (mirrors Maven behavior).
-    // Tests are skipped via Assumptions when no Docker services are available.
-    // Override with -PskipInteropTests=false to force execution (requires Docker).
-    // When -PskipInteropTests=true, interop tests are excluded from the test task.
+    // Excluded from the normal build unless explicitly enabled (see BUILD POLICY)
+    tasks.named("compileTestJava") { enabled = interopEnabled }
+
     // Filter by group: -Pinterop.group=interop-messaging-core
     tasks.withType<Test> {
-        // Skip interop tests when -PskipInteropTests=true
-        if (project.name == "interop-tests" && findProperty("skipInteropTests") == "true") {
-            enabled = false
-        }
+        enabled = interopEnabled
 
         // JUnit 5 tag filtering for interop groups
         val interopGroup = findProperty("interop.group")?.toString()
@@ -205,6 +326,11 @@ fun Project.setupInteropTestsModule() {
                 includeTags(interopGroup)
             }
         }
+
+        // Groups without tests yet (e.g. interop-kafka, interop-wamp) must not
+        // fail the build on "no tests discovered": -Pinterop.failIfNoTests=false
+        val failIfNoTests = findProperty("interop.failIfNoTests")?.toString() ?: "true"
+        filter { failOnNoDiscoveredTests = failIfNoTests.toBoolean() }
 
         // System properties for Docker targets (mirrors Maven failsafe plugin config)
         systemProperty("interop.nginx.host", findProperty("interop.nginx.host") ?: "localhost")
@@ -255,7 +381,7 @@ fun Project.setupInteropTestsModule() {
 tasks.register("jacocoAggregateReport", JacocoAggregateReportTask::class) {
     val execDirPaths = subprojects
         .filter { it.plugins.hasPlugin("java-library") || it.plugins.hasPlugin("java") }
-        .map { it.buildDir.resolve("jacoco").absolutePath }
+        .map { it.layout.buildDirectory.dir("jacoco").get().asFile.absolutePath }
     
     setExecDirPaths(execDirPaths.toList())
     outputDir = layout.buildDirectory.dir("jacoco/aggregate").get().asFile
@@ -271,26 +397,109 @@ tasks.register("jacocoAggregateReport", JacocoAggregateReportTask::class) {
     }
 }
 
-// ── JaCoCo Agent Configuration for Test Instrumentation ────────────────────────
-// Adds -javaagent to all test tasks so .exec files are generated during testing.
-// Mirrors Maven jacoco-maven-plugin prepare-agent goal.
+// ── JaCoCo Aggregate Report, NO test dependency (D-40) ─────────────────
+// The CI Coverage Gate runs THIS variant: the exec files arrive as job
+// artifacts (uploaded by the Test/ssh jobs that actually ran the
+// instrumented suites), so re-depending on every test task would just
+// re-run the whole suite a second time (the pre-D-40 failure mode:
+// 7 m 8 s of redundant execution in run 131053643461).
+tasks.register("jacocoAggregateReportOnly", JacocoAggregateReportTask::class) {
+    val execDirPaths = subprojects
+        .filter { it.plugins.hasPlugin("java-library") || it.plugins.hasPlugin("java") }
+        .map { it.layout.buildDirectory.dir("jacoco").get().asFile.absolutePath }
 
-val jacocoAgentVersion = "0.8.14"
-val jacocoAgent by configurations.creating {
-    isTransitive = false
+    setExecDirPaths(execDirPaths.toList())
+    outputDir = layout.buildDirectory.dir("jacoco/aggregate").get().asFile
+
+    outputs.upToDateWhen { false }
 }
-dependencies.add(jacocoAgent.name, "org.jacoco:org.jacoco.agent:$jacocoAgentVersion:runtime")
 
-subprojects.forEach { subproject ->
-    if (subproject.plugins.hasPlugin("java-library") || subproject.plugins.hasPlugin("java")) {
-        subproject.tasks.withType<Test> {
-            val agentJar = jacocoAgent.files.firstOrNull()
-            if (agentJar != null) {
-                jvmArgs("-javaagent:${agentJar.absolutePath}=includes=ssg.legoflow.**,output=file,destfile=${subproject.layout.buildDirectory.get().asFile}/jacoco/test.exec")
+// ── Per-module coverage gate (D-40) ────────────────────────────────────
+// The coverage job was report-only for years (no threshold anywhere —
+// neither this Gradle task nor the legacy Maven profile enforced one).
+// This makes it a real gate: it parses each module's standard
+// jacocoTestReport XML (build/reports/jacoco/test/jacocoTestReport.xml,
+// demo/examples pruned) and fails if the module's LINE rate is below
+// its floor. Floors: 80 % default (the project's coverage estimate);
+// modules below 80 % in the 2026-12-10 baseline (aggregate 81.1 %) get
+// their baseline floored to the next 5 % step — a regression guard that
+// leaves room to climb toward the 80 % uniform target (desired 90-95 %).
+// Override any floor for tuning: -PcoverageFloorOverride=0.90
+val coverageFloors = mapOf(
+    "acl" to 0.89,                          // 89.1 % (D-41: config-package loader contract suites — Json/Properties/Xml/Yaml; the JSON loader parsed its documented schema as positional Lists (never worked), the XML attr() off-by-one dropped the first character of every attribute, the YAML parser dropped every empty-value key so no nested document ever parsed, the YAML keySize (int) cast CCE'd on a Long; User/Group membership made bidirectional)
+    "auth/http-auth/spnego" to 0.80,        // 80.95 % (D-41: SPNEGO wrapper paths tested; the KDC-bound GSS exchange stays uncovered)
+    "database/redis" to 0.90,               // 90.9 % (D-41: streams/server-commands/pubsub/transactions/cluster client/pipeline+codec suites; StreamStore sentinel bounds + XTRIM MINID + pubsub bare-unsubscribe name bugs fixed, RedisCodec wired through its buffer pool)
+    "email/imap" to 0.92,                   // 92.49 % (D-41: session command-surface + codec/fetch parse suites, FetchHandler + InMemoryByteTransport bug fixes)
+    "iot/upnp" to 0.82,                     // 82.2 % (D-41: DeviceProxy/MediaRendererProxy SOAP wire suites + ControlPoint SSDP L3 E2E; FailedDevice null-message fix)
+    "media/rtsp" to 0.85,                   // 85.3 % (D-41: stream-oriented codec feed tests + error branches)
+    "media/sip" to 0.86,                    // 86.8 % (D-41: stream codec + server wire suite + transport E2E, 2 codec bug fixes)
+    "messaging/amqp" to 0.82,               // 82.9 % (D-41: type-codec large forms + array shared-constructor suite, frame codec encode/lifecycle/accumulator-bounds suite, 2 codec bug fixes)
+    "network/cluster/discovery" to 0.95,    // 95.8 % (D-41: unicast wire-path suite — querier/responder/browser/discovery receive paths + two protocol bug fixes)
+    "network/dns" to 0.83,               // 83.97 % (D-41: DNSSEC validation over hand-rolled RFC 4035 signed data — the canonical-RDATA fix made real signatures verifiable; codec wire round-trips, RecursiveResolver over loopback UDP, DnsLookup E2E, ZoneFile content verification (inverted SOA guard fix), DnsServer robustness paths (bind-retry rollback, SERVFAIL on malformed datagrams, TC→TCP fallback), record equality/validity contracts)
+    "network/ldap" to 0.85,                 // 85.5 % (D-41: filter BER round-trips + in-memory backend surface + full message round-trips/stream API, 13 record-equality fixes + compare case-sensitivity fix)
+    "network/ssh" to 0.81,                  // 81.21 % CI-mode (D-41: codec cipher-mode dispatch suites (legacy/ETM/GCM/ChaCha/no-cipher + strict KEX + error paths), ScpClient E2E over loopback SshServer (3 SCP protocol fixes: D/E directory sink, error-byte trimmed away, combined-flag dispatch), agent-forwarding channel over a real cleartext transport, ECDH P-384/P-521 exchange hashes, PublicKeyAuth RFC 4252 sign-data + JCA verify)
+    "network/telnet/telnet-gateway" to 0.80,   // 83.3 % CI-mode (D-41: socket-branch E2E + service send-guard tests; floor = floor5 of the CI measurement — CI excludes transport-eval, and a 2-line measurement variance was observed)
+    "network/terminals/terminals-base" to 0.80,   // 82.19 % (D-41: value-object contracts, KeyTranslator keypad/control tables, accessor branches)
+    "network/terminals/xterm" to 0.95,      // 97.5 % (D-41: factory lambdas, DEC no-op arms, SGR surface, DECRQSS queries; residual = dead DECRQSS $q branch)
+    "rpc/graphql" to 0.82,                  // 82.1 % (D-41: HTTP client + WebSocket client wire E2E against self-started loopback servers)
+    "service" to 0.81                       // 81.6 % (D-41: channel-package contract suites — BufferPool, InMemoryByteHeadBuffer, PipelineTransport, SslPipelineByteTransport E2E, TcpServer/TcpClient, WireCaptureInterceptor, InMemoryTransport pair; InMemoryByteHeadBuffer empty-send guard fix)
+)
+val coverageFloorOverride = findProperty("coverageFloorOverride")?.toString()?.toDoubleOrNull()
+
+tasks.register("jacocoCoverageGate") {
+    group = "verification"
+    description = "Fail if any module's line coverage is below its per-module floor (D-40)"
+    if (enableCoverage) {
+        dependsOn(subprojects.filter { it.name !in parentProjects }.map { it.tasks.named("jacocoTestReport") })
+    }
+    doLast {
+        val lineCounter = Pattern.compile("<counter type=\"LINE\" missed=\"(\\d+)\" covered=\"(\\d+)\"")
+        var totalM = 0L
+        var totalC = 0L
+        var analyzed = 0
+        val failures = mutableListOf<String>()
+        logger.lifecycle("Per-module line coverage (floors; 80 % default, baseline floors in coverageFloors):")
+        subprojects.filter { it.name !in parentProjects }.sortedBy { it.path }.forEach { p ->
+            if (p.name == "demos") return@forEach // demo apps — out of gate scope
+            val xml = p.layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml").get().asFile
+            if (!xml.exists()) {
+                logger.lifecycle("${p.path.padEnd(44)}  no report — skipped")
+                return@forEach
             }
+            // the LAST LINE counter in the document is the root (module total)
+            val matcher = lineCounter.matcher(xml.readText())
+            var root: java.util.regex.MatchResult? = null
+            while (matcher.find()) root = matcher.toMatchResult()
+            val rootCounter = root ?: return@forEach
+            val missed = rootCounter.group(1).toLong()
+            val covered = rootCounter.group(2).toLong()
+            if (missed + covered == 0L) return@forEach
+            val rate = covered.toDouble() / (missed + covered)
+            val relDir = rootProject.projectDir.toPath().relativize(p.projectDir.toPath()).toString().replace(java.io.File.separatorChar, '/')
+            val floor = coverageFloorOverride ?: (coverageFloors[relDir] ?: 0.80)
+            totalM += missed
+            totalC += covered
+            analyzed++
+            val ok = rate + 1e-9 >= floor
+            if (!ok) failures.add("${p.path} (${(rate * 100).let { String.format("%.1f", it) }} % < floor ${(floor * 100).let { String.format("%.0f", it) }} %)")
+            logger.lifecycle("${p.path.padEnd(44)}  ${(rate * 100).let { String.format("%6.1f", it) }} %   floor ${(floor * 100).let { String.format("%3.0f", it) }} %   ${if (ok) "ok" else "BELOW"}")
         }
+        val aggRate = if (totalM + totalC > 0) totalC.toDouble() / (totalM + totalC) else 0.0
+        val aggFloor = coverageFloorOverride ?: 0.80
+        logger.lifecycle("${"AGGREGATE (${analyzed} modules)".padEnd(44)}  ${(aggRate * 100).let { String.format("%6.1f", it) }} %   floor ${(aggFloor * 100).let { String.format("%3.0f", it) }} %   ${if (aggRate + 1e-9 >= aggFloor) "ok" else "BELOW"}")
+        if (analyzed == 0) throw GradleException("coverage-gate: no module reports found — run with -PenableCoverage=true and exec files in place")
+        if (failures.isNotEmpty() || aggRate + 1e-9 < aggFloor) {
+            throw GradleException("coverage gate failed: " + failures.joinToString("; ") + if (aggRate + 1e-9 < aggFloor) " aggregate ${(aggRate * 100).let { String.format("%.1f", it) }} % < ${String.format("%.0f", aggFloor * 100)} %" else "")
+        }
+        logger.lifecycle("coverage-gate: PASS")
     }
 }
+
+// (D-40) The previous unconditional manual-agent section lived here: it
+// attached -javaagent to EVERY test task on EVERY build (normal PR runs
+// paid 10-30 % instrumentation cost for an opt-in coverage job). Replaced
+// by the gated standard-plugin section above ("JaCoCo coverage (standard
+// Gradle plugin, D-40)").
 
 
 // ── Maven Publish — for publishing to local repo or GitHub Packages ──

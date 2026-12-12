@@ -1,6 +1,6 @@
 # network / terminals / xterm — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -37,10 +37,11 @@ XTERM terminal emulator. Extends ANSITerminal (which extends VT100) with modern 
 
 ## Testing
 
-- Tests: 25
+- Tests: 69 (2 files)
 - Test 256-color and true color SGR
 - Test mouse mode toggling
 - Test bracketed paste, sync mode, focus tracking
 - Test underline styles and overline
+- `XTERMTerminalCoverageTest` — TerminalFactory registration lambdas, DEC no-op private-mode arms, full SGR text-state surface, extended-color error paths, DECRQSS mode queries (known dead branch: the DECRQSS `params.equals("$q")` cursor-shape arm is unreachable — the parameter part is the prefix BEFORE the "$q" marker and can never equal it; documented in the test javadoc, left uncovered)
 
-Total tests: 25
+Total tests: 69

@@ -132,7 +132,7 @@ graph TD
     Note2["TCP: 2-byte length prefix"]
 ```
 
-- The server binds to both UDP and TCP on the same address
+- The server binds to both UDP and TCP on the same address — with a port-0 request the UDP bind gets a kernel-assigned ephemeral port and the TCP listener is pinned to it; the pair is not atomic, so both branches retry the whole bind up to 3 times on `BindException` (under parallel load another socket can take the port in the gap — socket branch: run 129734488109, service branch: run 131857053074)
 - Each incoming query is dispatched to a virtual thread
 - UDP responses exceeding 512 bytes are truncated with the TC flag set
 - TCP uses the standard 2-byte big-endian length prefix
@@ -206,6 +206,54 @@ graph LR
     DOT["DotTransport<br/>(RFC 7858)"] --> TLS["TLS on port 853<br/>(SSLSocket + 2-byte prefix)"]
 ```
 
+### Transport Branches (DP/DF/service)
+
+Both transport branches answer from the **same protocol core**
+(`AuthoritativeZone`/`DnsHandler`); only the byte source and sink differ
+(enforce_dpdf Phase 2, `doc/plans/enforce_dpdf/WIP.md` D-14).
+
+```mermaid
+graph TD
+    subgraph socket["Socket branch (high-rate / low-latency)"]
+        SC["DnsClient"] -->|"per query"| ST["UdpTransport<br/>(non-blocking + Selector,<br/>family-matched channel)"]
+        ST -->|"TC fallback"| STCP["TcpTransport<br/>(bounded connect + SO_TIMEOUT)"]
+        SRV["DnsServer"] -->|"per connection"| SUDPC["bound DatagramChannel<br/>+ virtual-thread receive loop"]
+    end
+
+    subgraph service["Service branch (unified default)"]
+        CSC["DnsClientService"] -->|"bound channel"| CUDP["UdpDataChannel<br/>(manager-driven, family-matched)"]
+        CUDP -->|"TC fallback"| CTCP["TcpDataChannel +<br/>PipelineByteTransport"]
+        CSS["DnsServerService"] --> CUDPS["bound UdpDataChannel<br/>(onDatagram → handleUdpQuery)"]
+        CSS -->|"accept"| CTCPs["ServerDataChannel +<br/>PipelineByteTransport (flush→remove→close)"]
+    end
+
+    CORE["DnsServer core:<br/>handleUdpQuery(data, sender, sink)<br/>handleTcpExchange(in, out, peer)"]
+    SUDPC --> CORE
+    CTCP --> CORE
+    CUDPS --> CORE
+    CTCPs --> CORE
+```
+
+- **Why both** — measured on loopback (1000 small + 100 TC→TCP queries per
+  run, 5 runs): socket **11643.96 q/s**, p99 **0.21 ms**; service
+  **186.37 q/s**, p99 **60.79 ms** (the manager's 50 ms `select()` poll +
+  per-fallback TCP setup). Deltas ≈ 62× and ≈ 289× — far past the keep-both
+  threshold (WIP.md D-14); a resolver cannot absorb a 60 ms tail on 1 % of
+  lookups.
+- **Bounded round trip, one discipline** — `UdpTransport` receives in a
+  `Selector.select(remaining)` loop against a **non-blocking** channel,
+  bounded by a nanotime deadline, matching by transaction ID (RFC 1035
+  §4.1). The socket's `SO_TIMEOUT` is deliberately not used: on
+  JDK 25 / Darwin 25.6 blocking-mode UDP `receive` ignores it (WIP.md
+  D-13a — a query parked 162 s past its 5 s budget while a Python control
+  timed out correctly).
+- **Family-matched channel** — the client channel opens with the protocol
+  family of the resolved target (IPv4/IPv6). On the same platform a
+  dual-stack wildcard (`[::]:port`, the default family) intermittently lost
+  IPv4 loopback response datagrams (~1 in 2500 at ~12 k q/s; IPv4-family
+  channel: 9000/9000 clean). Applies to `UdpTransport`, `DnsClientService`
+  and legacy `DnsService` client channels (WIP.md D-13b).
+
 ## Cache Design
 
 - **Key**: `(DnsName, RecordType)` pair
@@ -249,7 +297,7 @@ graph TD
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 

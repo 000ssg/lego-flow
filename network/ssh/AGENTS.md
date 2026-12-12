@@ -1,6 +1,6 @@
 # network / ssh — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -40,10 +40,53 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 | `agent` | SSH agent: in-memory agent (SshAgent), agent protocol messages (SshAgentMessage), codec (SshAgentCodec), agent forwarding channel (AgentForwardingChannel) |
 | `connection` | Connection layer: session/direct-tcpip/forwarded/x11 channels, window management, global requests, X11ForwardingConfig |
 | `client` | Client API: SshClient, SshClientConfig (builder pattern) |
+| `client.service` | Service-branch client: SshClientService, SshClientChannelHandler |
 | `server` | Server API: SshServer, SshServerConfig, ShellFactory, CommandFactory, ForwardingFilter |
+| `server.service` | Service-branch server: SshServerService, SshServerServiceHandler |
 | `sftp` | SFTP subsystem: packet types, codec, file attributes, client, server |
 | `scp` | SCP protocol: file upload/download, directory upload |
-| `demo` | Demo applications: simple connect, terminal, port forwarding, SCP, SFTP, server |
+
+Demo applications (simple connect, terminal, port forwarding, SFTP, SCP, server, `DemoSshAll`) live in the top-level `demos` module (`ssg.legoflow.ssh.demo`), not in this module.
+
+## Transport Branches (DP/DF/service effort)
+
+Both branches share the identical protocol core (`SshTransport` +
+`SshClient`/`SshServer`); only where the bytes come from differs:
+
+- **Socket branch** (direct, blocking): `SshClient.connect(host, port)` →
+  `new Socket()` → `new SshTransport(socket, false)`. `SshServer.bind` →
+  `ServerSocket` accept loop → `new SshTransport(accepted, true)`.
+  Interop-verified surface (48/48 matrix, frozen formulae FREEZE-F1..F13).
+- **Service branch** (DP/DF/service): the service owns the socket lifecycle —
+  non-blocking `SocketChannel`/`ServerSocketChannel` driven by the service
+  channel manager's selector → `PipelineByteTransport` (ring buffer) →
+  `ByteTransportStreamAdapter` (service module) exposes the transport as
+  blocking streams → the same `SshTransport(in, out, closeable, isServer)`
+  constructor. Client: `SshClientService` + `SshClientChannelHandler`;
+  server: `SshServerService` + `SshServerServiceHandler` over `SshServer`'s
+  external-accept surface (`startExternalAccept` /
+  `handleExternalConnection` — no server-owned socket). Protocol code never
+  touches `SocketChannel`/`Selector`.
+- The stream seam's timeout/EOF contract mirrors socket `SO_TIMEOUT`
+  (`read` throws `SocketTimeoutException` while open; `-1` only on close),
+  so stream-based protocol code treats both branches identically.
+- Keep the branches in lockstep: protocol fixes land in the shared core;
+  branch-specific changes belong in the `*.service` classes and channel
+  handlers only.
+- **Idempotent service-branch teardown (D-33)** — `SshClientService` (and
+  legacy `SshService`) take a one-shot `AtomicBoolean` claim at the top of
+  `doDisconnect`: the channel handler's `onDisconnect` auto-disconnect
+  (selector thread) and an explicit `disconnect()` (caller thread) can
+  both arrive while the service still reports connected — the explicit
+  path closes the very channel whose death triggers the handler. One
+  teardown runs; the loser is a no-op, NOT a `StateTransitionException`
+  (STOPPED is terminal, so the claim cannot strand a second lifecycle;
+  every other invalid transition still throws). Do not re-add a bare
+  `isConnected()` guard as the only protection — that is the TOCTOU race
+  (CI 130048558049).
+- E2E tests (self-started in-process counterpart over loopback TCP with the
+  production selector): `SshClientServiceEndToEndTest`,
+  `SshServerServiceTest`.
 
 ## SSH-Specific Coding Conventions
 
@@ -63,7 +106,8 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 ### Window Management
 - Default window size: 2 MB
 - Default max packet size: 32 KB
-- AtomicLong for thread-safe window tracking
+- AtomicLong for window counters; ReentrantLock/Condition for blocking remote-window waits (signaled by WINDOW_ADJUST)
+- Outgoing CHANNEL_DATA is fragmented to the peer's max packet size (from CHANNEL_OPEN_CONFIRMATION)
 - Auto-adjust when local window falls below half initial size
 
 ### Sealed Interface Pattern
@@ -74,11 +118,78 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 
 ## Testing Practices
 
-- Unit tests for every crypto component: encrypt/decrypt roundtrip, property verification
+- Unit tests for every crypto component: encrypt/decrypt roundtrip, property verification, plus **golden vectors** pinned to captured OpenSSH bytes (round-trip tests alone cannot catch wire-layout bugs)
 - Key exchange tests: shared secret agreement between client/server instances
 - Codec tests: encode/decode roundtrip for transport and SFTP packets
 - Factory tests: algorithm creation, supported/unsupported checks
 - Config tests: builder defaults, custom values, immutability
 - SCP server tests: sink/source with actual file I/O via @TempDir
-- All tests use loopback or in-memory constructs (no external SSH server required)
-- Test count: 430
+- SCP client E2E: `ScpClientE2ETest` drives the whole client state machine
+  (C/T/D/E headers, ACKs, trailing NUL) against a self-started loopback
+  `SshServer` whose exec dispatch turns `scp -t/-f/-rt` into `ScpServer`
+  handlers. Two protocols to keep in lockstep: the direction flag is a
+  per-token character (`t` sink, `f` source — combined forms like `-rt`
+  must parse), and the server error response is a RAW leading byte 1/2
+  — check it before any `String.trim()` (trim strips U+0001).
+- Agent-forwarding channel tests need the peer's channel window set
+  (`windowManager().setRemoteWindow(…)` — what CHANNEL_OPEN_CONFIRMATION
+  carries); with the zero initial remote window `sendData` blocks on the
+  30 s window deadline and fails silently through the LOG.warn arm.
+- **D-41 contract suites (2026-12-12)** — 90 tests in 10 suites:
+  `SshTransportCodecCipherModesTest` (17 — one wire-layout pin per
+  cipher/MAC mode: legacy CTR+HMAC [length encrypted, MAC over cleartext],
+  ETM [length clear, MAC over seq‖len‖ct], AES-GCM [length clear as AAD],
+  ChaCha20-Poly1305 [length field ciphertext], no-cipher KEX phase,
+  strict-KEX fixed size + 8 error arms), `ScpClientE2ETest` (7 — exposed
+  and pinned the three SCP protocol fixes: no D/E directory sink,
+  trim()-stripped error byte, combined-flag dispatch),
+  `AgentForwardingChannelE2ETest` (7), `EcdhExchangeHashTest` (8 —
+  P-256/384/521 exchange hashes recomputed independently inside the test
+  per the FREEZE-F4 layout), `SshDisconnectReasonTest` (3),
+  `SshCipherDefaultsTest` (4), `PublicKeyAuthTest` (3 — RFC 4252 §7 sign
+  data verified with JCA against an independently rebuilt buffer),
+  `AuthBannerWireTest` (3), `BaseCtrEdgeTest` (6),
+  `ChaCha20Poly1305EdgeTest` (9 — RFC 8439 §2.3.2 block golden vector).
+  Module line coverage 73.41 → 81.21 % (CI mode), floor 0.81.
+- Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest` (30 tests), which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
+- Test count: 940 across 99 test classes (`./gradlew :lego-flow-ssh:test` —
+  the Gradle project is `lego-flow-ssh`, mapped to `network/ssh` in
+  settings.gradle.kts; `:network:ssh` is a Maven-style path that does not
+  resolve in Gradle). Includes the service-branch E2E tests and the
+  `transport-eval`-tagged A/B harness (`TransportEvaluationTest`).
+- **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
+  per-exchange `EXCHANGE_DEADLINE_MS` is 60 s, not a rate limit: a healthy
+  loopback exchange (fresh kex + exec + verified read-back) is well under
+  1 s, while whole-JVM stalls under loaded CI runners exceed 15 s (CI
+  130048558049, macos-latest). The class-level `@Timeout(300)` still
+  catches a genuinely hung exchange. Never "tighten" it back toward the
+  round-trip latency.
+- **The suite runs outside the per-platform CI matrix** (D-33): excluded
+  from the matrix (`-x :lego-flow-ssh:test`) and run per-PR in the
+  dedicated `ssh-tests` job (single ubuntu runner, the shape of the
+  `protocol-tests` jobs — no full-graph load, in parallel with the matrix
+  so it adds no wall time). No separate schedule; cross-platform ssh is
+  covered by the opt-in `ssh-interop` job.
+
+## Interop Scope
+
+CI (the `ssh-interop` job, `run-interop` label) covers lego-flow in **both
+roles** against both reference stacks: lego client → OpenSSH 8.9p1
+(`SshOpenSshClientInteropTest`), OpenSSH CLI → lego server, lego client →
+MINA server, MINA client → lego server (the latter three are the
+`interop-ssh` tag in `interop-tests`). All other SSH combinations are
+local-only periodic verification — the full command table lives in
+[`interop-tests/doc/ci-groups.md`](../../interop-tests/doc/ci-groups.md).
+
+## Frozen Wire-Format Registry (READ BEFORE CHANGING PROTOCOL CODE)
+
+Every proven protocol formula (AEAD padding, AES-GCM nonce, AES-CTR counter
+placement, chacha20-poly1305 nonce layout, KEX message numbers, KEXINIT
+padding, exec exit-status ordering, ...) is frozen in the FREEZE registry
+(`doc/plans/claude-fixes/WIP.md`, FREEZE-F1..F13); the canonical
+verified-fix list is [FINDINGS.md](FINDINGS.md).
+The earlier fix effort cycled because fixes were applied from unverified
+claims — the root causes and guardrails are documented in
+[`interop-tests/doc/CYCLING_PREVENTION.md`](../../interop-tests/doc/CYCLING_PREVENTION.md).
+Changing a frozen formula requires new capture evidence **and** a registry
+update.

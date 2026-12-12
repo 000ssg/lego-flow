@@ -31,6 +31,24 @@ public record LdapAttribute(String type, List<byte[]> values) {
         values = List.copyOf(values);
     }
 
+    // Content-based equality (record default compares the byte[] list by reference)
+    @Override
+    public boolean equals(Object o) {
+        if (!(o instanceof LdapAttribute a)) return false;
+        if (!type.equals(a.type) || values.size() != a.values.size()) return false;
+        for (int i = 0; i < values.size(); i++) {
+            if (!java.util.Arrays.equals(values.get(i), a.values.get(i))) return false;
+        }
+        return true;
+    }
+
+    @Override
+    public int hashCode() {
+        int h = type.hashCode();
+        for (byte[] v : values) h = 31 * h + java.util.Arrays.hashCode(v);
+        return h;
+    }
+
     /**
      * Creates an attribute from string values.
      *

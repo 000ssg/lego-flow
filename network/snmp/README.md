@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-113-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-325-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 SNMPv3 protocol module for the Lego Flow framework, providing agent (server) and manager (client) implementations with USM security and VACM access control.
@@ -19,7 +19,7 @@ SNMP Manager / Agent (application layer)
     -> VACM Access Control (view-based OID access policies)
       -> MIB Tree (sorted in-memory OID-value store)
         -> BER Codec (SNMPv3 message encode/decode)
-          -> UDP Transport (DatagramSocket)
+          -> UDP Transport (direct DatagramSocket | DP/DF/service UdpDataChannel)
 ```
 
 ## Features
@@ -31,6 +31,7 @@ SNMP Manager / Agent (application layer)
 - **VACM access control** -- security-to-group mapping, access table, view tree family with OID mask filtering
 - **Agent (server)** -- UDP listener, MIB tree request processing, trap and inform notification sender
 - **Manager (client)** -- GET, GETNEXT, GETBULK, SET operations with retransmission and timeout, trap/inform listener
+- **DP/DF/service branch** -- `SnmpAgentService` + `SnmpManagerService`: manager-driven `UdpDataChannel` pipelines over the same `SnmpRequestProcessor` / `SnmpMessageExchange` core as the socket branch (transport-branch A/B decision in `doc/plans/enforce_dpdf/WIP.md`, D-22)
 - **Key derivation** -- RFC 3414 password-to-key and key localization algorithms
 - **MIB tree** -- thread-safe sorted OID store with exact lookup, lexicographic next, subtree queries
 
@@ -129,9 +130,51 @@ ssg.legoflow.network.snmp/
 |                         SecurityLevel, UsmSecurityParameters, SnmpOids
 +-- security/          -- USM: UsmEngine (auth + priv), UsmUser, UsmKeyUtils,
 |                         AuthProtocol, PrivProtocol, VacmAccessControl (RFC 3415)
-+-- server/            -- Agent: SnmpAgent (UDP, request processing, trap/inform sender),
-|                         MibTree (sorted OID-value store)
-+-- client/            -- Manager: SnmpManager (GET/GETNEXT/GETBULK/SET, trap listener)
++-- server/            -- Agent core: SnmpRequestProcessor (transport-agnostic request
+|                         processing + response/notification building), SnmpAgent (UDP
+|                         socket branch), MibTree (sorted OID-value store)
+|   +-- service/       -- DP/DF/service branch: SnmpAgentService, SnmpAgentChannelHandler
++-- client/            -- Manager core: SnmpMessageExchange (request building + response
+|                         decoding), SnmpManager (UDP socket branch)
+|   +-- service/       -- DP/DF/service branch: SnmpManagerService, SnmpManagerServiceHandler
+```
+
+## Transport Branches
+
+Both branches share the protocol core — `SnmpRequestProcessor` on the agent
+side, `SnmpMessageExchange` + `SnmpCodec` on the manager side; only the byte
+source/sink differs:
+
+| Branch | Agent | Manager | Role |
+|--------|-------|---------|------|
+| Direct socket | `SnmpAgent` | `SnmpManager` | Measured high-rate alternative (D-22) |
+| DP/DF/service | `SnmpAgentService` | `SnmpManagerService` | Unified default: manager-driven `UdpDataChannel` lifecycle, trap listener on the auxiliary channel slot |
+
+A/B measurement (2026-12-07, loopback UDP, 5 runs of 400 exchanges, identical
+peer per direction): the socket branch sustains ~2.2x (manager) and ~1.5x
+(agent) the service branch's throughput in every run of every metric, with
+~0 resource deltas — synchronous request/response with zero thread hops on
+the socket branch. Decision: **keep both** (D-22); evidence and per-run
+table in `doc/plans/enforce_dpdf/WIP.md`, rerunnable harness in the suite as
+`TransportEvaluationTest` (tag `transport-eval`).
+
+```java
+// DP/DF/service branch: manager-driven lifecycle, same operation surface
+var ctx = new DefaultServiceContext(ServiceUser.anonymous());
+var channelManager = new SelectableChannelManager(ctx, 8192, 50);
+ctx.setAttribute("channelManager", channelManager);
+channelManager.startEventLoop();
+
+var agent = SnmpAgentService.builder("127.0.0.1", 161)
+        .name("snmp-agent").mibTree(mibTree).usmEngine(usmEngine).build();
+agent.connect(ctx);
+
+var manager = SnmpManagerService.builder("127.0.0.1", 161)
+        .name("snmp-manager").timeoutMs(3000).retries(1).build();
+manager.connect(ctx);
+
+SnmpPdu.Response response = manager.get(
+        ObjectIdentifier.parse("1.3.6.1.2.1.1.1.0"));
 ```
 
 ## Dependencies
@@ -148,4 +191,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

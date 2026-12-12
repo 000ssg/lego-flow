@@ -706,6 +706,122 @@ After VPN was activated, the system routing table captured the multicast route `
 
 ---
 
+## Commit: enforce_dpdf Phase 15 — SSDP transport branches: core seam, service branch, M-SEARCH responder, layered tests, A/B evaluation (2026-12-08)
+
+### Context
+`SsdpService` (the SSDP multicast core on the FIXED 239.255.255.250:1900)
+was the module's only socket owner, self-hosted (blocking receive
+virtual thread). Two gaps: no DP/DF/service transport branch (the legacy
+`ServiceGroup` constructor is a different integration, not the effort's
+`AbstractService` + `SelectableChannelManager` shape), and no M-SEARCH
+responder — the core logged incoming M-SEARCH and never answered, so a
+lego control point's `search()` could never get a 200 OK from a lego
+device (UDA §1.5.2).
+
+### Design
+- **Core seam** — `SsdpDatagramSink` (`send(ByteBuffer, SocketAddress)`,
+  the DNS/CoAP message-level seam shape); the socket-branch constructors
+  default to the own-channel sink, the service branch wires
+  `UdpDataChannel::sendTo`. Unstarted managed-core factory
+  `SsdpService.forManagedChannel(iface[, ttl])` + `startMaintenance()`
+  (the maintenance half of `start()` — the expiry purge, no channel
+  open); a managed `start()` is refused. The M-SEARCH → 200 OK
+  responder: a registered `DeviceIdentity` set (location/NT/USN/server/
+  maxAge) matched against `ssdp:all`/NT/USN, unicast back to the request
+  source; a new `SsdpEvent.SearchReceived` event makes M-SEARCHes
+  observable (`ControlPoint` logs them).
+- **Service branch** — `SsdpServiceService extends
+  AbstractService<ByteBuffer, ByteBuffer>`: `MulticastDataChannel`
+  bound to fixed wildcard:1900 (the service-module helper sets only
+  SO_REUSEADDR; SO_REUSEPORT is set in `doConnect` for the
+  two-services-per-host contract), `joinGroup(iface, group, ttl,
+  loopback=true)`, sink = `mdc::sendTo`, the existing
+  `SsdpChannelHandler` reused, strict STOPPED→STOPPED disconnect
+  contract. Multi-interface = N single-interface services on the same
+  manager. `ControlPoint` stays on the socket branch (public-API scope).
+- **Kernel finding (probed directly, macOS/Darwin 25.6)** — a local
+  unicast to (hostIp, 1900) is delivered to ONE of the co-located
+  :1900 sockets (SO_REUSEPORT hash / first-bound under REUSEADDR-only);
+  group delivery reaches EVERY joined :1900 socket. A same-host
+  M-SEARCH response round trip is a kernel-delivery property, not a
+  branch property: the L3 E2E asserts the deterministic request leg +
+  the fixed-port coexistence contract; the 200 OK logic is covered at
+  L1 (recording sink).
+
+### Implementation Details
+- **SsdpDatagramSink.java** — NEW: the transport-branch seam
+- **SsdpService.java** — MODIFIED: seam + managed/unstarted mode +
+  M-SEARCH responder + `SearchReceived`; `close()` channel-null-tolerant
+- **SsdpEvent.java** — MODIFIED: `SearchReceived` variant (the
+  `ControlPoint` sealed switch case added)
+- **ssdp/service/SsdpServiceService.java** — NEW: the service branch
+- **ControlPoint.java** — MODIFIED: the `SearchReceived` case
+
+### Test Coverage
+- L1 `SsdpServiceServiceTest` — 8 tests (builder surface, build-time
+  core, pre-connect state)
+- L1 `SsdpServiceTest.ManagedCore` — 11 tests (managed start()
+  refusal, maintenance CAS, sink seam, 200 OK through a recording sink
+  incl. unicast target and ST matching)
+- L3 `SsdpServiceBranchE2ETest` — 6 tests (REAL multicast on the manager
+  datapath, two services per host on fixed :1900, unique-per-run
+  NT/USN): fixed-port coexistence, NOTIFY alive, M-SEARCH request
+  delivery, non-matching-ST silence, byebye, strict double-disconnect
+- A/B `TransportEvaluationTest` (tag `transport-eval`) — NOTIFY
+  firehose A/B, sanity-only asserts
+- **Total upnp tests: 459** (was 404)
+
+### Cost Estimate
+| Metric | Value |
+|--------|-------|
+| Background agents | 0 |
+| Agent tokens | ~0 |
+| Agent tool calls | ~0 |
+| Agent wall time | ~0 min |
+| Files created/modified | 11 |
+| Lines added/removed | ~1400 / ~30 |
+| Tests added | 34 (total: 459) |
+
+---
+
+## Commit: TransportEvaluationTest environment gate (2026-12-09, D-34)
+
+### Context
+CI run 130410383915 failed the upnp suite on both non-ubuntu agents
+for ENVIRONMENT reasons, not code reasons: the macOS agent threw
+`NoRouteToHostException` from the first multicast SEND (a
+multicast-capable interface with no multicast route — VPN/corporate
+network, the exact condition the Network Diagnostics section documents)
+and the Windows agent threw `UnsupportedOperationException` from the
+`:1900` bind (`SO_REUSEPORT` is unsupported by Java on Windows). The
+sibling `SsdpServiceBranchE2ETest` gates both conditions (skip);
+`TransportEvaluationTest` had no gate and failed the platform builds
+(5 failures on macos, 2 on windows).
+
+### Change
+- Setup gate in both eval tests (the `SsdpServiceBranchE2ETest`
+  pattern): construction/`start()`/`connect()` failures — no
+  multicast-capable IPv4 interface, `SO_REUSEPORT` unsupported,
+  `:1900` bind or group-join refusal — abort via
+  `Assumptions.assumeTrue(false, …)` (a skip, not a failure); the
+  service-branch test tears the manager rig down before aborting.
+- Multicast-EGRESS probe in `evaluate()`: one unparseable probe
+  datagram to 239.255.255.250:1900 through the firehose channel before
+  the warmup — catches the send-side case the setup gate cannot see
+  (interface up, bind ok, no route). The full run sends ~5000 NOTIFYs,
+  so the probe is negligible; real UPnP stacks ignore the unparseable
+  payload.
+
+### Verification
+- `:lego-flow-upnp:test` 461/0 — on a healthy multicast loopback (this
+  workstation) both gated evals RUN and pass (no false-skip); on a
+  route-less / `SO_REUSEPORT`-less environment they abort as skips.
+- Test count corrected 459 → 461 in AGENTS.md + README badge (the
+  Phase 15 doc pass undercounted the suite — it was 461 then and is
+  461 now; the CI logs confirm 461 in run 130410383915).
+
+See root WIP.md D-34.
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

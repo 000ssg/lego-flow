@@ -51,9 +51,9 @@ sequenceDiagram
 
 ### Legoflow client behavior
 ```java
-// AmqpClient.java lines 91-139
-// Correctly sends SASL_HEADER (proto 3) first when credentials exist
-// Correctly sends AMQP_HEADER (proto 0) first when anonymous
+// AmqpClient.connect()
+// Sends SASL_HEADER (proto 3) first by default (including anonymous),
+// unless proto0Accepted is set (QPID_DISPATCH broker mode sends proto-0)
 ```
 **Status:** ✅ Compliant. Will work against Artemis and RabbitMQ with credentials.
 
@@ -137,12 +137,13 @@ The client's state machine expected to send OPEN before receiving it.
 
 ### Legoflow client behavior
 ```java
-// AmqpClient.java lines 142-158
+// AmqpClient.connect()
 sendPerformative(0, open);           // Send OPEN
-AmqpFrame openFrame = readFrame();    // Read OPEN response
+AmqpFrame openFrame = readFrame();   // Read OPEN response
 ```
 **Status:** ✅ Sends OPEN first. Compatible with Artemis, RabbitMQ, Qpid Dispatch.
-**Issue:** May hang if broker sends OPEN first (IBM MQ behavior).
+Server-first OPEN (IBM MQ behavior) is handled: the client sends its OPEN unconditionally and
+reads the remote OPEN within the bounded handshake deadline (`connectTimeout`).
 
 ### OPEN frame field interpretation
 
@@ -302,8 +303,9 @@ if (transfer.settled()) {
     sendPerformative(ctx, localChannel, disposition);
 }
 ```
-**Status:** ⚠️ Auto-accepts ALL messages. This is non-standard — the receiver
-should reject messages it cannot process. Most brokers don't auto-accept.
+**Status:** ⚠️ Pre-settled transfers are auto-accepted (unavoidable — the sender
+pre-settled them); unsettled transfers are queued as pending and delivered to the
+application via `messageHandler`, which settles them through `accept()` / `reject()` / `release()`.
 
 ---
 
@@ -356,7 +358,7 @@ Artemis. It is the authoritative compliance check.
 | ATTACH settle modes | ⚠️ | Defaults to mixed(2) — non-standard |
 | FLOW credit handling | ✅ | Handles null delivery-count |
 | channel-max | ⚠️ | Default 65535 — safe for supported brokers |
-| Address resolution | ⚠️ | No broker-specific addressing support |
+| Address resolution | ⚠️ | `BrokerMode.formatAddress()` provides broker-specific prefixes (`/queues/`, `closest:`) but is not applied automatically by the client |
 | Auto-accept transfers | ⚠️ | Non-standard — should allow rejection |
 | Error handling | ⚠️ | Limited error condition support |
 | Transaction support | ❌ | Not implemented |
@@ -366,8 +368,8 @@ Artemis. It is the authoritative compliance check.
 
 ## 12. Action Items
 
-1. **Add broker-specific address formatting** for RabbitMQ (`/queues/:queue` v2 format)
-2. **Fix settle mode defaults** — use unsettled(0) as standard, mixed(2) only when broker offers it
-3. **Handle server-sent OPEN first** — support IBM MQ / brokers that initiate OPEN
-4. **Remove auto-accept** — implement proper disposition handling
+1. **Add broker-specific address formatting** for RabbitMQ (`/queues/:queue` v2 format) — partial: `BrokerMode.formatAddress()` exists but the client does not apply it automatically
+2. **Fix settle mode defaults** — use unsettled(0) as standard, mixed(2) only when broker offers it (the `Attach` convenience constructor still sends snd-settle-mode=mixed(2); `ClientConfig` mode-aware values are not consulted)
+3. **Handle server-sent OPEN first** — done: the client sends OPEN unconditionally first and reads the remote OPEN within the bounded handshake
+4. **Remove auto-accept** — done: unsettled transfers are pending until the application settles them via `accept()` / `reject()` / `release()`
 5. **Run Qpid Interop Test** against legoflow's AmqpContainer for authoritative compliance check

@@ -1,0 +1,115 @@
+package ssg.legoflow.database.postgresql.transport;
+
+import org.junit.jupiter.api.Test;
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.util.concurrent.TimeUnit;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Regression tests for the stream adapter's read semantics (enforce_dpdf
+ * Phase 10): zero-length sentinel reads must return immediately, a silent
+ * peer is not EOF (bounded by a SocketTimeoutException), a closed peer is
+ * EOF, and a slow peer is waited for rather than torn down. The pre-fix
+ * adapter mapped a 5 s transport timeout straight to -1, so a merely
+ * silent peer looked like a closed connection.
+ */
+class PgTransportStreamAdapterTest {
+
+    private static final long CAP_MS = 5_000;
+
+    @Test
+    void zeroLengthReadReturnsZeroImmediately() throws IOException {
+        var pair = InMemoryPgTransport.createPair();
+        try {
+            var adapter = new PgTransportStreamAdapter(pair[0], CAP_MS);
+            long start = System.nanoTime();
+            // InputStream contract: len == 0 reads no bytes. readNBytes also
+            // uses a zero-length read as its loop-termination sentinel.
+            assertThat(adapter.getInputStream().read(new byte[16], 0, 0)).isZero();
+            assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                    .describedAs("zero-length read must not block")
+                    .isLessThan(100);
+        } finally {
+            pair[0].close();
+            pair[1].close();
+        }
+    }
+
+    @Test
+    void readNBytesHeaderThenPayload() throws IOException {
+        var pair = InMemoryPgTransport.createPair();
+        try {
+            var adapter = new PgTransportStreamAdapter(pair[0], CAP_MS);
+            // Mirror a typed backend message: 1-byte type ('R') + 4-byte
+            // length (including self, excluding the type byte), followed
+            // by the payload it declares (length - 4 bytes).
+            pair[1].send(ByteBuffer.wrap(new byte[]{'R', 0x08, 0x00, 0x00, 0x00}));
+            pair[1].send(ByteBuffer.wrap(new byte[]{0x00, 0x00, 0x00, 0x00}));
+            var header = adapter.getInputStream().readNBytes(5);
+            assertThat(header).containsExactly('R', 0x08, 0x00, 0x00, 0x00);
+            var payload = adapter.getInputStream().readNBytes(header[1] - 4);
+            assertThat(payload).containsExactly(0x00, 0x00, 0x00, 0x00);
+        } finally {
+            pair[0].close();
+            pair[1].close();
+        }
+    }
+
+    @Test
+    void delayedDataIsWaitedForNotTreatedAsEof() throws Exception {
+        var pair = InMemoryPgTransport.createPair();
+        try {
+            var adapter = new PgTransportStreamAdapter(pair[0], CAP_MS);
+            var sender = new Thread(() -> {
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                pair[1].send(ByteBuffer.wrap(new byte[]{0x42}));
+            });
+            sender.start();
+            int b = adapter.getInputStream().read();
+            sender.join();
+            assertThat(b).isEqualTo(0x42);
+        } finally {
+            pair[0].close();
+            pair[1].close();
+        }
+    }
+
+    @Test
+    void silentPeerFailsBoundedWithTimeout() {
+        var pair = InMemoryPgTransport.createPair();
+        try {
+            var adapter = new PgTransportStreamAdapter(pair[0], 300);
+            // A peer that stays silent must surface as a bounded
+            // SocketTimeoutException, not EOF and not an eternal hang.
+            assertThatThrownBy(() -> adapter.getInputStream().read(new byte[4], 0, 4))
+                    .isInstanceOf(SocketTimeoutException.class);
+        } finally {
+            pair[0].close();
+            pair[1].close();
+        }
+    }
+
+    @Test
+    void closedPeerIsEof() throws IOException {
+        var pair = InMemoryPgTransport.createPair();
+        try {
+            var adapter = new PgTransportStreamAdapter(pair[0], CAP_MS);
+            pair[1].close();
+            long start = System.nanoTime();
+            assertThat(adapter.getInputStream().read(new byte[4], 0, 4)).isEqualTo(-1);
+            assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                    .describedAs("EOF must be immediate, not a timeout")
+                    .isLessThan(1_000);
+        } finally {
+            pair[0].close();
+            pair[1].close();
+        }
+    }
+}

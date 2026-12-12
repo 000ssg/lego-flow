@@ -164,7 +164,7 @@ class SshIntegrationTest {
         assertThat(client.isAuthenticated()).isFalse();
     }
 
-    @Test @Order(6)
+    @Test @Order(5)
     void testMultipleConcurrentClients() throws Exception {
         try (SshClient client1 = new SshClient()) {
             client1.connect("localhost", port);
@@ -182,7 +182,7 @@ class SshIntegrationTest {
 
     // ===== Session Channel Tests =====
 
-    @Test @Order(7)
+    @Test @Order(5)
     void testSessionChannelOpenAndClose() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -249,7 +249,7 @@ class SshIntegrationTest {
         }
     }
 
-    @Test @Order(11)
+    @Test @Order(10)
     void testEnvVariableSetting() throws Exception {
         try (SshClient client = new SshClient()) {
             client.connect("localhost", port);
@@ -283,7 +283,7 @@ class SshIntegrationTest {
         }
     }
 
-    @Test @Order(13)
+    @Test @Order(12)
     void testServerConnectionCount() throws Exception {
         // Connect a client and verify the server registers at least one active connection.
         // We do NOT use countBefore/countAfter comparison because previous @Ordered tests
@@ -311,7 +311,7 @@ class SshIntegrationTest {
     }
 
 
-    @Test @Order(14)
+    @Test @Order(13)
     void testDisconnectAfterAuth() throws Exception {
         SshClient client = new SshClient();
         try {
@@ -378,7 +378,7 @@ class SshIntegrationTest {
     }
 
     // ========== SFTP Integration Tests ==========
-    
+
     @Test @Order(19)
     void testSftpInitAndVersion() throws Exception {
         try (SshClient client = new SshClient()) {

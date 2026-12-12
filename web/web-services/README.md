@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Build-Maven-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-81_passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-114-brightgreen.svg)]()
 
 Web service components that plug into the HTTP module, providing endpoint routing, content negotiation, and request/response mapping with JSON and XML codecs.
 
@@ -73,4 +73,4 @@ blocks → service → http → web-services
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

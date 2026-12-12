@@ -18,7 +18,7 @@ graph TD
     L4["Blockwise Transfer (RFC 7959)<br/>(Block1/Block2, size negotiation, assembly)"]
     L5["Request/Response Layer<br/>(methods, URI options, content format, response codes)"]
     L6["Message Layer<br/>(CON/NON/ACK/RST, Message ID, Token,<br/>retransmission, deduplication, congestion control)"]
-    L7["service module (UDP)<br/>(UdpDataChannel, UdpChannelManager, virtual threads)"]
+    L7["CoapDatagramSink seam<br/>(socket branch: own-channel send ·<br/>service branch: UdpDataChannel.sendTo)"]
     L8["blocks module<br/>(DP&lt;I,O&gt;, DF&lt;T&gt;, Context, State, Statistics)"]
 
     L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
@@ -152,12 +152,46 @@ The `/.well-known/core` resource returns CoRE Link Format (RFC 6690):
 - NSTART (1): maximum concurrent outstanding interactions per endpoint
 - Limits the rate of new CON messages to any single endpoint
 
+## Transport Branches (D-30)
+
+Both branches share one core — `CoapClient` on the client side, `CoapServer` on the server side; only where the datagrams come from and go differs. The seam is the `CoapDatagramSink` functional interface (`send(ByteBuffer, SocketAddress)`) at the MESSAGE level — the DNS (D-14) UDP precedent, not the stream-protocol byte-seam precedent:
+
+```mermaid
+graph LR
+    subgraph socket["Direct socket branch (measured high-rate alternative)"]
+        SC[CoapClient] --> SCH[own DatagramChannel<br/>coap-client-recv vthread]
+        SRV[CoapServer] --> SCH2[own bound channel<br/>coap-server-recv vthread<br/>+ dedup-cleanup scheduler]
+    end
+    subgraph service["DP/DF/service branch (module default)"]
+        SCS[CoapClientService] --> U1[UdpDataChannel<br/>manager-driven selector]
+        SRS[CoapServerService] --> U2[UdpDataChannel<br/>one bound channel, all requests]
+    end
+    SCH --> SINK[CoapDatagramSink]
+    SCH2 --> SINK
+    U1 --> SINK
+    U2 --> SINK
+    SINK --> CORE[shared protocol core:<br/>CoapClient.onDatagram / onDatagram dispatch<br/>CoapServer.handleMessage / sendResponse /<br/>observe notifications / separate responses]
+    CORE --> SCH
+    CORE --> U1
+    CORE --> U2
+```
+
+| Branch | Client | Server | Datagram path |
+|--------|--------|--------|---------------|
+| Direct socket (measured high-rate alternative) | `CoapClient(config)` — own `DatagramChannel` + a dedicated receive vthread | `CoapServer` — own bound channel + a dedicated receive vthread + dedup-cleanup scheduler | Own-channel send (the `CoapDatagramSink` default) |
+| DP/DF/service (module default) | `CoapClientService` | `CoapServerService` | Manager-driven `UdpDataChannel` — `sendTo` as the sink, `onDatagram` dispatch from the channel handler (the family-matched client channel, D-13b) |
+
+- **`CoapServer.setResponseSink(...)`** redirects replies, observe notifications, and separate-response flushes. The service branch reuses the core UNSTARTED — no self-owned channel or receive vthread (`startDedupMaintenance()` in place of `start()`'s channel open), and `CoapServerService.server()` exposes the core from build time so resources register before `connect()`.
+- **`CoapClient(config, sink)`** + public **`CoapClient.onDatagram(ByteBuffer)`** are the client-side pair — response correlation, CON retransmit with exponential backoff, and observe dispatch are the same code both branches call.
+- **Bounded failure in both branches**: the client request path is `pending-future get(ackTimeout)` + CON retransmit — a silent server fails the request after the retransmit budget (≈ `ackTimeout × (1 + 2 + … + 2^maxRetransmit)`), it never hangs.
+- **The decision** (D-30): the client A/B was TIED (17462 vs 17533 GETs/s at the median, p50 tied, p99 0.08 vs 0.13 ms) and the server A/B ≈1.04× at the median with the socket branch's two hottest post-warmup runs 18–20% ahead while still ramping — the keep-both threshold (>10% sustained in every run of every metric) is NOT met, so the service branch PREVAILS as the module default and the socket branch is KEPT on the measured server-side lead for high-rate deployments. Evidence: [WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-30 + the coap measurement table); the harness stays in the suite as `TransportEvaluationTest` (tag `transport-eval`).
+
 ## Integration with Lego Flow
 
 | Lego Flow Module | Usage in CoAP |
 |------------------|---------------|
 | `blocks` | DP<I,O> for message processing pipeline, DF<T> for option filtering, Statistics for metrics |
-| `service` | UdpDataChannel for datagram transport, UdpChannelManager for channel lifecycle, virtual threads |
+| `service` | `UdpDataChannel` for the service-branch datagram transport (the seam sink), channel-manager lifecycle, virtual threads |
 
 The CoAP module follows the framework's dual API convention: server and client expose both sync and async (CompletableFuture) variants, with functional-style builders for resource registration and request construction.
 
@@ -174,8 +208,8 @@ This approach is preferred over hardcoded ports (which conflict under `surefire-
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../README.md)
 
 ---
 
-**Last Updated**: 2026-07-05
+**Last Updated**: 2026-12-08

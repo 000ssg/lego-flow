@@ -249,4 +249,184 @@ class SsdpServiceTest {
                 "uuid:dev-3::upnp:rootdevice"
         );
     }
+
+    /**
+     * The managed (service-branch) core (enforce_dpdf Phase 15): no
+     * self-owned channel — the branch drives the datagrams; the core
+     * exposes the sink seam, the maintenance half of start(), and the
+     * M-SEARCH 200 OK response (UDA §1.5.2).
+     */
+    @org.junit.jupiter.api.Nested
+    class ManagedCore {
+
+        private static java.net.NetworkInterface iface() throws java.net.SocketException {
+            var ni = java.net.NetworkInterface.getByIndex(1);
+            assertThat(ni).as("default interface").isNotNull();
+            return ni;
+        }
+
+        private SsdpService newCore() throws java.net.SocketException {
+            return SsdpService.forManagedChannel(iface());
+        }
+
+        private record Sent(String payload, java.net.SocketAddress to) {}
+
+        private java.util.List<Sent> captureSink(SsdpService core) {
+            var sends = Collections.synchronizedList(new ArrayList<Sent>());
+            core.setSendSink((data, to) -> sends.add(new Sent(
+                    java.nio.charset.StandardCharsets.UTF_8.decode(data).toString(), to)));
+            return sends;
+        }
+
+        private SsdpMessage searchFrom(String st, InetSocketAddress from) {
+            return SsdpMessage.parse(SsdpMessage.search(st, 1).serialize(), from);
+        }
+
+        private SsdpService.DeviceIdentity identity(String nt, String usn) {
+            return new SsdpService.DeviceIdentity(
+                    "http://192.168.1.50:8080/desc.xml", nt, usn, "LegoFlow/0.2", 1800);
+        }
+
+        @Test
+        void managedStartIsRefused() throws Exception {
+            var core = newCore();
+            assertThatThrownBy(core::start)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("service-branch");
+            core.close();
+        }
+
+        @Test
+        void startMaintenanceIsTheManagedHalfOfStart() throws Exception {
+            var core = newCore();
+            assertThat(core.isRunning()).isFalse();
+            core.startMaintenance();
+            assertThat(core.isRunning()).isTrue();
+            // The CAS makes a second call a no-op.
+            core.startMaintenance();
+            assertThat(core.isRunning()).isTrue();
+            core.close();
+            assertThat(core.isRunning()).isFalse();
+        }
+
+        @Test
+        void setSendSinkRequiresNonNull() throws Exception {
+            var core = newCore();
+            assertThatThrownBy(() -> core.setSendSink(null))
+                    .isInstanceOf(NullPointerException.class);
+            core.close();
+        }
+
+        @Test
+        void sendMessageBeforeSinkIsRefused() throws Exception {
+            var core = newCore();
+            assertThatThrownBy(() -> core.sendMessage(
+                    SsdpMessage.alive("http://h/desc.xml", "upnp:rootdevice", "u", "s", 10),
+                    SsdpConstants.getMulticastSocketAddress()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("sink");
+            core.close();
+        }
+
+        @Test
+        void searchGets200OkToRequestSource() throws Exception {
+            var core = newCore();
+            var sends = captureSink(core);
+            core.registerDevice(identity("upnp:rootdevice", "uuid:e2e::upnp:rootdevice"));
+
+            var from = new InetSocketAddress("192.168.5.7", 54321);
+            core.processMessage(searchFrom("upnp:rootdevice", from));
+
+            assertThat(sends).hasSize(1);
+            assertThat(sends.getFirst().to()).isEqualTo(from);
+            assertThat(sends.getFirst().payload()).contains("200 OK");
+            assertThat(sends.getFirst().payload()).contains("uuid:e2e::upnp:rootdevice");
+            core.close();
+        }
+
+        @Test
+        void ssdpAllMatchesRegisteredIdentity() throws Exception {
+            var core = newCore();
+            var sends = captureSink(core);
+            core.registerDevice(identity("upnp:rootdevice", "uuid:e2e::upnp:rootdevice"));
+
+            core.processMessage(searchFrom("ssdp:all", new InetSocketAddress("192.168.5.7", 54321)));
+
+            assertThat(sends).hasSize(1);
+            core.close();
+        }
+
+        @Test
+        void usnMatchesRegisteredIdentity() throws Exception {
+            var core = newCore();
+            var sends = captureSink(core);
+            core.registerDevice(identity("upnp:rootdevice", "uuid:e2e::upnp:rootdevice"));
+
+            core.processMessage(searchFrom("uuid:e2e::upnp:rootdevice",
+                    new InetSocketAddress("192.168.5.7", 54321)));
+
+            assertThat(sends).hasSize(1);
+            core.close();
+        }
+
+        @Test
+        void unmatchedSearchGetsNoResponse() throws Exception {
+            var core = newCore();
+            var sends = captureSink(core);
+            core.registerDevice(identity("upnp:rootdevice", "uuid:e2e::upnp:rootdevice"));
+
+            core.processMessage(searchFrom("urn:schemas-upnp-org:device:MediaServer:1",
+                    new InetSocketAddress("192.168.5.7", 54321)));
+
+            assertThat(sends).isEmpty();
+            core.close();
+        }
+
+        @Test
+        void noRegisteredIdentitiesMeansNoResponse() throws Exception {
+            var core = newCore();
+            var sends = captureSink(core);
+
+            core.processMessage(searchFrom("ssdp:all", new InetSocketAddress("192.168.5.7", 54321)));
+
+            assertThat(sends).isEmpty();
+            core.close();
+        }
+
+        @Test
+        void closeClearsIdentitiesWithoutChannel() throws Exception {
+            var core = newCore();
+            core.registerDevice(identity("upnp:rootdevice", "uuid:e2e::upnp:rootdevice"));
+            assertThat(core.registeredDevices()).hasSize(1);
+
+            core.close();
+
+            assertThat(core.registeredDevices()).isEmpty();
+            assertThat(core.getDeviceCache()).isEmpty();
+        }
+
+        @Test
+        void unregisterStopsResponses() throws Exception {
+            var core = newCore();
+            var sends = captureSink(core);
+            core.registerDevice(identity("upnp:rootdevice", "uuid:e2e::upnp:rootdevice"));
+            core.unregisterDevice("uuid:e2e::upnp:rootdevice");
+
+            core.processMessage(searchFrom("upnp:rootdevice",
+                    new InetSocketAddress("192.168.5.7", 54321)));
+
+            assertThat(sends).isEmpty();
+            core.close();
+        }
+
+        @Test
+        void ttlAndInterfaceValidation() {
+            assertThatThrownBy(() -> SsdpService.forManagedChannel(null, 4))
+                    .isInstanceOf(NullPointerException.class);
+            assertThatThrownBy(() -> SsdpService.forManagedChannel(iface(), 0))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> SsdpService.forManagedChannel(iface(), 256))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }

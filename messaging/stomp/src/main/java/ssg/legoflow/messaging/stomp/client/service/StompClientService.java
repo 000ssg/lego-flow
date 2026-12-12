@@ -87,9 +87,13 @@ public final class StompClientService extends AbstractService<ByteBuffer, ByteBu
                 throw new IOException("STOMP connection timeout: " + host + ":" + port);
             }
 
-            // 6. Create client with transport and trigger STOMP connect
+            // 6. Create client with transport and trigger STOMP connect —
+            // bounded handshake so a silent/dead broker fails the connect
+            // instead of hanging the caller (timeoutMs bounds the TCP latch;
+            // the protocol budget is the client default, 30 s).
             this.client = new StompClient(transport);
-            var connectedFrame = client.connect("/", login, passcode, 10000, 10000);
+            var connectedFrame = client.connect("/", login, passcode, 10000, 10000,
+                    StompClient.DEFAULT_CONNECT_TIMEOUT_MS);
 
             LOG.info("STOMP client connected to {}:{}", host, port);
         } catch (IOException e) {

@@ -36,10 +36,12 @@ class SshClientServiceTest {
     }
 
     @Test
-    void testChannelHandlerCanBeCreated() {
+    void testChannelHandlerBeforeConnectFailsFast() {
+        // The wired handler (pipeline-backed) is created during doConnect;
+        // asking for it before connect is a programming error.
         var service = SshClientService.builder("localhost", 22).build();
-        var handler = service.createChannelHandler();
-        assertThat(handler).isNotNull();
+        assertThatThrownBy(service::createChannelHandler)
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

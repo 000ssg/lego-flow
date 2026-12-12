@@ -12,7 +12,13 @@ class SmtpClientUnitTest {
 
     @Test
     void testClientRejectsNullConfig() {
-        assertThatThrownBy(() -> new SmtpClient(null))
+        assertThatThrownBy(() -> new SmtpClient((SmtpClientConfig) null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void testClientRejectsNullConnection() {
+        assertThatThrownBy(() -> new SmtpClient((SmtpConnection) null))
                 .isInstanceOf(NullPointerException.class);
     }
 

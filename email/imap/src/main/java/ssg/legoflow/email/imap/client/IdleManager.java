@@ -14,6 +14,14 @@ import java.util.function.Consumer;
  * re-issues IDLE after the configured timeout or when a notification
  * is received. Runs on a virtual thread.
  *
+ * <p>IDLE accommodation (RFC 2177, enforce_dpdf Phase 13): the
+ * notification wait is legitimately long, so the connection's read
+ * bound is raised to unbounded for the duration of the wait — the
+ * {@code idleTimeoutMillis} timer (not the socket read timeout) is the
+ * active bound — and restored on exit. Previously a silent mailbox
+ * tripped the 30 s read timeout, and the loop died after 30 s of
+ * silence instead of idling until the configured timeout.
+ *
  * @since 0.1.0
  */
 public final class IdleManager implements AutoCloseable {
@@ -75,31 +83,42 @@ public final class IdleManager implements AutoCloseable {
                     break;
                 }
 
-                // Wait for notifications or timeout
-                long start = System.currentTimeMillis();
-                while (running && (System.currentTimeMillis() - start) < idleTimeoutMillis) {
-                    ImapResponse response = connection.readResponse();
-                    if (response == null) {
-                        running = false;
-                        break;
+                // IDLE accommodation: the wait below can legitimately be
+                // long (idleTimeoutMillis) — disable the connection's
+                // silence bound for the duration and restore it on exit,
+                // so a quiet mailbox does not look like a dead peer.
+                long previousReadWaitMs = connection.readWaitMs();
+                connection.setReadWaitMs(0);
+                try {
+                    // Wait for notifications or timeout
+                    long start = System.currentTimeMillis();
+                    while (running && (System.currentTimeMillis() - start) < idleTimeoutMillis) {
+                        ImapResponse response = connection.readResponse();
+                        if (response == null) {
+                            running = false;
+                            break;
+                        }
+                        if (response.isTagged()) {
+                            // IDLE completed (the server may force-terminate
+                            // after 29 min, RFC 2177 §3 — the loop re-issues)
+                            break;
+                        }
+                        if (response.isUntagged()) {
+                            notificationHandler.accept(response);
+                        }
                     }
-                    if (response.isTagged()) {
-                        // IDLE completed
-                        break;
-                    }
-                    if (response.isUntagged()) {
-                        notificationHandler.accept(response);
-                    }
-                }
 
-                // Send DONE to exit IDLE
-                if (running) {
-                    connection.sendLine("DONE");
-                    // Read tagged OK
-                    ImapResponse doneResp = connection.readResponse();
-                    if (doneResp != null && doneResp.isTagged()) {
-                        LOG.debug("IDLE cycle completed: {}", doneResp);
+                    // Send DONE to exit IDLE
+                    if (running) {
+                        connection.sendLine("DONE");
+                        // Read tagged OK
+                        ImapResponse doneResp = connection.readResponse();
+                        if (doneResp != null && doneResp.isTagged()) {
+                            LOG.debug("IDLE cycle completed: {}", doneResp);
+                        }
                     }
+                } finally {
+                    connection.setReadWaitMs(previousReadWaitMs);
                 }
 
             } catch (IOException e) {

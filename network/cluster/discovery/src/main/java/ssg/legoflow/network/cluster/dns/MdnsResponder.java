@@ -165,7 +165,8 @@ public final class MdnsResponder implements AutoCloseable {
                 try {
                     DnsMessage message = MdnsPacketCodec.decode(data);
                     if (!message.header().qr()) {
-                        handleQuery(message, packet.getAddress());
+                        handleQuery(message, new java.net.InetSocketAddress(
+                                packet.getAddress(), packet.getPort()));
                     }
                 } catch (IllegalArgumentException e) {
                     LOG.trace("Skipping invalid mDNS packet: {}", e.getMessage());
@@ -179,7 +180,7 @@ public final class MdnsResponder implements AutoCloseable {
         }
     }
 
-    private void handleQuery(DnsMessage query, InetAddress sender) {
+    private void handleQuery(DnsMessage query, java.net.InetSocketAddress sender) {
         for (DnsQuestion question : query.questions()) {
             String name = question.name().toCanonical();
             RecordType type = question.type();
@@ -201,8 +202,11 @@ public final class MdnsResponder implements AutoCloseable {
                 }
             }
 
-            // Check if query is for our hostname (A record)
-            String hostname = (serviceRecord.targetHostname() + "." + serviceRecord.domain() + ".")
+            // Check if query is for our hostname (A record). No trailing
+            // dot: question names are compared in canonical form
+            // (DnsName.toCanonical() lowercases and strips the root label),
+            // so a trailing dot here made this branch unreachable.
+            String hostname = (serviceRecord.targetHostname() + "." + serviceRecord.domain())
                     .toLowerCase(java.util.Locale.ROOT);
             if (name.equals(hostname) && (type == RecordType.A || type == RecordType.ANY)) {
                 matches = true;
@@ -215,12 +219,17 @@ public final class MdnsResponder implements AutoCloseable {
         }
     }
 
-    private void respondToQuery(int transactionId, InetAddress sender) {
+    private void respondToQuery(int transactionId, java.net.InetSocketAddress sender) {
         try {
             DnsMessage response = DnsSdRecordBuilder.buildResponse(serviceRecord, transactionId);
             byte[] data = MdnsPacketCodec.encode(response);
 
-            DatagramPacket packet = new DatagramPacket(data, data.length, sender, MdnsPacketCodec.MDNS_PORT);
+            // Reply to the query source's address AND port (RFC 6762:
+            // a unicast query gets a unicast reply to the requester).
+            // The old code always answered on port 5353, so a request
+            // from a client's ephemeral port was never answered.
+            DatagramPacket packet = new DatagramPacket(
+                    data, data.length, sender.getAddress(), sender.getPort());
             socket.send(packet);
         } catch (Exception e) {
             LOG.warn("Failed to respond to mDNS query: {}", e.getMessage());

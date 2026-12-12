@@ -22,6 +22,19 @@ public record ExtendedRequest(
     /** APPLICATION tag number for ExtendedRequest. */
     public static final int TAG = 23;
 
+    // Content-based equality (record default compares byte[] by reference)
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof ExtendedRequest e
+                && requestName.equals(e.requestName)
+                && java.util.Arrays.equals(requestValue, e.requestValue);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(requestName, java.util.Arrays.hashCode(requestValue));
+    }
+
     /** StartTLS extended operation OID. */
     public static final String START_TLS_OID = "1.3.6.1.4.1.1466.20037";
 

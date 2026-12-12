@@ -89,4 +89,4 @@ Client issues DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN sequences. Sessions tracked via
 ## Related Documentation
 
 - [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)

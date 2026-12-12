@@ -1,6 +1,6 @@
 # network / terminals / base — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -74,5 +74,6 @@ CSI parameters use `-1` as an internal sentinel for "not specified". When parame
 - `EscapeParserTest` — CSI parsing, subparams, OSC, DCS
 - `CSIParamsTest` — parameters, sentinels, subparams
 - `KeyTranslatorTest` — key → escape sequence translation
+- `TerminalsBaseCoverageTest` — value-object contracts (TermAttr/Character/Cursor equals/hashCode/toString/clone), KeyTranslator keypad + control-key tables, small accessor branches
 
-Total tests: ~83
+Total tests: 176

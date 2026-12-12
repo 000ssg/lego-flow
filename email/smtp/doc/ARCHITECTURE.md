@@ -16,8 +16,8 @@ graph TD
     L2["SASL Authentication<br/>(PLAIN, LOGIN, CRAM-MD5, XOAUTH2)"]
     L3["ESMTP Extension Negotiation<br/>(EHLO parsing, capability detection,<br/>SIZE, 8BITMIME, PIPELINING, CHUNKING, DSN)"]
     L4["Protocol Codec<br/>(command/reply text encoding, dot-stuffing,<br/>enhanced status codes, BDAT framing)"]
-    L5["TLS Layer<br/>(STARTTLS upgrade, implicit TLS,<br/>SSLContext, certificate handling)"]
-    L6["service module (TCP)<br/>(virtual threads, socket I/O)"]
+    L5["SmtpTransport byte seam<br/>(direct-socket branch: socket streams incl. in-path<br/>STARTTLS/IMPLICIT; service branch: PipelineSmtpTransport)"]
+    L6["service module<br/>(SelectableChannelManager, DataChannel,<br/>SslByteFilter, virtual threads)"]
     L7["blocks module<br/>(DP&lt;I,O&gt;, DF&lt;T&gt;, Context, State, Statistics)"]
 
     L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7
@@ -118,15 +118,15 @@ graph LR
 
 ```mermaid
 graph TD
-    SS["SmtpServer<br/>(ServerSocket, accept loop)"]
-    VT["Virtual Thread Pool<br/>(Executors.newVirtualThreadPerTaskExecutor)"]
+    SS["SmtpServer<br/>(direct-socket acceptor +<br/>branch-neutral handleConnection seam)"]
+    VT["Virtual threads<br/>(smtp-accept + one per session)"]
     SN["SmtpSession<br/>(per-connection state machine)"]
     SH["SmtpHandler<br/>(pluggable delivery policy)"]
     MS["MessageStore<br/>(pluggable persistence)"]
     RC["RelayConfig<br/>(sender/recipient/domain restrictions)"]
     ME["MailEnvelope<br/>(sender + recipients + data + params)"]
 
-    SS -->|"accept()"| VT
+    SS -->|"accept loop"| VT
     VT -->|"one thread per client"| SN
     SN -->|"acceptSender/Recipient/Message"| SH
     SN -->|"store(envelope)"| MS
@@ -136,7 +136,9 @@ graph TD
 
 ### Design Decisions
 
-- **Virtual threads**: One virtual thread per client connection via `Executors.newVirtualThreadPerTaskExecutor()`. Simplifies session code as straight-line blocking I/O.
+- **Virtual threads**: The accept loop runs on a dedicated virtual thread (`smtp-accept`) and `serve()` spawns one session virtual thread per connection (`smtp-session-N`). Straight-line blocking I/O per session; no executor pool.
+- **Branch-neutral serve seam**: `handleConnection(SmtpTransport, sessionReadWaitMs[, onSessionEnd])` builds the stream-based session, tracks it, and spawns its virtual thread — the direct-socket accept loop and the DP/DF service branch's channel handler both call it, so the session code is written once (see [Transport Branches](#transport-branches)).
+- **Bounded session reads**: the direct-socket branch sets a 600 s session SO_TIMEOUT (`SESSION_SO_TIMEOUT_MS`) and the service branch caps the adapter read at `sessionReadWait` (default 600 s) — a silent client fails the read at the bound instead of pinning the session thread.
 - **Pluggable handler**: `SmtpHandler` interface with default methods for sender/recipient/message acceptance and authentication. Factory methods: `acceptAll()`, `forDomains(...)`.
 - **Pluggable store**: `MessageStore` interface decouples message persistence from protocol handling. `InMemoryMessageStore` provided for testing; production implementations can persist to disk or forward to another MTA.
 - **Relay config**: `RelayConfig` with builder pattern controls allowed senders, recipient domains, auth requirements, and message size limits.
@@ -160,6 +162,7 @@ graph TD
 ### Client Design
 
 - **Two-level API**: `SmtpClient` for multiple transactions on one connection; `MessageSubmission` for fire-and-forget single sends.
+- **Two attachment paths**: the direct-socket branch's `SmtpClient.connect()` opens a `Socket` (or an `SSLSocketFactory` socket for IMPLICIT) and runs the setup sequence; the service branch constructs `new SmtpClient(new SmtpConnection(transport, config))` over a `PipelineSmtpTransport` — the same greeting -> EHLO -> optional AUTH handshake runs once, over whichever byte path is attached.
 - **Connection lifecycle**: `SmtpConnection` handles the full setup sequence (TCP -> greeting -> EHLO -> optional STARTTLS -> optional AUTH). After setup, the connection is reusable for multiple MAIL transactions.
 - **Builder config**: `SmtpClientConfig.Builder` with fluent API for host, port, TLS mode, credentials, timeouts, and pipelining flag.
 - **Auto-mechanism selection**: When no auth mechanism is explicitly configured, `SmtpConnection` picks the strongest available from the server's EHLO response (CRAM-MD5 > PLAIN > LOGIN).
@@ -198,6 +201,76 @@ DSN messages are multipart/report MIME messages (RFC 3464) with three parts:
 2. Machine-readable delivery status (`message/delivery-status`)
 3. Original message or headers (`message/rfc822` or `text/rfc822-headers`)
 
+## Transport Branches
+
+Both transport branches share one protocol core; only the byte path differs
+(D-28: keep both).
+
+```mermaid
+graph TD
+    subgraph Shared["Shared protocol core"]
+        RC["SmtpClient / SmtpConnection<br/>(client core, stream-based)"]
+        SSN["SmtpSession state machine<br/>+ SmtpHandler + MessageStore<br/>(server core, stream-based)"]
+    end
+
+    subgraph Socket["Direct-socket branch (high-rate)"]
+        SC["SmtpClient.connect<br/>(blocking Socket)"]
+        SRV["SmtpServer<br/>(own acceptor + vthread per session)"]
+        TLS["In-path TLS<br/>(mid-stream STARTTLS swap, IMPLICIT)"]
+    end
+
+    subgraph Service["DP/DF/service branch (unified default)"]
+        CS["SmtpClientService"]
+        SRV2["SmtpServerService"]
+        PRT["PipelineSmtpTransport<br/>(DataChannel ring)"]
+        SEL["SelectableChannelManager<br/>(selector drives the channel)"]
+    end
+
+    SC -->|"socket streams"| RC
+    TLS -.->|"socket swap"| RC
+    CS -->|"TcpDataChannel"| PRT
+    PRT --> RC
+    SEL --> PRT
+    SRV -->|"handleConnection(transport, sessionReadWait[, onSessionEnd])"| SSN
+    SRV2 -->|"handleConnection(transport, sessionReadWait, onSessionEnd)"| SSN
+    SEL -->|"per-client ring"| SRV2
+```
+
+- **One core, two byte paths** — the `SmtpClient`/`SmtpConnection` client
+  core and the `SmtpSession`/`SmtpHandler`/`MessageStore` server core are
+  shared; the socket branch feeds them socket-stream bytes, the service
+  branch feeds them manager-driven channel reads. Protocol logic is never
+  duplicated per branch.
+- **Design B** — unlike the redis/pg/mysql modules (whose socket field was
+  cleanly removable because TLS was an out-of-band gap in both branches),
+  smtp's socket branch keeps REAL in-path TLS: the mid-stream STARTTLS
+  socket swap and IMPLICIT. The socket field therefore stays and the seam
+  is at the STREAM level — the service branch passes streams built on
+  `SmtpTransport`, the socket branch passes socket streams.
+- **TLS nuance (R-4)** — the service branch is plaintext-only: the
+  mid-stream upgrade is the socket branch's in-path shape, not the
+  whole-channel TLS data filter used elsewhere; the service-branch server
+  never advertises STARTTLS (a documented gap, not a regression).
+- **`SmtpServer.handleConnection(SmtpTransport, sessionReadWaitMs[,
+  onSessionEnd])`** is the branch-neutral serve seam: it builds the
+  stream-based session, tracks it, and runs the command loop on a virtual
+  thread the seam spawns. The `onSessionEnd` callback exists because a
+  QUIT makes the session close the channel it owns, and the channel
+  manager never dispatches `onDisconnect` for a self-closed channel.
+- **Bounded reads on both branches, same bound** — a silent peer is not
+  EOF: `SmtpTransportStreamAdapter` retries until its cap, then fails with
+  `SocketTimeoutException`; `-1` only when the peer is closed and drained.
+  Socket client 60 s / service client `readTimeout` (default 60 s); socket
+  session 600 s (`SESSION_SO_TIMEOUT_MS`) / service session
+  `sessionReadWait` (default 600 s).
+- **BDAT reads share the line reader** — command lines and BDAT chunk
+  reads go through one shared byte source (`SmtpSession.LineReader`) so a
+  buffered line fill can never strand a chunk's bytes.
+- **`SmtpTransport` SPI** — `PipelineSmtpTransport` (DataChannel),
+  `InMemorySmtpTransport` (in-memory pair); `SmtpTransportStreamAdapter`
+  is the bounded stream view. The socket branch needs no wrapper: nothing
+  in it consumes the SPI.
+
 ## Thread Safety
 
 - **SmtpServer**: `AtomicBoolean` for running state, `AtomicInteger` for connection count, `ConcurrentHashMap` for session tracking.
@@ -208,4 +281,4 @@ DSN messages are multipart/report MIME messages (RFC 3464) with three parts:
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-08

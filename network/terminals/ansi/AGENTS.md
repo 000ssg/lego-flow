@@ -1,6 +1,6 @@
 # network / terminals / ansi — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -16,4 +16,4 @@ ANSI X3.64 standard terminal. Extends VT100 but filters out DEC private modes (E
 - Test that DEC private modes are ignored
 - Test standard ANSI sequences still work
 
-Total tests: 6
+Total tests: 40

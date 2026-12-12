@@ -44,6 +44,26 @@
 **Test files**: 22 test classes with 319 test methods
 **Packages**: transport, kex, cipher, mac, compression, hostkey, auth, connection, client, server, sftp, scp, demo
 
+## SSH Interop Full Matrix (2026-12-04)
+
+### Request
+
+Run the complete SSH client/server interop matrix (lego-flow, OpenSSH 8.9p1, Apache MINA sshd 2.14.0) in all directions; fix every lego-flow-side bug found; deliver the compatibility matrix.
+
+### Fixed in this round
+
+- **AES-CTR counter reset** (`BaseCtr`): SunJCE `doFinal()` resets the CTR counter, so a long-lived `Cipher` re-encrypted every packet after the first with counter 0. Now every encrypt/decrypt re-inits the engine from the explicitly tracked counter (low 64 bits — the OpenSSL EVP convention OpenSSH and MINA use). `decrypt(empty)` returns an empty array, never null (16-byte legacy packets have an empty "rest" half).
+- **Legacy-mode packet sizing probe** (`SshTransportCodec.headerPacketLength`): the first 4 bytes of a legacy packet are ciphertext; the probe cipher must start at the live decode cipher's CURRENT counter (`BaseCtr.currentIv()`), not the base IV — the old counter-0 probe garbled every legacy packet after the first.
+- **Client config ignored**: `SshClient.connect()` built KEXINIT from a hardcoded `defaultKexInit()`, silently ignoring pinned ciphers/MACs/kex from `SshClientConfig`. Now `KexInit.clientKexInit(...)` wires the configured lists.
+- **Client advertised unverifiable host keys**: the default host-key list included ECDSA, which `HostKeyAlgorithm.create()` cannot verify → "Unsupported host key algorithm" the moment a server picked ECDSA. Defaults now honestly list ssh-ed25519, rsa-sha2-512, rsa-sha2-256.
+- All temporary interop diagnostics removed from `SshTransport`/`SshTransportCodec`/`ChaCha20Poly1305`.
+
+### Verification
+
+- Full 48-cell interop matrix green on the final build: OpenSSH client → lego server (9), lego client → OpenSSH server (13), lego client → MINA server (9), lego client → lego server (9), MINA client → lego server (7), OpenSSH client → lego server with rsa-sha2-256 host key (1)
+- `mvn test -pl network/ssh`: **861 tests, 0 failures, 0 errors, 0 skipped** (includes `SshOpenSshClientInteropTest` 30/30 against the live OpenSSH 8.9p1 container)
+- Freeze entries FREEZE-F10..F13 in `doc/plans/claude-fixes/WIP.md`; `FINDINGS.md` re-baselined as the verified-fix registry
+
 ### Test Coverage
 
 - Transport: 60 tests (version, message types, codec, packets)
@@ -59,3 +79,79 @@
 - SFTP: 42 tests (packet types, status codes, file attributes, codec)
 - SCP: 7 tests (server sink/source, file I/O)
 - **Total: 319 tests, all passing**
+
+## Interop CI Scope + Doc Hygiene (2026-12-04)
+
+### Requirements
+- CI must cover lego-flow as client AND server against OpenSSH and MINA
+  (4 cells in the `ssh-interop` job); all other SSH combinations are
+  documented local-only periodic verification
+- Remove cycling-era tracking/analysis docs (conflicting claims, retracted
+  formulae) so only the current-state registry remains
+
+### Design Decisions
+- Cell 1 = this module's `SshOpenSshClientInteropTest` (30 tests,
+  assumption-gated), run by the `ssh-interop` CI job via
+  `./gradlew :network:ssh:test --tests "ssg.legoflow.ssh.SshOpenSshClientInteropTest"`
+- Cells 2-4 live in `interop-tests` (tag `interop-ssh`): OpenSSH CLI → lego
+  (pubkey, in-process server, port 0), lego → MINA (in-process), MINA → lego
+  (in-process)
+- Local-only: MINA↔OpenSSH (`SshOpenSShInteropTest` 21 + `SshAesGcmInteropTest`
+  1, both now assumption-gated), lego↔lego (in-process unit tests), 48-cell
+  matrix (`interop-tests/scripts/ssh-interop.sh`)
+- Deleted 10 cycling-era artifacts: REVIEW_DECISIONS.md,
+  SSH-REVIEW-DECISIONS.md, SSH_IMPLEMENTATION_ANALYSIS.md,
+  SSH_INTEROP_FAILURE_ANALYSIS.md, SSH_INTEROP_TEST_REPORT.md, WIP.md (root —
+  contained retracted 384-byte-padding and be32-GCM-nonce claims),
+  doc/MINA_CHACHA20_INTEROP_NOTES.md, doc/SSH_CHACHA20_INTEROP_FAILURE.md,
+  doc/WHY_REFERENCE_IMPLEMENTATIONS_WERE_REQUIRED.md, and the leaked
+  org/apache/sshd/common/signature/BuiltinSignatures.class
+- AGENTS.md updated: interop scope, freeze-registry pointer
+  (canonical registry `FINDINGS.md` + FREEZE registry in
+  `doc/plans/claude-fixes/WIP.md`), test count 874
+
+### Verification
+- `./gradlew :network:ssh:test` — 874 tests, 0 failures (cell 1 skipped
+  locally without the docker sshd; runs in CI where the container is up)
+- `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh`
+  — cells 2-4: 13/13 PASS
+
+---
+
+## 2026-12-08: CI run 130048558049 fix (WIP.md D-33) — idempotent service-branch teardown, 60 s eval exchange deadline, suite isolated from the per-platform CI matrix
+
+### Context
+CI run 130048558049 (macos-latest) failed `SshClientServiceEndToEndTest.
+testServiceBranchConnectsAuthenticatesAndExecs` with a
+`StateTransitionException` — a GENUINE RACE, not a load stall:
+`SshClientChannelHandler.onDisconnect` (selector thread) auto-disconnects
+the service, and an explicit `disconnect()` closes the very channel whose
+death triggers the handler, so both threads pass the `isConnected()`
+TOCTOU guard and race to `transitionTo(STOPPED)`; the loser throws
+(STOPPED → STOPPED). Load only flips which thread wins. Additionally
+`TransportEvaluationTest.evalSocketBranch/evalServiceBranch` exhausted
+their 15 s per-exchange deadline under whole-JVM stalls, and the ssh
+suite kept flaking the per-platform full-graph `--parallel` runs.
+
+### Change
+- **`SshClientService`** — idempotent teardown: a one-shot `AtomicBoolean`
+  claim at the top of `doDisconnect`; the racing disconnect is a no-op,
+  not an exception (STOPPED is terminal in the state machine, so the
+  claim cannot strand a second lifecycle; every other invalid transition
+  still throws). The same claim was applied to `SshService` (legacy).
+- **`TransportEvaluationTest`** — per-exchange deadline 15 s → 60 s
+  (`EXCHANGE_DEADLINE_MS`) — a hang detector, not a rate limiter; the
+  class-level `@Timeout(300)` still catches a genuinely hung exchange.
+- **CI** — `:lego-flow-ssh:test` is excluded from the per-platform
+  matrix (`-x`, the suite is a duration outlier and flaked under the
+  full-graph `--parallel` load) and runs per-PR in the dedicated
+  `ssh-tests` job (single ubuntu runner, the shape of the
+  `protocol-tests` jobs — in parallel with the matrix, so it adds no wall
+  time; no separate schedule). Cross-platform ssh is covered by the
+  opt-in `ssh-interop` job.
+
+### Verification
+- `./gradlew :lego-flow-ssh:test` — 872 tests, 0 failures (33 skips =
+  OpenSSH interop, no local sshd)
+
+See WIP.md D-33.

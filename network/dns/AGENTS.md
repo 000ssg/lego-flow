@@ -1,6 +1,6 @@
 # network / dns — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -18,6 +18,8 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 - `AuthoritativeZone` — zone with SOA, record storage indexed by name+type, wildcard lookup, CNAME chasing
 - `ZoneFile` — BIND-format zone file parser ($ORIGIN, $TTL, multi-line parentheses)
 - `DnsClient` — UDP-first client with TCP fallback on truncation; sync + async
+- `DnsClientService` — DP/DF/service branch client: manager-driven bound UDP channel + TC→TCP fallback over `PipelineByteTransport`
+- `DnsServerService` — DP/DF/service branch server: manager-driven bound UDP + accept path, per-connection `PipelineByteTransport` into the shared `DnsServer` core
 - `DnsLookup` — high-level convenience: resolveA, resolveAAAA, lookupMx, lookupSrv, lookupTxt, reverseLookup
 - `DnsResolver` — resolver interface with `StubResolver` (forwarding+caching) and `RecursiveResolver` (iterative from root hints)
 - `DnsCache` — TTL-based cache with ConcurrentHashMap, automatic expiry, TTL adjustment on read
@@ -31,11 +33,12 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 | `protocol` | Wire format: `DnsMessage`, `DnsHeader` (12-byte record), `DnsName` (case-insensitive, compression-aware), `DnsRecord`, `DnsQuestion`, `DnsCodec` (encode/decode with name compression), `RecordType` (19 types), `RecordClass`, `OpCode`, `ResponseCode`, `DnsFormatException` |
 | `rdata` | Typed RDATA: `RData` sealed interface + `ARecord`, `AaaaRecord`, `NsRecord`, `CnameRecord`, `PtrRecord`, `MxRecord`, `SoaRecord`, `TxtRecord`, `SrvRecord`, `NaptrRecord`, `CaaRecord`, `OptRecord` (EDNS0), `DnskeyRecord`, `RrsigRecord`, `DsRecord`, `NsecRecord`, `Nsec3Record`, `Nsec3ParamRecord`, `RawRData` |
 | `rdata.dnssec` | DNSSEC utilities: `DnssecValidator` (RRSIG + DS verification), `TypeBitMaps` (NSEC/NSEC3 bitmap encode/decode) |
-| `server` | DNS server: `DnsServer` (UDP+TCP dual transport, virtual threads), `DnsHandler` (functional query handler), `AuthoritativeZone` (zone storage, lookup, wildcard, CNAME, NXDOMAIN), `ZoneFile` (BIND zone parser) |
+| `server` | DNS server: `DnsServer` (UDP+TCP dual transport, virtual threads), `DnsServerService`/`DnsServerServiceHandler` (DP/DF/service branch), `DnsHandler` (functional query handler), `AuthoritativeZone` (zone storage, lookup, wildcard, CNAME, NXDOMAIN), `ZoneFile` (BIND zone parser) |
 | `resolver` | Resolvers: `DnsResolver` interface, `StubResolver` (forwarding with caching), `RecursiveResolver` (iterative from root hints, referral following), `DnsCache` (TTL-based, thread-safe) |
-| `client` | Client: `DnsClient` (UDP-first with TCP fallback, sync+async), `DnsLookup` (high-level A/AAAA/MX/SRV/TXT/PTR convenience) |
+| `client` | Client: `DnsClient` (UDP-first with TCP fallback, sync+async), `DnsClientService` (DP/DF/service branch), `DnsLookup` (high-level A/AAAA/MX/SRV/TXT/PTR convenience) |
 | `transport` | Transport layers: `UdpTransport` (RFC 1035), `TcpTransport` (2-byte length prefix), `DohTransport` (RFC 8484, POST+GET), `DotTransport` (RFC 7858, TLS on port 853) |
-| `demo` | Demo applications: `DnsServerDemo`, `ZoneManagementDemo` |
+
+Demo applications (`DnsServerDemo`, `ZoneManagementDemo`, `DemoDnsAll`) live in the top-level `demos` module (`ssg.legoflow.network.dns.demo`), not in this module.
 
 ## DNS-Specific Coding Conventions
 
@@ -61,6 +64,19 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - `DnsClient` tries UDP first, falls back to TCP if response has TC (truncation) flag
 - `DohTransport` supports both POST (binary body) and GET (base64url query param)
 - `DotTransport` uses TLS over port 853 with same 2-byte length prefix as TCP
+- **Both branches, one core** — socket branch (`DnsClient`+`DnsServer`) and
+  service branch (`DnsClientService`+`DnsServerService`) answer from the
+  same `DnsServer` core; keep-both decision with measurements in
+  `doc/plans/enforce_dpdf/WIP.md` (D-14). Never re-introduce a
+  protocol-core fork per branch — only the byte source/sink may differ.
+- **Bounded UDP round trip** — `UdpTransport` is non-blocking with a
+  `Selector.select(remaining)` receive loop bounded by a deadline; do not
+  "simplify" it to a blocking `receive` + `SO_TIMEOUT` — on JDK 25 /
+  Darwin 25.6 blocking-mode UDP receive ignores `SO_TIMEOUT` (WIP.md D-13a).
+- **Family-matched UDP channels** — client UDP channels open with the
+  protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
+  legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
+  loopback traffic loses response datagrams on that platform (WIP.md D-13b).
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`
@@ -79,4 +95,45 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - Unit tests for record type enum: value round-trip, unknown type handling
 - All tests use JUnit 5 with AssertJ
 - Parameterized tests for round-trip parsing and enum coverage
-- Test count: 25
+- **Bounded DNS round-trips** — `UdpTransport.send` receives in a loop
+  until the query deadline (selector-driven, non-blocking — see Transport
+  Strategy) and matches the response by transaction ID (RFC 1035 §4.1); a
+  load-delayed datagram must not cost the whole budget in one blocked
+  receive, and a stray datagram is never accepted as the answer.
+  `DnsServer` answers SERVFAIL instead of going silent when query handling
+  fails (CI 128510470262: a macos build timed out on an in-process loopback
+  query).
+- **`DnsServer.start()` bind-pair retry (D-31)** — the UDP bind allocates
+  an ephemeral port, then the TCP bind to that port is not atomic: under
+  parallel load another socket can take the port in the gap (CI
+  129734488109, windows). `start()` retries the whole pair up to 3 times
+  with a fresh kernel-assigned port; the vthreads start only after BOTH
+  binds succeeded, and a final failure rolls back the state (running flag
+  + executor) so `start()` can be retried.
+- **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
+  per-query `QUERY_DEADLINE` is 60 s, not a rate limit: whole-JVM stalls
+  under loaded CI runners exceed 5 s (CI 129734488109) and 30 s (CI
+  130048558049, macos-latest), while the class-level `@Timeout(300)`
+  still catches a genuinely hung exchange. Never "tighten" it back
+  toward the round-trip latency.
+- **A/B transport evaluation** — `TransportEvaluationTest` (tag
+  `transport-eval`) runs the identical workload through both branches and
+  emits greppable `EVAL dns <branch> <metric> <value> <unit>` lines; it
+  asserts correctness + sanity only, never an A/B ordering — the numbers in
+  `doc/plans/enforce_dpdf/WIP.md` are the decision evidence.
+- **D-41 contract suites (2026-12-11)** — 77 tests in 10 suites, all
+  against self-started loopback servers or hand-rolled spec data:
+  `DnsCodecWireRoundTripTest` (17 — DNSKEY/RRSIG/DS/NSEC/NSEC3/NSEC3PARAM/
+  CAA/NAPTR/OPT/ANY round-trips, canonical lowercase encoding, pointer +
+  truncation guards), `DnssecValidatorCryptoTest` (8 — verification
+  against signatures the test HAND-ROLLS per RFC 4035 §6.2, independent
+  of the validator's construction; the canonical-RDATA fix this exposed
+  is a protocol bug — the old code signed the full message),
+  `DnssecValidatorEdgeTest` (5), `RecursiveResolverWireTest` (8),
+  `DnsLookupE2ETest` (7), `ZoneFileParseContentTest` (15 — the inverted
+  SOA guard this exposed: well-formed SOA lines were silently dropped),
+  `AuthoritativeZoneEdgeTest` (6), `RDataEqualityTest` (4),
+  `DnsServerRobustnessTest` (6 — contested-port rollback, SERVFAIL paths,
+  TC→TCP fallback), `UdpTransportStrayDatagramTest` (1). Module line
+  coverage 67.53 → 83.97 % (CI mode), floor 0.83.
+- Test count: 519 (53 files)

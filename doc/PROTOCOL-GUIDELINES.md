@@ -15,12 +15,12 @@ not the protocol layer. The protocol operates on framed, accumulated data — ne
 raw byte streams directly.
 
 ```
-SelectableChannelManager (NIO selector)
-    └── ProcessingThread
-        └── ChannelPipeline
-            ├── TcpDataChannel (service module)
-            ├── FrameCodec (bytes → complete frames)
-            └── ProtocolService (frames → protocol actions)
+- SelectableChannelManager (NIO selector)
+    - ProcessingThread
+        - ChannelPipeline
+            - TcpDataChannel (service module)
+            - FrameCodec (bytes → complete frames)
+            - ProtocolService (frames → protocol actions)
 ```
 
 ### 1.2 Component Responsibilities
@@ -421,10 +421,10 @@ When starting a new protocol implementation, create:
 
 ## Related Documentation
 
-- [AMQP Architecture](messaging/amqp/doc/ARCHITECTURE.md)
-- [AMQP Compliance](messaging/amqp/doc/COMPLIANCE.md)
-- [Root AGENTS.md](AGENTS.md)
-- [Service Module Architecture](service/doc/ARCHITECTURE.md)
+- [AMQP Architecture](../messaging/amqp/doc/ARCHITECTURE.md)
+- [AMQP Compliance](../messaging/amqp/doc/COMPLIANCE.md)
+- [Root AGENTS.md](../AGENTS.md)
+- [Service Module Architecture](../service/doc/ARCHITECTURE.md)
 
 ---
 

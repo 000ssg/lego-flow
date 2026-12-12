@@ -1,7 +1,7 @@
 
 # media — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -36,9 +36,9 @@ lego-flow (root)
 | Module | Test Files |
 |--------|------------|
 | common | 20 |
-| rtsp | 20 |
-| rtp | 9 |
-| sip | 17 |
+| rtsp | 21 |
+| rtp | 10 |
+| sip | 20 |
 
 ## Build Commands
 

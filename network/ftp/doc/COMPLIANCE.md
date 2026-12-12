@@ -7,6 +7,23 @@
 - RFC 3659 — Extensions to FTP
 - RFC 4217 — Securing FTP with TLS
 
+## Transport Branches
+
+The matrix below covers the shared protocol core. Both transport branches
+(direct socket; DP/DF/service on the channel manager's pipeline) drive
+that core and are verified against each other:
+
+- `FtpServiceBranchE2ETest` — cross-branch, both directions +
+  service↔service, passive + active: login, LIST, 256 KiB STOR/RETR
+  round trip, MLSD, DELE, NLST (RFC 959 §4.1/§4.2/§4.3 data channel
+  semantics across the branch boundary).
+- `TransportEvaluationTest` (tag `transport-eval`) — A/B measurement
+  behind the keep-both-branches decision (throughput, p50/p99,
+  threads, heap).
+- The RFC 4217 rows apply to the direct-socket branch's `FtpsHandler`
+  (control-channel upgrade); the service branch serves plain FTP until
+  the mid-stream TLS data filter lands.
+
 ## Compliance Matrix
 
 ### RFC 959 — File Transfer Protocol
@@ -112,11 +129,7 @@
 3. SMNT accepts root mount point only — mounting arbitrary paths is not supported
 
 ## Test Coverage Summary
-- Total compliance tests: 386 (per CLAUDE.md)
+- Total module tests: 542 (36 test classes)
 - Key unit test classes: `FtpProtocolCodecTest`, `FtpCommandTest`, `FtpReplyCodeTest`, `FtpReplyTest`, `FtpCommandHandlerTest`, `FtpSessionTest`, `FtpServerTest`, `FtpClientTest`, `FtpListParserTest`, `MlsdParserTest`, `ActiveDataConnectionTest`, `PassiveDataConnectionTest`, `DataTransferTest`, `InMemoryFileSystemTest`, `LocalFileSystemTest`, `FtpsHandlerTest`
-- Key demo/integration test classes: `ClientServerIntegrationTest`, `FileTransferDemoTest`, `FtpServerDemoTest`, `FtpsIntegrationTest`, `SimpleFtpClientDemoTest`
-- Sections fully covered: RFC 959 commands, Reply codes, Feature negotiation (RFC 2389), IPv6 extensions (RFC 2428), FTP extensions (RFC 3659), FTPS/TLS (RFC 4217)
-
----
-
-**Last Updated**: 2026-06-26
+- Key demo/integration test classes (in the `demos` module): `DemoFtpAllTest`, `ClientServerIntegrationTest`, `FileTransferDemoTest`, `FtpServerDemoTest`, `FtpsIntegrationTest`, `SimpleFtpClientDemoTest`
+- Sections fully covered: RFC 959 commands, Reply codes, Feature negotiation (RFC 2389), IPv6 extensions (RFC 2428), FTP extensions (RFC 3659), FTPS/TLS (RFC 4217), cross-branch E2E (`FtpServiceBranchE2ETest`)

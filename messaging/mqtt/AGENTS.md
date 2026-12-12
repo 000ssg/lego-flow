@@ -1,6 +1,6 @@
 # messaging / mqtt — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -14,6 +14,7 @@ The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscrib
 - `MqttBroker` — broker with client registry, topic tree, session store, message routing, TLS, keep-alive, session expiry
 - `MqttClient` — client with connect, subscribe, publish, auto-reconnect, keep-alive
 - `MqttCodec` — binary codec for all 15 MQTT control packet types with stream-oriented accumulator
+- `MqttTransport` — byte-level transport SPI (extends `ByteTransport`): in-memory, pipeline TCP, TLS, WebSocket implementations
 - `MqttBrokerService` / `MqttClientService` — service-layer wrappers for integration with `service` module
 - `TopicTree` — topic-based routing with wildcard matching (+, #)
 - `MqttSession` — session state: subscriptions, inflight messages, offline queue, expiry
@@ -30,6 +31,9 @@ The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscrib
 | `codec` | Stream-oriented packet codec: fixed header, variable header, payload encode/decode, internal accumulator for TCP stream reassembly |
 | `protocol` | Packet types (15), QoS enum, ReasonCode, MqttProperties, MqttVersion, TopicSubscription, WillMessage |
 | `topic` | Topic tree data structure, wildcard matching (+ single-level, # multi-level), retained message store (`RetainStore`) |
+| `transport` | `MqttTransport` SPI (extends `ByteTransport`): `InMemoryMqttTransport`, `MqttPipelineTransport`, `MqttTlsTransport`, `MqttWebSocketTransport` |
+| `bridge` | `MqttBridge` + `InMemoryMqttBridge` — cross-broker message bridging |
+| `persistence` | `MqttPersistenceAdapter` + `InMemoryPersistenceAdapter` — durable offline queues for persistent sessions |
 
 ## MQTT-Specific Coding Conventions
 
@@ -81,11 +85,11 @@ This pattern is common across Lego Flow protocol codecs that operate over TCP by
 - QoS downgrade tests: broker delivers at min(pub QoS, subscriber max QoS)
 - Keep-alive timeout tests: broker disconnects silent clients after 1.5x interval
 - All tests use loopback transport (no external broker required)
-- Test count: 193
+- Test count: 363
 
 ### MQTT-Specific Testing
 
-**`MqttEventListener`** — fires at `CLIENT_CONNECTED`, `CLIENT_DISCONNECTED`, `SESSION_CREATED`, `SESSION_RESUMED`, `SUBSCRIPTION_ADDED`, `WILL_DELIVERED`. Use `MqttEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, clientId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
+**`MqttEventListener`** — fires at `CLIENT_CONNECTED`, `CLIENT_DISCONNECTED`, `SESSION_CREATED`, `SESSION_RESUMED`, `SUBSCRIPTION_ADDED`, `WILL_DELIVERED`. Use `MqttEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, clientId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
 
-> **General test patterns**: See [../../../doc/AGENTS_test_patterns.md](../../../doc/AGENTS_test_patterns.md)
-> **Protocol accuracy rules**: See [../../../doc/AGENTS_protocol_accuracy.md](../../../doc/AGENTS_protocol_accuracy.md)
+> **General test patterns**: See [../../../doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md)
+> **Protocol accuracy rules**: See [../../../doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md)

@@ -1,5 +1,6 @@
 package ssg.legoflow.ftp.server;
 
+import ssg.legoflow.ftp.data.SocketDataConnectionSource;
 import ssg.legoflow.ftp.protocol.*;
 import ssg.legoflow.ftp.security.FtpsHandler;
 import ssg.legoflow.ftp.security.FtpsMode;
@@ -216,42 +217,14 @@ public final class FtpServer implements AutoCloseable {
                     new InputStreamReader(activeSocket.getInputStream(), StandardCharsets.UTF_8));
             OutputStream writer = activeSocket.getOutputStream();
 
-            // Send greeting
-            FtpReply greeting = FtpReply.of(FtpReplyCode.SERVICE_READY, config.serverName() + " ready");
-            FtpProtocolCodec.writeReply(writer, greeting);
+            FtpCommandHandler handler = new FtpCommandHandler(session, fileSystem, authenticator, config,
+                    new SocketDataConnectionSource());
 
-            FtpCommandHandler handler = new FtpCommandHandler(session, fileSystem, authenticator, config);
-
-            // Command loop
-            String line;
-            while (running.get() && (line = reader.readLine()) != null) {
-                if (line.isBlank()) continue;
-
-                String[] parsed = FtpProtocolCodec.decodeCommand(line);
-                String cmdStr = parsed[0];
-                String argument = parsed[1];
-
-                FtpCommand command;
-                try {
-                    command = FtpCommand.parse(cmdStr);
-                } catch (IllegalArgumentException e) {
-                    FtpProtocolCodec.writeReply(writer,
-                            FtpReply.of(FtpReplyCode.SYNTAX_ERROR, "Unknown command: " + cmdStr));
-                    continue;
-                }
-
-                FtpReply reply = handler.handle(command, argument, clientSocket);
-                FtpProtocolCodec.writeReply(writer, reply);
-
-                // Handle data transfer commands
-                if (reply.code() == 150 || reply.code() == 125) {
-                    handleDataCommand(command, argument, handler, clientSocket, writer, session);
-                }
-
-                if (command == FtpCommand.QUIT) {
-                    break;
-                }
-            }
+            // The transport-agnostic control loop (enforce_dpdf 4.4):
+            // greeting, command dispatch, data transfers — the service
+            // branch runs the same loop on pipeline streams.
+            new FtpControlLoop(session, handler, config, reader, writer,
+                    activeSocket.getLocalAddress(), running::get).run();
         } catch (IOException e) {
             if (running.get()) {
                 LOG.debug("Client {} error: {}", clientAddr, e.getMessage());
@@ -260,40 +233,6 @@ public final class FtpServer implements AutoCloseable {
             sessions.remove(clientAddr);
             connectionCount.decrementAndGet();
             LOG.info("Client disconnected: {}", clientAddr);
-        }
-    }
-
-    private void handleDataCommand(FtpCommand command, String argument,
-                                   FtpCommandHandler handler, Socket clientSocket,
-                                   OutputStream writer, FtpSession session) {
-        try {
-            switch (command) {
-                case LIST -> {
-                    String listData = handler.generateListOutput(argument);
-                    handler.performDataTransfer(clientSocket, listData, writer);
-                }
-                case NLST -> {
-                    String nlstData = handler.generateNlstOutput(argument);
-                    handler.performDataTransfer(clientSocket, nlstData, writer);
-                }
-                case MLSD -> {
-                    String mlsdData = handler.generateMlsdOutput(argument);
-                    handler.performDataTransfer(clientSocket, mlsdData, writer);
-                }
-                case RETR -> handler.performRetrieve(clientSocket, argument, writer);
-                case STOR -> handler.performStore(clientSocket, argument, false, writer);
-                case STOU -> handler.performStore(clientSocket, java.util.UUID.randomUUID().toString(), false, writer);
-                case APPE -> handler.performStore(clientSocket, argument, true, writer);
-                default -> { /* no data transfer */ }
-            }
-            FtpProtocolCodec.writeReply(writer,
-                    FtpReply.of(FtpReplyCode.CLOSING_DATA_CONNECTION, "Transfer complete"));
-        } catch (IOException e) {
-            LOG.error("Data transfer error for {}: {}", command, e.getMessage());
-            try {
-                FtpProtocolCodec.writeReply(writer,
-                        FtpReply.of(FtpReplyCode.CONNECTION_CLOSED_TRANSFER_ABORTED, e.getMessage()));
-            } catch (IOException ignored) {}
         }
     }
 

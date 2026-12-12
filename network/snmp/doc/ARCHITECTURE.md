@@ -177,6 +177,59 @@ graph TD
 - Trap/inform listener runs on a separate virtual thread
 - Request IDs and message IDs use atomic counters
 
+## Transport Branches
+
+The protocol logic is a transport-agnostic core with two byte paths (decision
+D-22, keep both — measurements in `doc/plans/enforce_dpdf/WIP.md`):
+
+```mermaid
+graph LR
+    subgraph core ["Protocol core (shared)"]
+        SRP["SnmpRequestProcessor<br/>(processRequest, buildResponse,<br/>buildTrapV2/buildInform, stats)"]
+        SMI["SnmpMessageExchange<br/>(buildRequest, decodeResponse)"]
+        SCN["SnmpCodec (stateless BER)"]
+    end
+
+    subgraph socket ["Direct-socket branch (high-rate alternative)"]
+        AG1["SnmpAgent<br/>(DatagramSocket, virtual threads)"]
+        MG1["SnmpManager<br/>(DatagramSocket, SO_TIMEOUT, retransmit)"]
+    end
+
+    subgraph service ["DP/DF/service branch (unified default)"]
+        AG2["SnmpAgentService<br/>(UdpDataChannel)"]
+        MG2["SnmpManagerService<br/>(UdpDataChannel, msgId -&gt; future,<br/>auxiliary trap channel)"]
+    end
+
+    AG1 --> SRP
+    MG1 --> SMI
+    AG2 --> SRP
+    MG2 --> SMI
+    SRP <--> SCN
+    SMI <--> SCN
+```
+
+- **Agent branch** — `SnmpAgentService` binds an owner-bound `UdpDataChannel`;
+  `SnmpAgentChannelHandler.onDatagram` decodes the packet, runs the request
+  through `SnmpRequestProcessor`, and answers on the same channel — with
+  per-datagram error isolation, parity with the socket branch's per-request
+  virtual threads.
+- **Manager branch** — `SnmpManagerService` opens a family-matched
+  wildcard-ephemeral `UdpDataChannel` (D-13b), sends the encoded request, and
+  parks on `future.get(timeoutMs)`; the in-flight map is keyed by `msgId` and
+  only a matching response completes the future (stray datagrams are never
+  accepted — the ID-match discipline of the socket branch). The bounded
+  round trip relies on the processing-pool `fireDatagram` dispatch (D-9), not
+  on `SO_TIMEOUT` (ignored by blocking NIO UDP on JDK 25/Darwin — D-13a).
+- **Trap listener** — the manager's trap channel sits in the auxiliary
+  channel slot (`registerAuxiliaryChannel`); `SnmpManagerServiceHandler`
+  routes `onDatagram` by channel identity; teardown unregisters the auxiliary
+  before the primary.
+- **Why both survive** — synchronous UDP request/response: the socket branch
+  has zero thread hops and sustained ~2.2x (manager) / ~1.5x (agent)
+  throughput in every run of every metric, with ~0 resource deltas. The
+  service branch is the manager-driven, bounded default with full capability
+  parity (USM state, retransmission budget, trap listener).
+
 ## MIB Tree Design
 
 The MibTree uses `ConcurrentSkipListMap<ObjectIdentifier, SnmpValue>` which provides:
@@ -200,7 +253,7 @@ SnmpCodec is stateless and thread-safe (all static methods). It delegates to the
 | Lego Flow Module | Usage in SNMP |
 |------------------|---------------|
 | `blocks` | DP<I,O> for data processing primitives, Statistics for metrics |
-| `service` | Lifecycle management, virtual thread pools |
+| `service` | Lifecycle management, virtual thread pools; `UdpDataChannel` + `DatagramHandler` for the service-branch byte path; `registerAuxiliaryChannel` for the trap listener slot |
 | `network-common` | BER encoder/decoder, ASN.1 types (Asn1Sequence, Asn1Integer, etc.), ObjectIdentifier with Comparable ordering |
 
 ## Thread Safety Model
@@ -209,16 +262,18 @@ SnmpCodec is stateless and thread-safe (all static methods). It delegates to the
 - `UsmEngine`: ConcurrentHashMap for users, AtomicInteger for counters -- thread-safe
 - `VacmAccessControl`: ConcurrentHashMap + CopyOnWriteArrayList -- thread-safe
 - `MibTree`: ConcurrentSkipListMap -- lock-free concurrent access
+- `SnmpRequestProcessor`: AtomicInteger msgId counter, LongAdder stats — thread-safe, shared by both branches
 - `SnmpAgent`: volatile running flag, virtual threads for request handling
 - `SnmpManager`: volatile fields for user/security state, AtomicInteger counters
+- `SnmpManagerService`: ConcurrentHashMap in-flight map (msgId -> future), cleared on disconnect
 
 ---
 
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

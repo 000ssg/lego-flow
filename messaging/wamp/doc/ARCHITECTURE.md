@@ -19,45 +19,37 @@ This separation ensures that:
 ## Package Structure
 
 ```
-ssg.legoflow.wamp/
-├── core/                          ← transport-agnostic WAMP logic
-│   ├── WampMessage                ← sealed interface + message type records
-│   ├── WampSession                ← session state and lifecycle
-│   ├── router/
-│   │   ├── WampRouter             ← combined Broker + Dealer
-│   │   ├── Broker                 ← pub/sub message routing
-│   │   └── Dealer                 ← RPC call routing
-│   ├── role/
-│   │   ├── Caller                 ← RPC caller role
-│   │   ├── Callee                 ← RPC callee role
-│   │   ├── Publisher              ← pub/sub publisher role
-│   │   └── Subscriber             ← pub/sub subscriber role
-│   ├── realm/
-│   │   ├── Realm                  ← isolated routing domain
-│   │   └── RealmManager           ← realm creation and lookup
-│   └── transport/
-│       └── WampTransport          ← SPI interface (send/receive)
-├── adapter/
-│   └── websocket/                 ← WebSocket transport adapter
-│       ├── WebSocketWampTransport ← WampTransport over WebSocket frames
-│       │                             (bidirectional wiring, onFrame, injectFrame, tryReceive)
-│       ├── WampWebSocketHandler   ← HTTP Upgrade handler; advertises wamp.2.json subprotocol
-│       ├── WebSocketWampService   ← orchestrates WAMP sessions over WebSocket
-│       │                             (HELLO/WELCOME/GOODBYE lifecycle, Broker/Dealer routing,
-│       │                              virtual threads per session)
-│       └── WampWebSocketFilter    ← AbstractDataFilter<ByteBuffer>; ENCODE/DECODE modes
-│                                     for WAMP JSON in WebSocket frames
-└── demo/
-    ├── base/                      ← in-process demos using InMemoryTransport
-    │   ├── InMemoryTransport      ← in-process transport for testing (no HTTP needed)
-    │   ├── MultiRealmDemo         ← realm isolation (overlapping names in separate realms)
-    │   ├── CalculatorServiceDemo  ← RPC with arithmetic procedures and error handling
-    │   └── ChatRoomDemo           ← Pub/Sub fan-out with multiple subscribers
-    └── websocket/                 ← end-to-end WebSocket demos
-        ├── WsRpcDemo              ← RPC over WebSocket transport
-        ├── WsPubSubDemo           ← Pub/Sub with two subscribers over WebSocket
-        └── FullWampServerDemo     ← multi-realm concurrent RPC + Pub/Sub
+- ssg.legoflow.wamp/
+    - core/ — transport-agnostic WAMP logic
+    - WampMessage — sealed interface + message type records
+    - WampSession — session state and lifecycle
+    - router/
+        - WampRouter — combined Broker + Dealer
+        - Broker — pub/sub message routing
+        - Dealer — RPC call routing
+    - role/
+        - Caller — RPC caller role
+        - Callee — RPC callee role
+        - Publisher — pub/sub publisher role
+        - Subscriber — pub/sub subscriber role
+    - realm/
+        - Realm — isolated routing domain
+        - RealmManager — realm creation and lookup
+    - transport/
+        - WampTransport — SPI interface (send/receive)
+    - adapter/
+    - websocket/ — WebSocket transport adapter
+        - WebSocketWampTransport — WampTransport over WebSocket frames
+            (bidirectional wiring, onFrame, injectFrame, tryReceive)
+        - WampWebSocketHandler — HTTP Upgrade handler; advertises wamp.2.json subprotocol
+        - WebSocketWampService — orchestrates WAMP sessions over WebSocket
+            (HELLO/WELCOME/GOODBYE lifecycle, Broker/Dealer routing,
+            virtual threads per session)
+        - WampWebSocketFilter — AbstractDataFilter<ByteBuffer>; ENCODE/DECODE modes
+            for WAMP JSON in WebSocket frames
 ```
+
+Demo applications (in-process and WebSocket) live in the top-level `demos` module (`ssg.legoflow.wamp.demo`), not in this module; `InMemoryTransport` for in-process testing is test-scope (plus a copy in the `demos` module).
 
 ## WampTransport SPI
 
@@ -217,7 +209,7 @@ graph TD
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 

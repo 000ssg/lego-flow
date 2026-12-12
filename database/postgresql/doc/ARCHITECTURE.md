@@ -19,7 +19,7 @@ graph TD
     L5["LISTEN/NOTIFY<br/>(asynchronous pub/sub notifications)"]
     L6["PgCodec<br/>(binary encode/decode for all message types)"]
     L7["PgMessage Hierarchy<br/>(sealed FrontendMessage + BackendMessage records)"]
-    L8["TCP Transport<br/>(java.net.Socket, virtual threads)"]
+    L8["PgTransport byte seam<br/>(socket wrapper / PipelinePgTransport / InMemoryPgTransport)"]
 
     L1 --> L2 --> L3
     L3 --> L4
@@ -225,8 +225,8 @@ graph TD
     EQ --> RES
 ```
 
-- **PgClient**: main entry point with `connect()` factory method; exposes `query()`, `execute()`, `prepare()`, `copyIn()`, `copyOut()`, `listen()`, `notify()`
-- **PgConnection**: manages socket, buffered I/O streams, startup handshake, authentication negotiation (cleartext, MD5, SCRAM-SHA-256)
+- **PgClient**: main entry point with `connect()` factory method; exposes `query()`, `execute()`, `prepare()`, `copyIn()`, `copyOut()`, `listen()`, `notify()`; the shared core both transport branches attach to
+- **PgConnection**: the shared connection core — startup handshake, authentication negotiation (cleartext, MD5, SCRAM-SHA-256), message I/O over the `PgTransport` seam through the bounded stream view (`PgTransportStreamAdapter`)
 - **PgStatement**: wraps a named prepared statement; supports `execute(params)` with automatic Bind/Execute/Sync cycle and `describe()` for parameter/column metadata
 - **PgResult**: typed result accessor with `getString()`, `getInt()`, `getLong()`, `getBoolean()`, `isNull()`, `affectedRows()`, `allRows()`
 - **PgCopyStream**: handles CopyData/CopyDone/CopyFail message exchange for both COPY IN and COPY OUT
@@ -293,9 +293,61 @@ The `PgType` enum maps 22 PostgreSQL type names to their OIDs with size informat
 | Structured | uuid (2950), json (114), jsonb (3802), xml (142) |
 | System | oid (26), void (2278), unknown (705) |
 
+## Transport Branches
+
+Both transport branches attach the same protocol core (`PgConnection` /
+`PgClient` on the client side, `ClientSession` / `QueryExecutor` /
+`InMemoryDatabase` on the server side); only the byte path differs
+(D-26: keep both).
+
+```mermaid
+graph TB
+    subgraph Socket branch "high-rate alternative"
+        SC["PgClient.connect<br/>(blocking SocketChannel)"] -->|"socket-stream PgTransport"| CONN["PgConnection<br/>(handshake + messages)"]
+        SSRV["PgServer<br/>(own acceptor + vthread per session)"] -->|"socket-stream PgTransport"| SESS["ClientSession<br/>(handshake + query loop)"]
+    end
+
+    subgraph Service branch "unified default"
+        SCS["PgClientService"] -->|"TcpDataChannel"| CHT["PgClientChannelHandler"]
+        CHT -->|"onRead chunk → ring"| RT["PipelinePgTransport"]
+        RT -->|"parked stream reader"| CONN2["PgConnection"]
+        RT -->|"onWrite drain"| CHT
+        SSS["PgServerService"] -->|"ServerDataChannel<br/>registered with manager"| SHT["PgServerChannelHandler"]
+        SHT -->|"onRead chunk → ring"| RT2["PipelinePgTransport per client"]
+        RT2 -->|"parked stream reader"| SESS2["ClientSession<br/>on its own virtual thread<br/>(via PgServer.handleConnection seam)"]
+        SESS2 -->|"responses → ring<br/>onWrite drain"| SHT
+    end
+
+    CONN -. same core .- CONN2
+    SESS -. same core .- SESS2
+    CORE[("shared core:<br/>QueryExecutor / InMemoryDatabase /<br/>PgAuthenticator / NotificationManager")] <--> SESS
+    CORE <--> SESS2
+```
+
+- **Service client**: the startup handshake runs in `doConnect` over the
+  parked ring reader — the startup read parks the caller while the
+  selector thread feeds the ring; the auth response flows through the
+  transport's write queue, drained in `onWrite`.
+- **Service server**: per-client state (`PipelinePgTransport` +
+  `ClientSession` on its own virtual thread — the self-contained
+  `PgServer.handleConnection(PgTransport)` construction the socket
+  branch's accept loop runs, minus the self-owned acceptor) is created
+  idempotently from BOTH `onConnect` and first `onRead` (D-16); `onRead`
+  feeds the ring the session parks in; `onDisconnect` closes the ring
+  (parked session read returns EOF, the thread exits).
+- **Evidence**: the OLTP-polling A/B (`TransportEvaluationTest`, tag
+  `transport-eval`) measured the socket branch ≈1.33× (client) / ≈1.67×
+  (server) better in every run of every metric — synchronous
+  request/response with zero thread hops vs selector → ring →
+  parked-reader wake per exchange; the service branch plateaus at
+  ~12 k exchanges/s in both directions. Decision and per-run table:
+  [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+  (D-26).
+
 ## Thread Safety Model
 
 - **PgServer**: uses `CopyOnWriteArrayList` for session tracking, `AtomicInteger` for process ID and secret key generation
+- **Service branch**: `PgServerChannelHandler` keeps per-client state in a `ConcurrentHashMap<DataChannel, ClientState>`; each `PipelinePgTransport` ring is one-writer (`onRead`, the selector thread) / one-reader (the parked session stream read); responses are written through the ring (write-ordering invariant, D-4)
 - **ClientSession**: single-threaded per connection (one virtual thread per client), uses `ConcurrentHashMap` for prepared statement and portal stores
 - **InMemoryDatabase**: `ConcurrentHashMap` for tables, `CopyOnWriteArrayList` for rows within each table
 - **NotificationManager**: `ConcurrentHashMap<String, CopyOnWriteArraySet>` for channel listeners
@@ -306,8 +358,8 @@ The `PgType` enum maps 22 PostgreSQL type names to their OIDs with size informat
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

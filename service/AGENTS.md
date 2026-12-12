@@ -1,6 +1,6 @@
 # service — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -42,6 +42,133 @@ The service module defines a clear contract between the transport layer and prot
 - Partial data in a single read is normal, not an error.
 
 This contract is documented in the Javadoc of `ProcessingThread` (class-level) and `SelectableChannelManager.dispatchKey()`.
+
+## Channel Transports (`channel` package)
+
+Protocol cores plug into the service layer through `ByteTransport`:
+
+- `PipelineByteTransport` — the production TCP transport. Owns no sockets; the
+  `SelectableChannelManager` selector drives the `DataChannel`. Inbound: ring
+  buffer (one writer via `onRead`, one reader via `receiveWithTimeout`).
+  Outbound: `send()` enqueues + re-arms `OP_WRITE`; the drain happens in
+  `onWrite` — **asynchronously**. A one-shot connection that closes right
+  after its final message must call `flush(timeout)` (blocks until the
+  queue is fully written to the socket) before `close()`: `close()` clears
+  the queue and discards unflushed bytes (WIP.md D-12). The drain resolves
+  its transport through the handler's channel→transport map, so the map
+  entry must outlive the flush (flush → remove → close).
+- `InMemoryByteTransport` — connected pair for tests without sockets.
+  `createPair()` uses **four distinct queues** (one per direction); do not
+  re-share a queue between a transport's outbound and the peer's inbound —
+  with async delivery the delivery thread would poll and re-offer the same
+  queue and reorder multi-chunk streams (WIP.md D-5), and the `close()`
+  drain would spin on it forever (WIP.md D-42). Close contract
+  (WIP.md D-41): `close()` delivers **all queued bytes in order before the
+  EOF marker** — it stops the delivery thread (letting the in-flight offer
+  finish), drains the remaining outbound into the peer's inbound, THEN offers
+  the poison pill; an EOF-first ordering truncates the peer's stream. A
+  zero-length `send()` enqueues nothing (an empty buffer on the wire is
+  indistinguishable from the poison pill). The queues are deques so a
+  partial read re-queues its tail at the HEAD — a tail offer delivers the
+  remainder behind later chunks. `close()` skips the drain when it detects
+  the shared-queue wiring (`outbound == peer.inbound`) — there the queued
+  bytes are already in the peer's inbound ahead of the pill, so the drain is
+  a no-op, and running it would poll-and-re-offer the same queue forever
+  (the D-42 guard; guards against any manual two-queue construction). Every
+  protocol module's `InMemory*Transport.createPair()` factory uses the same
+  four-deque wiring — the last twelve (mqtt, service, rtp, rtsp, sip, amqp,
+  stomp, ssh, grpc, http, http3) were migrated in D-42. Regression:
+  `InMemoryByteTransportCloseOrderingTest` (5 of its 7 tests fail on the
+  pre-D-41 code) + `InMemoryByteTransportSharedQueueGuardTest` (D-42).
+- `InMemoryByteHeadBuffer` — the kafka/nats/xmpp base (plain queues, no
+  delivery thread, synchronous `send` → peer inbound). The defining
+  property: a partially-read buffer is **held at the head** of the stream
+  (`headBuffer`, not re-queued) so its remainder drains before any later
+  send — byte-stream order. A zero-length `send()` enqueues nothing —
+  an empty buffer is indistinguishable from the close poison marker
+  (the same D-41 contract as `InMemoryByteTransport`; the guard landed
+  in the D-41 heavy tier, kafka/nats/xmpp audited for deliberate empty
+  sends). Like `InMemoryByteTransport` it is a **full-close** stream: a
+  side that reads the peer's EOF marker is itself closed (its sends drop)
+  — two-direction exchanges must send before either close, the
+  `Socket.close()` shape. Regression: `InMemoryByteHeadBufferTest` (11).
+- `ByteTransportStreamAdapter` — `java.io` stream view of any `ByteTransport`
+  for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
+  `SocketTimeoutException` on timeout-while-open and returns `-1` only once
+  closed — mirrors `SO_TIMEOUT` so stream-based protocol code treats both
+  transport branches identically.
+- `SslByteFilter` — the shared TLS **data filter** (enforce_dpdf R-4,
+  closed in Phase 3.7): a stateful `SSLEngine` wrap/unwrap transform
+  between a byte producer and a byte consumer — TLS as a DF, not a
+  channel type. `encrypt`/`decrypt`/`drainWrap`; partial records
+  accumulate across `decrypt` calls; the handshake is driven by the
+  same read/write events (the HandshakeStatus pump runs inside those
+  calls); completion latched from the wrap/unwrap result — `FINISHED`
+  never appears in `getHandshakeStatus()` on this platform (verified
+  against the JDK 25 javadoc); the engine mode is pinned explicitly
+  (SunJSSE defaults engines to server mode); scratch is sized from the
+  session buffer sizes (16 KiB is too small for TLS 1.3). One instance
+  per connection; every public method is synchronized (the engine is
+  not thread-safe). Failures latch; subsequent calls throw — do not hide.
+- `SslPipelineByteTransport` — `PipelineByteTransport` with the filter
+  at the edges: the ring holds **plaintext**, ciphertext crosses the
+  socket. `send` wraps before enqueueing and throws pre-handshake
+  (application data before the handshake is a programming error);
+  `sendHandshakeOutput` carries the client hello (queueable before the
+  send gate opens); `onRead` unwraps before the ring and queues the
+  engine's handshake output onto the outbound path; `flushHandshake`
+  gates connects on handshake COMPLETION only — it does not wait for
+  the outbound queue to drain: the queued handshake tail (the client's
+  TLS 1.3 `Finished`, queued by `drainWrap` inside `onRead` just before
+  the latch) is written in FIFO order ahead of any application data
+  (D-4), and the D-12 flush-before-close drains the remainder at
+  teardown. The old completion path added a 1 ms drain wait, which
+  raced the selector's write-task pickup under full-graph CI load and
+  failed healthy connects with "TLS handshake failed" (no engine
+  failure) — CI run 130773133753, WIP.md D-37. The handshake flip
+  wakes readers parked in `receiveWithTimeout`.
+
+**Outbound write-ordering invariant** (WIP.md D-4): the manager dispatches
+one `fireWrite` task per writable event (concurrent drains are possible), so
+`PipelineByteTransport.onWrite` drains under a lock and re-inserts a
+partially written buffer at the **head** of the queue. The on-the-wire byte
+stream is exactly FIFO. Do not "simplify" the lock or re-queue at the tail —
+the ssh server-branch E2E flake (peer stream desync,
+`Invalid chacha20-poly1305 packet length`) was caused by exactly that.
+Regression tests: `PipelineByteTransportWriteOrderingTest`.
+
+`receiveWithTimeout` returns `-1` for **both** timeout and EOF; callers
+distinguish via `isOpen()` (documented on `ByteTransport`). It returns a
+**short read** as soon as the inbound ring drains after delivering data —
+`Socket.read()` + `SO_TIMEOUT` semantics; it does NOT wait for the
+requested buffer to fill. Line-based protocols on persistent connections
+(FTP replies, SMTP/IMAP) depend on this: a reader must loop on `read()`
+and treat a timeout-while-open as `SocketTimeoutException`, never EOF
+(enforce_dpdf Phase 4 — the fill-to-full loop parked an FTP reader 30 s
+holding a complete reply line; `PipelineByteTransportShortReadTest`
+pins the contract). Dual-channel pipelines (FTP, and later dual-channel
+protocols): control-side handlers are bound to their channel(s) — the
+pipeline fires every event at every handler.
+
+**Channel-package contract suites** (D-41 heavy tier, 61 tests):
+`BufferPoolTest` (14 — sizing, reuse, the 100-buffer cap, metrics, a
+virtual-thread concurrency smoke), `InMemoryByteHeadBufferTest` (11),
+`PipelineTransportTest` (10 — over a queue-backed `FakeChannel` with no
+selector; `registerOps` is a no-op when `getSelectionKey()` is null, so
+manual pump rigs need no production selector), `SslPipelineByteTransportTest`
+(5 — loopback E2E; drive it with **non-blocking** socket channels and a
+read → onRead → onWrite pump: a blocking read parks both pumps before the
+client hello ever leaves and `flushHandshake` times out; a garbage record
+with an invalid content type latches the filter failure, which then
+surfaces from `onRead`/`send`), `TcpServerTest` (6), `TcpClientTest` (3),
+`TransportStreamAdapterTest` (5), `WireCaptureInterceptorTest` (4),
+`InMemoryTransportPairTest` (3 — the generic `InMemoryTransport` pair;
+deterministic two-direction tests use `TcpSemantics.NONE`, the
+data-then-EOF order is pinned on DEFAULT-async).
+
+## Testing
+
+- **457 tests passing** (53 files)
 
 ## Dependencies
 - blocks (core DP/DF framework)

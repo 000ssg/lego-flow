@@ -236,9 +236,59 @@ sequenceDiagram
 - Each row is deep-copied via `new LinkedHashMap<>(row)` to avoid shared references
 - ROLLBACK calls `table.restoreSnapshot()` which clears `CopyOnWriteArrayList` and repopulates from snapshot
 
+## Transport Branches
+
+Both transport branches attach the same protocol core (`MysqlConnection` /
+`MysqlClient` on the client side, `ClientSession` / `QueryExecutor` /
+`InMemoryDatabase` on the server side); only the byte path differs
+(D-25: keep both).
+
+```mermaid
+graph TB
+    subgraph Socket branch "high-rate alternative"
+        SC["MysqlClient.connect<br/>(blocking SocketChannel)"] -->|"socket-stream MysqlTransport"| CONN["MysqlConnection<br/>(handshake + packets)"]
+        SSRV["MysqlServer<br/>(own acceptor + vthread per session)"] -->|"socket-stream MysqlTransport"| SESS["ClientSession<br/>(handshake + command loop)"]
+    end
+
+    subgraph Service branch "unified default"
+        SCS["MysqlClientService"] -->|"TcpDataChannel"| CHT["MysqlClientChannelHandler"]
+        CHT -->|"onRead chunk → ring"| RT["PipelineMysqlTransport"]
+        RT -->|"parked stream reader"| CONN2["MysqlConnection"]
+        RT -->|"onWrite drain"| CHT
+        SSS["MysqlServerService"] -->|"ServerDataChannel<br/>registered with manager"| SHT["MysqlServerChannelHandler"]
+        SHT -->|"onRead chunk → ring"| RT2["PipelineMysqlTransport per client"]
+        RT2 -->|"parked stream reader"| SESS2["ClientSession<br/>on its own virtual thread"]
+        SESS2 -->|"responses → ring<br/>onWrite drain"| SHT
+    end
+
+    CONN -. same core .- CONN2
+    SESS -. same core .- SESS2
+    CORE[("shared core:<br/>QueryExecutor / InMemoryDatabase /<br/>auth plugins / ResultSetWriter")] <--> SESS
+    CORE <--> SESS2
+```
+
+- **Service client**: the handshake runs in `doConnect` over the parked
+  ring reader — the greeting read parks the caller while the selector
+  thread feeds the ring; the auth response flows through the transport's
+  write queue, drained in `onWrite`.
+- **Service server**: per-client state (`PipelineMysqlTransport` +
+  `ClientSession` on its own virtual thread — the same construction the
+  socket branch's accept loop runs, minus the self-owned reader) is
+  created idempotently from BOTH `onConnect` and first `onRead` (D-16);
+  `onRead` feeds the ring the session parks in; `onDisconnect` closes
+  the ring (parked session read returns EOF, the thread exits).
+- **Evidence**: the OLTP-polling A/B (`TransportEvaluationTest`, tag
+  `transport-eval`) measured the socket branch ≈1.55× (client) / ≈1.52×
+  (server) better in every run of every metric — synchronous
+  request/response with zero thread hops vs selector → ring →
+  parked-reader wake per exchange. Decision and per-run table:
+  [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+  (D-25).
+
 ## Thread Safety Model
 
 - **MysqlServer**: `ConcurrentHashMap` for databases, user hashes, and auth plugins; `AtomicInteger` for connection counter and active connection count
+- **Service branch**: `MysqlServerChannelHandler` keeps per-client state in a `ConcurrentHashMap<DataChannel, ClientState>`; each `PipelineMysqlTransport` ring is one-writer (`onRead`, the selector thread) / one-reader (the parked session stream read); responses are written through the ring (write-ordering invariant, D-4)
 - **ClientSession**: each session runs in its own virtual thread with isolated state
 - **InMemoryDatabase**: `ConcurrentHashMap` for tables; `CopyOnWriteArrayList` for rows within each table; `AtomicLong` for auto-increment IDs
 - **PreparedStatement**: per-session, no shared state
@@ -255,8 +305,8 @@ sequenceDiagram
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

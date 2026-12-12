@@ -35,7 +35,7 @@
 | §4.1.3 | LdapResult (resultCode, matchedDN, diagnosticMessage) | ✅ Implemented | `LdapResult` record; `LdapCodecTest` |
 | §4.1.9 | Result codes | ✅ Implemented | `LdapResultCode` enum; protocol tests |
 | §5.1 | BER encoding (APPLICATION-tagged structures per ASN.1 schema) | ✅ Implemented | `LdapCodec` with `network-common` BER primitives; `LdapCodecTest` |
-| §5.1 | Stream-oriented BER decoding (TCP reassembly) | ✅ Implemented | `LdapCodec.decodeStream()` with ByteBuffer accumulator; CLAUDE.md |
+| §5.1 | Stream-oriented BER decoding (TCP reassembly) | ✅ Implemented | `LdapCodec.decodeStream()` with ByteBuffer accumulator; `InMemoryLdapTransportTest` (chunked/fragmented delivery) |
 
 ### RFC 4511 — Search Scope
 
@@ -83,10 +83,10 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §4 | Client bind, search, modify, add, delete, compare, extended | ✅ Implemented | `LdapClient`; client-server integration tests |
-| §4 | Server with pluggable backend | ✅ Implemented | `LdapServer`, `DirectoryBackend`; integration tests |
-| §4 | Virtual thread connection handling | ✅ Implemented | `LdapServer` uses `Thread.ofVirtual()`; integration tests |
-| §4 | In-memory backend (ConcurrentHashMap) | ✅ Implemented | `InMemoryDirectoryBackend`; integration tests |
+| §4 | Client bind, search, modify, add, delete, compare, extended | ✅ Implemented | `LdapClient` (stream-based); `LdapServiceBranchE2ETest` |
+| §4 | Server with pluggable backend | ✅ Implemented | `LdapService` + `LdapRequestDispatcher`, `DirectoryBackend`; `LdapServiceBranchE2ETest` |
+| §4 | Service-pipeline connection handling | ✅ Implemented | `LdapServerServiceHandler` on the manager's selector (D-21: service branch is the only transport branch); `LdapServiceBranchE2ETest` |
+| §4 | In-memory backend (ConcurrentHashMap) | ✅ Implemented | `InMemoryDirectoryBackend`; `LdapServiceBranchE2ETest` |
 
 ## Known Limitations
 
@@ -102,7 +102,11 @@
 - **No connection pooling** — each `LdapClient` instance uses a single socket connection
 
 ## Test Coverage Summary
-- Total compliance tests: 90
-- Key unit test classes: `LdapCodecTest`, `DnParserTest`, `FilterParserTest`, protocol tests, client-server integration tests
-- Sections fully covered: All 17 protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec
+- Total module tests: 262 (23 test classes)
+- Codec: `LdapCodecTest`, `LdapCodecExtendedTest`, `LdapCodecMessageRoundTripTest`, `LdapFilterCodecRoundTripTest`, `LdapCodecExceptionTest`
+- DN/filter: `DistinguishedNameTest`, `DnParserTest`, `RdnTest`, `FilterParserTest`, `FilterParserExtendedTest`, `LdapFilterExtendedTest`, `SearchFilterTest`, `FilterParseExceptionTest`
+- Protocol/control: `LdapMessagesTest`, `LdapProtocolTest`, `LdapControlsTest`, `SortControlTest`
+- Server: `InMemoryDirectoryBackendTest`
+- Client/service/transport: `LdapClientExceptionTest`, `LdapClientServiceTest`, `LdapServiceTest`, `LdapServiceBranchE2ETest`, `InMemoryLdapTransportTest`
+- Sections fully covered: All 17 protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec, service-branch E2E
 - Key areas needing improvement: SASL authentication, TLS/StartTLS, referral chasing, schema validation

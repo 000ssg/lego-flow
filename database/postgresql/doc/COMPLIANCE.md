@@ -169,22 +169,36 @@
 | §55.2.9 | Server graceful shutdown | ✅ Implemented | `PgServer.close()`; `PgClientTest` |
 | §55.2.9 | Client sends Terminate on close | ✅ Implemented | `PgConnection.close()`; `PgClientTest` |
 
+## Transport Branches (D-26: keep both)
+
+| Branch | Component | Datapath | Status |
+|--------|-----------|----------|--------|
+| Direct socket | `PgClient.connect` | blocking `SocketChannel` → `PgTransport` wrapper (60 s SO_TIMEOUT) → shared `PgConnection` | ✅ Implemented — measured high-rate alternative (≈1.33× client / ≈1.67× server on the OLTP-polling A/B) |
+| Direct socket | `PgServer` | own acceptor + per-session virtual thread → `ClientSession` (600 s SO_TIMEOUT) | ✅ Implemented |
+| DP/DF/service | `PgClientService` | `TcpDataChannel` → `PipelinePgTransport` → shared `PgConnection` (bounded connect 5 s / read 60 s — socket-branch parity) | ✅ Implemented — unified default |
+| DP/DF/service | `PgServerService` | `ServerDataChannel` on the manager → per-client `PipelinePgTransport` + `ClientSession` via `PgServerChannelHandler` (session read-wait 600 s — socket-branch parity) | ✅ Implemented — unified default |
+
+The evaluation evidence and the decision live in
+[doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+(D-26; `TransportEvaluationTest`, tag `transport-eval`, KEPT in the
+suite). TLS: the SSLRequest message is decoded and the server rejects
+with 'N' in BOTH branches — a documented gap, not a branch difference.
+
 ## Known Limitations
 
-- No SSL/TLS handshake (SSLRequest is decoded but server always rejects with 'N')
+- No SSL/TLS handshake (SSLRequest is decoded but server always rejects with 'N', in both transport branches)
 - No Kerberos/GSS-API/SSPI authentication
 - No SCRAM-SHA-256-PLUS (channel binding)
 - No binary format for COPY or parameter/result transfer (text format only)
 - No streaming replication protocol (CopyBothResponse is codec-only)
 - No array, composite, range, or enum type support
 - No function call protocol (deprecated in PostgreSQL)
-- In-memory database supports basic-to-intermediate SQL (no subqueries, window functions, CTEs)
+- In-memory database supports basic-to-intermediate SQL (no subqueries, window functions, CTEs; a bare constant SELECT without FROM returns 0 rows)
 - No connection pooling
-- No asynchronous/non-blocking I/O (uses blocking Socket + virtual threads)
 
 ## Test Coverage Summary
 
-- Total tests: 300
-- Key unit test classes: `PgCodecTest`, `PgTypeTest`, `TransactionStatusTest`, `PgSeverityTest`, `SqlStateTest`, `CleartextAuthTest`, `Md5AuthTest`, `ScramSha256Test`, `ScramSha256AuthTest`, `ScramUtilsTest`, `PgClientTest`, `PgResultTest`, `PgAuthIntegrationTest`, `InMemoryDatabaseTest`, `AggregateQueryTest`, `JoinQueryTest`, `QueryExecutorTest`, `CopyHandlerTest`, `NotificationManagerTest`
+- Total tests: 337
+- Key unit test classes: `PgCodecTest`, `PgTypeTest`, `TransactionStatusTest`, `PgSeverityTest`, `SqlStateTest`, `CleartextAuthTest`, `Md5AuthTest`, `ScramSha256Test`, `ScramSha256AuthTest`, `ScramUtilsTest`, `PgClientTest`, `PgResultTest`, `PgAuthIntegrationTest`, `InMemoryDatabaseTest`, `AggregateQueryTest`, `JoinQueryTest`, `QueryExecutorTest`, `CopyHandlerTest`, `NotificationManagerTest`, `PgTransportStreamAdapterTest`, `PgClientServiceTest`, `PgServerServiceTest`, `PgServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`)
 - Sections fully covered: All frontend/backend message types (codec), all 3 authentication methods (including SCRAM-SHA-256 integration tests), simple query protocol, extended query protocol, COPY IN/OUT, LISTEN/NOTIFY, transaction status tracking, error/notice handling, 22 type OIDs, 30 SQLSTATE codes, aggregate functions with GROUP BY/HAVING, INNER/LEFT JOIN
 - Key areas needing improvement: SSL/TLS, binary format transfer, subqueries, window functions, array/composite types

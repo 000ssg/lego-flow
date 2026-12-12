@@ -26,6 +26,19 @@ public record CompareRequest(
     /** APPLICATION tag number for CompareRequest. */
     public static final int TAG = 14;
 
+    // Content-based equality (record default compares byte[] by reference)
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof CompareRequest e
+                && entry.equals(e.entry) && attribute.equals(e.attribute)
+                && java.util.Arrays.equals(value, e.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(entry, attribute, java.util.Arrays.hashCode(value));
+    }
+
     /** Creates a compare request with validation. */
     public CompareRequest {
         if (entry == null) throw new IllegalArgumentException("Entry must not be null");

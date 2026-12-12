@@ -197,6 +197,14 @@ The service module supports UDP-based communication alongside the existing TCP/N
 - **DatagramPacketInfo** — metadata record carrying source/destination address and port for each datagram
 - **UdpChannelManager** — manages UDP channels with virtual-thread receive loops, analogous to SelectableChannelManager for TCP
 
+**UDP platform discipline** (enforce_dpdf D-13, JDK 25 / Darwin 25.6): bounded
+UDP round trips are driven by `Selector.select(remaining)` against
+non-blocking channels — blocking-mode UDP `receive` ignores `SO_TIMEOUT` on
+this platform. Client UDP channels open with the protocol family of the
+resolved target; a dual-stack wildcard socket carrying single-stack traffic
+intermittently loses response datagrams there. Applies to every UDP protocol
+module (dns, coap, upnp done; rtp in its phase).
+
 ## WAMP Architecture
 
 Two-layer design:
@@ -231,6 +239,33 @@ graph TD
     http_evt -->|uses| ssdp
     ssdp -->|uses| svc
 ```
+
+### SSDP Transport Branches (enforce_dpdf D-32)
+
+SSDP runs on TWO transport branches over the SAME branch-agnostic
+`SsdpService` core — the seam is the message-level `SsdpDatagramSink`
+(`send(ByteBuffer, SocketAddress)`):
+
+- **Service branch (the module default)** — `SsdpServiceService`: a
+  channel-manager-driven `MulticastDataChannel` bound to the fixed
+  wildcard:1900 (SO_REUSEADDR + SO_REUSEPORT — two or more services per
+  host), group join on the configured interface (loopback enabled),
+  datagrams arrive through `SsdpChannelHandler.onDatagram` and leave
+  through `UdpDataChannel::sendTo`; the core runs unstarted
+  (`forManagedChannel` + `startMaintenance`).
+- **Socket branch (kept as the high-rate alternative)** — the
+  self-owned `DatagramChannel` with a blocking receive virtual thread;
+  the firehose A/B measured a consistent 6–13 % saturation-throughput
+  lead (dedicated-vthread blocking receive = zero thread hops) with
+  latency metrics tied.
+
+Kernel constraint (probed, macOS/Darwin 25.6): a local unicast to
+(hostIp, 1900) is delivered to ONE of the co-located :1900 sockets, so
+a same-host M-SEARCH *response* round trip is a kernel-delivery
+property, not a branch property (the 200 OK response logic is covered
+at L1; group delivery reaches every joined :1900 socket). A device
+answers matching M-SEARCH with 200 OK (UDA §1.5.2) in BOTH branches —
+a registered `DeviceIdentity` set in the shared core.
 
 ### Device Model
 
@@ -372,7 +407,7 @@ Seven messaging protocol modules covering message brokers, event streaming, pub/
 Ten network protocol modules including shared BER/ASN.1 codec and cluster protocols:
 
 - **DNS** — Binary packet format, all record types, EDNS0, DNSSEC validation, DoH, DoT, recursive resolver + authoritative server
-- **LDAP** — BER codec (shared network/common), bind, search with filter expressions, extended operations, STARTTLS
+- **LDAP** — BER codec (shared network/common), bind, search with filter expressions, extended operations; service-branch transport only (D-21)
 - **SNMP** — BER codec (shared network/common), PDU types, USM security, VACM, MIB OID tree
 - **Syslog** — RFC 5424 structured messages, UDP/TCP/TLS transports
 - **Modbus** — Function codes for coils/registers, MBAP header framing, TCP transport
@@ -477,7 +512,7 @@ The integration points differ enough that a shared module would add coupling wit
 - [modbus](../network/modbus/doc/ARCHITECTURE.md)
 - [ssh](../network/ssh/doc/ARCHITECTURE.md)
 - [ftp](../network/ftp/doc/ARCHITECTURE.md)
-- [terminals](../network/terminals/docs/plan.md) (plan)
+- [terminals](../network/terminals/README.md)
 - [terminals-base](../network/terminals/terminals-base/doc/ARCHITECTURE.md)
 - [vt52](../network/terminals/vt52/doc/ARCHITECTURE.md)
 - [vt100](../network/terminals/vt100/doc/ARCHITECTURE.md)
@@ -538,13 +573,32 @@ JaCoCo is configured as an optional profile (`jacoco-coverage`) to avoid blockin
 
 ### Interoperability Test Infrastructure
 
-Docker Compose provides reference server implementations:
-- **nginx:alpine** — HTTP/1.1 reference server (port 8080)
-- **eclipse-mosquitto** — MQTT broker (port 1883)
-- **redis:7-alpine** — Redis in-memory store (port 6379)
-- **postgres:17-alpine** — PostgreSQL database (port 5432)
+The `interop-tests` module is **excluded from the normal build** (opt-in:
+`-PskipInteropTests=false` / `-DskipInteropTests=false`) and runs on CI only
+in dedicated jobs gated by the `run-interop` PR label. Its Gradle
+configuration in the root `build.gradle.kts` mirrors `interop-tests/pom.xml`
+(adding an interop test against a new module or reference library requires
+updating both).
 
-Service health checks wait for container readiness before test execution. Environment variables passed to Maven/Gradle configure target addresses.
+Tests are split into JUnit tag groups, each with its own Docker Compose file
+(so groups never share containers): `interop-messaging-core`
+(artemis/rabbitmq/mosquitto), `interop-kafka` (Kafka KRaft), `interop-wamp`
+(crossbar), and `interop-ssh`. `interop-rest` holds the remaining existing
+interop tests and has no CI job (local-only).
+
+The SSH scope (`ssh-interop` job) covers lego-flow in both roles against
+both reference stacks:
+
+| Cell | Client | Server |
+|------|--------|--------|
+| 1 | lego-flow | OpenSSH 8.9p1 (Docker, port 2222) |
+| 2 | OpenSSH CLI (pubkey) | lego-flow (in-process) |
+| 3 | lego-flow | Apache MINA SSHD (in-process) |
+| 4 | Apache MINA SSHD | lego-flow (in-process) |
+
+All other SSH combinations (MINA↔OpenSSH, the 48-cell cipher/kex matrix)
+are local-only periodic verification. Full command table:
+[interop-tests/doc/ci-groups.md](../interop-tests/doc/ci-groups.md).
 
 ### Benchmark Infrastructure
 

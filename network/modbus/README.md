@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-57-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-131-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 Modbus TCP protocol module for the Lego Flow framework, providing industrial device communication with client and server implementations.
@@ -31,6 +31,7 @@ ModbusClient / ModbusServer (application layer)
 - **Exception Handling** — 6 standard Modbus exception codes with structured error responses
 - **Data Types** — type-safe records for Coil, DiscreteInput, Register, InputRegister
 - **Wire Codec** — stream-oriented encode/decode with MBAP header validation
+- **DP/DF/service branch** — `ModbusClientService` / `ModbusServerService` on the service-manager `DataChannel` pipeline, sharing the exact same `ModbusClient` / `RequestHandler` core as the socket branch (D-23: keep both — the socket branch is the measured high-rate alternative, ≈2.0× client / ≈1.7× server on the SCADA-polling workload)
 
 ## Quick Start
 
@@ -55,6 +56,25 @@ try (var client = new ModbusClient("localhost", 502)) {
     client.writeSingleRegister(100, 42);
     client.writeSingleCoil(50, true);
 }
+```
+
+### Service branch (DP/DF/service)
+
+```java
+// Server on the service manager — no self-owned accept loop
+var server = ModbusServerService.builder("0.0.0.0", 502)
+        .name("modbus-server")
+        .deviceMemory(memory)
+        .build();
+server.connect(ctx);
+
+// Client on the service manager — same typed surface as ModbusClient
+var client = ModbusClientService.builder("127.0.0.1", server.localPort())
+        .name("modbus-client")
+        .unitId(1)
+        .build();
+client.connect(ctx);
+int[] registers = client.getClient().readHoldingRegisters(0, 10);
 ```
 
 ### Write multiple values
@@ -86,14 +106,27 @@ try (var client = new ModbusClient("localhost", 502, 1)) {
 | 0x10 | Write Multiple Registers | Write 1-123 contiguous holding registers |
 | 0x17 | Read/Write Multiple Registers | Atomic read + write in one transaction |
 
+## Transport Branches
+
+Both branches share one core; only the byte path differs (D-23):
+
+| Branch | Client | Server | Byte path |
+|--------|--------|--------|-----------|
+| Direct socket (high-rate) | `ModbusClient` + `ModbusConnection` | `ModbusServer` (virtual thread per connection) | `java.net.Socket` streams, blocking read |
+| DP/DF/service (unified default) | `ModbusClientService` | `ModbusServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelineByteTransport` → `ByteTransportStreamAdapter` (client) / `ModbusFrameAccumulator` (server) |
+
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-23).
+
 ## Package Structure
 
 ```
-ssg.legoflow.network.modbus/
-├── protocol/          — Wire protocol: MBAP header, frame, codec, function codes, exceptions
-├── client/            — Client: ModbusClient (high-level), ModbusConnection (TCP socket)
-├── server/            — Server: ModbusServer (virtual threads), RequestHandler, DeviceMemory
-└── data/              — Data type records: Coil, DiscreteInput, Register, InputRegister
+- ssg.legoflow.network.modbus/
+    - protocol/ — Wire protocol: MBAP header, frame, codec, function codes, exceptions,
+      ModbusFrameAccumulator (service-branch inbound reassembly)
+    - client/ — Client: ModbusClient (high-level), ModbusConnection (stream seam)
+    - client/service/ — ModbusClientService + channel handler (service branch)
+    - server/ — Server: ModbusServer, ModbusServerService + handler, RequestHandler, DeviceMemory
+    - data/ — Data type records: Coil, DiscreteInput, Register, InputRegister
 ```
 
 ## Dependencies

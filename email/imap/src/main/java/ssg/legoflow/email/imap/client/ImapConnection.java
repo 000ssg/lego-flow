@@ -1,11 +1,12 @@
 package ssg.legoflow.email.imap.client;
 
 import ssg.legoflow.email.imap.protocol.*;
+import ssg.legoflow.email.imap.transport.ImapTransport;
+import ssg.legoflow.email.imap.transport.ImapTransportStreamAdapter;
+import ssg.legoflow.email.imap.transport.SocketImapTransport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.*;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -16,6 +17,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * and capability negotiation. Provides low-level protocol I/O
  * used by {@link ImapClient}.
  *
+ * <p>Transport-agnostic (enforce_dpdf Phase 13): all I/O goes through
+ * an {@link ImapTransport} via the bounded stream view. The
+ * direct-socket branch's {@link #connect()} wraps a new
+ * {@link SocketImapTransport}; the DP/DF service branch passes its
+ * {@code PipelineImapTransport} to {@link #ImapConnection(ImapTransport,
+ * ImapClientConfig)}. A silent peer is not EOF — the stream view retries
+ * until its read-wait cap (the socket client's readTimeout), then fails
+ * with a timeout; the cap is re-armable at runtime
+ * ({@link #setReadWaitMs(long)}) for the IDLE accommodation (RFC 2177).
+ *
  * @since 0.1.0
  */
 public final class ImapConnection implements AutoCloseable {
@@ -24,7 +35,8 @@ public final class ImapConnection implements AutoCloseable {
 
     private final ImapClientConfig config;
     private final ImapTag tagGenerator = new ImapTag();
-    private Socket socket;
+    private ImapTransport transport;
+    private ImapTransportStreamAdapter adapter; // bounded stream view (IDLE toggle)
     private BufferedReader reader;
     private PrintWriter writer;
     private volatile boolean connected = false;
@@ -32,7 +44,8 @@ public final class ImapConnection implements AutoCloseable {
     private String greeting;
 
     /**
-     * Creates a connection for the given configuration.
+     * Creates a connection for the given configuration (the socket branch:
+     * call {@link #connect()} to open the socket).
      *
      * @param config the client configuration
      */
@@ -41,20 +54,54 @@ public final class ImapConnection implements AutoCloseable {
     }
 
     /**
-     * Connects to the IMAP server.
+     * Creates a connection over a shared {@link ImapTransport} (the DP/DF
+     * service branch, enforce_dpdf Phase 13): the transport is already
+     * connected, and the server greeting is read immediately (the read
+     * parks on the transport's bounded stream view; the channel manager's
+     * selector feeds it).
+     *
+     * @param transport the connected client transport
+     * @param config    the client configuration (readTimeout drives the
+     *                  stream view's read-wait cap)
+     * @throws IOException if the greeting cannot be read
+     */
+    public ImapConnection(ImapTransport transport, ImapClientConfig config) throws IOException {
+        this.config = Objects.requireNonNull(config);
+        this.transport = Objects.requireNonNull(transport, "transport");
+        if (!transport.isOpen()) {
+            throw new IllegalStateException("Transport is not open");
+        }
+        attachStreams();
+        readGreeting();
+        connected = true;
+    }
+
+    /**
+     * Connects to the IMAP server (the socket branch): opens a
+     * {@link SocketImapTransport} (connect budget = config.connectTimeout,
+     * silence bound = config.readTimeout) and reads the greeting.
      *
      * @throws IOException if the connection fails
      */
     public void connect() throws IOException {
-        socket = new Socket();
-        socket.connect(new InetSocketAddress(config.host(), config.port()),
-                (int) config.connectTimeout().toMillis());
-        socket.setSoTimeout((int) config.readTimeout().toMillis());
+        this.transport = new SocketImapTransport(config.host(), config.port(),
+                config.connectTimeout().toMillis(), config.readTimeout().toMillis());
+        attachStreams();
+        readGreeting();
+        connected = true;
+        LOG.debug("Connected to {}:{}", config.host(), config.port());
+    }
 
-        reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        writer = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+    private void attachStreams() {
+        // Both branches read through the bounded stream view: a silent
+        // peer fails at the cap instead of looking closed, and the IDLE
+        // accommodation re-arms the same cap.
+        adapter = new ImapTransportStreamAdapter(transport, config.readTimeout().toMillis());
+        reader = new BufferedReader(new InputStreamReader(adapter.getInputStream(), StandardCharsets.UTF_8));
+        writer = new PrintWriter(new OutputStreamWriter(adapter.getOutputStream(), StandardCharsets.UTF_8), true);
+    }
 
-        // Read server greeting
+    private void readGreeting() throws IOException {
         greeting = reader.readLine();
         if (greeting != null) {
             ImapResponse resp = ImapResponse.parse(greeting);
@@ -64,9 +111,6 @@ public final class ImapConnection implements AutoCloseable {
                 capabilities.addAll(List.of(capStr.split("\\s+")));
             }
         }
-
-        connected = true;
-        LOG.debug("Connected to {}:{}", config.host(), config.port());
     }
 
     /**
@@ -104,7 +148,7 @@ public final class ImapConnection implements AutoCloseable {
      * Sends a command and returns only the tagged (final) response.
      *
      * @param command the command
-     * @param args    the arguments
+     * @param args    the command arguments
      * @return the tagged response
      * @throws IOException if an I/O error occurs
      */
@@ -165,7 +209,7 @@ public final class ImapConnection implements AutoCloseable {
      * Returns true if the server supports the given capability.
      *
      * @param capability the capability name
-     * @return true if supported
+     * @return true if the server supports the capability
      */
     public boolean hasCapability(String capability) {
         return capabilities.stream().anyMatch(c -> c.equalsIgnoreCase(capability));
@@ -186,6 +230,37 @@ public final class ImapConnection implements AutoCloseable {
 
     /** Returns the underlying reader for IDLE and literal operations. */
     BufferedReader reader() { return reader; }
+
+    /**
+     * Returns the transport (the IDLE accommodation re-arms its read
+     * bound at runtime).
+     *
+     * @return the transport, or null before connect
+     */
+    public ImapTransport getTransport() { return transport; }
+
+    /**
+     * Re-arms the silence bound for reads (the IDLE accommodation, RFC
+     * 2177): the IdleManager raises it while waiting for notifications
+     * and restores the read budget on exit. {@code 0} = unbounded.
+     *
+     * @param waitMs the new read-wait cap in milliseconds (0 = unbounded)
+     */
+    public void setReadWaitMs(long waitMs) {
+        if (adapter != null) {
+            adapter.setReadWaitMs(waitMs);
+        }
+    }
+
+    /**
+     * Returns the current read-wait cap in milliseconds (0 = unbounded);
+     * the IdleManager saves and restores it around the IDLE wait.
+     *
+     * @return the current cap (0 before connect or if unbounded)
+     */
+    public long readWaitMs() {
+        return adapter != null ? adapter.readWaitMs() : 0;
+    }
 
     private List<ImapResponse> sendAndCollect(String tag, String commandLine) throws IOException {
         writer.print(commandLine);
@@ -219,8 +294,8 @@ public final class ImapConnection implements AutoCloseable {
     @Override
     public void close() throws IOException {
         connected = false;
-        if (socket != null && !socket.isClosed()) {
-            socket.close();
+        if (transport != null) {
+            transport.close();
         }
     }
 }

@@ -1,5 +1,11 @@
 # Lego Flow HTTP Auth SPNEGO
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-70-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 HTTP Negotiate (SPNEGO) authentication per RFC 4559 for the Lego Flow framework.
 
 ## Features

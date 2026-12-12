@@ -176,7 +176,11 @@ class PipelineTransportFragmentationTest {
     }
 
     @Test
-    void testReadMoreThanAvailableWaits() throws InterruptedException {
+    void testShortReadReturnsAvailableThenWaitsForArrival() throws InterruptedException {
+        // Socket read() semantics (the transport contract): a read returns
+        // what is available as soon as the ring drains — it does NOT wait
+        // to fill the requested buffer. The caller loops (this mirrors
+        // AmqpClient.readFully / pollFrame).
         var transport = new PipelineTransport(mockChannel());
         byte[] part1 = java.util.Arrays.copyOfRange(SERVER_OPEN, 0, 100);
         transport.onRead(transport.getChannel(), ByteBuffer.wrap(part1));
@@ -190,12 +194,20 @@ class PipelineTransportFragmentationTest {
         });
         writer.start();
 
-        ByteBuffer dst = ByteBuffer.allocate(202);
+        // 100 of 202 requested: returns the 100 promptly (not the 2 s deadline).
+        var dst = ByteBuffer.allocate(202);
+        long start = System.nanoTime();
         int read = transport.receiveWithTimeout(dst, 2, TimeUnit.SECONDS);
-        writer.join(1000);
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        assertEquals(100, read);
+        assertTrue(elapsedMs < 1000, "short read must return promptly, took " + elapsedMs + " ms");
 
-        assertEquals(202, read);
-        assertArrayEquals(SERVER_OPEN, dst.array());
+        // The ring is drained — the next read waits for the writer's arrival.
+        read = transport.receiveWithTimeout(dst, 2, TimeUnit.SECONDS);
+        writer.join(1000);
+        assertEquals(102, read);
+
+        assertArrayEquals(SERVER_OPEN, java.util.Arrays.copyOf(dst.array(), 202));
     }
 
     @Test

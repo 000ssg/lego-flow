@@ -2,6 +2,8 @@ package ssg.legoflow.email.smtp.client;
 
 import ssg.legoflow.email.smtp.auth.*;
 import ssg.legoflow.email.smtp.protocol.*;
+import ssg.legoflow.email.smtp.transport.SmtpTransport;
+import ssg.legoflow.email.smtp.transport.SmtpTransportStreamAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import javax.net.ssl.SSLContext;
@@ -19,27 +21,71 @@ import java.util.*;
  * optional SASL authentication. After setup, the connection is ready for
  * mail transactions.
  *
+ * <p>Two byte paths feed the same protocol logic (enforce_dpdf Phase 12):
+ * the direct-socket branch (this class builds the {@link Socket}, with
+ * bounded reads via SO_TIMEOUT and real in-path TLS) and the DP/DF service
+ * branch (the transport seam — all I/O over a {@link SmtpTransport}'s
+ * bounded stream view; TLS is unsupported there because the mid-stream
+ * STARTTLS upgrade is socket-branch only, the documented R-4 gap).
+ *
  * @since 0.1.0
  */
 public final class SmtpConnection implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(SmtpConnection.class);
 
-    private Socket socket;
+    private Socket socket;               // socket branch only (service branch: null)
+    private SmtpTransport transport;     // service branch only (socket branch: null)
     private BufferedReader reader;
     private BufferedWriter writer;
+    private OutputStream dataOut;        // BDAT raw path (unbuffered)
     private Map<SmtpExtension, String> extensions = Map.of();
     private boolean tlsActive = false;
     private boolean authenticated = false;
     private final SmtpClientConfig config;
 
     /**
-     * Creates a connection with the given configuration.
+     * Creates a connection with the given configuration (direct-socket branch).
      *
      * @param config the client configuration
      */
     public SmtpConnection(SmtpClientConfig config) {
         this.config = Objects.requireNonNull(config, "config");
+    }
+
+    /**
+     * Creates an established connection over a shared {@link SmtpTransport}
+     * (the DP/DF service branch, enforce_dpdf Phase 12). The transport must
+     * already be connected; the greeting + EHLO + optional AUTH handshake
+     * runs over the transport's bounded stream view. TLS is unsupported on
+     * this seam (the mid-stream STARTTLS upgrade is socket-branch only —
+     * the documented R-4 gap).
+     *
+     * @param transport the connected transport (the ring-backed pipeline transport)
+     * @param config    the client configuration (TLS mode must be {@code NONE})
+     * @throws IOException       if an I/O error occurs during the handshake
+     * @throws SmtpException     if the server rejects any step
+     * @throws SmtpAuthException if authentication fails
+     */
+    public SmtpConnection(SmtpTransport transport, SmtpClientConfig config)
+            throws IOException, SmtpException, SmtpAuthException {
+        this.config = Objects.requireNonNull(config, "config");
+        this.transport = Objects.requireNonNull(transport, "transport");
+        if (!transport.isOpen()) {
+            throw new IllegalStateException("Transport is not open");
+        }
+        if (config.tlsMode() != SmtpClientConfig.TlsMode.NONE) {
+            throw new IllegalStateException(
+                    "TLS mode " + config.tlsMode() + " is not supported on the transport seam "
+                            + "(mid-stream STARTTLS is socket-branch only)");
+        }
+        // The adapter's read-wait cap = the configured read timeout: parity
+        // with the socket branch's SO_TIMEOUT bound on the same config.
+        var adapter = new SmtpTransportStreamAdapter(transport, config.readTimeout().toMillis());
+        reader = new BufferedReader(new InputStreamReader(adapter.getInputStream(), StandardCharsets.UTF_8));
+        writer = new BufferedWriter(new OutputStreamWriter(adapter.getOutputStream(), StandardCharsets.UTF_8));
+        dataOut = adapter.getOutputStream();
+        handshake();
     }
 
     /**
@@ -65,12 +111,21 @@ public final class SmtpConnection implements AutoCloseable {
         }
         socket.setSoTimeout((int) config.readTimeout().toMillis());
 
-        reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+        attachSocketStreams();
+        handshake();
+    }
 
+    /**
+     * Runs the protocol handshake over the attached streams: greeting,
+     * EHLO, optional STARTTLS (socket branch only), optional AUTH.
+     *
+     * @throws IOException       if an I/O error occurs
+     * @throws SmtpException     if the server rejects any step
+     * @throws SmtpAuthException if authentication fails
+     */
+    private void handshake() throws IOException, SmtpException, SmtpAuthException {
         // Read greeting
-        SmtpReply greeting = SmtpCodec.readReply(reader);
-        LOG.debug("S: {}", greeting);
+        SmtpReply greeting = readReply();
         if (!greeting.isSuccess()) {
             throw new SmtpException("Server rejected connection", greeting);
         }
@@ -93,6 +148,12 @@ public final class SmtpConnection implements AutoCloseable {
         if (config.hasAuth()) {
             authenticate();
         }
+    }
+
+    private void attachSocketStreams() throws IOException {
+        reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+        dataOut = socket.getOutputStream();
     }
 
     /**
@@ -137,8 +198,7 @@ public final class SmtpConnection implements AutoCloseable {
         sslSocket.startHandshake();
 
         socket = sslSocket;
-        reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-        writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+        attachSocketStreams();
         tlsActive = true;
     }
 
@@ -219,8 +279,8 @@ public final class SmtpConnection implements AutoCloseable {
      * @throws IOException if an I/O error occurs
      */
     public void sendData(byte[] data) throws IOException {
-        socket.getOutputStream().write(data);
-        socket.getOutputStream().flush();
+        dataOut.write(data);
+        dataOut.flush();
     }
 
     /**
@@ -273,9 +333,9 @@ public final class SmtpConnection implements AutoCloseable {
     }
 
     @Override
-    public void close() throws IOException {
+    public void close() {
         try {
-            if (socket != null && !socket.isClosed()) {
+            if (reader != null && isChannelOpen()) {
                 sendCommand(SmtpCommand.QUIT);
                 readReply();
             }
@@ -283,9 +343,20 @@ public final class SmtpConnection implements AutoCloseable {
             LOG.debug("Error during QUIT", e);
         } finally {
             if (socket != null) {
-                socket.close();
+                try {
+                    socket.close();
+                } catch (IOException e) {
+                    LOG.debug("Error closing socket", e);
+                }
+            }
+            if (transport != null) {
+                transport.close();
             }
         }
+    }
+
+    private boolean isChannelOpen() {
+        return socket != null ? !socket.isClosed() : (transport != null && transport.isOpen());
     }
 
     // ---- Private ----

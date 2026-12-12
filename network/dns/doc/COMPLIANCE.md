@@ -170,15 +170,17 @@
 
 ## Test Coverage Summary
 
-- Total tests: 25
-- Key unit test classes: `DnsNameTest` (21 tests), `RecordTypeTest` (4 tests)
-- Sections tested: Domain name parsing (case insensitivity, subdomain, wildcard, wire length, edge cases), record type value mapping (standard + extended + DNSSEC), round-trip enum coverage
-- Key areas needing tests: DnsCodec encode/decode, DnsMessage builder, AuthoritativeZone query handling, ZoneFile parsing, DnsClient UDP/TCP, StubResolver caching, RecursiveResolver referral following, DNSSEC validation, transport layer operations
+- Total module tests: 519 (53 test classes; the D-41 contract suites add 77 tests in 10 suites with wire round-trips, hand-rolled DNSSEC signatures, and zone-parse content pins)
+- Codec/wire: `DnsCodecTest`, `DnsCodecEncodingTest`, `DnsCodecExtendedTest`, `DnsCodecCoverageTest`, `DnsCodecWireRoundTripTest`, `DnsHeaderTest`, `DnsMessageTest`, `DnsNameTest`, `DnsQuestionTest`, `DnsRecordTest`, `OpCodeTest`, `RecordClassTest`, `RecordTypeTest`, `ResponseCodeTest`
+- RDATA/DNSSEC: `ARecordTest`, `AaaaRecordTest`, `DnsRDataExtendedTest`, `DnssecRecordsTest`, `DnssecRecordsExtendedTest`, `RDataCommonTest`, `RDataEqualityTest`, `DnssecValidatorTest`, `DnssecValidatorCryptoTest`, `DnssecValidatorEdgeTest`
+- Resolver: `DnsCacheTest`, `StubResolverTest`, `StubResolverExtendedTest`, `RecursiveResolverTest`, `RecursiveResolverWireTest`, `DnsResolverExtendedTest`
+- Server: `AuthoritativeZoneTest`, `AuthoritativeZoneEdgeTest`, `ZoneFileTest`, `ZoneFileExtendedTest`, `ZoneFileParseContentTest`, `DnsServerIntegrationTest`, `DnsServerRobustnessTest`
+- Client/transport/service: `DnsClientTest`, `DnsClientServiceTest`, `DnsClientServiceEndToEndTest`, `DnsLookupTest`, `DnsLookupE2ETest`, `UdpTransportTest`, `UdpTransportStrayDatagramTest`, `TcpTransportTest`, `TcpTransportExtendedTest`, `DohTransportTest`, `DotTransportTest`, `InMemoryDnsTransportTest`, `DnsTransportExtendedTest`, `DnsServiceTest`, `TransportEvaluationTest` (A/B harness, `transport-eval` tag)
 
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Requirements](REQUIREMENTS.md)
-- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)
+- [Root README](../../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
 
 ---
 

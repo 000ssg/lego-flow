@@ -1,6 +1,6 @@
 # web / http-proxy — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -48,8 +48,9 @@ ssg.legoflow.http.proxy/
   reverse/       -- reverse proxy, load balancers, health checker, routes
   cache/         -- caching proxy, cache store, in-memory LRU
   auth/          -- proxy authentication (Basic, handler)
-  demo/          -- demo forward/reverse/caching/load-balanced proxies
 ```
+
+Demo applications (`DemoHttpProxyAll`, `SimpleForwardProxyDemo`, `ReverseProxyDemo`, `CachingProxyDemo`, `LoadBalancedProxyDemo`) live in the top-level `demos` module (`ssg.legoflow.http.proxy.demo`), not in this module.
 
 ## Dependencies
 

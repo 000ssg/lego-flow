@@ -16,8 +16,8 @@ graph TD
     L2["Session Management<br/>(lifecycle states, subscription tracking,<br/>transaction tracking, receipt tracking, message IDs)"]
     L3["Heart-beat Monitor<br/>(negotiation, send/receive timers, timeout detection)"]
     L4["Frame Codec<br/>(16 commands, header escaping, binary body,<br/>content-length support, NULL-byte termination)"]
-    L5["Transport SPI<br/>(StompTransport: send/receive/close/isOpen)"]
-    L6["Adapters<br/>(TCP raw sockets | WebSocket text frames | In-memory queues)"]
+    L5["Transport SPI<br/>(ByteTransport: send/receive/close/isOpen)"]
+    L6["Transports<br/>(InMemoryTransport | PipelineTransport TCP via service layer<br/>| WebSocketStompTransport text frames)"]
 
     L1 --> L2 --> L3 --> L4 --> L5 --> L6
 ```
@@ -38,18 +38,18 @@ graph LR
     end
 
     subgraph "Transport SPI"
-        SPI["StompTransport<br/>(send / receive / close / isOpen)"]
+        SPI["ByteTransport<br/>(send / receive / close / isOpen)"]
     end
 
-    subgraph "Adapters"
-        TCP["TcpStompTransport<br/>NULL-byte framing"]
+    subgraph "Transports"
+        PIPE["PipelineTransport<br/>DataChannel pipeline (TCP via service layer)"]
         WS["WebSocketStompTransport<br/>text frame framing"]
-        MEM["InMemoryStompTransport<br/>blocking queue pairs"]
+        MEM["InMemoryTransport<br/>in-memory pairs"]
     end
 
     Broker --> SPI
     Client --> SPI
-    SPI --> TCP
+    SPI --> PIPE
     SPI --> WS
     SPI --> MEM
 ```
@@ -98,7 +98,7 @@ sequenceDiagram
 
 ```mermaid
 graph TD
-    Transport["StompTransport"] --> Handler["Connection Handler<br/>(virtual thread per connection)"]
+    Transport["ByteTransport<br/>(StompFrameCodec reassembly)"] --> Handler["Connection Handler<br/>(virtual thread per connection)"]
     Handler --> Router["Frame Router<br/>(switch on command)"]
     Router --> Connect["CONNECT/STOMP<br/>version negotiation,<br/>heart-beat negotiation,<br/>session creation"]
     Router --> Send["SEND<br/>destination routing,<br/>transaction buffering"]
@@ -113,7 +113,7 @@ graph TD
 
 Key broker data structures (all `ConcurrentHashMap`):
 - **sessions**: sessionId -> StompSession
-- **transports**: sessionId -> StompTransport
+- **codecs**: sessionId -> StompFrameCodec
 - **heartbeats**: sessionId -> HeartbeatMonitor
 - **destinationSubscriptions**: destination -> List of Subscription records
 - **subscriptionIndex**: sessionId:subId -> Subscription
@@ -192,14 +192,13 @@ A TCP read can deliver a partial frame, several complete frames, or both — the
 
 This applies to both the client (background receiver thread) and the broker (per-connection loop). Without it, batched TCP reads silently dropped trailing frames (e.g. 4 of 5 rapid messages in an interop run).
 
-## TCP Adapter
+## TCP via the Service Layer
 
-The TCP adapter handles raw socket I/O with STOMP frame boundary detection:
+TCP is owned by the service layer; the protocol core stays headless:
 
-- **Send**: encode frame via `StompCodec.encode()`, write bytes to socket, flush
-- **Receive**: read byte-by-byte, detect header end (double newline), extract content-length if present, read body, detect NULL terminator
-- **Binary body**: when `content-length` header is present, read exactly that many bytes (allows NULL bytes in body)
-- **Heart-beat**: detect all-newline data as heartbeat frames
+- **Server**: `StompServerService` binds the socket (`ServerDataChannel`), hands each accepted connection to a `PipelineTransport`, and feeds it to the broker via `StompBroker.accept(ByteTransport)`
+- **Client**: `StompClientService` owns the client `TcpDataChannel` and exposes the underlying `StompClient`
+- Frame boundary detection, binary body (`content-length`) reads, and heart-beat framing all happen in `StompFrameCodec` over the byte stream
 
 ## WebSocket Adapter
 
@@ -216,7 +215,7 @@ The WebSocket adapter leverages WebSocket message boundaries:
 - **Broker**: one virtual thread per connection (`Thread.startVirtualThread`)
 - **Client**: background virtual thread for receiving frames (MESSAGE, RECEIPT, ERROR dispatch)
 - **Concurrency**: `ConcurrentHashMap` for all shared state, `CopyOnWriteArrayList` for subscription lists, `AtomicLong` for counters
-- **Transport send synchronization**: TCP transport synchronizes on output stream
+- **Transport send synchronization**: `PipelineTransport` guards its outbound queue with a write lock
 - **Receipt futures**: `CompletableFuture<StompFrame>` for async receipt confirmation
 
 ## Integration with Lego Flow
@@ -224,15 +223,16 @@ The WebSocket adapter leverages WebSocket message boundaries:
 | Lego Flow Module | Usage in STOMP |
 |------------------|----------------|
 | `blocks` | Core DP/DF framework dependency |
-| `service` | Service lifecycle |
-| `http` | WebSocket adapter (optional runtime dependency) |
+| `service` | `SelectableChannelManager` TCP I/O, `ByteTransport` SPI, `StompClientService`/`StompServerService` wrappers |
+| `http` | WebSocket adapter (WebSocket session/frame types) |
+| `acl` | Destination ACL checking |
 
 ---
 
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 

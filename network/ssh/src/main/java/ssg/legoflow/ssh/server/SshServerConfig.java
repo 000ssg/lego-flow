@@ -69,8 +69,16 @@ public final class SshServerConfig {
             "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
             "rsa-sha2-512", "rsa-sha2-256"
         );
-        private List<String> preferredCiphers = List.of("aes256-ctr", "aes128-ctr");
-        private List<String> preferredMacs = List.of("hmac-sha2-256", "hmac-sha2-512");
+        // Every cipher/MAC the server can actually instantiate (CipherFactory /
+        // MacFactory). The ORDER here does not decide the outcome — RFC 4253 §7.1
+        // makes the client's order authoritative — it only decides what is
+        // advertised as supported, so the list must cover the full capability.
+        private List<String> preferredCiphers = List.of(
+            "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com", "aes128-gcm@openssh.com",
+            "aes256-ctr", "aes192-ctr", "aes128-ctr");
+        private List<String> preferredMacs = List.of(
+            "hmac-sha2-256-etm@openssh.com", "hmac-sha2-512-etm@openssh.com",
+            "hmac-sha2-256", "hmac-sha2-512");
 
         private Builder() {}
 

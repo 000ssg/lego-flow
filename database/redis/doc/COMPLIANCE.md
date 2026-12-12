@@ -257,11 +257,35 @@
 | Object commands (OBJECT, MEMORY) | ❌ Not implemented | |
 | WAIT, OBJECT HELP, LATENCY | ❌ Not implemented | |
 | Module system (MODULE LOAD, etc.) | ❌ Not implemented | |
-| TLS/SSL encryption | ❌ Not implemented | Plain TCP only |
+| TLS/SSL encryption | ❌ Not implemented | Plain TCP only in both transport branches (redis TLS is a transport concern wrapped out of band — a documented gap, not a branch difference; R-4) |
 | RESP3 client tracking (CLIENT TRACKING) | ❌ Not implemented | |
 | COPY command | ❌ Not implemented | |
 | OBJECT ENCODING/IDLETIME/REFCOUNT | ❌ Not implemented | |
 
+## Transport Branches (D-27: keep both)
+
+| Branch | Component | Datapath | Status |
+|--------|-----------|----------|--------|
+| Direct socket | `RedisClient.connect` | blocking `Socket` → `SocketRedisTransport` (60 s SO_TIMEOUT) → shared `RedisClient` core | ✅ Implemented — measured high-rate alternative (≈1.63× client / ≈1.59× server on the OLTP-polling A/B) |
+| Direct socket | `RedisServer` | own acceptor + per-session virtual thread via `handleConnection` (600 s SO_TIMEOUT) | ✅ Implemented |
+| DP/DF/service | `RedisClientService` | `TcpDataChannel` → `PipelineRedisTransport` → shared `RedisClient` core (bounded connect 5 s / read 60 s — socket-branch parity) | ✅ Implemented — unified default |
+| DP/DF/service | `RedisServerService` | `ServerDataChannel` on the manager → per-client `PipelineRedisTransport` + session via `RedisServerChannelHandler` (session read-wait 600 s — socket-branch parity) | ✅ Implemented — unified default |
+
+The evaluation evidence and the decision live in
+[doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+(D-27; `TransportEvaluationTest`, tag `transport-eval`, KEPT in the
+suite). Bounded reads are a capability the socket branch lacked before
+the phase (the client read was unbounded); both branches now bound a
+silent peer identically (the adapter retries until its cap, then fails
+with `SocketTimeoutException`; -1 only when closed and drained).
+
+## Test Coverage Summary
+
+- Total module tests: 403 (32 files)
+- Key unit test classes: `RespCodecTest`, `RespParserTest`, `RedisClientTest`, `ClusterInfoTest`, `RedisCommandTest`, `GeoCommandsTest`, per-category command suites, `AuthenticationTest`, `RedisTransportStreamAdapterTest`, `InMemoryRedisTransportTest`, `RedisClientServiceTest`, `RedisServerServiceTest`, `RedisServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`)
+- Sections fully covered: all 15 RESP wire types (codec round-trip, RESP2 + RESP3), streaming parser (partial reads, inline commands, null sentinels), the full command surface (string/list/set/sorted-set/hash/key/pub-sub/streams/transactions/server/HyperLogLog/geo), AUTH, the stream adapter's bounded-read contract, the service-branch client and server over loopback (L3 E2E incl. AUTH, concurrent sessions, session teardown, bounded failures), and the A/B transport evaluation
+- Key areas needing improvement: TLS/SSL, Lua scripting, ACL, persistence, replication, multi-node cluster server
+
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

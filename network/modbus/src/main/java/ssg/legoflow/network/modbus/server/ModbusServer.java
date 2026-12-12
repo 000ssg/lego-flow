@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.util.function.BooleanSupplier;
 import java.net.ServerSocket;
 import java.net.Socket;
 /**
@@ -102,26 +103,42 @@ public final class ModbusServer implements AutoCloseable {
              InputStream in = client.getInputStream();
              OutputStream out = client.getOutputStream()) {
 
-            while (running && !client.isClosed()) {
-                ModbusFrame request;
-                try {
-                    request = ModbusCodec.read(in);
-                } catch (Exception e) {
-                    break;
-                }
-
-                byte[] responsePdu = handler.handle(request.pdu());
-                var responseHeader = MbapHeader.request(
-                        request.header().transactionId(),
-                        request.header().unitId(),
-                        responsePdu.length);
-                var response = new ModbusFrame(responseHeader, responsePdu);
-                ModbusCodec.write(response, out);
-            }
+            serveConnection(in, out, () -> running && !client.isClosed());
         } catch (IOException e) {
             if (running) {
                 LOG.debug("Connection error", e);
             }
+        }
+    }
+
+    /**
+     * Serves one connection on its streams (the transport-agnostic core
+     * the DP/DF/service branch shares — the socket branch passes socket
+     * streams, the service branch passes its channel transport's stream
+     * view; enforce_dpdf Phase 7).
+     *
+     * @param in        the inbound stream (client requests)
+     * @param out       the outbound stream (responses)
+     * @param running   the serving condition (loop exits when false or on
+     *                  any I/O/decode error — the peer connection ends)
+     */
+    public void serveConnection(InputStream in, OutputStream out, BooleanSupplier running)
+            throws IOException {
+        while (running.getAsBoolean()) {
+            ModbusFrame request;
+            try {
+                request = ModbusCodec.read(in);
+            } catch (Exception e) {
+                return;
+            }
+
+            byte[] responsePdu = handler.handle(request.pdu());
+            var responseHeader = MbapHeader.request(
+                    request.header().transactionId(),
+                    request.header().unitId(),
+                    responsePdu.length);
+            var response = new ModbusFrame(responseHeader, responsePdu);
+            ModbusCodec.write(response, out);
         }
     }
 

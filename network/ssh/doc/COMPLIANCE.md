@@ -167,12 +167,8 @@
 | — | Directory upload (recursive) | ✅ Implemented | `ScpTest` |
 | — | Timestamp preservation (-p flag) | ✅ Implemented | `ScpTest` — T command send/parse, mtime/atime on client and server |
 
-## Known Limitations
-
-1. ChaCha20-Poly1305 uses SHA-256-based approximation for Poly1305 tag (Java lacks native Poly1305 in standard JCE)
-
 ## Test Coverage Summary
-- Total compliance tests: 430 (per CLAUDE.md)
+- Total module tests: 940 (99 test classes; the D-41 contract suites add 90 tests in 10 suites with wire-layout pins and golden vectors)
 - Key unit test classes: `SshTransportCodecTest`, `SshVersionTest`, `SshPacketTest`, `SshMessageTypeTest`, `KexInitTest`, `DiffieHellmanGroup14Test`, `DiffieHellmanGroup16Test`, `EcdhKexTest`, `CipherTest`, `MacTest`, `CompressionTest`, `HostKeyTest`, `KnownHostsTest`, `SshPublicKeyTest`, `AuthTest`, `ConnectionTest`, `SftpTest`, `ScpTest`, `SshAgentTest`, `SshAgentCodecTest`, `AgentForwardingChannelTest`, `X11ForwardingConfigTest`, `X11ForwardingChannelTest`, `SshCertificateTest`, `CertificateHostKeyAlgorithmTest`, `GssApiAuthTest`
 - Key integration test classes: `SshClientTest`, `SshServerTest`, `SshClientConfigTest`, `SshServerConfigTest`
 - Sections fully covered: Transport layer (RFC 4253), Authentication (RFC 4252), GSS-API methods (RFC 4462), Connection (RFC 4254), Key exchange (RFC 5656, 8268, 8731), Signatures (RFC 8332, 8709), SFTP (draft-ietf-secsh-filexfer-02), Agent forwarding (draft-miller-ssh-agent), X11 forwarding (RFC 4254 §6.3.1), Certificate host keys (OpenSSH PROTOCOL.certkeys)

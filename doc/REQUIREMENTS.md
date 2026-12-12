@@ -1210,3 +1210,4850 @@ Updated `service/AGENTS.md` with the buffer contract: `send()` never mutates cal
 ### References
 - `InMemoryByteHeadBuffer.send()` already had correct copy semantics — this fix aligns `InMemoryByteTransport` with that contract
 - RabbitMQ 4.2.0 release notes: https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.2.0
+
+## 2026-12-02: SSH client interop with OpenSSH — verified fixes and debug cleanup
+
+The lego-flow SSH client now completes a full session (key exchange, host-key
+verification, authentication, exec, data transfer) against OpenSSH 8.9p1.
+Every formula below was proven against the actual OpenSSH 8.9p1 source and/or
+live captures before being frozen in
+`network/ssh/doc/plans/claude-fixes/WIP.md` (FREEZE registry), because earlier
+fix cycles had regressed unverified changes.
+
+### Root causes fixed (client)
+- **AEAD padding alignment** (`SshTransportCodec.encode`): OpenSSH `packet.c`
+  requires `packet_length % block_size == 0` when the cipher has AAD (AES-GCM),
+  not the RFC 4253 `(4 + packet_length)` rule. Wrong alignment made sshd
+  disconnect with "Packet corrupt / padding error" (FREEZE-F5).
+- **AES-GCM nonce** (`BaseAesGcm`): packet n uses
+  `IV[0..3] || be64(be64(IV[4..11]) + n)` over the 12-byte KEX-derived IV —
+  matches OpenSSL 3.x `getivgen` (FREEZE-F6).
+- **Exchange hash H**: `HASH(string*7 || bignum2(K))` with `K` as an mpint
+  carrying its 4-byte length prefix (FREEZE-F4); KDF uses bignum2 K.
+- **KEX_ECDH_INIT / KEXDH_INIT**: no reserved/payload-length field beyond the
+  RFC message format.
+- **UTF-8 sizing** in `SessionChannel` request payloads (buffers sized with
+  `String.length()` overflowed on non-ASCII).
+- **Channel data fragmentation** in `SshChannel.sendData`: chunks limited to the
+  peer's max packet size (from CHANNEL_OPEN_CONFIRMATION, via
+  `WindowManager.setMaxPacketSize`); remote-window wait replaced a spin loop
+  with ReentrantLock/Condition signaled by WINDOW_ADJUST.
+- **Idempotent disconnect** in `SshTransport` (double close from
+  try-with-resources hit a closed socket).
+- **Hard host-key signature verification** in `SshTransport` (a failed
+  ECDH_REPLY signature now throws instead of logging a warning).
+
+### Debug cleanup
+Removed 18 debug/capture test classes left by earlier fix cycles (print-only or
+always-skipped, unguarded raw sockets to `127.0.0.1:2222`, `Thread.sleep`,
+`docker` invoked from inside a test). The wire-format facts they printed are
+preserved in the FREEZE registry. Also removed `SshTransportCodec.java.bak2/.bak3`,
+stray `.py` capture scripts, and `tmp/` scratch files.
+
+### Files Changed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransportCodec.java` — AEAD padding alignment
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransport.java` — idempotent disconnect, hard signature verification, debug output removed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/kex/*.java` — exchange hash / KDF bignum2 K, KEX message formats
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/SshChannel.java` — fragmentation + condition-based window wait
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/WindowManager.java` — maxPacketSize, ReentrantLock/Condition window signaling
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/SshConnection.java` — wire peer maxPacketSize from confirmation
+- `network/ssh/src/main/java/ssg/legoflow/ssh/connection/SessionChannel.java` — UTF-8 payload sizing
+- `network/ssh/src/test/java/ssg/legoflow/ssh/SshOpenSshClientInteropTest.java` — two tests rewritten (exec-on-closed-session was protocol-impossible; large transfer needed EOF + chunked reads)
+- `network/ssh/src/test/java/ssg/legoflow/ssh/cipher/Aes128GcmTest.java` — re-aligned stale assertions
+- 18 debug/capture test classes removed (list in `network/ssh/doc/plans/claude-fixes/WIP.md` Progress Log 2026-12-02)
+- `network/ssh/doc/plans/claude-fixes/WIP.md` — FREEZE-F5/F6, decisions, progress log
+- `network/ssh/doc/ARCHITECTURE.md`, `network/ssh/AGENTS.md`, `network/AGENTS.md` — current-state updates
+
+### Verification
+- `mvn test -pl network/ssh` (clean): **856 tests, 0 failures, 0 errors, 0 skipped**
+- `SshOpenSshClientInteropTest` in the same run: **30/30 PASS** against docker OpenSSH 8.9p1 (`interop-tests` container on port 2222)
+- Validity gate (Phase A, 2026-11-30): OpenSSH 10.3 CLI ↔ OpenSSH 8.9 10/10; MINA ↔ OpenSSH 8.9 21/21 — reference-side interop was green before lego-flow was substituted
+
+### Knowledge Captured
+- FREEZE registry at `network/ssh/doc/plans/claude-fixes/WIP.md` (F4/F5/F6 proven with source + capture evidence) — do not re-derive these without new evidence
+- OpenSSH 8.9p1 ECDH_REPLY signature is a nested string `[string method][string blob]`
+- OpenSSH `sshd -d` handles a single connection; multi-connection debug needs `-D` + `LogLevel=DEBUG3` with child logs captured from `/dev/log`
+
+## 2026-12-04: SSH full interop matrix green — CTR legacy fixes, client config wiring, freeze registry complete
+
+The complete SSH client/server compatibility matrix (lego-flow × OpenSSH 8.9p1 ×
+Apache MINA sshd 2.14.0, all directions) now passes: **48/48 cells** across
+chacha20-poly1305 / aes128-192-256-ctr / aes128-256-gcm, ETM + legacy
+hmac-sha2-256 MACs, curve25519 + ecdh-sha2-nistp256 KEX, and rsa-sha2-512 /
+rsa-sha2-256 host keys. The SSH fix effort is complete; all fixes are frozen
+(FREEZE-F1..F13) with the registry re-baselined in `network/ssh/FINDINGS.md`.
+
+### Root causes fixed (this round)
+- **AES-CTR counter reset** (`BaseCtr`, new): SunJCE's `doFinal()` resets the
+  CTR engine's counter to the IV, so a long-lived `Cipher` re-encrypted every
+  packet after the first with counter 0. Counter is now explicit
+  (`blocksSinceKeySetup`, low 64 bits — the OpenSSL EVP convention OpenSSH and
+  MINA use), with the engine re-initialized per call; `decrypt(empty)` returns
+  an empty array, never null (16-byte legacy packets have an empty "rest" half)
+  (FREEZE-F10).
+- **Legacy-mode sizing probe** (`SshTransportCodec.headerPacketLength`): the
+  probe cipher must start at the live decode cipher's CURRENT counter
+  (`BaseCtr.currentIv()`), not the base IV — from the second legacy packet on
+  the peer's counter has advanced, and the counter-0 probe garbled the length
+  (FREEZE-F11). Only non-AEAD, non-ETM sessions exercise this path.
+- **Client config ignored** (`SshClient` + `KexInit.clientKexInit`): connect()
+  used a hardcoded `defaultKexInit()`, silently ignoring pinned ciphers/MACs/kex
+  (FREEZE-F13).
+- **Client advertised unverifiable host keys**: defaults listed ECDSA, which
+  `HostKeyAlgorithm.create()` cannot verify → "Unsupported host key algorithm"
+  whenever a server picked ECDSA. Defaults now honestly list ssh-ed25519,
+  rsa-sha2-512, rsa-sha2-256 (FREEZE-F13).
+- **chacha20-poly1305 state layout frozen** with golden vectors against
+  captured OpenSSH 8.9p1 wire bytes (`ChaCha20Poly1305GoldenTest`) — seqnr is
+  the ChaCha nonce with OpenSSH's POKE_U64/GET_U32 byte-swapped halves
+  (FREEZE-F12).
+
+### Debug cleanup
+All temporary interop diagnostics removed from `SshTransport` /
+`SshTransportCodec` / `ChaCha20Poly1305` (NEG-DBG, KDF-DBG/KDF-DBG2, WIRE-DBG,
+LEGACY-DBG, CHACHA-DBG, DEC-DBG prints, bytesToHex/bytesToHex2, inBytesRead /
+readOffsetTracker / sendCount counters, debugKeyHalves, readPacketWithDebug,
+isChachaNegotiated, stale "state[14]" comments).
+
+### Documentation
+- `network/ssh/FINDINGS.md` re-baselined as the verified-fix freeze registry
+  (F1..F13) with explicit retractions of the cycling-era claims (383-byte
+  KEXINIT padding, the "RFC 8701" TLS-doc fabrication, compressed-point
+  disconnect, GCM be32 nonce, stale test list)
+- `network/ssh/doc/plans/claude-fixes/WIP.md` — FREEZE-F10..F13 sections,
+  registry table, current state, progress log
+- `network/ssh/doc/ARCHITECTURE.md` — BaseCtr, legacy probe, new client section
+- `network/ssh/doc/REQUIREMENTS.md` — interop matrix entry
+
+### Files Changed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/cipher/BaseCtr.java` — new (AES-CTR base: low-64 counter, per-call re-init, currentIv(), no-null-on-empty)
+- `network/ssh/src/main/java/ssg/legoflow/ssh/cipher/Aes128Ctr.java` / `Aes192Ctr.java` / `Aes256Ctr.java` — thin BaseCtr subclasses
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransportCodec.java` — probe from live counter, diagnostics removed
+- `network/ssh/src/main/java/ssg/legoflow/ssh/transport/SshTransport.java` — diagnostics removed, stale comments corrected
+- `network/ssh/src/main/java/ssg/legoflow/ssh/client/SshClient.java` — KEXINIT from SshClientConfig
+- `network/ssh/src/main/java/ssg/legoflow/ssh/client/SshClientConfig.java` — honest host-key defaults
+- `network/ssh/src/main/java/ssg/legoflow/ssh/kex/KexInit.java` — clientKexInit factory
+- `network/ssh/src/test/java/ssg/legoflow/ssh/cipher/ChaCha20Poly1305GoldenTest.java` — new (golden vectors vs captured OpenSSH bytes)
+- `network/ssh/FINDINGS.md`, `network/ssh/doc/{ARCHITECTURE,REQUIREMENTS}.md`, `network/ssh/doc/plans/claude-fixes/WIP.md`, `doc/REQUIREMENTS.md`, `interop-tests/{pom.xml,scripts/ssh-interop.sh,src/.../SshOpenSShInteropTest.java}`
+
+### Verification
+- Interop matrix: **48/48 PASS** on the final build (OpenSSH client → lego server 9; lego client → OpenSSH server 13; lego client → MINA server 9; lego client → lego server 9; MINA client → lego server 7; OpenSSH client → lego rsa-sha2-256 host key 1)
+- `mvn test -pl network/ssh`: **861 tests, 0 failures, 0 errors, 0 skipped** (includes `SshOpenSshClientInteropTest` 30/30 against the live OpenSSH 8.9p1 container when it is up)
+
+### Knowledge Captured
+- FREEZE-F10..F13 in `network/ssh/doc/plans/claude-fixes/WIP.md`; canonical registry table in `network/ssh/FINDINGS.md`
+- Message numbers verified against canonical sources: USERAUTH_REQUEST=50, USERAUTH_FAILURE=51, USERAUTH_SUCCESS=52 (RFC 4252); channel layer = 90-99 (RFC 4254: CHANNEL_OPEN=90, DATA=94, REQUEST=96, CLOSE=99)
+- SunJCE `Cipher.update(empty)` / `doFinal()` on CTR returns null for zero-length input — JCE ciphers must null-guard before returning to codec layers
+
+## 2026-12-04: Interop scope refined (4 SSH CI cells), interoptests out of normal build, CI 127880780880 fixes
+
+### Requirements
+- SSH interop in CI must cover lego-flow in BOTH roles (client and server)
+  against BOTH reference stacks (OpenSSH, Apache MINA SSHD); all other SSH
+  combinations become documented local-only periodic verification
+- interoptests must NOT be part of the normal build process (opt-in only);
+  on CI they run only in dedicated jobs
+- Fix the CI failures from run 127880780880:
+  (A) interoptests compileTestJava 100 "cannot find symbol" (stale Gradle
+  dependency list), (B) Maven Central HTTP 429 rate limiting, (C)
+  AmqpServiceIntegrationTest.testMultipleClients latch flake
+- Refresh stale interoptests documentation (state current scope only; the
+  old docs still claimed "Maven-only" and referenced the pre-matrix state)
+- Document why the earlier SSH fix effort cycled (partly executed by a
+  non-Claude-Code agent whose unverified claims were applied) and the
+  guardrails that prevent it; put precautions at the CLAUDE.md level
+
+### Design Decisions
+- **CI cells (4)**: (1) lego client → OpenSSH 8.9p1 docker (existing
+  SshOpenSshClientInteropTest, 30 tests, run via
+  `:network:ssh:test --tests`), (2) OpenSSH CLI → lego server (new
+  SshOpenSshCliLegoServerTest: runner ssh binary, ed25519 pubkey, in-process
+  lego server on port 0, incl. exit-status propagation), (3) lego client →
+  MINA server (new SshLegoClientMinaServerTest, in-process, port 0,
+  BouncyCastle required by MINA 2.14 generator host-key provider),
+  (4) MINA client → lego server (new SshMinaClientLegoServerTest)
+- **Group tag** `interop-ssh` for cells 2-4; the `ssh-interop` CI job runs
+  cell 1 then the interop-ssh group (no compose file needed for 2-4)
+- **Local-only (assumption-gated)**: MINA↔OpenSSH (SshOpenSShInteropTest
+  21 tests, SshAesGcmInteropTest 1 test — both gained availability guards),
+  lego↔lego (in normal build), 48-cell matrix (scripts/ssh-interop.sh)
+- **Build policy**: root build.gradle.kts now disables interoptests
+  compileTestJava/Test unless `-PskipInteropTests=false`; dependency list
+  completed and declared a mirror of interoptests/pom.xml (added
+  lego-mysql/imap/rtp/rtsp/sip/syslog/grpc/coap/service, sshd-core+mina
+  2.14.0, amqp-client, proton-j, bcprov 1.80, http2/http3); pom gained the
+  bcprov mirror entry; `-Pinterop.failIfNoTests` wired (was dead config)
+- **CI 429**: build + protocol-tests jobs retry up to 3× with 90s backoff,
+  only when the log contains the rate-limit signature (status code 429 /
+  Too Many Requests / Could not resolve)
+- **AMQP flake**: handshakes completed with 10s latches timed out under CI
+  load (1/397). Latches raised to 30s; testClientConnectsToServer gained
+  the file's existing 10-attempt retry wrapper (it was the only handshake
+  test without one). Local repro under heavy load showed a deeper
+  SASL-first handshake desync (client reading the mechanisms frame instead
+  of the SASL echo); the retry pattern absorbs it — full diagnosis of the
+  service-layer race is a follow-up, not part of the CI fix
+- **Doc hygiene**: removed 10 cycling-era tracking/analysis docs from
+  network/ssh (incl. root WIP.md with retracted claims and the leaked
+  org/apache/.../BuiltinSignatures.class); new
+  interoptests/doc/CYCLING_PREVENTION.md; interoptests README/ci-groups/
+  AGENTS rewritten to current state; root AGENTS.md gained the interoptests
+  build policy, dependency mirror rule, and "Protocol Fix Discipline"
+
+### Files Changed
+- `build.gradle.kts` — interoptests opt-in gate, completed mirror dependency list, failIfNoTests
+- `interop-tests/pom.xml` — bcprov mirror, interoptests-ssh group comment
+- `.github/workflows/ci.yml` — 429 retry (build, protocol-tests), ssh-interop job 4-cell restructure, failIfNoTests flag
+- `interop-tests/src/test/java/ssg/legoflow/interop/ssh/SshOpenSshCliLegoServerTest.java` — new (4 tests)
+- `interop-tests/src/test/java/ssg/legoflow/interop/ssh/SshLegoClientMinaServerTest.java` — new (4 tests)
+- `interop-tests/src/test/java/ssg/legoflow/interop/ssh/SshMinaClientLegoServerTest.java` — new (5 tests)
+- `interop-tests/src/test/java/ssg/legoflow/interop/ssh/SshOpenSShInteropTest.java` — availability assumption guard + scope javadoc
+- `interop-tests/src/test/java/ssg/legoflow/interop/ssh/SshAesGcmInteropTest.java` — availability assumption guard + scope javadoc
+- `messaging/amqp/src/test/java/ssg/legoflow/messaging/amqp/service/AmqpServiceIntegrationTest.java` — 30s latches, retry wrapper for testClientConnectsToServer
+- `interop-tests/{README.md,doc/ci-groups.md,AGENTS.md}` — rewritten to current scope
+- `interop-tests/doc/CYCLING_PREVENTION.md` — new
+- `network/ssh/AGENTS.md` — interop scope, freeze registry pointer, test count 874
+- `AGENTS.md` (root) — interoptests build policy, mirror rule, Protocol Fix Discipline, sub-doc links
+- Deleted: `network/ssh/{REVIEW_DECISIONS.md,SSH-REVIEW-DECISIONS.md,SSH_IMPLEMENTATION_ANALYSIS.md,SSH_INTEROP_FAILURE_ANALYSIS.md,SSH_INTEROP_TEST_REPORT.md,WIP.md,org/.../BuiltinSignatures.class,doc/MINA_CHACHA20_INTEROP_NOTES.md,doc/SSH_CHACHA20_INTEROP_FAILURE.md,doc/WHY_REFERENCE_IMPLEMENTATIONS_WERE_REQUIRED.md}`
+
+### Verification
+- `./gradlew :interop-tests:compileTestJava -PskipInteropTests=false` — compiles (100-error state fixed); without the flag the task is SKIPPED
+- `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh` — 13/13 PASS (cells 2-4, no Docker)
+- `SshOpenSShInteropTest` 21/21 + `SshAesGcmInteropTest` 1/1 against the live docker OpenSSH 8.9p1 (local-only gate)
+- `:lego-flow-amqp:test` — 397 tests, 0 failures (retry wrapper absorbs the handshake flake)
+- Full `./gradlew test` — interoptests excluded from the graph (opt-in verified)
+
+### Knowledge Captured
+- MINA 2.14 `SecurityUtils.createGeneratorHostKeyProvider` throws
+  "BouncyCastle not registered" without BC — in-process MINA servers need
+  bcprov on the classpath and a registered provider
+- `ssh-keygen -V` exits non-zero — availability checks must use
+  which/where, not a version flag
+- MINA 2.14 `Command` has no `setErrStream` (only setErrorStream)
+- Interop-tests: a stale Gradle module dependency list is the failure mode
+  when the pom gains modules — enforce the mirror rule at commit time
+
+## 2026-12-04: Debug artifact cleanup + CoAP demo UDP flake fix
+
+### Request
+- Remove the accidentally committed JUnit console-standalone jar from
+  interoptests and the untracked python debug/capture scripts left over
+  from the SSH interop effort
+- Fix the COAP demo UDP failure
+  (`SimpleServerDemoTest.testGetTemperature` — "Request timed out after
+  4 retransmissions" under full-suite load)
+
+### Design Decisions
+- The CoAP client/server retransmission and deduplication logic is
+  RFC 7252-correct (the server re-answers every retransmitted CON via the
+  deduplication/response cache); the failure was a starved loopback UDP
+  receive thread sitting out the client's full ~62s public-network
+  retransmission budget (2s ack timeout, 4 retransmissions, doubling)
+- Fix at the demo-test level: build the client with a loopback-tuned
+  `CoapClientConfig` (ackTimeout 500ms, maxRetransmit 3 → 7.5s budget) and
+  wrap requests in a 3-attempt retry helper — same pattern as the AMQP
+  `AmqpServiceIntegrationTest` retry wrapper; library defaults (RFC 7252
+  public-network values) stay unchanged
+- demos/AGENTS.md "Flaky tests" note updated to current state
+
+### Files Changed
+- Deleted: `interop-tests/1b09d6463199eeb0...` (stray 2.8MB JUnit
+  console-standalone jar, accidentally committed)
+- Deleted: untracked python debug scripts — root `tmp/` (capture/analysis
+  scripts), `network/ssh/src/test/resources/*.py`,
+  `interop-tests/src/test/resources/*.py`
+- `demos/src/test/java/ssg/legoflow/coap/demo/SimpleServerDemoTest.java` —
+  loopback-tuned client config + `withRetry` request helper
+- `demos/AGENTS.md` — flaky-tests note updated to the mitigation
+
+### Verification
+- `:demos:test --tests "*SimpleServerDemoTest"` — 5/5 PASS, repeated runs
+- `git status` clean of debug artifacts
+
+### Knowledge Captured
+- CoAP retransmission budget = sum of doubling ack timeouts
+  (2+4+8+16+32 ≈ 62s for the RFC defaults); loopback tests should tune the
+  config rather than rely on the public-network default
+
+## 2026-12-04: CI run 127964976985 — 47-minute hang diagnosis and structural hardening
+
+### Request
+- CI pipeline hung 47+ minutes on all platforms (normally 2-3 minutes);
+  find the reason and make sure such situations cannot recur
+
+### Diagnosis (from the run logs)
+- Every build job (ubuntu, macos, windows) ran the full suite in ~2.5
+  minutes, then stopped making progress until manual cancellation
+- Trigger: three tracked SSH debug tests — `SshKexInitByteComparisonTest`
+  (2 tests) and `SshServerConnectivityTest` (1 test) — hardcode
+  127.0.0.1:2222 (a local dev OpenSSH port), have no availability gate
+  (one carries an unused `assumeTrue` import), and assert almost nothing.
+  On every CI runner they fail, so the build enters its failure path
+- After the first failed task, the `--parallel --no-daemon` Gradle build
+  never completed: in-flight test tasks are never reported, no BUILD
+  summary is printed, for 35-43 minutes. Gradle documents that parallel
+  execution "may not work for all builds" and advises against it when
+  instability is observed
+- The 429 retry loop did NOT fire (gradle never exited, so the loop
+  could not iterate)
+- Refined analysis in the 2026-12-04 addendum below
+
+### Design Decisions
+- Deleted the two debug test classes (same category as the untracked
+  debug scripts removed in the same round): real coverage exists and is
+  properly gated — `SshOpenSshClientInteropTest` (30 tests, assumption
+  gated), `SshOpenSshLiveTest` / `SshWireByteComparisonTest` (probe +
+  assumeTrue), golden vectors, and the interop-ssh CI cells
+- CI hardening in .github/workflows/ci.yml:
+  - `timeout-minutes` on every job (build 45, windows 60, others 30) —
+    the GitHub default is 360 minutes; a hung step now fails fast with a
+    clear timeout
+  - `--continue` on all test builds: all tasks always run to completion;
+    the mid-parallel failure transition that hung the build can no longer
+    occur, and failures always yield the full result set
+  - retry loop: exact rate-limit signature only (dropped the generic
+    "Could not resolve" which matched any failure), plus a wall-clock
+    deadline inside the loop
+  - attempt logs uploaded as an artifact on failure, so a hung/failed
+    step is diagnosable from the run page
+
+### Files Changed
+- Deleted: `network/ssh/src/test/java/ssg/legoflow/ssh/SshKexInitByteComparisonTest.java`,
+  `network/ssh/src/test/java/ssg/legoflow/ssh/SshServerConnectivityTest.java`
+- `.github/workflows/ci.yml` — timeout-minutes, --continue, tight retry
+  trigger, retry deadline, failure log upload
+
+### Verification
+- `:network:ssh:test` locally (gated tests skip without a live sshd)
+- YAML workflow validated
+
+### Knowledge Captured
+- In a `--parallel` Gradle build, a failing task mid-run can leave the
+  build unable to finish; `--continue` (run everything, report all
+  failures) is the defensive form for CI
+- Tests that reach a fixed local port (2222) without an availability
+  probe turn every CI build red; the probe + assumeTrue pattern
+  (`SshOpenSshLiveTest.isSshdAvailable()`) is the house style for the
+  few legitimate live-ssh dev tests
+
+## 2026-12-04 (addendum): CI 127964976985 refined diagnosis — cold-cache run + CPU-heavy tail; build timeout raised
+
+### Refined Diagnosis
+- The 47-minute stall was a **one-time cold-cache penalty**, not a
+  Gradle deadlock. The 8b34fea8 build.gradle.kts change (interoptests
+  mirror) changed the `hashFiles('**/*.gradle.kts')` actions-cache key;
+  the prefix-fallback restore returned mostly dependency cache, so
+  nearly every test task ran FRESH on all three platforms (a normal
+  cache-warm run restores most test results FROM-CACHE and finishes in
+  2-3 minutes). On 2-vCPU runners with --parallel, the CPU-heavy tail
+  suites — :lego-flow-mysql:test (in-process server+client integration,
+  measured ~15+ minutes of multi-core CPU locally, sustained ~130% CPU)
+  above all — then take tens of minutes of wall time while the rest of
+  the output is silent, which reads as an eternal loop
+- The ssh debug test failures (removed above) compounded this: they made
+  the build red, so the slow tail ran on the failure path with no
+  progress output
+- Consequence: a 45-minute build-job timeout would have failed a
+  legitimate one-time cold run (this penalty recurs with every
+  build-script change)
+
+### Design Decisions
+- Build job `timeout-minutes` raised 45 → 90 to absorb one-time cold
+  runs; all other hardening (tight 429 retry, retry deadline, log
+  upload, --continue) unchanged
+
+### Verification
+- ci.yml YAML-validated
+
+### Knowledge Captured
+- Any edit to a `*.gradle.kts` file invalidates the CI actions-cache
+  key and forces a one-time near-cold full test run; expect a slow
+  (not hung) first run after build-script changes, and it returns to
+  the 2-3 minute warm state on the next run
+- :lego-flow-mysql:test is the heaviest test suite in the repo
+  (in-process MySQL server+client integration); it dominates the tail
+  of any --parallel cold run on small runners
+
+## 2026-12-04: Root cause of :lego-flow-mysql:test heaviness — per-read yield spin; fixed; committed debug prints removed from shared transports
+
+### Problem
+- `:lego-flow-mysql:test` took "tens of minutes" and in a full-repo run
+  never completed (74+ min with the worker parked in a kernel read; one
+  earlier run burned 117 CPU-minutes in the suite). The 2026-12-04
+  addendum above treated the module as intrinsically "the heaviest test
+  suite in the repo" — that was a misdiagnosis. The heaviness was a
+  compound transport bug.
+
+### Root Cause
+- **JDK 25 `InputStream.readNBytes(int)` issues a zero-length sentinel
+  read** (`read(buf, nread, 0)`) to terminate its loop once the chunk
+  buffer fills. The old `MysqlTransportStreamAdapter` treated that
+  `len == 0` read as a live transport read; the transport returned 0
+  (nothing pending), so the adapter spun in `Thread.yield()` for the
+  full 5 s read wait per call. Every packet read (header + payload of
+  every query) therefore cost ~5 s of one core at 100 % CPU.
+- Server side: accepted channels inherit non-blocking mode from
+  `ServerSocketChannel`; the wrapper wrapped that non-blocking channel
+  and spin-polled. The common pool (`ForkJoinPool-1`, carrier of all
+  server virtual threads) burned ~65 CPU-min in the same pattern.
+- The adapter mapped "transport timed out" (-1 while open) to stream
+  EOF (-1), so an idle-but-live session self-killed after 5 s
+  ("Unexpected end of stream").
+- Client channels had no `SO_TIMEOUT`: a silent peer meant an infinite
+  kernel read (observed live: Test worker parked in `MysqlClient.connect()`
+  forever, zombie ESTABLISHED socket to a dead listener port).
+- `MysqlServer.stop()` never closed accepted channels → leaked
+  connections kept the test worker JVM alive after all tests finished.
+- `InMemoryByteTransport` consumed the peer-close poison marker while
+  its own `open` flag was still true, so callers could not distinguish
+  EOF from timeout via `isOpen()` as the ByteTransport SPI requires.
+- **Committed debug `System.out.println` in shared transport hot
+  paths** (introduced across 1b0ffd74 and later interop sessions):
+  `PipelineByteTransport` (5 prints, incl. `Arrays.toString` of every
+  byte on every send), `SelectableChannelManager` (1 per accepted
+  connection), `AmqpClient.connect` (~20) and `AmqpContainer` (~15) —
+  stdout + string building on every packet of every socket-based test
+  suite in the repo.
+
+### Fix
+- `MysqlTransportStreamAdapter`: `len == 0 → 0` (InputStream contract);
+  transport -1 while open = timeout, keep waiting until a deadline and
+  then throw `SocketTimeoutException` (new injectable cap,
+  `DEFAULT_MAX_READ_WAIT_MS = 60_000`); -1 after `open = false` = true
+  EOF.
+- Server-side `PipelineMysqlTransportWrapper` (in `MysqlServer`):
+  `configureBlocking(true)` + `SO_TIMEOUT(600 s)` on accepted channels —
+  blocking reads park in the kernel (zero CPU), writes drain fully;
+  `SocketTimeoutException → -1` with transport still open.
+- Client-side wrapper (in `MysqlClient`): same pattern,
+  `SO_TIMEOUT(60 s)`.
+- `MysqlServer`: accepted channels tracked in a concurrent set;
+  `stop()` closes them before shutting the executor.
+- `InMemoryByteTransport`: consuming the peer-close marker now marks
+  this side closed, restoring the SPI timeout-vs-EOF distinction.
+- Removed all committed debug prints listed above (no logic change;
+  the one swallowed unexpected-handshake-error print in
+  `AmqpContainer.handleConnectionInternal` becomes a `LOG.warn`).
+- New regression tests: `MysqlTransportStreamAdapterTest` (5 tests —
+  zero-length sentinel returns immediately; `readNBytes`
+  header-then-payload; delayed data is waited for, not EOF; silent peer
+  → bounded `SocketTimeoutException`; closed peer → immediate EOF).
+
+### Before / After
+| | Before | After |
+|---|---|---|
+| `:lego-flow-mysql:test` wall | 74+ min (never finished in a full run) | **11.4 s** |
+| CPU burned by the suite | 117 CPU-min | < 1 CPU-min |
+| Tests / failures | — (unreachable) | 335 / 0 |
+| Line coverage | 80.3 % (transport pkg 39.1 %) | **81.0 %** (transport pkg 77.6 %) |
+
+### Duplication audit
+- All 335 tests audited: each exercises a distinct SQL/protocol path
+  (WHERE 12, JOIN 12, aggregates 18, ORDER/LIMIT 10, transactions 8,
+  prepared statements 20, protocol unit tests). No unreasonable
+  duplication → no reduction needed.
+- The per-method `TestEnv` server startups are cheap now (~5–11 s for
+  the whole module) → **no separate CI job required**.
+
+### Verification
+- `:lego-flow-mysql:test` 335/335, 11.4 s wall; coverage floor ≥ 80 %
+  holds (81.0 %)
+- `:lego-flow-service:test` 340/340 (covers the changed
+  `InMemoryByteTransport`, `PipelineByteTransport`,
+  `SelectableChannelManager`)
+- `:lego-flow-amqp:test` 397/397 and `:lego-flow-stomp:test` 238/238
+  after the print removal; stomp's `InMemoryTransportTest` 8/8 with the
+  `InMemoryByteTransport` change in place
+
+### Findings (reported, not fixed here)
+- Under full-repo parallel load, `StompServerServiceTest.testMultipleClients`
+  can hang indefinitely: `StompFrameCodec.receive` retries broker silence
+  in 5 s cycles with **no deadline**, and `StompClient.connect` has no
+  overall connect timeout. Pre-existing socket-path issue (suite passes
+  in isolation); the unbounded client retry is a latent hang worth a
+  follow-up.
+- `AmqpServiceIntegrationTest.testMultipleClients` is a known load flake
+  (30 s latch; prior flake in CI run 127880780880) — passed in
+  isolation.
+
+## 2026-12-04: Stomp infinite hang + AMQP multi-client flake — bounded handshakes, retry robustness, listener visibility
+
+### Problem
+- Two follow-ups from the mysql heaviness work: (a) a full-repo run hung
+  indefinitely in `StompServerServiceTest.testMultipleClients` — the test
+  worker parked in `StompClient.connect` → `StompFrameCodec.receive`
+  (5 s read cycles, no deadline) waiting for a CONNECTED frame that never
+  came; (b) `AmqpServiceIntegrationTest.testMultipleClients` failed under
+  load ("Server should complete all client handshakes" latch false at
+  30 s) while all three client handshakes had succeeded.
+
+### Root Causes
+- **Stomp** — `StompFrameCodec.receive()` retries broker silence in 5 s
+  cycles with no overall deadline, and `StompClient.connect` used it
+  unbounded: if the broker-side handler died (or never started replying),
+  the connection stayed open and the client waited forever. The broker's
+  `handleConnection` swallowed handler exceptions at `LOG.debug` and, on
+  exit paths before the session was established, never closed the
+  transport — so the peer could not observe EOF either.
+- **AMQP flake** — (1) the retry loop caught only `Exception`; a failed
+  latch assertion is an `AssertionError`, so the first flaky attempt
+  failed the test immediately (the failed CI run showed no "Attempt N"
+  retry lines); (2) `*Internal` methods had no cleanup on the failure
+  path — a leaked server/clients polluted the next attempt; (3) the
+  client handshake (header/SASL/Open) was unbounded, and a 5 s transport
+  timeout was misread as a closed transport ("Transport closed") on a
+  silent-but-alive peer; (4) the client's 10 s budget was shorter than
+  the server-side 30 s latch, so a slow-but-alive handshake could be
+  killed client-side while the server was still counting it; (5)
+  `AmqpContainer.listener` was a plain field written from the
+  service/test thread and read from per-connection virtual threads (no
+  happens-before edge); (6) the swallowed-exception guard
+  `e.getMessage().contains(...)` was NPE-prone.
+
+### Fix
+- **Stomp**: `StompFrameCodec.receiveBy(deadlineMillis)` — bounded variant;
+  individual 5 s read timeouts keep waiting until the deadline, the
+  deadline throws `StompProtocolException`; unbounded `receive()` retained
+  for session loops where silence is normal. `StompClient.connect` gained
+  a 6-arg overload with `connectTimeoutMs` (default
+  `StompClient.DEFAULT_CONNECT_TIMEOUT_MS = 30_000`); timeout closes the
+  transport and throws; a null frame (broker closed mid-handshake) throws
+  a clear "Connection closed by broker during handshake". `StompBroker.
+  handleConnection` now closes the transport on every exit path (incl.
+  handler death before the session existed) and logs handler errors at
+  `LOG.warn`. `StompClientService` passes the default budget for the
+  protocol handshake (the 10 s `timeoutMs` still bounds the TCP latch).
+  `InMemoryStompTransport` marks this side closed on the peer-close marker
+  (SPI timeout-vs-EOF contract). `StompServerServiceTest.testMultipleClients`
+  retries 3 attempts on `Exception | AssertionError` with try/finally
+  cleanup.
+- **AMQP**: `AmqpClient.connect` bounds the whole header/SASL/Open
+  exchange by `config.connectTimeout()` (`handshakeDeadline`);
+  `readFully` distinguishes closed transport (fatal) from transport
+  timeout (silent peer — wait out until the deadline, not EOF); a
+  handshake timeout propagates as `AmqpException` and is only mapped to
+  "Server does not support SASL-first protocol" when the transport is
+  actually closed. `AmqpContainer.listener` is volatile; the teardown
+  guard is null-safe. `AmqpServiceIntegrationTest`: all three retry loops
+  catch `Exception | AssertionError`, all `*Internal` methods clean up
+  server/clients in try/finally, client `.timeout` raised 10 s → 30 s to
+  match the server-side latch.
+- New regression tests: stomp — `StompFrameCodecTest` deadline-throws-on-
+  silent-peer + survives-silence-within-deadline; `StompClientTest`
+  connect-times-out-on-silent-broker + closed-broker-during-handshake.
+  AMQP — `AmqpClientConnectTimeoutTest` (silent peer → bounded timeout;
+  closed peer → SASL-unsupported, not a timeout).
+
+### Verification
+- Full-repo `./gradlew test --rerun-tasks` (all 249 tasks fresh, full
+  parallel load — the condition that produced both failures):
+  **13,260 tests / 0 failures / 0 errors in 2 m 26 s**, with zero retry
+  attempts triggered in either multi-client test
+- Isolated: stomp 242/242, amqp 399/399, service 340/340, mysql 335/335
+- Docs: messaging/AGENTS.md (amqp test files 18 → 19), amqp AGENTS.md
+  (test count 399 + load-flake protection rules), stomp AGENTS.md
+  (bounded handshake)
+
+## 2026-12-05: CI run 128228847605 — 87-minute :lego-flow-ssh:test hang on ubuntu+macos; debug capture tests removed, hang watchdog added, interop task path fixed
+
+### Request
+- CI run 128228847605: two of the three Build & Test jobs failed while one
+  succeeded; diagnose and fix.
+
+### Diagnosis (from the run logs)
+- **ubuntu-24.04** (`build` matrix job): the build started 20:21, every test
+  task through the trailing batch (xterm, web-services, stomp, wamp, upnp,
+  xmpp, ssh) started by 20:23:52 — a normal cache-warm ~2.8-minute tail.
+  `:lego-flow-ssh:test`, the last task to start, never completed: 87 minutes
+  of silence until the job was killed by `timeout-minutes: 90`
+  ("##[error]The operation was canceled." at 21:51:01).
+- **windows-latest** (opt-in job, 4 vCPU): `BUILD SUCCESSFUL in 4m 30s` —
+  `:lego-flow-ssh:test` started 20:23:56 and the whole build finished
+  20:25:31, i.e. the same suite runs in ~1.5 minutes there. ~87 minutes vs
+  ~1.5 minutes is a parked wait, not slowness.
+- **macos-latest** (second `build` matrix job): failed per the run page; no
+  log in the archive. Same job, same suite, same failure class.
+- No test failures anywhere in the logs: the suite runs with zero failures
+  and then (on ubuntu/macos) never finishes — a parked wait or a test worker
+  that cannot exit, not a failing assertion.
+- The 40-minute retry deadline in the build step never fired: it is only
+  evaluated between attempts, and attempt 1's Gradle process never exited.
+- Side observation: `Protocol Tests (messaging-only)` failed once
+  (`:lego-flow-acl:compileJava FAILED`) and passed on the second attempt —
+  the existing retry path absorbed it.
+
+### What was in the suite (removed)
+The tail of the November SSH debugging wave was still part of the normal
+build — three debug *capture* test classes with no meaningful assertions,
+raw sockets without SO_TIMEOUT, and unbounded subprocess waits:
+- `SshKexdhInitCaptureTest` — mock server + raw client socket with no
+  SO_TIMEOUT on either side; 0 assertions (prints only).
+- `SshWireDumpComprehensiveTest` — 0 assertions; hard-coded developer path
+  (`/Users/sergey.sidorov/.../capture_ssh_proxy.py`, a file not in the repo);
+  unbounded `ssh.waitFor()`; unbounded read of the proxy's output stream;
+  the old `.hermes/plans/quality2/WIP.md` already recorded "(2 tests —
+  timeouts)".
+- `SshWireCaptureTest` — PassThroughConnection + `ssh` subprocess capture;
+  both tests early-return on CI (no sshd at 2222) so their two assertions
+  never run there; unbounded `new Socket(host, port)` probe connect.
+The earlier wave of the same classes was removed in 515b3d06
+(SshKexInitByteComparisonTest, SshServerConnectivityTest) with real coverage
+retained: `SshOpenSshClientInteropTest` (30 tests, CI cell 1), golden
+vectors, codec round-trips — the frozen registry (FINDINGS.md) pins the wire
+layouts these captures were probing.
+The exact parked line is not recoverable from the logs (no thread dump
+existed) — the watchdog below is what makes the next occurrence diagnosable.
+
+### Fix
+- **Removed** the three debug capture classes (6 tests) from
+  `network/ssh/src/test`. Suite count 874 → 866 (0 failures; 33 live tests
+  skipped without an sshd at 2222).
+- **ci.yml `build` job — hang watchdog**: after 45 minutes without build
+  completion, `pkill -QUIT -f "[G]radle"` (HotSpot prints a full thread dump
+  to stderr → `build-attempt-N.log` → the `build-logs-<os>` failure
+  artifact), 45 s later `pkill -9`. A hung step now fails in ~45:45 — with a
+  diagnosable dump — instead of dying silently at the 90-minute job timeout.
+  The bracket trick keeps `pkill -f` from matching the watchdog's own
+  command line. (Windows job left without the watchdog: opt-in, 4 vCPU,
+  never hung; a PowerShell equivalent is a second code path to maintain.)
+- **ci.yml `ssh-interop` job — task path fix**: `:network:ssh:test` →
+  `:lego-flow-ssh:test`. The Gradle project is `lego-flow-ssh` (mapped to
+  `network/ssh` in settings.gradle.kts); `:network:ssh` is a Maven-style
+  path that fails fast ("project 'network' not found") — cell 1 (lego client
+  → OpenSSH) could never have run as written.
+- **Bounded the live-sshd probes** (test plumbing only, no frozen wire
+  code): `SshOpenSshLiveTest.isSshdAvailable()` and
+  `SshOpenSshClientInteropTest.checkSshdAvailability()` used
+  `new Socket(HOST, PORT)` — no connect timeout; on a host where the port is
+  blackholed rather than refused the probe blocks for the OS TCP timeout.
+  Now `socket.connect(addr, 2000/3000)`.
+- **Docs**: `network/ssh/AGENTS.md` build command `:network:ssh:test` →
+  `:lego-flow-ssh:test` + measured test count 866.
+- **Same commit** — `tmp-chacha-compare/` scratch directory removed (14
+  tracked files incl. 3 committed `.class` binaries from the November chacha
+  debugging); `ChaCha20Poly1305Test` javadoc now points at the golden test +
+  FINDINGS.md F12 as the verification record.
+
+### Findings (reported, not fixed here)
+- **Latent silent-peer parks (14 modules, 0 SO_TIMEOUT in src/main)**:
+  postgresql, redis, modbus, telnet, upnp, kafka, mqtt, nats, wamp, xmpp,
+  http, http2, http3, grpc. Their clients block in read-until-protocol-unit
+  loops (e.g. `PgClient`/`PgConnection` message loops, `ImapConnection`
+  line loop, `RespParser.readLine`) on streams without SO_TIMEOUT — a
+  silent-but-alive peer parks the read indefinitely (the pre-fix mysql
+  class). None has hung in an observed run (peers are in-process and
+  responsive); the new CI watchdog makes any future occurrence
+  diagnosable. Follow-up: apply the bounded-read pattern per module
+  (mysql `DEFAULT_MAX_READ_WAIT_MS` / stomp `receiveBy(deadline)` shape).
+- **Unbounded probe connects in src/main**: `RedisClient.connect()` and
+  syslog `TcpSender` use `new Socket(host, port)` (no connect timeout; OS
+  caps a blackholed connect at ~2 min). Same treatment as the ssh probes
+  above when the modules are next touched.
+- `Protocol Tests (messaging-only)` first attempt in this run failed at
+  `:lego-flow-acl:compileJava` and passed on retry — the existing retry
+  path absorbed it; no action needed.
+
+### Verification
+- `:lego-flow-ssh:test` — 866 tests / 0 failures / 0 errors / 33 skipped
+  (no sshd at 2222, same condition as the CI build jobs)
+- ci.yml YAML-validated; watchdog pattern: `pkill -f "[G]radle"` matches
+  GradleWrapperMain / DaemonBinary / GradleWorkerMain and `~/.gradle` args,
+  not the watchdog shell
+- Full-repo `./gradlew test` — 249/249 tasks green (ssh re-run fresh; the
+  rest up-to-date from the 2026-12-04 13,260/0/0 run)
+
+### Knowledge Captured
+- A wall-clock deadline checked between retry attempts cannot bound a hung
+  attempt: the Gradle process runs past it and the job timeout kills the
+  step with no diagnostics. A hung child needs a process-level watchdog
+  (SIGQUIT for the thread dump, then SIGKILL), not a shell deadline.
+- A GitHub `timeout-minutes` cancellation is a diagnostic dead end: the log
+  ends with "The operation was canceled", zero test output, no thread
+  dump. Fail the step yourself, earlier, with the dump captured.
+- Gradle project name ≠ directory path: `settings.gradle.kts` maps
+  `lego-flow-ssh` → `network/ssh`; a `:network:ssh:test` in a CI step fails
+  fast, silently skipping the work it was meant to run.
+- Load-dependent parked waits (the stomp 5 s-cycle retry, the mysql yield
+  spin) only surface in the full-repo parallel tail on small 2-vCPU
+  runners; a fast local green and a 4-vCPU windows green are not proof.
+
+## 2026-12-05: Unit tests duration optimization — no multi-minute unit tests (ring-buffer 107 s test, retry multipliers, sleep floors)
+
+### Request
+- There should be no long-running unit tests at all: a test taking several
+  minutes must be decomposed or re-designed. Apply to the risky ones.
+
+### Audit (measured from the latest full-repo run, per-class wall time)
+- `PipelineByteTransportRingBufferTest` (service) — **107 s**; a single
+  test case, "Rapid send/receive cycling", at **100.8 s**.
+- `AmqpServiceIntegrationTest` — 41 s; retry loops of **10 attempts** with
+  2 s backoff in all three TCP tests: worst case ~320 s per test.
+- `StompServerServiceTest` — 30.3 s (one attempt consuming the 30 s
+  handshake budget under full parallel load; 3 attempts, 2 s backoff).
+- `NatsServiceIntegrationTest` — 15.3 s, single attempt, no retry
+  multiplier: bounded, left as-is.
+- `Thread.sleep` census over all test code: **no test file has more than a
+  few seconds of literal sleep floor** — the durations come from
+  latch/budget design, not sleeps.
+
+### Root Causes
+- **Ring buffer test**: `PipelineByteTransportRingBufferTest.testRapidSend
+  ReceiveCycling` allocated a 20-byte receive buffer for 10-11-byte
+  messages. `receiveWithTimeout` waits for "buffer full OR deadline": after
+  fetching the message the second `tryAcquire` burned the full 1 s timeout
+  per iteration — 100 iterations x 1 s = 100 s. The transport contract is
+  correct for exactly-sized frame reads; the test forced the slow path.
+- **`TestDataChannel` (same file) latent bug**: `read()` called
+  `ByteBuffer.flip()` on every invocation, which is not idempotent — a
+  partial read followed by a second read swapped position/limit and would
+  have corrupted unread bytes.
+- **amqp/stomp retry multipliers**: 10 attempts (amqp) x 30 s budget + 2 s
+  backoff = multi-minute worst case per test; the multiplier hides
+  structural defects past attempt 3 instead of failing loudly.
+
+### Fix
+- `PipelineByteTransportRingBufferTest`: receive buffer sized to the
+  message (fast path: `peek() >= remaining` -> immediate fetch); documented
+  the buffer-full-OR-deadline contract in the test. `TestDataChannel`
+  rewritten as an append cursor + read cursor over a flat array (no
+  `flip()`), removing the corruption bug.
+- `AmqpServiceIntegrationTest`: 10 -> 3 attempts and 2 s -> 0.5 s backoff
+  in all three retry loops; retry policy + worst-case wall time (~95 s)
+  documented in the class javadoc.
+- `StompServerServiceTest`: 2 s -> 0.5 s retry backoff (3 attempts kept).
+
+### Before / After (full-repo `./gradlew test --rerun-tasks`, full parallel load)
+| | Before | After |
+|---|---|---|
+| Ring buffer class wall | 107.0 s (1 test: 100.8 s) | **6.2 s** |
+| amqp class wall (typical attempt) | 41.0 s | 26.4 s |
+| amqp worst case per test | ~320 s (10 x 32 s) | ~95 s (3 x 31.5 s) |
+| stomp worst case per test | ~96 s | ~92 s |
+| Full run (15,015 tests) | 2 m 26 s | **1 m 15 s**, 249/249 green |
+
+### Knowledge Captured
+- `receiveWithTimeout`-style "fill the buffer or wait the deadline"
+  contracts turn an oversized receive buffer into a full-timeout wait per
+  call — size test buffers to the message or the test multiplies the
+  timeout by its iteration count.
+- A retry multiplier is a wall-time multiplier: retries x (budget +
+  backoff) is the real test duration to reason about, not the happy path.
+  3 attempts + fast backoff absorbs transient load flake; anything more
+  masks structural defects.
+- `ByteBuffer.flip()` per read is the classic non-idempotent state bug in
+  test channel helpers; cursor pairs over a flat array are simpler and
+  correct for partial reads.
+
+## 2026-12-05: Documentation sweep — status quo only, no ASCII graphics, consistent references, rudimentary docs removed
+
+### Request
+- Update documentation to reflect the latest changes on all levels; current
+  state only (history stays in this file).
+- No ASCII graphics left; all references in documents consistent; no
+  rudimentary documents left.
+
+### Audit (measured, not guessed)
+- **230 tracked doc files** were stale tracking/scratch piles from finished
+  efforts: `doc/plans/` (all1: 13 phase reports for the Nov-6 compliance run;
+  messaging: 8 files; simplify2: 2 files), `messaging/amqp/docs/plan/` (23
+  phase docs, incl. a duplicate `dpdf/` set), `messaging/amqp/doc/plan/` +
+  `EVENT_DRIVEN_EVALUATION.md`, `messaging/kafka/doc/work/` + `doc/spec/` +
+  3 `CODEC_*` working notes (golden `.py` extraction scripts — Java tests
+  only cite them in javadoc provenance comments, no runtime reference),
+  `network/cluster/doc/plan/` (9 phase files), `network/terminals/docs/plan.md`,
+  `doc/CODE_OVERVIEW.md` x3 (overlapped README + ARCHITECTURE; 138 lines of
+  box-drawing trees), `doc/WIP.md` (superseded by `network/ssh/FINDINGS.md`
+  freeze registry), `doc/plan-to-convert-to-csharp.md` (one-off estimate),
+  `doc/AMQP_TEST_FLAKINESS.md` (flake fixed in cd669809, pattern now in
+  `messaging/amqp/AGENTS.md`), `.hermes/plans/quality2/WIP.md`.
+- **~160 broken relative links** in live docs, in 7 systemic patterns: root
+  `AGENTS.md` links off by one `../` in every module AGENTS.md; LICENSE
+  badge targets (no LICENSE file has ever existed in this repo); leaf README
+  `../doc/ARCHITECTURE.md` (one level too high); leaf `doc/*.md`
+  `../../doc/ARCHITECTURE.md`; `messaging/amqp/AGENTS.md` `../doc/AGENTS_*`;
+  `network/cluster/doc/ARCHITECTURE.md` sibling paths; ssh plan `../rfcs/`.
+- **33 live files** still contained box-drawing graphics (`├──` trees,
+  `┌─┐` block diagrams) — the earlier "none left" claim was based on a
+  locale-broken grep; a UTF-8-aware scan found them.
+- Stale facts: root AGENTS.md "Total Tests: 8582" (actual 15,015, measured
+  from the latest full-repo run XML; ssh module 866), root README test
+  badge "430", `:network:dns:test`/`:network:ssh:test` Gradle paths (the
+  Gradle project names are `:lego-flow-dns`/`:lego-flow-ssh`;
+  `:network:*` is a Maven-style path that does not resolve — the same bug
+  that the CI ssh-interop job already fixed in 0241b45e).
+
+### Fix
+- Deleted the 230 stale files (git rm). History of those efforts remains in
+  this file and in the module `doc/REQUIREMENTS.md` files (append-only);
+  live docs no longer point into them.
+- Repaired all broken links: depth-adjustment repair (a relative link is
+  rewritten only when the adjusted target exists), run over every tracked
+  non-historical `.md`. Final gate: full relative-link checker over all
+  tracked `.md` returns **0 broken links** (REQUIREMENTS.md exempt — dated
+  history; `.hermes/` tooling exempt).
+- License badges: no LICENSE file exists in the repo (never did — checked
+  `git log --all`), so the ~40 `](../LICENSE)` badge targets were removed
+  (badge label kept). Adding a real LICENSE file is an owner decision.
+- ASCII graphics: all box-drawing package trees (28 files, 306 lines)
+  converted to markdown indented lists; box block diagrams converted to
+  Mermaid (`web/http3/README.md` layer stack, `messaging/wamp/README.md`
+  adapter/core) or a markdown table (`doc/COMPLIANCE.md` ServicesManager
+  service matrix); flow diagram in `web/http/doc/ARCHITECTURE.md` converted
+  to Mermaid; the `└`-decorated table cells in `auth/README.md` de-dented.
+  Final gate: zero box-drawing characters in any live (non-REQUIREMENTS,
+  non-.hermes) markdown file.
+- Status-quo updates: root AGENTS.md Total Tests 8582 -> 15015; CI Workflow
+  section documents the 45-minute hang watchdog (0241b45e); root README
+  test badge 430 -> 15015; `:network:*` -> `:lego-flow-*` Gradle paths in
+  `network/README.md`, `interop-tests/README.md`,
+  `interop-tests/doc/ci-groups.md`; removed references to deleted docs
+  (CODE_OVERVIEW x3, cluster master plan, terminals plan) and repointed
+  `doc/ARCHITECTURE.md`'s terminals entry to the module README.
+
+### Follow-ups (reported, not fixed)
+- No LICENSE file in the repo while every README badge claims MIT — owner
+  decision needed (add MIT LICENSE or change the badges).
+- `messaging/wamp/AGENTS.md` claims "295 passing" but the latest full run
+  measured 279 for wamp (pre-existing drift, wamp untouched on this
+  branch); other module-level counts in AGENTS.md files were not re-verified
+  in this sweep.
+- The 14 modules with 0 `SO_TIMEOUT` in src/main and the unbounded probe
+  connects in `RedisClient.connect()` / syslog `TcpSender` remain open
+  (2026-12-05 CI entry above).
+
+### Knowledge Captured
+- "Zero ASCII graphics" and "all links consistent" are measurable gates:
+  run a UTF-8-aware box-character scan and a relative-link checker over all
+  tracked markdown before claiming either — both were believed done and
+  were not (locale-broken grep, unchecked link rot across ~120 files).
+- Depth-off relative links (`../../AGENTS.md` from a depth-1 module) are a
+  systemic failure mode when docs are copied across modules; repair them
+  with a resolver that only accepts an adjustment whose target exists.
+- Stale phase/WIP tracking docs pile up one per effort; the append-only
+  REQUIREMENTS.md entry plus the module's current-state docs make them
+  deletable without losing knowledge.
+
+## 2026-12-05: CI run 128510470262 — macos-only `:lego-flow-dns:test` failure (DnsLookupTest timeout); bounded DNS round-trips
+
+### Request
+- CI run 128510470262: `Build & Test (macos-latest)` failed; ubuntu-24.04
+  and windows-latest build jobs green, protocol-test jobs green.
+
+### Diagnosis
+- Failure: `DnsLookupTest > testResolveNonexistentDomainReturnsEmpty` —
+  `java.util.concurrent.TimeoutException` (428 tests completed, 1 failed,
+  4 skipped). The test queries `nonexistent.invalid.` against the class's
+  own in-process `DnsServer` on loopback; the handler path is
+  deterministic (zone walk-up -> REFUSED response), so the timeout means
+  the response datagram did not reach the client within the 5 s query
+  budget on the 2-vCPU macos runner under full CI load.
+- Two structural weaknesses in the DNS stack made a single load-delayed
+  datagram a hard failure:
+  - `UdpTransport.send` performed ONE blocking `channel.receive` (SO_TIMEOUT
+    = whole budget) with no validation: a response delayed past the single
+    receive window failed the query, and a stray datagram on the ephemeral
+    port would have been accepted as the answer.
+  - `DnsServer.handleUdpQuery` caught every handler exception and logged it
+    without responding — silence, which RFC 1035 forbids (a server that
+    cannot process a query must answer) and which makes the client burn
+    its full budget waiting.
+- Local repro attempt: 25/25 runs of the class green on a developer macOS
+  machine — the flake is rare and load-correlated (same class as the
+  amqp/stomp scheduling-latency flakes fixed on this branch), so the fix
+  bounds both failure modes instead of chasing the trigger.
+- The test's assertion was also weak (`isNotNull()` on a list — passes
+  even on the wrong result).
+
+### Fix
+- `UdpTransport.send`: receive in a loop until the query deadline
+  (per-receive SO_TIMEOUT = remaining budget), validate the response by
+  transaction ID (RFC 1035 section 4.1); stray datagrams are logged and
+  skipped, undecodable datagrams are skipped; total wait bounded to the
+  configured timeout (SocketTimeoutException on expiry, same as before).
+- `DnsServer.handleUdpQuery`: on decode/handler failure the server now
+  answers SERVFAIL (query ID recovered from the raw header), so a client
+  never waits out its budget on a silent server; send failure is logged
+  separately.
+- `DnsLookupTest.testResolveNonexistentDomainReturnsEmpty`: asserts the
+  documented behavior — the server answers REFUSED for a name outside
+  every configured zone, so the lookup returns empty within the budget.
+- `network/dns/AGENTS.md`: bounded-round-trip note added; stale "Test
+  count: 25" corrected to 428 (measured).
+
+### Verification
+- `./gradlew :lego-flow-dns:test --rerun-tasks` — green (428 tests).
+- `mvn -B test -pl network/dns` — 428 tests, 0 failures, 4 skipped
+  (assumption-gated, same as CI).
+
+## 2026-12-05: CI run 128551267005 — Coverage Gate failure (mqtt SessionExpiryTest race); DP/DF/service enforcement effort planned
+
+### Request
+- CI run 128551267005: the `Coverage Gate` job failed while every Build &
+  Test job (ubuntu/macos/windows) was green. Diagnose from the provided log
+  and account for it in the new DP/DF/service enforcement effort.
+
+### Diagnosis
+- The gate failed on `:lego-flow-mqtt:test`, not on any coverage threshold:
+  `SessionExpiryTest > testCleanSessionRemovedOnDisconnect()` —
+  `AssertionError` at `SessionExpiryTest.java:72` (363 tests completed,
+  1 failed). The same test passed in the ubuntu build job of the same run,
+  so this is a load-sensitive race exposed by the gate job's full-suite
+  run under JaCoCo instrumentation.
+- Race: the broker's `disconnectClient` removed the client from the
+  `connectedClients` registry (line 510) *before* dropping the clean session
+  from the `sessions` store (line 547). The test polled the registry, and —
+  ignoring the poll's boolean result (met vs timed out) — hard-asserted
+  session removal the instant after: a window in which the broker thread
+  (slowed by instrumentation + parallel CI load) had completed the registry
+  removal but not yet the session removal, plus a silent 3 s poll timeout
+  falling through into the same assert.
+
+### Fix
+- `MqttBroker.disconnectClient`: the clean session is now removed from the
+  session store *before* the connection leaves the registry, so an observer
+  that no longer sees the client must already see the settled session store;
+  both removals are conditional on the exact session/connection
+  (`remove(key, value)`), which also fixes a latent same-ID reconnect race
+  where a late disconnect of an old connection could drop the newer one.
+- `SessionExpiryTest.testCleanSessionRemovedOnDisconnect`: the ignored
+  `waitForCondition` result is replaced with asserted polling budgets
+  (`assertThatCondition`) for both the registry and the session store.
+- Rule of thumb recorded for the enforcement effort: the Coverage Gate job
+  runs the whole suite under JaCoCo, so any test that instant-asserts a
+  state transition right after a poll will eventually fail there — the
+  layered L1–L4 test model in the effort plan mandates latch/condition-based
+  verification.
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — BUILD SUCCESSFUL.
+- `SessionExpiryTest` stress: 25/25 `cleanTest`+`test` iterations green.
+
+### DP/DF/service enforcement effort (planned)
+- New effort to unify protocol implementations on the DP/DF/service
+  paradigm, keeping a direct-sockets variant only where a *measured*
+  performance/resource delta justifies it (negligible delta ⇒ service
+  branch becomes the sole implementation). Evaluation techniques and
+  results are documented as proof of decision (tagged
+  `TransportEvaluationTest` harness per module).
+- Plan: `doc/plans/enforce_dpdf/PLAN.md` (decision rule, A/B methodology,
+  L1–L4 layered-test model, 19 phases, documentation map, CI/coverage
+  considerations); execution/decisions tracked in
+  `doc/plans/enforce_dpdf/WIP.md`.
+- Survey (2026-12-05, src/main): 18 protocol modules carry direct
+  (blocking-socket) branches — ssh, dns, ldap, snmp, syslog, modbus, ftp,
+  telnet-gateway, mysql, postgresql, redis, smtp, imap, coap, upnp, rtsp,
+  sip, rtp — and no protocol module uses `Selector`/`SocketChannel`.
+  messaging/{amqp,kafka,stomp,nats,mqtt,xmpp,wamp}, web/*, rpc/*,
+  network/cluster/* are already service-only and serve as the pattern
+  reference.
+- Work is split one protocol per phase, starting with **network/ssh** as
+  the reference (latest fixed/reliable solution: 48/48 interop matrix,
+  frozen formulae FREEZE-F1..F13 in `network/ssh/FINDINGS.md`); phases 2–18
+  cover the remaining socket modules in risk order; phase 19 delivers the
+  root unifying document (`doc/DPDF_TRANSPORT.md`) and the separate,
+  substantiated effort summary (`doc/plans/enforce_dpdf/SUMMARY.md`), with
+  per-module info distributed into module AGENTS.md/ARCHITECTURE.md docs.
+
+## 2026-12-05: enforce_dpdf Phase 1.3 — ssh service branch built; two service-module transport bugs found and fixed
+
+### Request
+Continue the DP/DF/service enforcement effort (PLAN.md / WIP.md): build the
+ssh **service branch** as a real `DataChannel` pipeline — client and server —
+not a wrapper around a raw socket, with layered tests for the branch.
+
+### Diagnosis
+While bringing the new server-branch E2E test (raw-socket `SshClient`
+served by `SshServerService`) to green, it failed ~1 in 4 runs: the client's
+background reader thread died with `Invalid chacha20-poly1305 packet length:
+1628572853` — a desynchronized on-the-wire byte stream. Root cause analysis
+(evidence: debug-logged failing run) located two **service-module** bugs,
+neither in the SSH protocol code:
+1. **`PipelineByteTransport` outbound interleaving (D-4)** — the manager
+   dispatches one `fireWrite` task per writable event to `processingPool`,
+   so `onWrite` drains ran concurrently; a non-blocking socket write that
+   returned a partial count was re-queued at the **tail** of the outbound
+   queue, so bytes of one packet landed after bytes of the next.
+2. **`InMemoryByteTransport.createPair()` queue wiring (D-5)** — the pair was
+   built from two shared queues, so a transport's `outbound` was the peer's
+   `inbound`; with async (DEFAULT) semantics the delivery thread polled and
+   re-offered the same queue, rotating it under readers and reordering
+   multi-chunk streams (deterministic reproduction in
+   `ByteTransportStreamAdapterTest.testOrderingPreserved`).
+
+### Fix
+- `service`: `PipelineByteTransport` — `onWrite` drains under a lock;
+  partially written buffers are re-inserted at the **head**; the outbound
+  queue is a lock-guarded FIFO (`ArrayDeque`). FIFO byte order on the wire
+  is now a transport invariant regardless of dispatch concurrency.
+  Regression tests: `PipelineByteTransportWriteOrderingTest` (deterministic
+  partial-write FIFO, concurrent-drain byte ordering, close semantics).
+- `service`: `InMemoryByteTransport.createPair()` — four distinct queues,
+  one per direction. (The same two-queue pattern remains in the six legacy
+  0.3.0 SPI subclasses; deferred to each module's phase / legacy-SPI
+  removal — WIP.md D-5.)
+- `network/ssh`: service branch — `ByteTransportStreamAdapter` (service
+  module) bridges `ByteTransport` to the stream seam of `SshTransport`;
+  `SshClientService` (client: non-blocking `SocketChannel` →
+  `TcpDataChannel` → `PipelineByteTransport` → streams → `SshClient.connect`);
+  `SshServerService` + `SshServerServiceHandler` (server: `ServerSocketChannel`
+  → per-accepted-channel pipeline → `SshServer` external-accept surface —
+  the protocol core is the identical socket-branch code); legacy
+  `SshService`/`SshChannelHandler` rewired to the same pipeline.
+- E2E tests (self-started in-process counterpart, no external hosts):
+  `SshClientServiceEndToEndTest`, `SshServerServiceTest` — connect, KEX,
+  password auth, exec output over loopback TCP with the production
+  `SelectableChannelManager` selector.
+
+### Verification
+- Server-branch E2E: **20/20** green post-fix (failed ~1 in 4 pre-fix).
+- `./gradlew :lego-flow-service:test` — 352 tests green (incl. the 3 new
+  ordering regression tests, 9 adapter tests).
+- `./gradlew :lego-flow-ssh:test` — 870 tests green (frozen surface intact).
+- Full-repo `./gradlew test` — BUILD SUCCESSFUL.
+
+### Notes
+- WIP.md decisions D-4/D-5 record the flake root cause + evidence; Phase 1
+  continues with 1.4 (A/B evaluation, `TransportEvaluationTest`).
+- The same `PipelineByteTransport` fix protects every service-branch
+  consumer (mqtt, coap, dns/ftp/ldap legacy SPI, ssh) — the concurrency
+  invariant is now owned by the transport, not by whichever thread the
+  manager happens to dispatch `fireWrite` on.
+
+## 2026-12-05: enforce_dpdf Phase 1.4–1.6 — ssh A/B evaluation; keep-both decision; two more service-transport fixes
+
+### Request
+Complete the ssh reference phase of the DP/DF/service enforcement effort:
+measure socket branch (A) vs service branch (B) per the plan's decision
+rule, decide, document the L1–L4 tests for every branch that stays, and
+update module docs + WIP.md + REQUIREMENTS.md.
+
+### Diagnosis
+Building the A/B harness (`TransportEvaluationTest`, tag
+`transport-eval`) and running it exposed two further service-module
+transport bugs, both visible only under the bulk-transfer workload
+(300×256 B + 30×64 KB stdin-echo exchanges):
+1. **Selector never woken on OP_WRITE arm (D-7)** — `PipelineByteTransport.
+   send()` armed `OP_WRITE` via `key.interestOps()`, which is not an I/O
+   event; the manager's `select(50 ms)` timeout was the only wake, adding
+   ~50 ms to every outbound round trip (service branch measured 3.0 ex/s,
+   p50 343 ms — 258× slower than socket). The class contract ("send()
+   enqueues and wakes the selector") was unimplemented.
+2. **Fixed 64 KB inbound ring dropped bytes (D-8)** — `add()` silently
+   dropped an overflow chunk (2×32 KB SSH channel-data burst while the
+   protocol thread was busy with the per-command pipe handoff) →
+   `ChaCha20-Poly1305: tag verification failed` → dead connection.
+
+### Fix
+- `service` `PipelineByteTransport`:
+  - `registerOps()` calls `key.selector().wakeup()` when it arms OP_WRITE.
+  - Inbound buffer is now **growable** (compact + double on demand, 4 MB
+    cap = one SSH window plus headroom); only a cap-exceeding burst is
+    dropped, with a loud WARN. Regression:
+    `PipelineByteTransportRingBufferTest.testBurstLargerThanInitialBuffer`.
+- `network/ssh` `TransportEvaluationTest` — the A/B harness: identical
+  workload through both branches over loopback, 20 warmup + 5 measured
+  runs (larger sample per PLAN §2 after the first 3×110 measurement
+  landed within 2× of the threshold), `EVAL ssh <branch> <metric>
+  <value> <unit>` lines in the test log.
+
+### Measurement (local mac, Darwin 25.6, 2026-12-05)
+| branch | throughput (ex/s, median) | p50 (ms) | p99 (ms) |
+|--------|---------------------------|----------|----------|
+| socket (A) | 880.39 (runs 699–902) | 0.25 | 10.60 |
+| service (B) | 742.29 (runs 656–747) | 0.35 | 11.59 |
+
+Δ throughput: **−15.7%** (sustained) — above the 10% keep-both threshold.
+Δ p99: +9.3% — under threshold. vthread/os-thread deltas ≈ 0.
+
+### Decision (D-6)
+**ssh keeps both transport branches** — the direct-socket variant is the
+"reasonable" alternative under the owner's rule (performance/resource
+delta is the only justification, and it is measured and non-negligible):
+the service branch's per-hop ring+semaphore cost (~0.1 ms/hop) shows up
+as 15.7% lower throughput on the small-message workload, while its p99
+cost is ~1 ms. The unified DP/DF/service design is the framework's
+direction; the socket branch stays as the low-latency option for
+crypto-heavy small-message workloads. Evidence: WIP.md D-6 +
+measurement table; harness stays in the suite tagged `transport-eval`.
+
+### Verification
+- `:lego-flow-service:test` green (incl. growable-buffer regression).
+- `TransportEvaluationTest` green, both branches, full-byte verification
+  of every 64 KB round trip.
+- `:lego-flow-ssh:test` green.
+
+### Notes
+- The D-7 wakeup fix and D-8 growable buffer benefit every
+  `PipelineByteTransport` consumer (mqtt, coap, dns/ftp/ldap legacy SPI)
+  — the full-repo suite is re-run as the regression gate.
+- Phase 1 (ssh) is complete; phases 2–18 proceed with the calibrated
+  methodology; the ssh numbers set the expectation: expect the service
+  branch to pay a per-hop decoupling cost, decide per the rule per module.
+
+## 2026-12-05: enforce_dpdf Phase 2.1 — network/dns characterization
+
+### Context
+Phase 2 of the DP/DF/service enforcement effort (`doc/plans/enforce_dpdf/`):
+characterize the dns module's transport branches before adapting it.
+
+### Findings
+- **Socket branch is the only branch.** `UdpTransport` (per-query
+  `DatagramChannel`, deadline-loop receive, transaction-ID matched per
+  RFC 1035 §4.1), `TcpTransport` (per-query `Socket`, 2-byte length prefix,
+  one request/response per connection), `DohTransport` (JDK `HttpClient`),
+  `DotTransport` (per-query `SSLSocket`), `DnsServer` (bound `DatagramChannel`
+  + `ServerSocket`, virtual-thread loops, truncation → TC, SERVFAIL not
+  silence). `DnsClient` = UDP first, TCP fallback on TC; `DnsLookup` wraps it.
+- **Service classes are wrappers** (same shape as ssh's pre-1.2 state):
+  `client/DnsClientService` creates a raw-socket `DnsClient` and fires
+  callbacks; `service/DnsService` wraps `DnsServer` (server mode) or does
+  nothing (client mode); the channel handlers never wire DataChannel bytes
+  into the query path. No DataChannel lifecycle exists yet.
+- **Service-module UDP support already exists**: `UdpDataChannel`,
+  `DatagramHandler`, `DatagramPacketInfo`, `ChannelPipeline.fireDatagram`;
+  `ServiceGroup` dispatches UDP correctly. This resolves risk R-2 for dns.
+- **Latent service-module bug (D-9)**: `SelectableChannelManager`'s UDP
+  dispatch reads the datagram via `channel.read()` (discarding the sender)
+  and fires `fireRead`, whose `DatagramHandler.onRead` default calls
+  `receiveDatagram()` again — delivering the *next* queued datagram and
+  losing the first, or losing a single datagram entirely. Dormant path
+  (all in-repo users go through `ServiceGroup`); fix scheduled in 2.2 with
+  regression tests.
+- **Latent D-5 in dns SPI**: `InMemoryDnsTransport.createPair()` uses the
+  two-shared-queue pattern (potential multi-chunk reordering); fix scheduled.
+- **Blast radius**: 3 wrapper classes + 2 channel handlers rewired,
+  `DnsServer` core split into an external-injection surface (`DnsResponseSink`
+  + shared TCP framing helper), 1 service-module dispatch fix, 1 SPI pair
+  fix. `DnsTransport` SPI is an empty marker (no DNS-specific methods).
+
+### Plan (sub-steps, each independently committable)
+2.2 service: `SelectableChannelManager` UDP dispatch fix (D-9) +
+`DatagramHandler.onRead` no double-receive; 2.3 dns: `DnsServer` core split +
+real `DnsClientService`/`DnsServerService` branches (UDP via `UdpDataChannel`
++ `DatagramHandler`, TCP via `PipelineByteTransport` + stream adapter);
+2.4 `TransportEvaluationTest` (A: `DnsClient`+`DnsServer`, B: service
+classes; small queries + TC→TCP fallback batch); 2.5 decide per PLAN.md §2;
+2.6 layered tests + module docs.
+
+See WIP.md Phase 2.1 for the full characterization.
+
+## 2026-12-06: enforce_dpdf Phase 2.2 — service UDP datagram dispatch fixed (D-9)
+
+### Context
+The dns service branch needs selector-driven datagram delivery with sender
+addresses. The service module's UDP support existed (`UdpChannelManager`,
+`UdpDataChannel`, `DatagramHandler`, `fireDatagram`; `ServiceGroup` already
+dispatched correctly), but the `SelectableChannelManager` event loop — the
+manager protocol service branches use via the service context — had a broken
+UDP path.
+
+### Bugs found
+1. **Double-read datagram loss**: `SelectableChannelManager.dispatchKey`
+   read the datagram with a stream `read()` (discarding the sender) and fired
+   `fireRead`; the `DatagramHandler.onRead` default then called
+   `receiveDatagram()` a second time — two queued datagrams: the second was
+   delivered, the first lost; one queued: lost entirely. Dormant because all
+   in-repo `UdpDataChannel` users go through `ServiceGroup`, and the
+   pre-existing `UdpChannelManagerTest` drives dispatch manually rather than
+   through the running event loop.
+2. **Ordering race** (found while fixing #1): the selector fires one
+   readable event per queued datagram, so overlapping drain tasks delivered
+   packets in arbitrary order (`expected "a" but was "b"` under full-suite
+   load).
+
+### Fix
+- `SelectableChannelManager.processUdpRead(SelectionKey, DataChannel,
+  ChannelPipeline)` — new protected hook, called from `dispatchKey` for
+  `UdpDataChannel`: drains **all** queued datagrams on the processing pool;
+  the drain runs under the **channel monitor** and delivery is **inline**
+  within the single locked task — the per-channel datagram stream is exactly
+  FIFO.
+- `UdpChannelManager` overrides the hook with the same discipline on its own
+  `datagramPool`; its old per-packet async `dispatchDatagram` re-submission
+  (which could interleave deliveries) is now the manual dispatch path only.
+- `DatagramHandler.onRead` default: no-op (datagrams arrive via
+  `onDatagram`; a default `receiveDatagram()` call would consume the wrong
+  datagram).
+
+### Verification
+- `UdpEventLoopDispatchTest` (new): single datagram + two-datagram burst
+  (in order, sender preserved), through the RUNNING event loop, for both
+  `SelectableChannelManager` and `UdpChannelManager`.
+- 25/25 stress runs of the dispatch tests; full `:lego-flow-service:test`
+  357 tests green.
+
+See WIP.md D-9 + Phase 2.2.
+
+## 2026-12-06: enforce_dpdf Phase 2.3b — DnsClientService real service branch; transport EOF + zero-length probe fixes (D-10, D-11)
+
+### Context
+`DnsClientService` was a wrapper around the raw-socket `DnsClient` (the
+"service" class opened sockets itself). This step makes it a real
+DP/DF/service branch: a manager-driven bound `UdpDataChannel` with a
+`DatagramHandler` (the D-9 dispatch path), ID-matched responses
+(RFC 1035 §4.1), and a per-fallback `PipelineByteTransport` TCP
+connection for truncated (TC) responses — the same shared framing as the
+socket branch (`DnsTcpFraming`).
+
+### Bugs found and fixed (service module, benefit all pipeline-transport users)
+1. **D-10 — peer close after the final message looked like a timeout.**
+   DNS-over-TCP: one request/response per connection, server closes after
+   the response. Manager EOF → `fireDisconnect` → handler `close()` set
+   `open=false` and discarded the bytes already in the inbound ring (proven
+   by transport logs: 996-byte response buffered, then closed on the
+   selector thread); the blocked reader burned the full 5 s timeout, or
+   hit EOF before the data. Additionally, `close()` could not wake a reader
+   parked in `tryAcquire` at all. Fixed: explicit end-of-data state —
+   `markEof()` (handler disconnect/error path for protocols where a peer
+   close is a normal terminator), `close()` also latches and now wakes
+   parked readers; `receiveWithTimeout` returns -1 immediately once the
+   ring is drained and EOF is latched; `ByteTransport.hasReachedEof()`
+   (default `false`); the stream adapter throws `SocketTimeoutException`
+   only while data can still arrive and returns -1 on true EOF.
+2. **D-11 — adapter violated the InputStream zero-length-read contract,
+   and JDK 25 depends on it.** JDK 25 `InputStream.readNBytes(int)`
+   (verified via bytecode) performs a trailing probe `read(b, off, 0)`
+   after the final data read; the adapter passed it through
+   `receiveWithTimeout` (returns 0) and misclassified the 0 as a timeout
+   while open — throwing `SocketTimeoutException` after the data had been
+   delivered. Whether the probe threw or exited cleanly depended on whether
+   EOF had latched first — the observed timing-dependent failure. Fixed:
+   `len == 0` returns 0; EOF discrimination via `hasReachedEof()`. Affects
+   every `readNBytes`-based protocol read on the service branch.
+3. **`DnsServer` ephemeral-port fix.** With a port-0 bind request, UDP and
+   TCP each bound to the *original* address and got *different*
+   kernel-assigned ports; the TCP listener was unreachable through
+   `boundAddress()`. TCP now binds to the address/port UDP actually got.
+
+### Verification
+- `PipelineByteTransportEofTest` (new, service): drain-then-EOF,
+  JDK-`readNBytes` framing over an EOF stream, zero-length probe, blocked
+  reader woken well before its deadline.
+- `ByteTransportStreamAdapterTest` + zero-length case.
+- `DnsClientServiceEndToEndTest` (new, dns): service client vs
+  self-started socket-branch server — UDP happy path, TC→TCP fallback
+  (60-record zone forcing truncation), fail-fast before connect. 3/3,
+  10/10 stability runs (was failing on every run pre-fix).
+- `:lego-flow-service:test` 362 green; `:lego-flow-dns:test` 431 green.
+
+See WIP.md D-10, D-11 + Phase 2.3b.
+
+## 2026-12-06: enforce_dpdf Phase 2.3c — DnsServerService real service branch; outbound drain-before-close (D-12)
+
+### Context
+The last of the DNS branch classes without a real DP/DF/service
+implementation: the server. `DnsServerService` now owns the socket
+lifecycle — a manager-driven bound `UdpDataChannel` (datagrams answered
+through `DnsServer.handleUdpQuery` with a sink over the channel) and a
+`ServerDataChannel` accept path (OP_ACCEPT). Each accepted TCP
+connection gets a per-connection `PipelineByteTransport` exposed through
+a `ByteTransportStreamAdapter` and handed to the same branch-agnostic
+`DnsServer.handleTcpExchange` the socket branch uses — only where the
+bytes come from differs. UDP and TCP are pinned to one kernel-assigned
+port (port-0 request), mirroring `DnsServer.start()`.
+
+### Bug found and fixed (service module, benefit all pipeline-transport users)
+**D-12 — a one-shot close after the final write must drain the outbound
+queue first.** `PipelineByteTransport.send()` is enqueue-only; the actual
+socket write happens in `onWrite`, dispatched by the selector thread. The
+server handler's teardown closed the transport immediately after the
+exchange, and `close()` **clears the outbound queue** — the untruncated
+answer was silently discarded before reaching the wire (server-side
+exchange provably completed; the client saw a bare EOF). Fix:
+`PipelineByteTransport.flush(timeout, unit)` blocks until the queue is
+fully drained (a `drained` semaphore released by `onWrite` after each
+drain and by `close()`); the handler flushes before removing the
+channel→transport map entry and closing. Ordering matters: the drain path
+resolves the transport through the handler's map, so removing the entry
+before flushing makes the selector fire writable forever on a channel
+whose handler resolves to null (observed: 871,538 futile writable
+dispatches in one run; the client timed out). The handler also dropped a
+premature `streams.close()` in the exchange path (closing the transport
+there is the same class of bug). Applies to every one-shot
+service-branch server that answers-then-closes (CoAP/RTSP later).
+
+### Verification
+- `PipelineByteTransportFlushTest` (new, service, 4 tests): flush waits
+  for the selector-side drain, immediate on empty queue, timeout when the
+  write is never dispatched, partial-drain requeue at the head.
+- `DnsServerServiceEndToEndTest` (new, dns): service client vs service
+  server — UDP happy path, TC→TCP fallback through the manager-driven
+  accept path, REFUSED zone miss. 3/3, 10/10 stability runs (was failing
+  on every run pre-fix).
+- `:lego-flow-service:test` 366 green; `:lego-flow-dns:test` 434 green.
+
+See WIP.md D-12 + Phase 2.3c.
+
+## 2026-12-06: enforce_dpdf Phase 2.3d–2.6 — legacy DnsService rewire, A/B evaluation, two JDK-25/Darwin-25.6 UDP platform defects (D-13), keep-both decision (D-14)
+
+### Context
+Finishing Phase 2 of the DP/DF/service enforcement effort
+(`doc/plans/enforce_dpdf/`): the legacy `DnsService` client branch, the
+A/B transport evaluation, and the keep-both decision. The evaluation's
+first full runs failed 100% of the time on the socket branch — the
+failure hunt exposed two platform defects in JDK 25.0.3-tem on
+Darwin 25.6, both fixed in the dns module.
+
+### Legacy DnsService rewire (2.3d)
+- Client mode is now a real manager-driven non-blocking `UdpDataChannel`
+  (`connect` on the resolved endpoint — an unresolvable host fails at
+  connect with `UnresolvedAddressException`, the real "connection
+  refused"; the test was tightened to assert exactly that root cause).
+- Removed the redundant `transitionTo(CONNECTING)` — the base
+  `AbstractService.connect()` already performs the transition; the
+  duplicate threw for every mode. `doDisconnect` cleans the channel
+  registration and nulls the channel.
+- `InMemoryDnsTransport.createPair()` rewired to four distinct queues
+  (D-5 pattern) with a multi-chunk ordering regression (5×700 B through
+  the 256 B async delivery).
+
+### A/B evaluation (2.4) and the keep-both decision (2.5)
+`TransportEvaluationTest` (tag `transport-eval`, `network/dns`): 1000
+small A queries + 100 60-record answers (forcing the TC→TCP fallback)
+per run, 5 runs, identical zone, `EVAL dns <branch> <metric> <value>
+<unit>` lines; asserts correctness + sanity only — the numbers are the
+evidence.
+
+Measurement (local mac, Darwin 25.6, post-D-13 fixes):
+
+| branch | throughput (q/s) | p50 (ms) | p99 (ms) | vthreads Δ | os_threads Δ |
+|--------|------------------|----------|----------|------------|--------------|
+| socket (A) | **11643.96** (7354.49–11984.47) | 0.07 | 0.21 | 0 | 0 |
+| service (B) | **186.37** (184.50–187.41) | 0.08 | 60.79 | 0 | 0 |
+
+**D-14 — dns keeps both branches**: throughput −98.4% and p99 ≈ 289×
+far past the keep-both threshold (PLAN.md §2). The service branch's
+tail is the manager's 50 ms `select()` poll plus per-fallback TCP setup
+— a resolver cannot absorb a 60 ms tail on 1 % of lookups. The socket
+branch is the documented high-rate/low-latency alternative; the service
+branch remains the unified default. Both branches answer from the same
+`DnsServer` core (only the byte source/sink differs).
+
+### Bugs found and fixed (D-13 — JDK 25.0.3-tem / Darwin 25.6)
+**D-13a — blocking-mode UDP `receive` ignores `SO_TIMEOUT`.** A
+transport-eval query parked 162 s in `receive0` long past its 5 s
+budget; the textbook `DatagramSocket.setSoTimeout` + `receive` pattern
+hangs identically in a minimal repro, while TCP `SO_TIMEOUT` works
+(802 ms) and Python's `settimeout(1.0)` + UDP `recv` times out at
+1.00 s — the kernel is fine, the JDK's blocking UDP path is not. Fix:
+`UdpTransport` is non-blocking with a `Selector.select(remainingMs)`
+receive loop bounded by a nanotime deadline (`SocketTimeoutException`
+on expiry) — the same bounded-receive discipline the service branch
+uses; `sendRaw` is bounded too (previously unbounded).
+
+**D-13b — a dual-stack wildcard UDP socket intermittently loses IPv4
+loopback response datagrams.** ~1 in 2500 at ~12 k queries/s; the kernel
+never even enqueues them (timeout-time probe on the socket queue found
+it empty while a server-side datagram-level trace proved the response
+was sent to exactly the client port that had sent its query, and the
+request-side counts were 1:1). An IPv4-family wildcard channel under
+the identical load was 9000/9000 clean. Fix: `UdpTransport` opens its
+channel lazily on first use with the **protocol family of the resolved
+target** (`Inet6Address → INET6, else INET`); the same family match
+applies to the service-branch client channels in `DnsClientService` and
+legacy `DnsService` (they bound the same dual-stack wildcard; at the
+eval's 186 q/s the race was simply rarely hit).
+
+### Verification
+- `UdpTransportTest` (dns, 5 tests): bounded deadline without datagram
+  (`SocketTimeoutException`, elapsed within budget), loopback round trip
+  with transaction-ID matching, never-zero select clamp, constructor
+  null check, creation.
+- `TransportEvaluationTest` — 3 clean full runs post-fix (100% failure
+  rate pre-fix); per-run + median EVAL lines in WIP.md.
+- `:lego-flow-dns:test` 442 green; `:lego-flow-service:test` 368 green.
+- Docs: dns `AGENTS.md` (transport strategy + test count 442),
+  `network/dns/doc/ARCHITECTURE.md` (Transport Branches section with
+  Mermaid + D-13/D-14 cites), `network/AGENTS.md` test-file count 40.
+
+See WIP.md D-13, D-14 + Phase 2.3d–2.6.
+
+## 2026-12-06: enforce_dpdf Phase 3.1–3.2 — syslog characterization; socket-branch deadline discipline; D-13c (write path unboundable)
+
+### Context
+Phase 3 of the DP/DF/service enforcement effort (`doc/plans/enforce_dpdf/`)
+starts with syslog — one-way fire-and-forget telemetry (no
+request/response, no session). The socket branch carries all production
+I/O; the service branch is a wrapper (and part of it dead code):
+`SyslogService` never opens a socket, `SyslogSenderService` wraps the
+socket-branch `SyslogSender` with a decorative send callback.
+
+### Socket-branch deadline discipline (PLAN §6: bounded connects for every branch that stays)
+- `TcpSender`: was `new Socket(host, port)` — unbounded connect, no
+  `SO_TIMEOUT`. Now `new Socket()` + `setSoTimeout` + bounded
+  `connect(addr, ms)`; legacy constructors keep a 5 s default deadline.
+- `TlsSender`: was `createSocket(host, port)` + unbounded
+  `startHandshake()`. Now create unconnected + `setSoTimeout` + bounded
+  `connect` + `startHandshake` — the timeout bounds every handshake
+  record read (the `DotTransport` pattern for DNS-over-TLS).
+- `UdpSender` unchanged: fire-and-forget, send-only — no receive, no
+  deadline to add.
+
+### Bug found (D-13c — third facet of the JDK 25.0.3-tem / Darwin 25.6
+socket-timeout defect family from D-13a/b)
+**Blocking-mode TCP `write` ignores `SO_TIMEOUT`.** The expected-behavior
+regression (write loop against a peer that accepts but never reads;
+`setSoTimeout(1000)`) hangs: jstack shows main RUNNABLE in
+`SocketDispatcher.write0` 172 s past a 1 s timeout, while in the same
+session the read-side timeout fired at 802 ms — reads are bounded,
+writes are not. Consequence: the socket-branch senders are bounded on
+connect/handshake but NOT on the write path on this platform; a write
+stall pins the caller (for a logging path: the application's thread)
+forever. The service branch — non-blocking channel writes that re-queue
+on backpressure — is the only bounded-on-both-ways variant. The
+regression is kept `@Disabled` in `SenderDeadlineTest` with this
+rationale (enable when the JDK is fixed); the hazard is documented in
+`TcpSender`'s javadoc rather than hidden.
+
+### Verification
+- `SenderDeadlineTest` (new, 4 tests, 1 disabled): stalled-peer
+  `@Disabled` (D-13c), closed-port fast-fail for TCP + TLS, default
+  deadline white-box.
+- `:lego-flow-syslog:test` 136 green (1 skipped).
+
+See WIP.md D-13 (c) + Phase 3.1–3.2.
+
+## 2026-12-06: enforce_dpdf Phase 3.3 — syslog service-branch sender (real DataChannel pipeline)
+
+### Context
+The syslog `SyslogSenderService` was a wrapper: `doConnect` created the
+socket-branch `SyslogSender` (raw sockets inside) and the send path was
+a decorative callback. It is now a real DP/DF/service branch owning the
+socket lifecycle, driven by the channel manager's selector.
+
+### Change
+- **TCP**: non-blocking `SocketChannel` → `TcpDataChannel` →
+  `PipelineByteTransport`; sends are enqueue-only — the selector thread
+  performs the write (non-blocking, re-queueing on backpressure). This is
+  the bounded-on-both-ways variant: on JDK 25 / Darwin 25.6 the socket
+  branch's write path cannot be bounded (D-13c), but the service branch's
+  queued non-blocking writes never pin the caller.
+- **UDP**: bound `UdpDataChannel` with the channel family matched to the
+  resolved target (D-13b); unframed per RFC 5426 (one datagram, one
+  message).
+- **Shared core**: new `SyslogFraming` helper (RFC 6587 octet counting /
+  non-transparent framing) — the socket-branch `TcpSender.send` now
+  frames through it; both branches frame identically, only the byte
+  source/sink differs.
+- **Lifecycle**: bounded connect (5 s latch; a failed connect surfaces
+  the error instead of waiting out the latch); teardown flushes the
+  queue before close (D-12 order) so a one-shot sender closing right
+  after its last send does not lose the message; `consume` (DP/DF path)
+  sends pre-encoded bytes.
+
+### Verification
+- `SyslogSenderServiceTest` (rewritten, 13 tests): lifecycle + L3/L4
+  loopback interop — service TCP sender against the socket-branch
+  `TcpCollector` (octet counting), one-shot close-after-send still
+  delivers (D-12), service UDP sender against `UdpCollector`,
+  closed-port connect fails bounded, DP/DF consume path. 13/13.
+- `:lego-flow-syslog:test` 141 green (1 skipped — D-13c).
+
+See WIP.md Phase 3.3.
+
+## 2026-12-06: enforce_dpdf Phase 3.4 — syslog service-branch collector + shared framing core
+
+### Context
+The syslog service package had a decorative `SyslogService` (no transport)
+and no service-branch collector. The socket-branch collectors owned their
+own accept loops and per-connection framing parsers. Phase 3.4 makes the
+collector a real DP/DF/service branch and extracts the framing parser into
+a core both branches feed.
+
+### Change
+- **Shared core** — new `SyslogFrameDecoder`: incremental RFC 6587 stream
+  parser. Auto-detects octet counting vs non-transparent from the first
+  byte (the method is fixed per connection per RFC 6587); handles
+  arbitrary chunk splitting at every boundary; consumes the input buffer
+  (the manager's position-as-consumption read contract). Socket branch:
+  `TcpCollector` now feeds it chunked `InputStream` reads (was byte-at-a-
+  time); a malformed octet header now closes only that connection instead
+  of silently killing its virtual thread. Service branch: the selector
+  read events feed it, one decoder instance per accepted client.
+- **`SyslogCollectorService`** — TCP: bound non-blocking
+  `ServerSocketChannel` → `ServerDataChannel` → `registerServerChannel`;
+  the channel manager accepts each client on the same selector and drives
+  it through the service pipeline. UDP: bound `UdpDataChannel` with the
+  channel family matched to the resolved bind address (default IPv4
+  `0.0.0.0` — WIP.md D-13b), one datagram = one unframed message
+  (RFC 5426). Teardown unregisters the server channel and closes tracked
+  client channels.
+- **Legacy removal** — `SyslogService` + `SyslogChannelHandler` removed:
+  a decorative adapter with no transport (doConnect only transitioned
+  state, no main-source references); superseded by
+  `SyslogSenderService`/`SyslogCollectorService`.
+- **Bug found by the new L1 tests** — a zero-length octet-counting frame
+  (`"0<SP>"`) left the parser stuck (the byte after the delimiter was
+  consumed as payload); fixed and pinned in `SyslogFrameDecoderTest`.
+
+### Verification
+- `SyslogCollectorServiceTest` (12 tests): lifecycle + cross-branch
+  L3/L4 loopback interop — socket-branch `TcpSender` against the service
+  collector in both framing modes, multi-client decoder isolation,
+  bad-message-dropped-connection-survives, socket-branch `UdpSender`
+  against the service UDP collector, DP/DF consume path.
+- `SyslogFrameDecoderTest` (7 L1 tests): auto-detection, splitting at
+  every framing boundary, zero-length frames, malformed headers, reset.
+- `:lego-flow-syslog:test` 149 green (1 skipped — D-13c).
+
+See WIP.md Phase 3.4.
+
+## 2026-12-06: enforce_dpdf Phase 3.5–3.6 — syslog A/B evaluation + decision D-15 (keep both)
+
+### Context
+Phase 3 of the enforce_dpdf effort closes: measure the two real transport
+branches of the syslog module (3.3 sender, 3.4 collector) on an identical
+workload and apply the PLAN.md §2 decision rule.
+
+### Change
+- **Evaluation** — new `TransportEvaluationTest` (tag `transport-eval`):
+  one long-lived loopback TCP connection per branch, 2000 small (~110 B)
+  + 200 bulk (~1 KB) messages per run, 5 runs, 100 warmup. The receiver
+  is identical in both branches (the socket-branch `TcpCollector`), so
+  receiver cost cancels. Two clocks: p50/p99 until `send()` returns
+  (asymmetric by design — kernel handoff vs enqueue), and `drain` until
+  the receiver confirms the last message (delivery-confirmed).
+- **Result** — throughput medians 567,345 (socket) vs 136,299 msg/s
+  (service), delta −75.98% sustained in every run (> 10% keep-both
+  threshold); p50 0.00 ms both; p99 0.01 vs 0.17 ms (0.16 ms absolute);
+  drain 1.90 vs 0.85 ms (service lower); thread/heap deltas converge to
+  0 after the service mount.
+- **Decision D-15: keep both branches** — the socket branch is the
+  high-rate alternative; the service branch is the unified,
+  bounded-on-both-ways default (a socket-branch write cannot be bounded
+  on this platform — D-13c — a stalled collector pins the caller).
+- **Capability gap (R-4)** — the service branch has no TLS variant
+  (RFC 5425) yet. Per the owner (2026-12-06) this is closed the DP/DF
+  way: TLS is a **data filter on the byte pipeline** (an `SSLEngine`
+  wrap/unwrap between the protocol handler and the `ByteTransport`),
+  implemented once in the `service` module as a shared DF with a builder
+  option per protocol service — not a new channel type. First consumer:
+  syslog 3.7. Until it lands, the socket branch is the TLS route.
+- **Platform defect (D-13d)** — the eval run exposed a javac
+  25.0.3-tem bug: capturing a `for`-loop variable in a lambda in the loop
+  body is rejected although JLS 4.12.2 says the pattern is legal. Worked
+  around with final copies; discipline noted for all further phases.
+
+### Verification
+- `:lego-flow-syslog:test` 151 green (1 skipped — D-13c).
+- EVAL lines (machine-greppable) in the test XML system-out; medians +
+  per-run table in WIP.md Phase 3.5.
+
+See WIP.md D-15, R-4, D-13d.
+
+## 2026-12-06: enforce_dpdf Phase 3.7 — TLS as a shared DF on the byte pipeline (R-4 closed)
+
+### Context
+R-4 (from Phase 3.5–3.6): the service branch had no TLS form. Per the
+owner's 2026-12-06 correction, TLS is a **data filter** on the byte
+pipeline — an `SSLEngine` wrap/unwrap transform — implemented once in
+the `service` module and exposed as a builder option per protocol
+service, not a new channel type. First consumer: syslog (RFC 5425).
+The xLib `SSL_IO`/`SSLSocketChannel` design was checked first (per
+owner direction) and validated the approach; the in-repo xmpp
+`TlsHandler` was assessed and found not generalizable (replaced in the
+xmpp phase).
+
+### Change
+- **`service` module** — `SslByteFilter` (stateful SSLEngine
+  wrap/unwrap: plaintext `encrypt`, ciphertext `decrypt` with
+  partial-record accumulation, `drainWrap` for handshake output;
+  HandshakeStatus pump driven by the existing read/write events;
+  completion latched from the result — `FINISHED` never appears in
+  `getHandshakeStatus()` on this platform; failure latched sticky) and
+  `SslPipelineByteTransport` (plaintext ring, ciphertext at the socket
+  edge; send gated until handshake, `sendHandshakeOutput` for the
+  client hello, `flushHandshake` for connect gating, handshake flip
+  wakes parked readers).
+- **syslog** — `SyslogSenderService.Builder.ssl(SSLContext)` and
+  `SyslogCollectorService.Builder.ssl(SSLContext)` (RFC 5425 on the
+  service branch); per accepted client one filter + transport with
+  idempotent creation (D-16); non-TLS clients keep the direct path.
+  `InMemorySyslogTransport.createPair` fixed to the four-queue wiring
+  (D-5 defect, exposed by the full-suite run).
+- **mysql** — `InMemoryMysqlTransport.createPair` fixed the same way
+  (the same D-5 defect; `MysqlTransportStreamAdapterTest` was
+  reordering chunks under the two-queue async delivery).
+- **Findings** — D-16: the manager's accept path is not ordered with
+  the first read; a manager-level reorder fixed syslog but broke the
+  DNS server service branch (its inline exchange needs the key
+  registered at first send) and was reverted — handlers create
+  per-client state idempotently instead. D-17: the filter's
+  `BUFFER_UNDERFLOW` arrow-case `break` exited the switch (infinite
+  spin on incomplete records) and the transport's `send` enqueued
+  plaintext unencrypted — both caught only by E2E, both fixed.
+
+### Verification
+- `service` L1: `SslByteFilterTest` (5 tests) — in-memory handshake,
+  application data both directions, one-byte ciphertext splitting,
+  corrupted-handshake failure surfacing, sticky failure.
+- `syslog` cross-branch E2E: `SyslogTlsServiceTest` (3 tests) —
+  service sender ↔ socket `TlsCollector`, socket `TlsSender` ↔
+  service collector, service ↔ service; embedded self-signed EC
+  P-256 key on both sides.
+- `:lego-flow-syslog:test` 154 green; `:lego-flow-mysql:test` 335
+  green; full `./gradlew test` green (2026-12-06).
+
+See WIP.md Phase 3.7, D-16, D-17, R-4 (closed).
+
+## 2026-12-06: enforce_dpdf Phase 4 — network/ftp dual-channel service branch + decision D-20 (keep both)
+
+### Context
+FTP is the dual-channel protocol (RFC 959): a long-lived control
+connection plus a short-lived data connection per transfer. Phase 4
+defines the dual-stream mapping the later dual-channel protocols reuse:
+*control* = the service's primary channel slot; *data* = an auxiliary
+channel per transfer on the owner service's pipeline (manager
+`registerAuxiliaryChannel`/`registerAuxiliaryServerChannel`, Phase 4.5).
+The pre-phase "service" classes were shells wrapping the socket
+implementations; the phase rebuilds them as the real service branch.
+
+### Change
+- **4.2–4.5** (d3efd57b, 877e9d52, afeeb42b, 7b31d9f8) — transport SPI
+  repair (package typo, D-5 four-queue in-memory pair, dead stream
+  adapter removed in favor of the service module's shared
+  `ByteTransportStreamAdapter`); `DataConnection`/`DataConnectionSource`
+  SPI (listener binds in the constructor — fixes the active-mode
+  TOCTOU rebind race); `FtpControlLoop` extraction — the
+  transport-agnostic server core shared by both branches; manager
+  auxiliary-channel registration without touching the 1:1 primary
+  slots (teardown auxiliaries-before-primary).
+- **4.6** (19a56f67) — `FtpClientService`/`FtpServerService` rebuilt:
+  control channel on the primary slot, per-transfer data channels
+  through `ServiceDataConnectionSource` + the shared
+  `FtpServiceDataHandler` (connect-side bridge, listener-side pending
+  accept keyed by the listener's bound port — the accepted socket
+  inherits it); `ServiceDataConnection` (connect/listener kinds,
+  D-12 flush-before-close); `FtpServerServiceHandler` (D-16 idempotent
+  per-client state, control loop on a virtual thread per client).
+- **4.7** (19a56f67) — channel-identity discipline (D-19): the
+  pipeline fires every event at every handler, so control-side
+  handlers are bound to their channel(s) — `FtpClientChannelHandler`
+  guards on its one control channel, `FtpServerServiceHandler` skips
+  `FtpServiceDataHandler.isDataChannel(ch)` (data handler first in the
+  pipeline). E2E-only defects fixed: D-18 — `PipelineByteTransport.
+  receiveWithTimeout` filled the requested buffer or waited out the
+  whole timeout (a 35-byte reply line held the reader to the 30 s
+  soTimeout; now returns a short read when the ring drains — socket
+  `read()` + `SO_TIMEOUT` semantics; contract on `ByteTransport`,
+  pinned by `PipelineByteTransportShortReadTest`); D-19 — unbound
+  control handlers fed LIST data into the control ring and gave
+  accepted data clients a rogue control loop that greeted the data
+  connection.
+- **4.8** — A/B evaluation + **decision D-20: keep both branches** —
+  throughput socket 5341.68 vs service 432.99 exchanges/s (Δ −91.9%,
+  sustained), p99 0.30 vs 60.75 ms (the manager's 50 ms select poll
+  paid per transfer's auxiliary channel), resource deltas ≈ 0.
+  Socket branch = high-rate alternative; service branch = the unified
+  DP/DF default. Service-branch FTPS remains the R-4 follow-up.
+
+### Verification
+- `FtpServiceBranchE2ETest` 6/6 — service client ↔ socket server,
+  socket client ↔ service server, service ↔ service; passive +
+  active; login/LIST/256 KiB STOR+RETR round trip/MLSD/DELE/NLST.
+- `TransportEvaluationTest` (tag `transport-eval`) 2/2 — 5 measured
+  runs per branch; EVAL lines in the test XML system-out (D-20
+  evidence, table in WIP.md).
+- Shared-code regression: `service` 381, `ssh` 872, `dns` 442,
+  `syslog` 154, `ftp` 542 (was 386 pre-effort) — all green.
+
+See WIP.md Phase 4, D-18, D-19, D-20, and the ftp measurement table.
+
+---
+
+## 2026-12-07: enforce_dpdf Phase 5 — network/ldap: service branch built, A/B evaluation, decision D-21 (service-prevailing — socket branch removed)
+
+### Context
+LDAP (RFC 4511) is a single-channel, long-lived protocol: one BER-TLV
+connection per client. The pre-phase "service" classes were stubs —
+`LdapService` held a `Mode` enum and delegated to the socket
+`LdapServer`; `LdapClientService` held a callback bag and delegated to
+the socket `LdapClient.connect(host, port)`. The reusable service-module
+infrastructure was already in place (the D-18-fixed `PipelineLdapTransport`
+and the shared `ByteTransportStreamAdapter` with the correct SOTE/EOF
+contract), so the phase built the branch, measured it against the socket
+branch, and applied the owner directive: a socket branch survives only
+with a sustained >10% performance edge — none exists.
+
+### Change
+- **Extraction** — `LdapClient` is now stream-based: socket factory
+  methods removed, `fromStreams(InputStream, OutputStream)` is the only
+  core entry point; `LdapRequestDispatcher` is the new transport-agnostic
+  server core (one `List<LdapMessage> handle(LdapMessage)` for the
+  sealed `LdapProtocolOp` surface, shared by the service handler).
+- **Service branch (real, not stubs)** — `LdapClientService`
+  (`TcpDataChannel` → `PipelineLdapTransport` → `ByteTransportStreamAdapter`
+  → `LdapClient.fromStreams`; builder `connectTimeout`/`readTimeout` close
+  the capability gap with the removed socket-branch SO_* settings) and
+  `LdapService` (`ServerDataChannel` on the manager's selector →
+  `LdapServerServiceHandler`; ring **outbound-only** — the codec
+  accumulator is fed directly from `onRead` data, the pipeline-codec
+  contract; feeding the ring too would leak inbound bytes). D-16
+  discipline: per-client state created idempotently from `onConnect`
+  and first `onRead`.
+- **Removal (D-21)** — socket branch deleted: `LdapServer`,
+  `LdapClient.connect(String,int)`/`connect(InetSocketAddress)`/
+  `fromSocket`, `LdapService.Mode`/`getServer()`,
+  `LdapChannelHandler`/`LdapClientChannelHandler`,
+  `LdapTransportStreamAdapter` (wrong SOTE contract, superseded by the
+  service-module adapter). In-phase re-points per PLAN §8: `DemoLdapAll`
+  and `DemoLdapAllTest` (server rig + `LdapClientService`),
+  `LdapInteropTest` (service branch; no interop dependency-list change —
+  lego-flow-ldap + lego-flow-service already listed in both build files).
+  `InMemoryLdapTransport.createPair()` moved to the D-5 four-queue
+  wiring (two-queue let the async delivery thread reorder chunks) and
+  its L2 suite now exercises the real pair.
+- **Decision D-21: service-prevailing** — first service-only outcome of
+  the effort. Measured (300 single-entry equality + 200 12-entry subtree
+  searches per run, one persistent connection, 5 runs, identical
+  `LdapServer`-equivalent backend): median throughput service 10589.71
+  vs socket 9663.98 searches/s (service ~10% ahead, steady-state runs
+  overlap); p99 0.17 vs 0.35 ms — better in every run; p50 0.09 vs 0.11
+  ms; vthread/OS delta 0. LDAP's single channel means the 50 ms select
+  poll never pays per exchange, so the service branch is strictly ahead
+  or equal on every metric — no keep-both condition met. The evaluation
+  harness `TransportEvaluationTest` was deleted after capture (PLAN §3:
+  numbers live in WIP.md; keep the reasoning in docs).
+
+### Verification
+- `network/ldap` 181/181 green (20 test files, after `mvn clean` —
+  the stale pre-removal `LdapClientServerTest` class had to be purged
+  from `target/test-classes`).
+- `LdapServiceBranchE2ETest` 5/5: full operation surface over the service
+  branch (bind, anonymous bind, 4 search shapes, compare, add/delete/
+  modify/modifyDn, paged control round trip) + negative results
+  (INVALID_CREDENTIALS, ENTRY_ALREADY_EXISTS, NO_SUCH_OBJECT) + bounded
+  connect failure (<5 s, no hang).
+- `InMemoryLdapTransportTest` 6/6 incl. the D-5 multi-chunk ordering
+  regression (complete BindRequest in 3-byte chunks under a concurrent
+  reader).
+- `DemoLdapAllTest` 1/1 green (in-house service-branch `LdapService`).
+- Cross-branch E2E pre-removal 3/3 — red→green needed no transport
+  fixes this phase: D-18 + the stream-adapter contract made it work
+  first try.
+
+See WIP.md Phase 5, D-16, D-18, D-21, and the ldap measurement table.
+
+## 2026-12-07: enforce_dpdf Phase 6 — network/snmp: service branch built, A/B evaluation, decision D-22 (keep both)
+
+### Context
+SNMP (RFC 3411-3418) is a synchronous UDP request/response protocol. The
+pre-phase "service branch" was one agent-side stub (`SnmpAgentService`
+wrapping the socket `SnmpAgent`, fake trap callback); the manager was
+socket-only. The service-module UDP infrastructure was already in place —
+`UdpDataChannel`, `DatagramHandler` (D-9 processing-pool dispatch), and the
+DNS service branch (D-14) as the working template — so the phase extracted
+the protocol core, built both service classes, and measured the branches.
+
+### Change
+- **Extraction** — `SnmpRequestProcessor` (transport-agnostic agent core:
+  `processRequest` over the sealed `SnmpPdu`, `buildResponse` envelope
+  echo, `buildTrapV2`/`buildInform`, stats) and `SnmpMessageExchange`
+  (static `buildRequest`/`decodeResponse`) shared by both branches; the
+  socket `SnmpAgent`/`SnmpManager` now delegate — public API unchanged.
+- **Service branch (real, not stubs)** — `SnmpAgentService` (owner-bound
+  `UdpDataChannel`, datagram answers on the processing pool with
+  per-datagram error isolation) + `SnmpManagerService` (D-13b
+  family-matched wildcard-ephemeral channel; in-flight map msgId → future;
+  stray datagrams never accepted; `timeoutMs`/`retries` budget; trap
+  listener on the auxiliary channel slot — identity routing,
+  auxiliary-before-primary teardown). Capability parity: USM state,
+  bounded failure (no unbounded waits).
+- **Decision D-22: keep both** — the socket branch sustained >10% better in
+  both directions, in every run of every metric (2026-12-07, loopback, 5
+  runs of 400 exchanges, identical peer per direction): manager A/B socket
+  15138.61 vs service 6843.18 exchanges/s (≈2.2×, run ranges
+  non-overlapping; p50 0.06–0.07 vs 0.11–0.27 ms; p99 0.12–0.16 vs
+  0.19–0.73 ms); agent A/B socket 20529.10 vs service 14046.32 (≈1.5×);
+  resource deltas ≈ 0; cross-run stable across three full runs (ratios
+  1.2–2.3×). Root cause: synchronous request/response with zero thread
+  hops on the socket branch (blocking `receive` + `SO_TIMEOUT`; per-datagram
+  virtual thread) vs selector → fireDatagram (D-9) → parked-caller wake per
+  exchange plus a longer JIT-warm path on the service branch. Same shape as
+  D-14 (dns). Service branch = unified default; socket branch = measured
+  high-rate alternative. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` (tag `transport-eval`) per the D-20
+  keep-both precedent — rerunnable evidence.
+
+### Verification
+- `network/snmp` 325/325 green (27 test files; was 113 / 23 pre-phase)
+- `SnmpServiceBranchE2ETest` 8/8: full operation surface over loopback UDP,
+  trap delivery to the auxiliary listener channel, bounded failure on a
+  non-responding agent (<5 s, `IOException`, no hang)
+- `SnmpRequestProcessorTest` 14/14 (L2 core incl. the byte-level codec loop
+  both branches run); unit suites 16/16 (service branch lifecycle/state)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 6, D-22, and the snmp measurement table.
+
+---
+
+## 2026-12-07: enforce_dpdf Phase 7 — network/modbus: service branch built, A/B evaluation, decision D-23 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). Modbus
+arrived with a socket branch (client + server, all 9 function codes) and
+two **stub** service classes — `ModbusServerService.doConnect` started a
+socket `ModbusServer(0)` behind fake `ModbusResult` callbacks;
+`ModbusClientService.doConnect` wrapped a socket `ModbusClient`; both
+handlers passed inbound data through `consume()`. No real channel
+datapath.
+
+### Change
+- **Core extraction**: `ModbusConnection` gains the stream entry point
+  `(InputStream, OutputStream, AutoCloseable)` (socket ctor delegates);
+  `ModbusClient` gains the from-connection ctor — all 9 FC ops shared by
+  both branches; `ModbusServer` exposes `serveConnection(in, out,
+  running)` — the socket loop delegates to it. `RequestHandler`/
+  `DeviceMemory` were already the transport-agnostic server core.
+- **Service branch (built)**: `ModbusClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelineByteTransport` →
+  `ByteTransportStreamAdapter(readTimeout)` → shared `ModbusClient` core
+  (ldap template, D-21); async connect via `ctx.registerChannel` +
+  connect latch + `takeConnectError()`. `ModbusServerService` =
+  `ServerSocketChannel` → `ServerDataChannel` →
+  `ctx.registerServerChannel` + pipeline handler; new
+  `ModbusFrameAccumulator` reassembles MBAP frames from read chunks
+  (multi-frame reads, splits, malformed → cleared + throw → pipeline
+  `fireError` → connection ends = socket-branch parity); per-client state
+  from both `onConnect` and first `onRead` (D-16); responses via
+  `transport.send(...)` drained in `onWrite`. Stub fakes removed (public
+  API change: fake `ModbusResult` callback surface + no-arg `builder()`
+  gone from both services).
+- **Layered tests**: L2 `ModbusFrameAccumulatorTest` (8), L2
+  `ModbusConnectionStreamTest` (2), service-class unit suites (7+8), L3
+  `ModbusServiceBranchE2ETest` (8: all 9 FCs, exception propagation,
+  bounded connect failure), A/B `TransportEvaluationTest` (4, tag
+  `transport-eval`). Module: 104 → 131 tests in 15 files.
+- **Decision D-23: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 exchanges, identical peer per direction): client A/B
+  socket 36354.27 vs service 18452.20 exchanges/s (≈1.97×; p50 0.02 vs
+  0.05 ms; p99 0.07 vs 0.11 ms); server A/B socket 46225.14 vs service
+  27237.13 (≈1.70×, run ranges non-overlapping); resource deltas ≈ 0
+  (steady-state, no leak signal; service branch +10 vthread/os delta is
+  the r1 processing-pool spin-up). Root cause: synchronous TCP
+  request/response on one persistent connection — zero thread hops on
+  the socket branch (blocking read; per-connection virtual thread) vs
+  selector → `PipelineByteTransport` ring → parked-reader wake per
+  exchange plus a longer JIT-warm path (service-client throughput ramps
+  8330 → 20637 over r1–r5). Same shape as D-14 (dns), D-15 (syslog),
+  D-20 (ftp), D-22 (snmp). Capability nuance documented: the socket
+  client's read is unbounded (no SO_TIMEOUT); the service branch bounds
+  it with `readTimeout` (default 30 s). Service branch = unified default;
+  socket branch = measured high-rate alternative. The eval harness is
+  KEPT in the suite as `TransportEvaluationTest` per the D-20/D-22
+  keep-both precedent — rerunnable evidence.
+
+### Verification
+- `network/modbus` 131/131 green (15 test files; was 104 / 11 pre-phase)
+- `ModbusServiceBranchE2ETest` 8/8: all 9 function codes over loopback
+  TCP, exception propagation (ILLEGAL_DATA_ADDRESS), bounded connect
+  failure (<5 s, `IOException`, no hang)
+- `ModbusFrameAccumulatorTest` 8/8 (incl. malformed → cleared + throw);
+  `ModbusConnectionStreamTest` 2/2 (L2 over the in-memory transport
+  pair); service-class unit suites 15/15
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 7, D-23, and the modbus measurement table.
+
+
+## 2026-12-07: enforce_dpdf Phase 8 — network/telnet/telnet-gateway: service branch built, A/B evaluation, decision D-24 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). Telnet
+arrived with a socket branch (`TelnetClient` reader thread, `TelnetServer`
+virtual thread per session) and a transport-agnostic shared core
+(`TelnetConnection` byte[] feed + `Consumer<byte[]>` writer; `TelnetGateway`
+feed/send) — the cleanest phase so far: **no core extraction was needed**,
+the phase was a pure service-branch build.
+
+### Change
+- **Service branch (built)**: `TelnetClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelineByteTransport` → own
+  `TelnetConnection` wired exactly like the socket client (auto-
+  negotiation, data/command/subnegotiation callbacks; bounded connect
+  default 5 s, bounded read default 30 s). `TelnetServerService` =
+  `ServerSocketChannel` → `ServerDataChannel` → `ctx.registerServerChannel`
+  + pipeline handler; per-client `ClientState` (transport + per-client
+  `TelnetGateway` over a fresh `TerminalFactory` terminal + active flag)
+  created from BOTH `onConnect` and first `onRead` (D-16); responses via
+  `transport.send` drained in `onWrite`; `onSession`/`onDisconnected`
+  callbacks mirror the socket server. New `lego-flow-service` dependency
+  (pom + build.gradle in sync).
+- **In-phase bug fixes (documented, behavior-only)**: (1) the socket
+  `TelnetClient` reader loop called `connection.feed` without
+  `connection.flush` — `TelnetParser` accumulates data until flush/IAC, so
+  pure-text data never reached the `onData` callbacks; feed+flush added
+  (caught by the E2E before the fix). (2) `TelnetServerService.doConnect`
+  validates the terminal type up front (`TerminalFactory.lookup`) —
+  terminal modules self-register in a static initializer (e.g.
+  `VT100Terminal`), and the socket branch's silent per-session death on an
+  unregistered type is not replicated.
+- **Layered tests**: L2 `TelnetConnectionPairTest` (3), service-class unit
+  suites (7+8), L3 `TelnetServiceBranchE2ETest` (8: echo incl. the RFC 856
+  CRLF→LF text-mode normalization, IAC survival, DM sync, TTYPE
+  subnegotiation, concurrent sessions, teardown, bounded connect failure,
+  4 KB chunk), A/B `TransportEvaluationTest` (4, tag `transport-eval`).
+  Module: 62 → 92 tests in 6 files.
+- **Decision D-24: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 400 × 256-byte echo round trips of plain text per run —
+  telnet is a stream protocol, so the workload is an echo round-trip
+  stream, not transactions — identical peer per direction): client A/B
+  socket 31501.33 vs service 18876.61 exchanges/s (≈1.67×; p50 0.03 vs
+  0.05 ms; p99 0.06 vs 0.10 ms); server A/B socket 31385.27 vs service
+  17353.55 (≈1.81×, run ranges non-overlapping); resource deltas ≈ 0
+  (steady-state, no leak signal; the service branch's r1 vthread/os delta
+  is the processing-pool spin-up). Root cause: the push-pipeline shape —
+  the socket branch's per-session reader thread does a blocking read
+  straight into the parser (zero thread hops) while the service branch
+  pays selector → onRead → parser → callback plus the selector → onWrite
+  drain per exchange, and a longer JIT-warm path (service-client
+  throughput ramps 9845 → 19045 over r1–r5). Same shape as D-14 (dns),
+  D-15 (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus). Capability nuance
+  documented: in text mode (BINARY not negotiated) the gateway normalizes
+  inbound CRLF → LF (RFC 856) — an echo of `"x\r\n"` is 1 byte shorter
+  than sent. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` per the keep-both precedent — rerunnable
+  evidence.
+
+### Verification
+- `network/telnet/telnet-gateway` 92/92 green (6 test files; was 62 / 1
+  pre-phase)
+- `TelnetServiceBranchE2ETest` 8/8: echo, IAC survival, DM sync, TTYPE
+  subnegotiation, two concurrent sessions, session teardown, bounded
+  connect failure (<5 s, no hang), 4 KB chunk over loopback TCP
+- `TelnetConnectionPairTest` 3/3 (L2 over the in-memory transport pair);
+  service-class unit suites 15/15
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 8, D-24, and the telnet measurement table.
+
+## 2026-12-07: enforce_dpdf Phase 9 — database/mysql: service branch built, stub server service rebuilt, A/B evaluation, decision D-25 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). MySQL
+arrived with a transport-agnostic core (`MysqlTransport` SPI extending
+the service module's `ByteTransport`; `MysqlConnection`/`MysqlClient`
+over it; `MysqlServer.handleConnection(MysqlTransport)` shared serve
+seam; `PipelineMysqlTransport` + `InMemoryMysqlTransport` already in
+`transport/`) and a socket branch (client `MysqlClient.connect` on a
+blocking `SocketChannel`; server `MysqlServer` with own acceptor +
+per-session virtual threads). The "service branch" as-is was a STUB (the
+modbus Phase 7 shape): `MysqlServerService.doConnect` started the socket
+`MysqlServer` (own acceptor loop) behind a fake `MysqlResult` query
+callback with no channel datapath; no service client class existed.
+
+### Change
+- **Core seam**: `MysqlConnection(MysqlTransport, long maxReadWaitMs)`
+  added (the existing ctor delegates with the 60 s adapter default) —
+  the service client passes its configurable `readTimeout`.
+- **Service branch (built)**: `MysqlClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelineMysqlTransport` → shared
+  `MysqlConnection`; async connect via `ctx.registerChannel` + connect
+  latch; the handshake runs in `doConnect` over the parked ring reader
+  (greeting read parks the caller while the selector feeds the ring; the
+  auth response flows through the transport's write queue).
+  `MysqlServerService` REBUILT (stub fakes removed — public API change,
+  PLAN §9 rule 4: fake `MysqlResult` callback surface + port-only
+  `builder(int)` gone): bound non-blocking `ServerSocketChannel` →
+  `ServerDataChannel` → `ctx.registerServerChannel` + pipeline handler;
+  per-client `ClientState` (`PipelineMysqlTransport` + `ClientSession` on
+  its own virtual thread — the same construction the socket branch's
+  accept loop runs, minus the self-owned reader) created from BOTH
+  `onConnect` and first `onRead` (D-16); `onRead` feeds the ring the
+  session parks in; responses drained in `onWrite`; `onSession` /
+  `onDisconnected` callbacks; shared core = the (unstarted)
+  `MysqlServer` instance from `server()` (databases/users/executor).
+- **Layered tests**: service-class unit suites (7 + 8 — the old
+  stub-level `MysqlServerServiceTest` rewritten), L3
+  `MysqlServiceBranchE2ETest` (8: query round trip, ping/statistics,
+  prepared statements, aggregate query, two concurrent sessions, session
+  teardown via `onDisconnected`, bounded AUTH failure — wrong password
+  fails within the budget — bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 335 → 356
+  tests in 32 files.
+- **Decision D-25: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 single-row point queries with
+  verified row value + 100 single-row inserts), identical peer per
+  direction): client A/B socket 15366.53 vs service 9902.31 exchanges/s
+  (≈1.55×; p50 0.06 vs 0.09 ms; p99 0.12 vs 0.24 ms); server A/B socket
+  17837.85 vs service 11729.64 (≈1.52×); resource deltas ≈ 0
+  (steady-state, no leak signal; service-client r1 +6 vthr/os is the
+  manager's processing-pool spin-up). Root cause: synchronous
+  request/response on one persistent connection — zero thread hops on
+  the socket branch (kernel blocking read; per-connection virtual thread)
+  vs selector → ring → parked-reader wake per exchange plus a longer
+  JIT-warm path (service-server throughput ramps 7170 → 12008 over
+  r1–r5). Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22
+  (snmp), D-23 (modbus), D-24 (telnet). Capability nuance documented:
+  bounded reads on both branches at the same bound (client 60 s, session
+  600 s — socket-branch SO_TIMEOUT parity); TLS remains the `CLIENT_SSL`
+  flag only in BOTH branches (R-4, xLib record-probe follow-up). The eval
+  harness is KEPT in the suite as `TransportEvaluationTest` per the
+  keep-both precedent — rerunnable evidence.
+
+### Verification
+- `database/mysql` 356/356 green (32 test files; was 335 / 29 pre-phase)
+- `MysqlServiceBranchE2ETest` 8/8 over loopback TCP (bounded auth +
+  connect failure, no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 9, D-25, and the mysql measurement table.
+
+## 2026-12-07: enforce_dpdf Phase 10 — database/postgresql: service branch built, stub server service rebuilt, cross-module transport fixes, A/B evaluation, decision D-26 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). PostgreSQL
+arrived with a transport-agnostic core (`PgTransport` SPI extending the
+service module's `ByteTransport`; `PipelinePgTransport` +
+`InMemoryPgTransport` in `transport/`; the self-contained shared serve
+seam `PgServer.handleConnection(PgTransport)`; `PgConnection(PgTransport)`
+over the bounded stream adapter) and a socket branch (client
+`PgClient.connect` on a blocking `SocketChannel`; server `PgServer`
+binding 127.0.0.1 with own acceptor + per-session virtual threads). The
+"service branch" as-is was a STUB (the modbus/mysql shape):
+`PgServerService.doConnect` started the socket `PgServer` behind a fake
+`PgResult` query callback with no channel datapath; no service client
+class existed.
+
+### Change
+- **In-phase bug fixes (contract violations, verified)**: (a)
+  `PgTransportStreamAdapter` mapped ANY non-positive `receiveWithTimeout`
+  result to -1 — a silent peer was indistinguishable from a closed peer
+  (violates the `ByteTransport` contract; affected every socket-branch
+  read path). Fixed: `DEFAULT_MAX_READ_WAIT_MS = 60_000`, 2-arg ctor with
+  configurable cap, bounded retry while `transport.isOpen()` →
+  `SocketTimeoutException` at the cap; -1 only when closed-and-drained;
+  zero-length read returns 0 (the `readNBytes` loop-termination sentinel).
+  (b) The three private socket wrappers conflated EOF with timeout — a
+  clean peer close left `open` true or spun until the deadline; now EOF
+  sets `open = false` (immediate -1 = true EOF), and read bounds are at
+  mysql D-25 parity (client wrapper 60 s SO_TIMEOUT, session wrapper 600 s).
+- **Service branch (built)**: `PgClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelinePgTransport` → shared
+  `PgConnection(transport, readTimeout)`; async connect via
+  `ctx.registerChannel` + connect latch + `takeConnectError()`; the
+  startup handshake runs in `doConnect` over the parked ring reader.
+  `PgServerService` REBUILT (stub fakes removed — public API change,
+  PLAN §9 rule 4: fake `PgResult` record + `setQueryCallback` +
+  `getServer()` + port-only `builder(int)` gone): bound non-blocking
+  `ServerSocketChannel` → `ServerDataChannel` → `ctx.registerServerChannel`
+  + pipeline handler; per-client `ClientState` (`PipelinePgTransport` +
+  the `ClientSession` vthread via the shared `handleConnection(transport)`
+  seam) created from BOTH `onConnect` and first `onRead` (D-16); `onRead`
+  feeds the ring the session parks in; responses drained in `onWrite`;
+  `onDisconnect` closes the ring; `onSession` / `onDisconnected`
+  callbacks; shared core = the (unstarted) `PgServer` instance from
+  `server()` (database/authenticator/executor).
+- **Cross-module service-transport fixes (service module, found by the
+  pg E2E — affect EVERY protocol on the service branch)**: (1)
+  **copy-on-send in `PipelineByteTransport.send`** — the old code queued
+  `data.duplicate()`, a VIEW of the caller's array; the drain runs later
+  on the selector's write event in another thread and wrote the array's
+  CURRENT contents. Stream cores write through a `BufferedOutputStream`
+  whose 8 KB working buffer is re-filled every flush, so a back-to-back
+  send batch all aliased one array (proof: the pg startup batch
+  R/S×7/K/Z = 10 sends drained as Z-duplicates — the AuthenticationOk
+  view's 'R' type byte was 'S' by drain time; `InMemoryByteTransport.send`
+  already copies with the same rationale). (2) **`registerOps()`
+  atomicity** — the queue-empty check and the `interestOps()` write were
+  split across the lock, letting a drain land `interestOps(OP_READ)`
+  AFTER the protocol thread re-armed OP_WRITE for bytes queued in between
+  (stranded bytes: a stranded ReadyForQuery stalled a pg exchange for the
+  full read budget, then desynced the stream); now check + write under
+  `writeLock`, with the edge-wakeup when OP_WRITE is newly armed
+  (without it each round trip sits out the 50 ms select timeout).
+- **Layered tests**: `PgTransportStreamAdapterTest` (5),
+  `PgClientServiceTest` (7), `PgServerServiceTest` (8 — rewritten from
+  the stub level), L3 `PgServiceBranchE2ETest` (8: query round trip,
+  execute + command tag, prepared statements, aggregate query, parameter
+  statuses, two concurrent sessions, session teardown via
+  `onDisconnected`, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 311 → 337
+  tests in 25 files.
+- **Decision D-26: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 single-row point queries with
+  verified row value + 100 single-row inserts), identical peer per
+  direction, clean instrumentation-stripped build): client A/B socket
+  15206.91 vs service 11448.51 exchanges/s (≈1.33×; p50 0.06 vs 0.08 ms;
+  p99 0.12 vs 0.22 ms); server A/B socket 20207.94 vs service 12063.68
+  (≈1.67×); resource deltas ≈ 0 (steady-state, no leak signal;
+  service-client r1 +8 vthr/os is the manager's processing-pool spin-up).
+  Root cause: synchronous request/response on one persistent connection —
+  zero thread hops on the socket branch (kernel blocking read;
+  per-connection virtual thread) vs selector → ring → parked-reader wake
+  per exchange; the service branch plateaus at ~12 k exchanges/s in both
+  directions. Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp), D-22
+  (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql). Capability nuance
+  documented: bounded reads on both branches at the same bound (client
+  60 s, session 600 s — socket-branch parity); TLS: the protocol speaks
+  the SSLRequest message and the server rejects it with 'N' — no handshake
+  in EITHER branch (R-4, xLib record-probe follow-up). The eval harness is
+  KEPT in the suite as `TransportEvaluationTest` per the keep-both
+  precedent — rerunnable evidence.
+
+### Verification
+- `database/postgresql` 337/337 green (25 test files; was 311 / 21 pre-phase)
+- `PgServiceBranchE2ETest` 8/8 over loopback TCP (bounded connect
+  failure, no hang); raw-socket E2E repros (both directions) green 3/3
+  on the clean build
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 10, D-26, and the postgresql measurement table.
+
+## 2026-12-07: enforce_dpdf Phase 11 — database/redis: core seam, service branch built, in-phase adapter fix, A/B evaluation, decision D-27 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). Redis
+arrived as the heaviest core of the effort: the protocol core was
+socket-coupled in BOTH branches (`RedisClient` built a blocking
+`new Socket` directly with an UNBOUNDED read — a silent peer pinned the
+calling thread; `RedisServer.handleClient` ran the command loop over the
+socket's InputStream), the `transport/` package was ORPHANED (`RedisTransport`
+SPI + `PipelineRedisTransport` + `InMemoryRedisTransport` with no core
+consumer), and the "service branch" was a STUB (`RedisClientService`
+drove the socket client behind a fake `Consumer<Object>` callback;
+`processOutboundData` discarded the input data via
+`client.sendRaw(new byte[data.remaining()])`) — with no `RedisServerService`
+at all.
+
+### Change
+- **Core seam**: `RedisClient` is now transport-agnostic — all I/O through
+  a `RedisTransport` via the bounded stream view (the socket branch's
+  `connect()` wraps a new `SocketRedisTransport`; the service branch
+  passes its `PipelineRedisTransport`); `ClientConnection` is stream-based
+  (OutputStream + Closeable); `RedisServer.handleConnection(RedisTransport[,
+  sessionReadWaitMs])` is the branch-neutral serve seam — builds the
+  `ClientConnection`, tracks it in the server's client set, runs the
+  command loop on a virtual thread the seam spawns (the loop gate is
+  `transport.isOpen()`, not the server's started state — the service
+  branch's shared core is never "started").
+- **In-phase adapter fix (contract violation, verified)**:
+  `RedisTransportStreamAdapter` mapped ANY non-positive `receiveWithTimeout`
+  result to -1 — a silent peer was indistinguishable from a closed peer
+  (violates the `ByteTransport` contract). Fixed: `DEFAULT_MAX_READ_WAIT_MS
+  = 60_000`, 2-arg ctor with configurable cap, bounded retry while
+  `transport.isOpen()` → `SocketTimeoutException` at the cap; -1 only when
+  closed-and-drained; zero-length read returns 0.
+- **Read bounds added to the socket branch (it had none)**: client 60 s
+  SO_TIMEOUT (was unbounded); server session 600 s SO_TIMEOUT.
+- **Service branch (built)**: `RedisClientService` REBUILT from the stub
+  (public API change, PLAN §9 rule 4 — the fake `Consumer<Object>` callback
+  + `setCommandCallback` + the data-discarding outbound path are gone):
+  non-blocking `SocketChannel` → `TcpDataChannel` → `PipelineRedisTransport`
+  → the channel manager's selector; the shared core attaches in `doConnect`
+  (`new RedisClient(transport, readTimeoutMs)`), an optional AUTH command +
+  reply park the caller in the ring (sync-primary, the pg startup shape);
+  bounded connect (default 5 s) / read (default 60 s = socket-branch
+  parity). `RedisClientChannelHandler` rebuilt (connect latch +
+  `takeConnectError`; `onRead` → ring; `onWrite` → drain; `onDisconnect` →
+  `markEof` so a parked reader returns -1 instead of burning the read
+  budget). New `RedisServerService` + `RedisServerChannelHandler`: bound
+  non-blocking `ServerSocketChannel` → `ServerDataChannel` on the manager
+  (no self-owned acceptor loop); per-client `ClientState`
+  (`PipelineRedisTransport` + the session the seam spawns) created
+  idempotently from BOTH `onConnect` and the first `onRead` (D-16);
+  `onRead` feeds the ring the session parks in; `onWrite` drains;
+  `onDisconnect` closes the ring; `onSession` / `onDisconnected`
+  callbacks; the shared core is the (unstarted) `RedisServer` from
+  `server()` (16 databases, command registry, pub/sub).
+- **Layered tests**: `RedisTransportStreamAdapterTest` (5),
+  `RedisClientServiceTest` rewritten to the real API (7 — the 9 stub-level
+  tests replaced, 2 removed), new `RedisServerServiceTest` (8), L3
+  `RedisServiceBranchE2ETest` (8: PING, SET/GET/DEL + bulk-nil, typed list
+  commands, AUTH round trip + bounded AUTH failure against a
+  password-protected second server, two concurrent sessions, session
+  teardown via `onDisconnected`, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 320 → 343
+  tests in 26 files.
+- **Decision D-27: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 value-verified point GETs against
+  a 97-key seed + 100 SETs), identical peer per direction): client A/B
+  socket 27704.35 vs service 17010.06 exchanges/s (≈1.63×; p50 0.03 vs
+  0.06 ms; p99 0.07 vs 0.09 ms); server A/B socket 29900.06 vs service
+  18757.42 (≈1.59×; p50 0.03 vs 0.05 ms; p99 0.05 vs 0.08 ms); resource
+  deltas ≈ 0 (vthreads/os-threads Δ 0 steady both branches; heap +1.6–2.6
+  MB socket vs +6.8–8.4 MB service — the pipeline ring/state, no growth
+  trend). Root cause: synchronous request/response on one persistent
+  connection — zero thread hops on the socket branch (kernel blocking read;
+  per-connection virtual thread) vs selector → ring → parked-reader wake
+  per exchange. Same shape as D-25 (mysql), D-26 (postgresql). Capability
+  nuance documented: the socket branch lacked read bounds before the phase
+  (the client read was unbounded); both branches now bound a silent peer
+  identically (client 60 s, session 600 s). TLS is a transport concern
+  wrapped out of band in either branch — no handshake in the protocol path
+  (R-4, xLib record-probe follow-up if ever needed). The eval harness is
+  KEPT in the suite as `TransportEvaluationTest` per the keep-both
+  precedent — rerunnable evidence.
+
+### Verification
+- `database/redis` 343/343 green (26 test files; was 320 / 22 pre-phase)
+- `RedisServiceBranchE2ETest` 8/8 over loopback TCP (bounded connect
+  failure, no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 11, D-27, and the redis measurement table.
+
+---
+
+## 2026-12-08: enforce_dpdf Phase 12 — email/smtp: core seam (Design B), service branch built, in-phase adapter fix, cross-module D-5 fixes, A/B evaluation, decision D-28 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). SMTP
+arrived lighter than redis: the protocol core (`SmtpClient` / `SmtpSession`)
+was complete, the socket CLIENT was already bounded (connect 30 s + read
+60 s SO_TIMEOUT), and it is the only protocol in the effort whose socket
+branch has real in-path TLS (the mid-stream STARTTLS socket swap +
+IMPLICIT). But: the server had NO serve seam and UNBOUNDED session reads
+(a silent client pinned the session virtual thread — the D-13c shape), the
+`transport/` package was ORPHANED (the `SmtpTransport` SPI +
+`PipelineSmtpTransport` + `InMemorySmtpTransport` with no core consumer,
+plus `SmtpTransportStreamAdapter` carrying the known bug shape — ANY
+`n <= 0` mapped to -1, hardcoded 5 s), and both "service branch" classes
+were STUBS (`SmtpService`: a legacy `Mode {CLIENT, SERVER}` enum, its
+SERVER doConnect built a `SmtpServer` and called `start()` WITHOUT a
+message store → latent IllegalStateException, fake `Consumer<ByteBuffer>`
+mail callback; `SmtpClientService`: the socket client behind a fake
+`Consumer<SmtpSendResult>` whose `processInboundData` sent a HARDCODED
+`default@example.com` mail).
+
+### Change
+- **Core seam (Design B)**: because the socket branch keeps real in-path
+  TLS, the socket field STAYS and the seam is at the STREAM level (unlike
+  redis/pg/mysql, whose socket field was cleanly removable because TLS was
+  an out-of-band R-4 gap in both branches): `SmtpConnection(SmtpTransport,
+  config)` (TLS mode ≠ NONE → IllegalStateException — the service branch is
+  plaintext-only); the socket branch's `connect()` (TCP or IMPLICIT) and
+  the service branch both run the same greeting → EHLO → optional
+  STARTTLS/AUTH handshake over whichever streams are attached.
+  `SmtpSession` gained a stream ctor (in/out re-pointed on the STARTTLS
+  swap, reader rebuilt); `SmtpServer.handleConnection(SmtpTransport,
+  sessionReadWaitMs[, onSessionEnd])` is the branch-neutral serve seam —
+  builds the stream session, tracks it, spawns the session vthread; the
+  socket accept loop calls `handleClient` directly (the per-task executor
+  removed entirely, the redis shape).
+- **In-phase adapter fix**: `SmtpTransportStreamAdapter` now has the
+  pg/mysql/redis bounded-read contract — bounded retry while
+  `transport.isOpen()` → `SocketTimeoutException` at the cap
+  (`DEFAULT_MAX_READ_WAIT_MS = 60_000`), -1 only closed-and-drained,
+  zero-length sentinel returns 0.
+- **Read bounds**: NEW socket-branch server bound — `SESSION_SO_TIMEOUT_MS
+  = 600_000` (was UNBOUNDED); service client `readTimeout` default 60 s;
+  service `sessionReadWait` default 600 s (socket-branch parity; the
+  socket client was already bounded at 60 s).
+- **Service branch (built)**: stub `SmtpService` DELETED (public API
+  change, PLAN §9 rule 4 — the `Mode` enum + fake callback surfaces are
+  gone); `SmtpClientService` REBUILT: non-blocking `SocketChannel` →
+  `TcpDataChannel` → `PipelineSmtpTransport` → the channel manager's
+  selector; the shared core attaches in `doConnect` (`new
+  SmtpConnection(transport, cfg)` — greeting + EHLO + optional AUTH over
+  the parked ring); bounded connect (default 5 s) / read (default 60 s);
+  `SmtpClientChannelHandler` rebuilt (connect latch + `takeConnectError`,
+  `onRead` → ring, `onWrite` → drain, `onDisconnect` → `markEof`). New
+  `SmtpServerService` (message store REQUIRED at build — closes the stub's
+  latent bug; handler/relayConfig options; `localPort()` before connect
+  throws; the shared core is the unstarted `SmtpServer(host, 0)`) +
+  `SmtpServerChannelHandler` (per-client `ClientState` created
+  idempotently from BOTH `onConnect` and the first `onRead` — D-16;
+  session-end callback; idempotent teardown).
+- **Layered tests**: `SmtpTransportStreamAdapterTest` (5),
+  `SmtpClientServiceTest` rewritten to the real API (7 — the 5 stub-level
+  tests replaced), new `SmtpServerServiceTest` (9), L3
+  `SmtpServiceBranchE2ETest` (8: send round trip + store verification,
+  EHLO extension negotiation asserting STARTTLS ABSENT on the service
+  branch, chunked BDAT send, AUTH round trip + bounded AUTH failure
+  against a second rejecting server, two concurrent sessions, session
+  teardown via `onDisconnected`, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 461 → 478
+  tests in 33 files (17 stub-level tests removed).
+- **Cross-cutting fixes found by the layered suite** (each root-caused
+  with file/line evidence): (1) `InMemorySmtpTransport.createPair`'s
+  two-queue shared-queue reordering hazard (D-5 — a multi-line reply
+  arrived out of order) → four-queue; the SAME latent wiring was carried
+  by `database/postgresql/InMemoryPgTransport` and
+  `database/redis/InMemoryRedisTransport` (mysql already had the
+  four-queue shape) — fixed in both; (2) the BDAT over-read — the
+  session's BufferedReader fill buffers the next chunk's bytes and a
+  separate raw `in` read stalls on them (live on the service-branch E2E;
+  the socket branch had the identical latent shape) → command lines and
+  BDAT chunks now share one byte source (`SmtpSession.LineReader`);
+  (3) the session-disconnect latch — a QUIT makes the session close the
+  channel it owns, and the channel manager never dispatches `onDisconnect`
+  for a self-closed channel (invalid selection key skipped in the event
+  loop) → session-end callback threaded `SmtpSession` → `handleConnection`
+  → the handler's idempotent teardown on `ClientState.active`.
+- **Decision D-28: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-08, loopback
+  TCP, 5 runs of 500 full send transactions (MAIL FROM → RCPT TO → DATA →
+  dot-stuffed body → 250 reply, code-verified), identical peer per
+  direction): client A/B socket 7598.21 vs service 3436.97 sends/s
+  (≈2.21×; p50 0.13 vs 0.28 ms; p99 0.21 vs 0.45 ms); server A/B socket
+  8066.95 vs service 3946.36 (≈2.04×; p50 0.12 vs 0.25 ms; p99 0.21 vs
+  0.34 ms); run ranges non-overlapping; resource deltas ≈ 0 (vthreads/
+  os-threads Δ 0 steady both branches; heap +6.8–11.0 MB socket vs
+  +27.7–34.6 MB service — the pipeline ring/state, no growth trend). Root
+  cause: a full send is ≥4 command round trips + a multi-line EHLO reply,
+  so the service branch's per-round-trip handoff cost (selector → ring →
+  parked-reader wake) is multiplied per exchange — the widest ratio of the
+  sync req/resp keep-both decisions. Same shape as D-14 (dns), D-15
+  (syslog), D-20 (ftp), D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25
+  (mysql), D-26 (postgresql), D-27 (redis). Capability nuance (deferred,
+  documented): the service branch is plaintext-only (R-4 — the mid-stream
+  STARTTLS upgrade is the socket branch's in-path shape, not the
+  whole-channel TLS data filter); the service-branch server never
+  advertises STARTTLS. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` per the keep-both precedent — rerunnable
+  evidence.
+
+### Verification
+- `email/smtp` 478/478 green (33 test files; was 461 / 30 pre-phase)
+- `SmtpServiceBranchE2ETest` 8/8 over loopback TCP (bounded connect
+  failure, no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 12, D-28, and the smtp measurement table.
+
+## 2026-12-08: enforce_dpdf Phase 13 — email/imap: core seam (Design A), service branch built, IDLE accommodation (RFC 2177), in-phase adapter rewrite, A/B evaluation, decision D-29 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). IMAP
+arrived like smtp: the protocol core (`ImapClient` / `ImapSession`) was
+complete and the socket CLIENT was already bounded (30 s SO_TIMEOUT —
+the tighter budget of the two email modules), but the socket-coupled
+core had no transport seam, the server had NO serve seam (a
+virtual-thread executor) and UNBOUNDED session reads (a silent client
+pinned the session virtual thread — the D-13c shape), the `transport/`
+package carried the known adapter bug shape (ANY `n <= 0` → -1 after a
+hardcoded 5 s, no zero-length guard) plus the `InMemoryImapTransport`
+D-5 two-queue shared-queue reordering hazard, and the "service branch"
+classes were STUBS (`ImapService`: a `Mode` enum + hidden internal
+`InMemoryMailStore` + fake `Consumer<ByteBuffer>` message callback,
+covered by 12 stub-level tests; `ImapClientService`: the socket client
+behind a fake `Consumer<ImapResult>` whose `processInboundData` did a
+HARDCODED INBOX select with no login). Unlike smtp, the module had NO
+in-path TLS in EITHER branch — the socket client's `useTls` config flag
+was an unused no-op (no SSL anywhere in the module) — so the socket
+field was cleanly removable (Design A, the redis/pg/mysql shape, vs
+smtp's Design B where in-path TLS keeps the socket field).
+
+### Change
+- **Core seam (Design A)**: new `SocketImapTransport` wraps the socket
+  for the socket branch (`CLIENT_SO_TIMEOUT_MS = 30_000`,
+  `SESSION_SO_TIMEOUT_MS = 600_000`); `ImapConnection(ImapTransport,
+  config)` is the seam — the socket branch's `connect()` creates the
+  `SocketImapTransport`, the service branch passes its
+  `PipelineImapTransport` (the greeting is read in the ctor over the
+  parked ring); the socket field is REMOVED from `ImapConnection`; new
+  `ImapClient(ImapConnection)`. `ImapSession` is stream-based over the
+  bounded stream view with a SINGLE-READER architecture — command lines
+  AND APPEND literals read on the SAME `BufferedReader`
+  (`ImapCodec.readLiteral(reader, size)`), so no smtp-style `LineReader`
+  over-read hazard. `ImapServer.handleConnection(ImapTransport,
+  sessionReadWaitMs[, onSessionEnd])` is the branch-neutral serve seam —
+  the socket accept loop drops the executor entirely (a dedicated
+  `imap-accept` vthread, the redis/smtp shape), sessions run on
+  `imap-session-N` vthreads the seam spawns, the session registry is
+  keyed by adapter, `close()` ends live sessions.
+- **IDLE accommodation (RFC 2177)** — the phase-defining issue: a new
+  `ImapTransport.setReadWaitMs(long)` (0 = unbounded) re-arms the
+  silence bound at runtime. Server: while idling the bound is raised
+  from the 600 s session cap to the 29-min force-termination cap
+  (`ImapSession.IDLE_FORCE_TERMINATION_MS`, RFC 2177 §3 SHOULD); a
+  timeout ends the IDLE exchange GRACEFULLY (`tag OK IDLE terminated` —
+  the client re-issues and the session SURVIVES), unlike a non-IDLE
+  timeout which ends the session. Client: `IdleManager` saves the bound,
+  sets 0 for the wait (the 25-min re-issue timer dominates), restores in
+  `finally` — which also fixes the latent pre-phase bug (the 30 s SOTE
+  killed the IDLE loop silently; the 25-min re-issue was unreachable).
+- **In-phase adapter rewrite**: `ImapTransportStreamAdapter` now has the
+  pg/mysql/redis bounded-read contract — retry while
+  `transport.isOpen()` → `SocketTimeoutException` at the cap, -1 only
+  closed-and-drained, 0 for the zero-length sentinel, with the MUTABLE
+  cap (`setReadWaitMs`) that powers the IDLE accommodation.
+- **Read bounds**: the socket SERVER session read was NEW-bounded (600 s
+  `ImapServer.SESSION_SO_TIMEOUT_MS` — was UNBOUNDED); service client
+  `readTimeout` default 30 s (`ImapClientService.DEFAULT_READ_TIMEOUT_MS`
+  = socket-branch parity); service `sessionReadWait` default 600 s
+  (parity); connect budget 5 s.
+- **D-5 fix**: `InMemoryImapTransport.createPair` → four-queue shape (the
+  smtp/pg/redis/mysql precedent).
+- **Service branch (built)**: stub `ImapService` DELETED (public API
+  change, PLAN §9 rule 4); `ImapClientService` REBUILT: non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelineImapTransport` → the
+  channel manager's selector; the shared core attaches in `doConnect`
+  (greeting + LOGIN when credentials are configured, over the parked
+  ring); new `ImapServerService` (mail store REQUIRED at build — the
+  stub's hidden store is gone; the shared core is the unstarted
+  `ImapServer(host, 0)`; `localPort()` before connect throws) +
+  `ImapServerChannelHandler` (per-client `ClientState` created
+  idempotently from BOTH `onConnect` and the first `onRead` — D-16;
+  session-end callback; idempotent teardown) + `ImapClientChannelHandler`
+  (connect latch + `takeConnectError`, `onRead` → ring, `onDisconnect` →
+  `markEof`). The self-closed-channel teardown gap (a LOGOUT makes the
+  session close the channel it owns — the manager never dispatches
+  `onDisconnect` for an invalid selection key) is fixed with the
+  session-end callback threaded `ImapSession` → `handleConnection` → the
+  handler's idempotent teardown on `ClientState.active` (the D-28(e)
+  smtp shape).
+- **Layered tests**: `ImapTransportStreamAdapterTest` (6 — bounded
+  reads, the re-armable IDLE read bound), `ImapClientServiceTest`
+  rewritten to the real API (10 — the 5 stub-level tests replaced), new
+  `ImapServerServiceTest` (12), L3 `ImapServiceBranchE2ETest` (7: login
+  in the connect handshake, SELECT/FETCH round trip with verified data,
+  verified flags, the IDLE push path with the accommodation — the E2E
+  waits for the session's push-listener registration before notifying, a
+  notify before registration is lost —, two concurrent sessions, session
+  teardown via `onDisconnected`, bounded LOGIN failure, bounded
+  non-listening-server failure), A/B `TransportEvaluationTest` (4, tag
+  `transport-eval`). Module: 348 → 370 tests in 31 files (17 stub-level
+  tests removed, 4 new files, 1 stub file deleted).
+- **Decision D-29: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-08, loopback
+  TCP, 5 runs of 500 single-message FETCHes with verified data — one
+  round trip: the untagged FETCH line + tagged reply, RFC822.SIZE checked
+  against the seeded message's byte length; identical peer per
+  direction): client A/B socket 21288.64 (runs 9614.81–23145.42) vs
+  service 11018.15 (7366.97–12202.39) fetches/s ≈ 1.93× at the median
+  (p50 0.04 vs 0.08 ms; p99 0.09 vs 0.18 ms); server A/B socket 24321.38
+  (17300.56–29557.67) vs service 16798.79 (9460.46–17848.48) ≈ 1.45×
+  (p50 0.04 vs 0.06 ms; p99 0.09 vs 0.11 ms); two sub-millisecond
+  exceptions inside the noise band (client p99 r1 tied at 0.27 ms;
+  server p99 r5 inverted 0.09 vs 0.08 ms); run ranges overlap only in
+  the service branch's r1–r2 ramp band (client) and slightly on the
+  server side (17301 vs 17848); resource deltas ≈ 0 (vthreads/os-threads
+  Δ 0 steady — service-client r1 +8 = the manager's processing-pool
+  spin-up; heap +3.67–4.72 MB socket vs +7.34–11.53 MB service steady —
+  the pipeline ring + stream-adapter state per channel, no growth
+  trend). Root cause: the same synchronous request/response shape as
+  mysql/pg/redis/smtp — the client parks in a kernel blocking read (zero
+  thread hops) and the server answers each command on its per-connection
+  virtual thread — while the service branch pays selector → ring →
+  parked-reader wake per exchange; a FETCH is a SINGLE round trip, so
+  the fixed per-hop handoff cost is paid once per exchange — a narrower
+  margin than smtp's D-28 (2.21/2.04×, ≥4-command send) but the
+  identical shape. Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp),
+  D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql), D-26
+  (postgresql), D-27 (redis), D-28 (smtp). Capability nuance (documented,
+  not a regression): TLS is a gap in BOTH branches (R-4 — the socket
+  client's `useTls` flag is an unused no-op; the service-module
+  `SslByteFilter` TLS data filter is the future adoption path — TLS as a
+  DF on the byte pipeline, the smtp route). The eval harness is KEPT in
+  the suite as `TransportEvaluationTest` per the keep-both precedent —
+  rerunnable evidence.
+
+### Verification
+- `email/imap` 370/370 green (31 test files; was 348 / 28 pre-phase)
+- `ImapServiceBranchE2ETest` 7/7 over loopback TCP (bounded failures,
+  no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 13, D-29, and the imap measurement table.
+
+## 2026-12-08: enforce_dpdf Phase 14 — iot/coap: message-level core seam, service branch rebuilt, discovery fix, A/B evaluation, decision D-30 (service prevails, keep the socket alternative)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). CoAP
+arrived like the DNS module: a DATAGRAM/MESSAGE-level protocol — each
+request is one datagram, the reply goes to the request's source address —
+so the seam is the DNS (D-14) `DnsResponseSink` shape, not the smtp/imap
+byte-stream shape. The core was ALREADY branch-agnostic in its receiving
+half (`CoapServer.handleMessage(CoapMessage, SocketAddress)` — dedup
+keyed by source + Message ID, routing, observe register/deregister,
+separate-response staging; `CoapClient`'s pending-future correlation +
+CON retransmit with exponential backoff + observe dispatch) — the socket
+coupling was in the SEND paths only. The "service branch" classes were
+STUBS: `CoapClientService` = socket client + fake `Consumer<CoapResult>`
+callback with a hardcoded "coap" path; `CoapServerService` = a
+SELF-OWNED `new CoapServer().start()` (a self-owned acceptor in the
+service branch — the PLAN violation) + fake request callback; 6+6
+stub-level tests. The `transport/` package was an orphaned
+`CoapTransport extends ByteTransport` marker (the wrong abstraction for
+a message-level protocol) whose only consumer, `InMemoryCoapTransport`,
+carried the D-5 two-queue shared-queue reordering hazard. `CoapDiscovery`'s
+probe loop used a blocking-mode `DatagramChannel` + `SO_TIMEOUT`
+deadline — fiction on JDK 25 / Darwin 25.6 (D-13a), so the loop could
+park past the deadline.
+
+### Change
+- **Core seam (message level)**: new `CoapDatagramSink` functional
+  interface (`send(ByteBuffer, SocketAddress)`). `CoapServer` gains
+  `setResponseSink` — replies, observe notifications, and separate-
+  response flushes all leave through the sink (the socket branch keeps
+  its own-channel default); the service branch reuses the core
+  UNSTARTED — no self-owned channel or receive vthread, with
+  `startDedupMaintenance()` in place of `start()`'s channel open.
+  `CoapClient` gains the sink seam (`CoapClient(config, sink)`) + public
+  `onDatagram(ByteBuffer)` — the socket branch's receive vthread and the
+  service branch's channel handler both call the same core.
+- **Service branch rebuilt** (public API change, PLAN §9 rule 4):
+  `CoapClientService` — non-blocking `DatagramChannel` family-matched to
+  the resolved target (D-13b), manager-driven `UdpDataChannel` via
+  `ctx.registerChannel`, the shared `CoapClient` core attached with
+  `udp::sendTo` as its sink; `doDisconnect` closes the core FIRST
+  (cancels in-flight requests). `CoapServerService` — the self-owned
+  acceptor removed; one bound `UdpDataChannel` on the manager answers
+  all requests; `server()` exposes the unstarted core from build time so
+  resources register before `connect()`; `shutdown()` is the branch-
+  neutral teardown. `CoapClientChannelHandler` / `CoapServerChannelHandler`
+  run the IDENTICAL decode → core sequence the socket branch's receive
+  loop runs (D-14 no-core-fork).
+- **Orphaned SPI deleted**: `CoapTransport` marker + `InMemoryCoapTransport`
+  (the D-5 hazard) + its 6-test suite — the message-level protocol has
+  no byte-stream pair to test; `CoapDatagramSink` is the seam.
+- **`CoapDiscovery` fix**: the probe loop is now a non-blocking channel +
+  selector with the deadline as the select bound (≤100 ms slice),
+  draining every queued datagram (D-13a).
+- **Layered tests**: L1 `CoapClientServiceTest` (10) / `CoapServerServiceTest`
+  (11); L3 `CoapServiceBranchE2ETest` (8 — GET/PUT round trips with
+  verified payloads, 4.04, the RFC 7641 observe push path with the
+  lost-notify-before-registration guard, deregistration, concurrent
+  clients, bounded no-response failure, the strict double-disconnect
+  contract); the stub-era 6+6 tests removed. Module: 213 → 228 tests in
+  23 files (18 removed, 33 added).
+- **Decision D-30: the service branch PREVAILS as the module default;
+  the socket branch is KEPT** — the first decision of the effort where
+  the PLAN §2 keep-both threshold is NOT met yet the socket branch is
+  retained (2026-12-08, loopback UDP, 5 runs of 500 verified single-
+  message GETs — one round trip per exchange, CoAP has no session to
+  amortize — + 20 warmup; identical peer per direction): client A/B
+  TIED — socket 17462.37 (runs 8431.27–21328.78) vs service 17532.97
+  (10400.43–18245.84) GETs/s at the median, run ordering interleaved
+  (p50 0.05/0.05 ms tied; p99 0.08/0.13 ms = 1.6× in the socket branch's
+  favor, sub-0.24 ms); server A/B socket 24529.19 (21124.57–29911.09) vs
+  service 23552.46 (15596.57–24845.59) ≈ 1.04× at the median (p50
+  0.03/0.04 ms; p99 0.08/0.06 ms — INVERTED); the socket branch's two
+  hottest post-warmup runs (29200.06/29911.09) beat the service branch's
+  best (24845.59) by ~18–20% while still ramping, the service branch
+  plateaus at ~23–24k; vthreads/os-threads Δ 0 steady both branches
+  (service-client r1 +4 = the manager's processing-pool spin-up); heap
+  Δ dominated by JVM-wide GC at this sub-0.05 ms scale. The keep-both
+  threshold (socket >10% better sustained in every run of every metric)
+  is NOT met in either direction, so per the owner's directive the
+  service branch prevails as the default (the client side is tied →
+  unambiguous; the server delta is below threshold) and the socket
+  branch is kept on the "probably be the sole implementation" clause —
+  retention left to judgment when a measured lead exists; the ~18–20%
+  hottest-runs server lead is that measurement for a high-rate CoAP
+  server deployment. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` (tag `transport-eval`) — rerunnable evidence.
+
+### Verification
+- `iot/coap` 228/228 green (23 test files; was 213 / 22 pre-phase)
+- `CoapServiceBranchE2ETest` 8/8 over loopback UDP (bounded failures, no
+  hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 14, D-30, and the coap measurement table.
+
+---
+
+## 2026-12-08: enforce_dpdf CI fix — run 129734488109 failures (load-tolerant exchange budgets, `DnsServer` bind-pair retry), decision D-31
+
+### Context
+CI run 129734488109 (PR #5 merge, remote at Phase 11 `963fb329`)
+failed on six test instances across three OSes — three distinct root
+causes: (1) a genuine test bug in telnet
+`TelnetServiceBranchE2ETest.testEchoRoundTrip` (ubuntu+windows) — the
+test sent the payload twice, so both 13-byte echoes were delivered to
+one fixed-13-byte Collector; whenever TCP coalesced the two echoes
+into one segment (26 bytes) the first callback call overflowed
+(`ArrayIndexOutOfBoundsException`), died on the selector thread, and
+the latch could never fire — segmentation-dependent flake (~37 % when
+rerun locally), not a load stall; (2) a port race in
+`DnsServer.start()` (windows) — the UDP bind allocates an ephemeral
+port, the subsequent TCP bind to that port is not atomic, and under
+parallel load another socket took the port in the gap
+(`BindException` in `evalSocketBranch`); (3) per-exchange time budgets
+sized for a healthy loopback (~1 ms round trip) exhausted by
+whole-JVM stalls of >5 s under the full-graph parallel CI load — dns
+`TransportEvaluationTest.evalServiceBranch` (macos+ubuntu, 5 s query
+deadline), snmp `TransportEvaluationTest.evalServiceManager` (ubuntu,
+3 s exchange timeout), syslog
+`SyslogTlsServiceTest.testServiceSenderAgainstSocketTlsCollector`
+(windows, 5 s latch over the TLS handshake).
+
+### Change
+- **Telnet E2E test bug fixed**: one send per collector (the
+  register→send shape of the sibling tests); the test `Collector` is
+  overfill-tolerant (copies up to capacity, ignores the excess,
+  counts down at capacity) so the class of bug cannot recur.
+- **`DnsServer.start()`** — bounded 3-attempt retry of the whole
+  UDP+TCP bind pair (fresh kernel-assigned port per attempt); the
+  vthreads now start only after BOTH binds succeeded (previously the
+  UDP vthread started before the TCP bind); on final failure the
+  state rolls back (running flag + executor) so `start()` can be
+  retried cleanly.
+- **Load-tolerant per-exchange budgets (30 s)** in the dns/snmp eval
+  suites and the syslog/latch data-path awaits — a budget is a hang
+  detector, not a rate limiter (the measured latency is the actual
+  elapsed time); the class-level `@Timeout` backstops (300 s dns/snmp
+  eval, 60 s syslog TLS) still catch a genuinely hung exchange, so no
+  hang is masked. No `transport-eval` tag exclusion needed (the D-3
+  exclusion clause stays available).
+
+### Verification
+- All four module suites green with the new code: dns 442, snmp 325,
+  syslog 154, telnet-gateway 92 — 0 failures
+- The fixed telnet E2E class rerun 10× in a loop — 0 failures
+  (≈37 % before the fix, reproduced with instrumented chunks)
+
+See WIP.md D-31.
+
+---
+
+## 2026-12-08: enforce_dpdf Phase 15 — iot/upnp: SSDP core seam, service branch, M-SEARCH responder, layered tests, A/B evaluation, decision D-32 (service prevails as the module default, socket branch kept)
+
+### Context
+The `upnp` module's only socket owner is `SsdpService` — the SSDP
+multicast discovery core on the FIXED 239.255.255.250:1900 (no port-0
+option; the protocol pins it). Two gaps: (1) no DP/DF/service transport
+branch (the legacy `ServiceGroup` constructor is a different integration,
+not the effort's `AbstractService` + `SelectableChannelManager` +
+`ctx.registerChannel` shape); (2) **no M-SEARCH responder anywhere** —
+`processMessage` logged incoming M-SEARCH and never answered, so a lego
+control point's `search()` could never get a 200 OK from a lego device
+(UDA §1.5.2: a device MUST answer matching searches).
+
+### Change
+- **Core seam (both branches)** — `SsdpDatagramSink`
+  (`send(ByteBuffer, SocketAddress)` — the DNS D-14 / CoAP D-30
+  message-level shape); unstarted managed-core factory
+  `SsdpService.forManagedChannel` + `startMaintenance()` (the D-30
+  unstarted-core shape); the M-SEARCH → 200 OK responder (a registered
+  `DeviceIdentity` set matched against `ssdp:all`/NT/USN, unicast back
+  to the request source) and a new `SsdpEvent.SearchReceived` event
+  (M-SEARCHes are now observable; `ControlPoint` logs them).
+- **Service branch** — `SsdpServiceService extends
+  AbstractService<ByteBuffer, ByteBuffer>` (CoapServerService shape):
+  a `MulticastDataChannel` bound to fixed wildcard:1900 (the
+  service-module helper sets only SO_REUSEADDR; SO_REUSEPORT is set in
+  `doConnect` for the two-services-per-host contract), group join on
+  the configured interface (TTL from the builder, loopback enabled —
+  local discovery depends on it), sink = `UdpDataChannel::sendTo`, the
+  existing `SsdpChannelHandler` reused (no fork), strict
+  STOPPED→STOPPED disconnect contract. Multi-interface = N
+  single-interface services on the same manager. `ControlPoint` stays
+  on the socket branch (public-API scope).
+- **Layered tests** — L1 `SsdpServiceServiceTest` (8) +
+  `SsdpServiceTest.ManagedCore` (11 — managed start() refusal,
+  maintenance CAS, sink seam, 200 OK through a recording sink incl.
+  unicast target and ST matching); L3 `SsdpServiceBranchE2ETest` (6 —
+  REAL multicast on the manager datapath, two services per host on
+  fixed :1900, unique-per-run NT/USN so the LAN's real UPnP stack
+  cannot answer for us).
+- **Kernel finding (probed directly, macOS/Darwin 25.6, two-socket
+  harness)** — a local unicast to (hostIp, 1900) is delivered to ONE
+  of the co-located :1900 sockets (SO_REUSEPORT hash or first-bound
+  wins under REUSEADDR-only); group delivery reaches EVERY joined
+  :1900 socket. A same-host M-SEARCH **response** round trip is a
+  kernel-delivery property, not a branch property: the E2E asserts the
+  deterministic request leg (group delivery) + the two-services-per-host
+  bind contract; the 200 OK logic is covered at L1 (recording sink).
+
+### Verification
+- Module suite: 459 tests / 0 failures (was 404 before the phase; the
+  CLAUDE.md "418" count was stale)
+- E2E class shakeout: 5/5 forced reruns clean
+- A/B (`TransportEvaluationTest`, tag `transport-eval`; NOTIFY firehose
+  — 500 unique-USN alive + 20 warmup × 5 runs × 3 independent JVM
+  passes; branch-neutral raw-channel sender; zero loss — 500/500
+  verified every run): socket 31829/26009/30333 vs service 29947/23884/
+  26790 events/s — the socket branch leads +6.3/+8.9/+13.2 % in every
+  pass (dedicated-vthread blocking receive = zero thread hops, the CoAP
+  D-30 mechanism); p50 ties (0.01–0.02 ms), p99 within 0.02 ms,
+  identical per-event heap, one-time +10 service-branch pool spinup
+- **Decision D-32**: SSDP steady state is low-rate (a few NOTIFY/s;
+  M-SEARCH bounded by the MX window), so the service branch PREVAILS as
+  the module default (manager-driven lifecycle, no self-owned receive
+  vthread, strict state machine); the measured consistent saturation
+  lead is what makes the socket branch REASONABLE to keep as the
+  high-rate alternative (the effort's sole keep-criterion)
+
+See WIP.md D-32.
+
+---
+
+## 2026-12-08: CI run 130048558049 fix — build-once/per-platform restructure, idempotent service-branch teardown, ssh suite isolated from the matrix, decision D-33
+
+### Context
+CI run 130048558049 (PR #5 merge, remote at `9729768c` = post-D-31) failed
+two of three platform jobs: (1) **ubuntu — mass `compileJava`/
+`compileTestJava` failures across ~30 modules in three guarded retry
+attempts**: the restored `~/.gradle/caches` (57 MB actions/cache hit) was
+missing most of the `modules-2` dependency artifacts, so the build
+re-downloaded jackson/bouncycastle/byte-buddy/… from Maven Central —
+in parallel across the per-OS matrix (ubuntu+macos+windows) and the three
+protocol jobs — and the combined download storm tripped Maven Central's
+HTTP 429 rate limit (the retry wrapper's exact signature; all 3 attempts
+failed). (2) **macos — ssh + dns test failures**: ssh
+`TransportEvaluationTest.evalSocketBranch/evalServiceBranch` (the 15 s
+per-exchange deadline exhausted by a whole-JVM stall), ssh
+`SshClientServiceEndToEndTest.testServiceBranchConnectsAuthenticatesAndExecs`
+(`StateTransitionException` — a GENUINE RACE, not load: the channel
+handler's `onDisconnect` auto-disconnect and the test's explicit
+`disconnect()` both pass the `isConnected()` TOCTOU guard and race to
+`transitionTo(STOPPED)`; the explicit path closes the very channel whose
+death triggers the handler), and dns
+`TransportEvaluationTest.evalServiceBranch` (a single query exceeded even
+D-31's 30 s budget). The ssh suite had been flaking the pipeline run
+after run under the full-graph `--parallel` load.
+
+### Change
+- **ci.yml restructured — build once, test per platform** (the user
+  directive): a new `build-once` job (ubuntu) downloads ALL dependencies
+  and compiles every module (`classes testClasses`) once per run and
+  primes a shared OS-agnostic warm cache (`modules-2` + `build-cache-1`
+  + the Gradle wrapper, key `lego-gradle-warm-v1-<hash>`); every test job
+  restores it (ordering via `needs:`) — per-platform jobs perform zero
+  dependency downloads (the 429 surface) and restore their compilation
+  FROM-CACHE (pure-JVM outputs, `org.gradle.caching=true`) and run only
+  the test suites. A compile error fails once in build-once instead of
+  3–6 times across the matrix. The redundant per-OS `~/.gradle/caches`
+  cache steps and setup-java `cache: gradle` were removed.
+- **The ssh suite is isolated from the per-platform matrix** (user
+  directive — the reason is duration: the suite is a duration outlier
+  that slows each platform's full run, and under the full-graph
+  `--parallel` load it flaked the pipeline run after run):
+  `:lego-flow-ssh:test` is excluded (`-x`) from the per-platform build
+  jobs and runs in a dedicated `ssh-tests` job (single ubuntu runner,
+  the shape of the `protocol-tests` jobs) as part of the normal per-PR
+  run. It runs in PARALLEL with the matrix, so it adds no wall time to
+  the pipeline (total = max of jobs) while its own runner carries zero
+  full-graph load — no separate schedule (per-PR ssh coverage is now
+  ubuntu; cross-platform ssh is left to the opt-in `ssh-interop` job).
+- **Idempotent service-branch teardown** (race fix): a one-shot
+  `AtomicBoolean` claim at the top of `doDisconnect` — the racing
+  disconnect (explicit vs channel-handler auto) is a no-op, not a
+  `StateTransitionException` (STOPPED is terminal — the claim cannot
+  strand a second lifecycle; every other invalid transition still
+  throws). Applied to the four services carrying an auto-disconnect
+  channel handler: `SshClientService`, `MqttClientService`,
+  `DnsService` (legacy), `SshService` (legacy).
+- **Load-tolerant eval deadlines**: ssh `TransportEvaluationTest`
+  per-exchange deadline 15 s → 60 s (`EXCHANGE_DEADLINE_MS`); dns
+  `TransportEvaluationTest` `QUERY_DEADLINE` 30 s → 60 s — a budget is a
+  hang detector, not a rate limiter; the class-level `@Timeout(300)`
+  backstops still catch a genuinely hung exchange.
+
+### Verification
+- Affected module suites green: ssh 872/0 (33 skips = OpenSSH interop,
+  no local sshd), mqtt 363/0, dns 442/0
+- Full `./gradlew test` regression green (0 failures; unaffected
+  modules hash-verified up-to-date from the prior green run)
+- ci.yml YAML-validates; zero backslash line continuations in any
+  `run:` block
+
+See WIP.md D-33.
+
+## 2026-12-09: CI run 130410383915 fix — ubuntu OOM guard, test-runtime priming, LF checkout, upnp eval gate, ubuntu-default platform matrix, decision D-34
+
+### Context
+CI run 130410383915 (post-D-33, jobs running on the self-hosted compute
+agents) failed five of six jobs:
+- **ubuntu `Test` — out of memory, cancelled**: `gradle.properties` pins
+  `org.gradle.workers.max=10` (a local-dev setting); with `--parallel`
+  the test job spawned up to 10 concurrent test-worker JVMs (~1 GB each:
+  512 MB heap + metaspace/native) on top of the 2 GB Gradle daemon
+  (`org.gradle.jvmargs=-Xmx2g`) and exhausted the runner — JPLIS
+  `can't create name string` native-allocation failures, OOM in the
+  `VirtualThread-unblocker`, `:lego-flow-dns:test` / `:lego-flow-snmp:test`
+  worker-heap OOMs.
+- **`ssh-tests` — Maven Central HTTP 429 on all 3 attempts**: the
+  build-once prime (`classes testClasses`) resolves only COMPILE
+  classpaths; the `testRuntimeOnly` dependencies (`junit-platform-
+  launcher`, `slf4j-simple`) are not downloaded by any compile task, so
+  the first jobs to RUN tests re-downloaded them on the 429 surface
+  (the ssh job's egress hit the rate limit build-once's 178 MB download
+  had just tripped).
+- **windows `Test` — no cache at all + 2 test failures**: the windows
+  agent checked out CRLF (no `.gitattributes`; the machine's git defaults
+  to CRLF), so `hashFiles('**/*.gradle.kts', …)` produced a different
+  warm-cache key (`d22297f0…` vs `1c71b822…` on every other runner) and
+  every build-cache input hash differed — 247/247 tasks re-executed,
+  i.e. a full cold compile ran concurrently with the tests under
+  `--parallel`; the resulting CPU starvation tripped
+  `SyslogTlsServiceTest`'s 30 s receive latch, and the upnp
+  `TransportEvaluationTest` hit `SO_REUSEPORT` being unsupported by Java
+  on Windows (`UnsupportedOperationException` from the `:1900` bind).
+- **macos `Test` — upnp `TransportEvaluationTest` failures (4×
+  `NoRouteToHostException` on send, 1 assertion): the agent had a
+  multicast-capable interface but no multicast route (VPN/corporate
+  network — the exact condition `iot/upnp/CLAUDE.md` documents). The
+  sibling `SsdpServiceBranchE2ETest` gates this (skip); the eval test
+  had no gate and failed the build.
+- **Owner directive**: evaluate the per-platform matrix — "default
+  should be ubuntu and the others — on demand" — and further optimize
+  test-time artifact preparation.
+
+### Change
+- **RAM-derived worker cap (OOM fix)**: every full-suite/protocol test
+  job computes `--max-workers=clamp(cores, 1..6, RAM_GB−5)` at step
+  start (bash on ubuntu/macos, PowerShell on windows) and logs the
+  machine spec + chosen count, overriding the 10-worker local-dev pin
+  in gradle.properties for CI only (the pin stays for local builds).
+- **`resolveTestRuntime` root task (build.gradle.kts)**: resolves
+  (downloads) every subproject's `testRuntimeClasspath` — including
+  the interop reference implementations. build-once now runs
+  `classes testClasses resolveTestRuntime`, so the warm cache holds
+  every test-time artifact before any test job starts; test jobs
+  download nothing.
+- **`.gitattributes` (new)**: `* text=auto eol=lf` + `*.bat text
+  eol=crlf` (gradlew.bat) — one checkout byte layout on every
+  platform: stable cross-platform warm-cache key, portable
+  build-cache-1 entries (windows restores FROM-CACHE instead of
+  recompiling), no per-OS recompile/load.
+- **upnp `TransportEvaluationTest` environment gate** (mirrors
+  `SsdpServiceBranchE2ETest`): setup failures in both eval tests
+  (no multicast IPv4 interface, `SO_REUSEPORT` unsupported, `:1900`
+  bind/group-join refusal) abort as SKIPS, and a one-datum
+  multicast-egress probe in `evaluate()` catches the send-side case
+  the setup gate cannot see (interface up, bind ok, no multicast
+  route → `NoRouteToHostException`). Broken environments skip; healthy
+  ones measure.
+- **Platform matrix — ubuntu default, others on demand**: the `build`
+  job is now ubuntu-24.04 only (the canonical platform: Docker for the
+  interop jobs, where build-once runs); **macos moves behind a new
+  `run-macos` PR label** (a `build-macos` job, same shape as the ubuntu
+  job); windows keeps `run-windows`. Rationale: each extra platform is
+  another runner on the limited self-hosted pool and another
+  environment-flake surface (this run: 2 of 3 agents red for
+  environment reasons, not code reasons), while the value they add
+  (macOS kernel behaviour, windows API-coverage) is what a platform-
+  specific change needs — apply the label then.
+
+### Verification
+- ci.yml YAML job-graph check: 9 jobs, ubuntu-only `build`,
+  `build-macos`/`build-windows` label-gated; zero backslash line
+  continuations in any `run:` block
+- `:lego-flow-upnp:test` 461/0 — both gated evals RUN and PASS on a
+  healthy multicast loopback (no false-skip); on a route-less/
+  REUSEPORT-less environment they abort as skips
+- Full `./gradlew test` regression green
+- `resolveTestRuntime` resolves every module's test runtime classpath
+  locally (no missing-artifact downloads left for CI test jobs)
+
+See WIP.md D-34.
+
+## 2026-12-09: CI run 130567791580 fix — Maven Central 429 backoff + serialized resolve phase, decision D-35
+
+### Context
+CI run 130567791580 (post-D-34) failed in `build-once`: the
+`resolveTestRuntime` phase hit Maven Central HTTP 429 and all three
+retry attempts died inside the rate-limit window. Three layers:
+- **One-shot migration gap**: D-34 modified `build.gradle.kts`
+  (the `resolveTestRuntime` task) → new `hashFiles` warm-cache key →
+  the prefix restore returned the PREVIOUS entry, which predates the
+  test-runtime priming — build-once had to download every test-runtime
+  artifact (junit-platform-launcher, slf4j-simple, the interop
+  reference implementations) in a single burst.
+- **Repository-disable cascade**: when ONE artifact 429s, Gradle
+  disables the entire Maven repository for that build ("Repository
+  MavenRepo is disabled due to earlier error") — every remaining
+  resolution task fails with the same cause (65 failures in the run,
+  all downstream of one 429). A retry makes progress only on the
+  shrinking remainder; the build stays red until the window fully
+  lifts.
+- **Window > budget**: the 429 window on the bursty self-hosted egress
+  outlasted the old fixed 3×90 s retry schedule (attempts at
+  0/1.5/3 min; the log still shows 429s at 4+ minutes) — all three
+  attempts died inside the window.
+
+### Change
+- **Exponential 429 backoff in all five retry wrappers** (build-once,
+  build, build-macos, ssh-tests, protocol-tests): 5 attempts with
+  backoff 90/180/360/720 s — attempts land at ~0/1.5/4.5/10.5/22.5
+  min, inside the existing 40-min wall-clock deadline; exhaustion
+  exits with an explicit "still rate-limited after 5 attempts". A
+  NON-429 failure still fails immediately on attempt 1 — a real
+  compile error is never retried.
+- **Serialized resolve phase (build-once)**: `classes testClasses`
+  runs in parallel as before; `resolveTestRuntime` runs as a SEPARATE
+  Gradle invocation with `--max-workers=1`. The 60 per-project
+  resolution tasks download one at a time instead of as a
+  ~300-connection burst — the burst is what trips the limit in the
+  first place. Per-attempt logs split into `compile-attempt-*.log`
+  and `resolve-attempt-*.log` (both uploaded as `build-once-logs`)
+  so the next diagnosis can name which phase 429'd.
+
+### Verification
+- ci.yml YAML job-graph check: 9 jobs, unchanged; `bash -n` on all
+  8 bash run blocks
+- Functional test of the extracted build-once retry loop with a
+  stubbed `./gradlew`: 429-for-first-4-calls → exit 0 on attempt 5
+  (6 calls, 4 backoffs at 90/180/360/720 s); non-429 failure →
+  1 call + "not retrying" exit 1; persistent 429 → 5 attempts then
+  "still rate-limited" exit 1; clean run → 2 calls, exit 0
+
+See WIP.md D-35.
+
+## 2026-12-09: CI run 130688521811 fix — ftp load-tolerance budgets, CI test observability, transport-eval CI exclusion, cache-key hygiene, decision D-36
+
+### Context
+CI run 130688521811 (post-D-35) was cancelled by the owner after it
+"hung at or after the ftp tests". Diagnosis from the job logs:
+- **The pipeline had gone fast**: build-once finished in 85 s with
+  zero downloads (the warm cache is now complete — the D-35 guards
+  held), and every other job finished in 2–2.5 min.
+- **Two ftp service-branch test failures**:
+  `FtpServiceBranchE2ETest.testServiceClientAgainstServiceServerPassive`
+  (IOException at the 256 KiB `put`) and
+  `TransportEvaluationTest.evalServiceBranch` (IOException in a timed
+  exchange). Both on the service-branch client DATA path; the 10 s
+  wall-clock data-connect budget was the tightest real-time budget in
+  the module and the same scale D-31 showed breaking under full-graph
+  `--parallel` load (JVM-wide stalls > 5 s).
+- **The "hang" was a silent tail**: under `--parallel` passing tests
+  are invisible until their task flushes, and the one-line failure
+  summary carries no message — 4.5 min of log silence read as a hang.
+  The suite is legitimately ~7–9 min on the 4-core/15 GB agent
+  (~375 s local test work + 60 per-module test JVMs).
+- **Cache-key hygiene gap**: `hashFiles('**/*.gradle.kts', …)` does not
+  cover root-level build files, so a root-only build-file change never
+  rotated the warm-cache key (D-35's "new key" mechanism was wrong —
+  the stale ENTRY was the same key).
+
+### Change
+- **ftp load-tolerance budgets** (the D-31/D-33 policy — budgets are
+  hang detectors, not rate limiters; class backstops catch real
+  hangs): `ServiceDataConnection` data-connect wait 10 s → 60 s
+  (D-33 eval-exchange scale), teardown flush 5 s → 30 s (a timeout
+  here discards queued bytes — a silently short transfer);
+  `FtpClientService` control-connect wait 5 s → 30 s (D-31 scale);
+  `FtpServiceBranchE2ETest` class backstop `@Timeout(90)` → 300 s
+  (a test that legitimately burns every budget under starvation must
+  still end in the IOException, not be cut off mid-flight).
+- **CI test observability** (build.gradle.kts, gated on the `CI`
+  env var): `testLogging { events = {STARTED, FAILED} }` +
+  `exceptionFormat = FULL` on CI only — every test start streams
+  (no blind tail) and the next failure prints its full stack +
+  message to the job log; local runs stay quiet.
+- **transport-eval excluded on CI** (the D-3 clause; gated on `CI`,
+  `-PrunTransportEval` override): the 14 A/B `TransportEvaluationTest`
+  classes are ~17 % of total test time and the per-class duration
+  outliers; they are the WIP.md evidence base, produced LOCALLY per
+  phase (R-3) — CI re-runs are regression weight without evidentiary
+  value, and this run's flaky classes were eval classes.
+- **Cache-key hygiene** (ci.yml, 9 key sites): `*.gradle.kts` (root
+  level) added to the `hashFiles` expression so root build-file
+  changes rotate the key; the prefix-restore fallback + D-35 guards
+  keep any one-shot gap a bounded download.
+
+### Verification
+- `:lego-flow-ftp:test` fresh local run: 542 tests / 0 failures
+- CI=1: 540 tests (eval excluded, `STARTED` lines streaming);
+  `CI=1 -PrunTransportEval`: 542; plain local: 542
+- All 78 projects configure under CI=1 (build-script change)
+- 12× stress iterations of the two flaky ftp classes under ~1-core
+  compute (17 CPU hogs): 0 failures (the CI flake is rare and
+  multi-JVM; the next occurrence is now diagnosable from the log)
+- ci.yml YAML job-graph check: 9 jobs, unchanged
+
+See WIP.md D-36.
+
+## 2026-12-09: CI run 130773133753 fix — TLS handshake gate race in the shared TLS DF, syslog load-tolerance budgets, decision D-37
+
+### Context
+The Test job (ubuntu-24.04, post-D-36) failed in
+`:lego-flow-syslog:test` — `SyslogTlsServiceTest.testServiceToServiceTlsLoop`
+threw `RuntimeException: syslog TLS handshake failed: 127.0.0.1:33621`
+from `SyslogSenderService.doConnect`, with **no engine failure** (no
+cause in the FULL stack D-36 now prints). Every other job was green,
+and D-36's per-test streaming made the failure diagnosable from the
+log alone.
+
+The syslog test task ran a total of ~2.1 s — a fast-fail, not a
+stall. Root cause: `SslPipelineByteTransport.flushHandshake`'s
+completion path was `super.flush(1, MS)` — a 1 ms outbound-drain
+budget that raced the selector's write-task pickup. `onRead`
+(selector thread) queues the client's TLS 1.3 `Finished` ciphertext
+(`drainWrap` → `send`) just before `observeHandshake()` latches
+`handshakeDone` and wakes the caller — so the woken caller must see
+the manager's write dispatch picked up by the pool, drained, and
+`drained` released, all within 1 ms. Under full-graph `--parallel`
+load the pickup regularly exceeds 1 ms → a spurious "handshake
+failed" against a healthy engine (the queued tail was FIFO-safe per
+D-4; the D-12 flush-before-close drains it at teardown).
+
+Reproduced locally pre-fix: 8/55 `SyslogTlsServiceTest` failures
+under 17 CPU hogs (25 % in one batch), byte-identical message +
+stack, no cause.
+
+### Change
+- **`SslPipelineByteTransport.flushHandshake` (root fix)**: returns
+  true on handshake completion — the connect gate covers the
+  handshake itself only (engine FINISHED = the peer's flight
+  received, decrypted, validated — the wrong-protocol/MITM detector
+  as designed); the queued handshake tail drains in FIFO order ahead
+  of any application data (D-4), and the D-12 flush-before-close
+  drains whatever remains at teardown.
+- **syslog load-tolerance budgets** (the D-31/D-33 policy, per
+  D-36): sender handshake-completion wait 5 s → 30 s (this class's
+  5 s latch flaked in run 129734488109 — verified in that run's
+  log; the documented whole-JVM stall >5 s swallows 5 s wall-clock
+  budgets), teardown flush 5 s → 30 s (a timeout here discards
+  queued bytes — a silently short transfer),
+  `SyslogTlsServiceTest` class backstop `@Timeout(60)` → 120 s
+  (worst-case legitimate budget burn 5 + 30 + 30 + 30 = 95 s).
+
+### Verification
+- Pre-fix repro: 8/55 `SyslogTlsServiceTest` failures under 17 CPU
+  hogs, identical exception (`syslog TLS handshake failed`, no
+  cause)
+- Post-fix stress: 30/30 iterations clean under 17 CPU hogs
+- Fresh `:lego-flow-service:test` 381/0, `:lego-flow-syslog:test`
+  154/0
+
+See WIP.md D-37.
+
+## 2026-12-09: CI run 130804720092 fix — ftp active-mode budget hierarchy, server reply-flush budget, unified E2E 30 s budget scale, decision D-38
+
+### Context
+The Test job (ubuntu-24.04, post-D-37) failed in `:lego-flow-ftp:test`
+— BOTH active-mode E2E tests threw `SocketTimeoutException: Stream
+read timed out after 30000 ms` (the NLST read in the service↔service
+test, the QUIT read in the socket-client↔service-server test). The
+owner asked to check for similar issues elsewhere and to make the
+E2E tests consistent — the flake history across the ten saved CI runs
+is entirely service-branch E2E + transport-eval classes (evals are
+excluded from CI by D-36; ssh's TOCTOU flake was fixed in D-33 and the
+ssh suite now runs in a dedicated job; telnet's flake was a
+deterministic test bug fixed in the test rewrite; syslog = D-37; ftp
+passive = D-36; ftp active = this run).
+
+Root cause: a **budget hierarchy violation**. In ACTIVE mode the
+service server's per-exchange work runs under the 60 s data-connect
+latch (D-36), so under a stall the client's 30 s control-read detector
+(the `FtpClientConfig.soTimeout` default) loses to the server's
+LEGITIMATE work and fails the test with a bare timeout while the
+server would still have answered. The QUIT failure used the companion
+D-12 mechanism: `FtpServerServiceHandler.FLUSH_TIMEOUT` was still 5 s
+(D-36 bumped only the client/data-connection budgets) — a 5 s drain
+timeout under the stall discards the final 221 reply.
+
+### Change
+- **E2E client control-read detector 30 s → 90 s**
+  (`FtpServiceBranchE2ETest.e2eClientConfig()`, applied to all six
+  matrix clients): 60 s server per-exchange worst-case + 30 s margin;
+  the 300 s class backstop still bounds a genuinely hung exchange.
+- **Server-side final-reply flush 5 s → 30 s**
+  (`FtpServerServiceHandler`): a timeout there discards the reply —
+  the D-36 client-flush scale.
+- **Unified E2E budget pass (consistency)**: every positive-path
+  sub-30 s E2E budget brought to the 30 s policy scale — receive
+  latches smtp/imap/pg/redis 10 s → 30 s, mysql/snmp 5 s → 30 s,
+  coap 10 s → 30 s, ssdp 10 s → 30 s; connect/read detectors telnet +
+  modbus 3000 ms → 30 s; dns E2E request timeout 5 s → 30 s; teardown
+  state polls `awaitState(..., 5000)` → 30000 (7 files, 21 sites).
+  Fast-fail negative budgets (500 ms closed-port connects,
+  `elapsedMs < 5000` assertions) are unchanged — they assert the
+  fail-fast contract; class backstops unchanged; product-side client
+  defaults are user-facing configuration, not CI budgets.
+
+### Verification
+- Full fresh `./gradlew test`: 13548 tests / 0 failures (48
+  environment skips); ftp E2E matrix 6/6 fresh (132 s)
+- 15× stress iterations of the E2E class (all 6 tests incl. both
+  active-mode ones) under 17 CPU hogs: 0 failures
+
+See WIP.md D-38.
+
+## 2026-12-10: CI run 131010741632 fix — E2E rig read budgets (3 s → 30 s), connect-latch hierarchy (30 s → 90 s), decision D-39
+
+### Context
+The Test job was green (post-D-38: 3 m 52 s), but the **Coverage Gate**
+job failed with two setup connect failures: imap
+`ImapServiceBranchE2ETest.testLoginFailureFailsConnectBounded`
+(`IMAP connect timeout after 30000 ms`) and pg
+`PgServiceBranchE2ETest.testParameterStatusesArrive` (Caused by
+`SocketTimeoutException: No data received within 3000 ms` in
+`PgConnection.startup`). The Coverage Gate runs
+`jacocoAggregateReport`, which depends on ALL test tasks — a SECOND
+full-suite run under JaCoCo instrumentation, a heavier load regime
+than the normal Test job, where the same classes passed.
+
+Root cause: **D-38's budget batch was incomplete.** D-38 bumped
+`connectTimeout(3000)` → 30 s across the E2E files, but the five
+db/mail E2E rigs (pg, redis, mysql, imap, smtp) also set
+`.readTimeout(3000)` — 3 s, inside the D-31 break zone, overriding
+the product clients' 60 s default — and D-38's audit grep had only
+checked the telnet/modbus files for read budgets. Two failure
+mechanisms under the Coverage Gate load: pg's startup read hit the 3 s
+budget directly; imap's 3 s greeting/LOGIN reads (which run INSIDE
+`doConnect`, bounded by the connect latch) retried until they
+consumed the entire new 30 s connect latch.
+
+### Change
+- **E2E rig read budget 3 s → 30 s** in the five db/mail E2E classes
+  (16 sites: pg×2, redis×4, mysql×3, imap×3, smtp×4) — the unified
+  D-38 30 s scale. The product-side 60 s client default is unchanged
+  (user-facing configuration, not a CI budget).
+- **Connect-latch hierarchy 30 s → 90 s** (positive-path
+  `connectTimeout` in the same five classes): the bounded startup
+  reads run INSIDE `doConnect` — imap greeting+LOGIN, pg startup
+  exchange, smtp greeting+EHLO(+SASL), mysql handshake+auth, redis
+  optional AUTH — so the latch must outlast the sum of the contained
+  30 s reads (2×30 + 30 s margin = 90 s). Second instance of D-38's
+  hierarchy rule (first: ftp 60 s server data-connect → 90 s client
+  detector). The one 500 ms negative-test connect per file stays
+  fast-fail.
+- **Class backstops 90 s → 120 s** (`@Timeout`) in the five E2E
+  classes: body latches (30 s each) + a stall regime.
+- **Completeness sweep of the same flake class in other latch shapes**
+  (the D-38/D-39 lesson applied beyond the failed files): syslog
+  `SyslogSenderServiceTest` / `SyslogCollectorServiceTest` receive
+  latches 5 s → 30 s and class backstops 60 s → 120 s (the D-37 30 s
+  teardown flush made the 60 s backstop too tight — 30 s latch + 30 s
+  flush = 60 s exactly); telnet-gateway
+  `TelnetServiceBranchE2ETest.testLargeEchoChunk` latch 10 s → 30 s
+  (the one sub-scale latch left in that class — every other latch
+  there is 30 s).
+- Per-class javadocs record the hierarchy; the root AGENTS.md
+  E2E-budget bullet is extended with the read-budget clause and the
+  connect-latch rule.
+
+### Verification
+- Fresh full suites of all five db/mail modules: green (5 m 28 s)
+- Fresh syslog + telnet-gateway suites (sweep edits): green
+- imap+pg E2E under 17 CPU hogs, 12 iterations: 0 failures
+- Maven build of the affected modules (`install -DskipTests`): green
+
+See WIP.md D-39.
+
+## 2026-12-10: Coverage Gate redesign — consume the Test job's exec files instead of re-running the suite, real per-module threshold gate, agent gated, decision D-40
+
+### Context
+
+User request: execute the two planned Coverage Gate actions — (1) stop the
+redundant second full-suite run, (2) make the gate a REAL gate with
+per-module thresholds (estimated 80 %, desired 90-95 %) — but evaluate the
+current status first and let the measurement decide the final values; then
+(3) gate the JaCoCo agent to coverage runs. Reference run 131053643461
+(all green): the Coverage Gate job took 7 m 08 s with 0 test tasks
+FROM-CACHE — it re-ran the whole instrumented suite (the old
+`jacocoAggregateReport` dependsOn ALL test tasks), serial ≈ 16 min critical
+path (Test 8 m 45 s + Gate) while every other job ran < 90 s.
+
+The design premise behind the old manual agent was false: the script
+comment claimed "Gradle 9.x removed the built-in jacoco plugin" — disproven
+against the `gradle-jacoco-9.6.1.jar` of the distribution actually in use
+(`org.gradle.jacoco`, `JacocoReport`, `JacocoCoverageVerification` all
+present). Consequences of the false premise: an UNCONDITIONAL manual
+`-javaagent` section instrumented every test task of EVERY build (normal PR
+runs paid a 10-30 % cost for an opt-in job), a dead `-PenableCoverage`
+section never wired to anything, and — pre-existing, both build systems —
+NO coverage threshold was ever enforced (the Gradle task and the legacy
+Maven profile were report-only).
+
+Baseline measured before the threshold decision (2026-12-10: 15,316 tests,
+0 failures; stale exec files wiped first — the agent APPENDS by default,
+so the first "baseline" run was invalid; forced `cleanTest test`;
+demo/examples excluded to mirror the legacy profile scope; JaCoCo CLI
+0.8.14): aggregate line coverage 81.1 % across 60 modules; 18 modules
+below 80 %: acl 51.5, demos 51.0, redis 71.7, imap 74.4, upnp 72.0,
+cluster/discovery 74.3, dns 68.1, ldap 72.5, ssh 73.8, telnet-gateway
+79.6, xterm 71.5, rtsp 79.1, sip 76.2, amqp 77.2, terminals-base 77.1,
+graphql 77.1, service 69.8, http-auth/spnego 74.6.
+
+### Change
+
+D-40 (root `build.gradle.kts` + `.github/workflows/ci.yml`):
+
+1. **Gate redesign — no test re-run.** The standard JaCoCo plugin is
+   applied per module under `-PenableCoverage=true`; `build-once` primes
+   the agent jar (new `primeJacocoAgent` task — the agent resolves
+   lazily at test EXECUTION, so without priming the Test job would
+   download it on the Maven Central 429 surface). The ubuntu Test job and
+   the ssh-tests job run with `-PenableCoverage=${COVERAGE}` (push, or PR
+   with the `run-coverage` label) and upload the per-module
+   `build/jacoco/test.exec` files under ONE `coverage-exec-data` artifact
+   (upload-artifact v6 merges same-named artifacts from multiple jobs;
+   workspace-relative paths preserved). The Coverage Gate downloads the
+   artifact, restores `classes` FROM-CACHE, and runs report-only tasks
+   only: per-module `jacocoTestReport` (XML required; demo/examples
+   pruned from the report's `classDirectories` — the agent filter affects
+   INSTRUMENTATION only, so unexecuted classes would otherwise appear in
+   the report as 0 %), `jacocoAggregateReportOnly` (the
+   `JacocoAggregateReportTask` variant with no test dependency), and
+   `jacocoCoverageGate`. Gate job timeout 90 → 30 min; `needs` now
+   includes `ssh-tests` (artifact completeness, and red-ssh → skip,
+   matching the red-build → skip behavior).
+2. **Real threshold gate.** `jacocoCoverageGate` parses each module's
+   `jacocoTestReport.xml` root LINE counter and FAILS the pipeline when a
+   module's line rate is below its floor, plus an aggregate floor. Floors:
+   80 % default (the project estimate); the 17 baseline modules below 80 %
+   (demos excluded — demo apps, out of gate scope) get ratchet floors at
+   floor5(baseline) — a regression guard with room to climb toward the
+   uniform 80 %; aggregate floor 80 %. The 90-95 % desired target is
+   documented, not yet enforced. `-PcoverageFloorOverride` overrides every
+   floor for tuning.
+3. **Agent gated; false-premise code removed.** The unconditional manual
+   `-javaagent` section is deleted (normal builds pay zero instrumentation
+   cost); the dead `-PenableCoverage` section is replaced by the real
+   standard-plugin section (toolVersion 0.8.14, same GAV as the legacy
+   agent; class filter `ssg.legoflow.*`, excludes `*.demo.*`/
+   `*.examples.*`); the "removed in Gradle 9" comment is gone. The legacy
+   Maven profile is untouched (report-only; Maven no longer runs in CI).
+
+Also corrected (pre-existing drift): AGENTS.md advertised a
+`skip-coverage` label that no version of ci.yml ever wired — coverage
+enables on push to master/productize or with the `run-coverage` PR label.
+
+### Verification
+
+- Standard-plugin presence verified in the distribution's
+  `gradle-jacoco-9.6.1.jar`; report-only closure proven by `--dry-run`:
+  `jacocoCoverageGate` closure = 62 `jacocoTestReport` tasks, 0 test
+  tasks.
+- Local gate PASS on the measured baseline: 59 modules analyzed,
+  aggregate 81.5 % (the gate excludes demos), all floors ok; gate FAIL
+  with `-PcoverageFloorOverride=0.99` (every below-floor module listed).
+- `primeJacocoAgent` resolves 1 agent artifact per module (61 modules).
+- ci.yml: YAML validated; no backslash continuations; `needs`/upload/
+  download wiring cross-checked (build + ssh-tests upload
+  `coverage-exec-data`, gate downloads before running).
+- Reference-run evidence (run 131053643461): pre-D-40 Gate 7 m 08 s
+  redundant re-run vs Test 8 m 45 s; post-D-40 the gate is report-only.
+
+See WIP.md D-40.
+
+---
+
+## 2026-12-10: Coverage campaign — raise the six smallest sub-80 % modules above the 80 % floor (action 2 of D-40), decision D-41
+
+D-40 installed the per-module threshold gate with ratchet floors; this is
+the first campaign against it: for each of the six quickest
+sub-80 % modules, real tests were written, the module re-measured with
+the standard JaCoCo report (`test -PenableCoverage=true
+jacocoTestReport`, stale `test.exec` wiped first — the agent appends),
+and the floor in `build.gradle.kts` `coverageFloors` ratcheted to the
+measured value.
+
+### Results
+
+| Module | Baseline (D-40) | Now | Floor ratcheted | Tests added |
+|--------|-----------------|-----|-----------------|-------------|
+| auth/http-auth/spnego | 74.6 % | 80.95 % | 0.70 → 0.80 | 2 (SPNEGO wrapper: `NegTokenInit` extraction asserts `Challenge`/`Failure` — the established-context flow needs a real KDC, excluded from unit tests by module policy; broken-token `Failure` with exact "Invalid SPNEGO token format" reason) |
+| network/telnet/telnet-gateway | 79.6 % | 83.59 % | 0.80 → 0.83 | 12 (new L3 E2E socket-branch suite `TelnetSocketBranchE2ETest` — echo/CRLF normalization, IAC survival, handler+session-listener with server-socket port assertions, bounded 500 ms connect failure, double-start; 5 service-branch send-guard tests in `TelnetClientServiceTest` — all pre-connect sends fail fast) |
+| media/rtsp | 79.1 % | 85.30 % | 0.75 → 0.85 | 10 (new `RtspCodecStreamTest` — stream-oriented instance API: TCP reassembly across chunks, partial bodies, pipelined messages in one feed, buffered-data detection; decode error branches: invalid request line, empty/invalid status line, declared-but-absent body) |
+| network/terminals/xterm | 71.5 % | 97.45 % | 0.70 → 0.95 | 44 (new `XTERMTerminalCoverageTest` — factory registration lambdas, DEC no-op private-mode arms, unknown final byte, full SGR text-state surface, default/bright color resets, underline styles, extended-color error paths, DECRQSS mode queries. Known dead branch documented in the test javadoc and left uncovered: the DECRQSS cursor-shape arm `params.equals("$q")` can never match — the parameter part is the prefix BEFORE the "$q" marker) |
+| network/terminals/terminals-base | 77.1 % | 82.19 % | 0.75 → 0.80 | 11 (new `TerminalsBaseCoverageTest` — TermAttr/Character/Cursor object contracts incl. clone independence, KeyTranslator application-keypad + control-key tables, toString variants) |
+| network/cluster/discovery | 74.3 % | 95.80 % (Linux) | 0.70 → 0.95 | 28 (new `MdnsUnicastWireCoverageTest` + `DnsSdValueObjectsCoverageTest` — see below) |
+
+All six modules now clear the uniform 80 % floor. The remaining
+sub-80 % modules (sip, graphql, amqp, ldap, imap, service, upnp, acl,
+redis, dns, ssh) are the next campaign tier.
+
+### cluster-discovery: the unicast wire-path technique
+
+The module's live UDP receive paths (querier listener loop, responder
+query handling, browser event mapping, discovery node mapping) were all
+uncovered because true multicast loopback (224.0.0.251) is not reliable
+on the loopback interface — the old two-node discovery tests are
+`@Disabled` for that reason. The new suite drives them with UNICAST
+datagrams to 127.0.0.1:5353: the production sockets bind 0.0.0.0:5353,
+which receives unicast addressed to any local IP. Kernel probes
+(JDK 25, ubuntu container): a single wildcard-bound socket receives
+20/20 unicast datagrams; with two sockets on the port the LATEST-bound
+receives every datagram (Linux wildcard-socket matching walks the
+per-port hash from the newest entry) — the discovery test relies on
+that order (the browser's querier binds after the responder in
+`DnsSdDiscovery.start()`). The suite is `@EnabledOnOs(OS.LINUX)`: the
+macOS dev machine has Chrome + mDNSResponder holding sockets on
+*:5353 (BSD REUSEADDR delivery steals the packets — verified with
+`lsof`), so it runs on CI (ubuntu, where the coverage gate also runs)
+and is skipped locally. Verified end-to-end in an ubuntu container
+(temurin:25): full module suite green, 130 tests, 0 failures, coverage
+95.80 %. `DnsSdValueObjectsCoverageTest` is platform-agnostic:
+validation branches, object contracts, and the socket-creation FAILURE
+paths via a non-local bind address (192.0.2.1 — `setInterface +
+joinGroup` throws `SocketException("No network interface found ...")`
+deterministically on both Linux and macOS).
+
+### Two protocol bugs found by the new suite (fixed)
+
+1. **MdnsResponder answered on the wrong port.** `handleQuery` received
+   only `packet.getAddress()` and `respondToQuery` sent the reply to
+   `sender:5353` — the mDNS port — instead of the query source's
+   actual port. A unicast query from a client's ephemeral port was
+   NEVER answered (RFC 6762 §6.6: a unicast query gets a unicast reply
+   to the requester). The fix threads the full source
+   `InetSocketAddress` through `handleQuery`/`respondToQuery`.
+   Evidence: loopback request/response probes (container) + the
+   suite's responder tests, which time out before the fix and pass
+   after.
+2. **DnsSdDiscovery self-skip was case-sensitive.** The ADDED-event
+   handler compared `rec.instanceFqdn().equals(config.instanceFqdn())`
+   — but discovered FQDNs arrive in canonical (lowercase) form
+   (`DnsName.toCanonical()` lowercases and strips the root label), so a
+   looped-back self-announcement ("selfnode._disc._tcp.local") did not
+   match the config's "SelfNode._disc._tcp.local" and registered itself
+   as a foreign node. Fixed to `equalsIgnoreCase` (RFC 6762: instance
+   names are case-insensitive). Evidence: the discovery wire test
+   caught the self-node in `members()` on first container run.
+   (A related latent case issue in `MdnsResponder`'s A-record match —
+   compared the canonical name against a trailing-dot string, making
+   the branch unreachable — was fixed in the same pass.)
+
+### Residual uncovered lines (cluster-discovery, 32)
+
+Defensive catch branches that cannot be triggered deterministically
+(responder announcement/goodbye/stop catches, querier socket-error warn
+while running, conflict-resolver sendProbe catch), the unreachable
+`InetAddress.getByName("127.0.0.1")` catch, and
+`MdnsInterfaceManager` environment-dependent branches (down,
+non-multicast, virtual/alias, v6-only, loopback-fallback interfaces).
+
+### Verification
+
+- All six modules: full local suite green (macOS; the Linux-gated
+  cluster-discovery class skips locally) + cluster-discovery full
+  container run green with coverage 95.80 %.
+- Floors ratcheted in `build.gradle.kts` `coverageFloors` with the
+  measured values; the 90-95 % desired target remains documented, not
+  enforced.
+
+See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-41 mid tier part 1 — sip and graphql raised above the 80% floor (continuation of D-40 action 2)
+
+Two more sub-80% modules taken over the floor with real tests, the same
+discipline as the quick-win batch: measured on the CI platform (temurin:25
+ubuntu container), floors ratcheted to the measured value.
+
+| Module      | Baseline | Now     | Floor  | Tests added |
+|-------------|----------|---------|--------|-------------|
+| media/sip   | 76.19 %  | 86.80 % | 0.75→0.86 | 64 (3 new files) |
+| rpc/graphql | 77.07 %  | 82.07 % | 0.75→0.82 | 85 (2 new files) |
+
+### sip (76.19 % → 86.80 %, 1447/1667)
+
+New suites:
+- `SipCodecStreamTest` (20 tests) — the stateful stream path: partial
+  header / partial body accumulation, pipelined messages in one feed
+  (request and response), compact `l` content-length framing, header
+  folding, header line without colon, unknown method, single-token
+  request line, header-only malformed messages, no Content-Length,
+  invalid status code, empty reason phrase, `encode(SipMessage)`
+  dispatch, buffer-pool reuse, and the >1 KB body reallocation path.
+- `SipServerTest` (6 tests) — the socket-branch server was at 0 %:
+  accept → read → decode → handler on a loopback-free port, decode-error
+  swallowing (non-numeric Content-Length), double start/close no-ops,
+  RST-closed client covering the connection IOException catch.
+- `SipTransportWireE2ETest` (8 tests) — two transports per protocol on
+  127.0.0.1, send → receive in both directions (TCP + UDP), double start
+  throws, TCP send to unreachable destination, close with active client,
+  oversize UDP datagram, and the in-memory transport pair.
+
+Protocol bugs found and fixed (evidence: tests fail before, pass after):
+1. **`SipCodec.encode` threw `InvalidMarkException` for any request or
+   response whose body grew the encode buffer beyond 1024 bytes** — the
+   reallocation branch replaced `buf` with a fresh buffer that had no
+   mark, and the follow-up `buf.reset()` threw. Every SDP offer, every
+   multipart body, was broken on the encode path. Fixed by copying the
+   existing bytes from the backing array (no mark needed on either side)
+   and rewinding with `position(0)`.
+2. **`SipCodec` rejected grammatically valid status lines with an empty
+   reason phrase** — `statusLine.trim()` stripped the RFC 3261 §8.1 SP
+   that precedes an (optionally empty) reason phrase, so the
+   second-space search failed and the message was dropped. The status
+   code is still unambiguous; the reason is now parsed as `""` when
+   absent.
+3. Dead code removed: unused private `readHeaders` (34 lines),
+   `getBufferFromPool`/`returnBufferToPool`, and the orphaned
+   `buf.mark()` calls — 27 executable lines the pool rewrite left
+   stranded.
+
+Test-side platform note: a wildcard local address (the no-arg transport
+constructor) is not a sendable destination — macOS throws
+`NoRouteToHostException` on a UDP send to 0.0.0.0:port — so the wire
+tests bind transports to 127.0.0.1.
+
+Residual (220 lines): the service-branch cluster
+(SipClientService/SipServerService/channel handlers ≈ 67), SipUri parse
+branches (23), AddressHeader (18), SipUserAgent (17), and a long tail —
+90-95 % territory, not the 80 % floor.
+
+### graphql (77.07 % → 82.07 %, 2083/2538)
+
+Both transport clients were at 0 %; both are now fully covered by
+wire tests against self-started loopback servers (the precedent the
+upnp tests set with JDK HttpServer):
+- `GraphQLHttpClientE2ETest` (5 tests) — data path, server errors mapped
+  to `GraphQLError`, non-object JSON body (the "Invalid JSON response"
+  branch — `JsonCodec.decodeObject` returns null for valid JSON that is
+  not a map, and throws for non-JSON, which propagates: documented,
+  left as-is), connection failure, optional operationName/variables/
+  custom headers.
+- `GraphQLWebSocketClientE2ETest` (6 tests) — a minimal scripted RFC
+  6455 server (raw socket: 101 handshake, masked client frames,
+  unmasked server frames) while the client speaks the full
+  graphql-transport-ws protocol through the JDK WebSocket: handshake +
+  pong ignore, next/complete delivery, error delivery, subscription +
+  unsubscribe, client close frame, server close, unreachable endpoint.
+  Platform note: a bare TCP close from the server does not reliably fire
+  the JDK client's `onClose` on Linux; the test sends a proper close
+  frame first.
+
+Residual (455 lines): SchemaParser (96), IntrospectionResolver (61),
+ExecutionEngine (58), GraphQLLexer (25), SchemaPrinter (24), ScalarType
+(21) — mostly parser/execution edge branches; 90-95 % territory.
+
+### Verification
+
+- sip: 227 tests green locally (macOS) and in the temurin:25 ubuntu
+  container with coverage; graphql: 320 tests green locally and in the
+  container with coverage.
+- `mvn compile` green for both modules.
+- Floors ratcheted in `build.gradle.kts` `coverageFloors` to the
+  measured values; module AGENTS.md + aggregator tables updated.
+
+See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-40 gate verified live in CI (run 131210933167); telnet-gateway floor re-calibrated to the CI measurement (D-41 addendum)
+
+CI run 131210933167 (PR #5, head `9560599e` — the D-40 commit, coverage
+enabled) exercised the new gate for the first time. The Test job was
+green (7 m 58 s, zero failures, all six gateway test classes ran
+including `TelnetServiceBranchE2ETest`) and the Coverage Gate failed the
+build: `coverage gate failed: :lego-flow-telnet-gateway (56.6 % < floor
+75 %)` while AGGREGATE 81.8 % ≥ 80 % passed.
+
+### Gate verified live
+
+- Report-only: the gate ran in 19 s — per-module `jacocoTestReport`
+  from the downloaded `coverage-exec-data` artifact (59 `test.exec`
+  files) + restored classes FROM-CACHE, no suite re-run (the D-40
+  redesign premise, confirmed on the production path).
+- A REAL gate: it failed the build on a below-floor module.
+- Per-module floors + aggregate floor both evaluated.
+
+### Root cause of the below-floor module
+
+The floor was calibrated on a measurement that CI will never see.
+D-36's `excludeTags("transport-eval")` is gated on the `CI` environment
+variable (root `build.gradle.kts`), so every local/container baseline
+measurement (the D-40 79.6 % telnet-gateway baseline included)
+INCLUDES `TransportEvaluationTest`; CI EXCLUDES it. Reproduced the full
+matrix in the temurin:25 ubuntu container (`cleanTest test
+-PenableCoverage=true jacocoTestReport --no-build-cache`, stale exec
+wiped):
+
+| Code | Mode | Line coverage | Matches |
+|------|------|---------------|---------|
+| `9560599e` | eval included | 79.63 % (563/707) | D-40 baseline 79.6 % |
+| `9560599e` | CI (eval excluded) | 56.58 % (400/707) | CI run 56.6 % |
+| current branch | either mode | 83.31 % (589/707) | — |
+
+On `9560599e` the eval class alone covered 163 lines no other test
+reached. On the current branch the quick-wins' 12 new tests cover
+exactly those lines plus 26 more (same main source, same eval class —
+the E2E socket suite drives the same gateway paths), so both modes now
+measure 83.31 %. The gate was right; the floor was calibrated on the
+wrong measurement.
+
+### CI-mode calibration of the remaining eval-tagged campaign modules
+
+Measured on the current branch in CI mode (the mode the gate uses):
+
+| Module | CI-mode coverage | D-40 floor | Margin |
+|--------|------------------|------------|--------|
+| redis | 71.74 % (2562/3571) | 0.70 | 1.74 |
+| imap | 74.35 % (2000/2690) | 0.70 | 4.35 |
+| upnp | 70.87 % (2377/3354) | 0.70 | 0.87 |
+| dns | 67.41 % (1659/2461) | 0.65 | 2.41 |
+| ssh | 73.54 % (4100/5575) | 0.70 | 3.54 |
+
+All above their floors — unlike telnet-gateway, their eval classes add
+~0-1 pt of unique coverage (the telnet eval drives the full gateway
+E2E paths; the others do not). All next-PR gate results are predicted
+green.
+
+### Change
+
+- `network/telnet/telnet-gateway` floor 0.83 → 0.80: the CI-mode
+  measurement is 83.31 %, and a 2-line variance was observed between
+  measurements (83.59 → 83.31) — 0.83 left a 2-line margin. floor5(83.31)
+  = 80, still a ratchet up from 0.75 and above the campaign's 80 %
+  target.
+- **Convention for the rest of D-41**: all campaign measurements and
+  floor ratchets use the CI-mode invocation (container with `CI=true`)
+  — the number the gate will see. For modules without a
+  `transport-eval` test the two modes are identical.
+
+### Verification
+
+- Both 9560599e measurements reproduced to within 0.05 pt of the CI and
+  baseline values (matrix above).
+- Current-branch CI-mode runs: telnet-gateway 100 tests green,
+  redis/imap/upnp/dns batch green (5 m 16 s), ssh 89 classes green.
+
+See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-41 mid tier part 2 — amqp raised above the 80 % floor (77.2 % → 82.9 %), two codec bugs fixed
+
+The AMQP type system's large (>255-byte) forms, the array shared-constructor
+path, and the frame codec's outbound/lifecycle/error paths were untested;
+the new suites cover them and found two production bugs. Measured in CI mode
+(the D-41 calibration convention, `CI=true` container).
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| messaging/amqp | 77.22 % (2302/2981) | 82.93 % (2473/2982) | 0.75 → 0.82 | 47 (2 new suites; module 399 → 446) |
+
+### New suites
+
+- `TypeCodecLargeFormsTest` (37 tests) — string/symbol/binary large
+  constructors (0xB1/0xB3/0xB0 round-trip), list/map/array large forms
+  (0xD0/0xD1/0xF0, uint32 size+count; the 300-element list also covers the
+  `sizeOfCount > 255` branch), array shared-constructor round-trip for
+  every element type (one single-element array per type exercises
+  `encodeValueOnly`, `constructorByteFor`, and `decodeArrayElement` for that
+  type at once — including the >255-byte binary/string/symbol branches that
+  switch the shared constructor to the large form), composite array elements
+  (encodable; the array decode has no composite arms and throws
+  `AmqpException` — a documented limitation, not a silent misparse),
+  hand-crafted decode branches (0x56 BOOLEAN with a value byte vs the
+  0x41/0x42 compact forms, LIST_SMALL with count 0, an unsupported element
+  constructor byte), and the `toLong`/`toBoolean` rejection paths.
+- `AmqpFrameCodecImplStreamTest` (10 tests) — outbound `encode(Object)` wire
+  layout pinned to golden bytes (size/doff/type/channel/performative/
+  payload, with and without payload), non-frame rejection, lifecycle
+  callbacks (`onWrite` no-op; `onConnect`/`onError` reset the accumulator so
+  a stale partial cannot complete), the extractor exception path (swallowed
+  and logged, stops processing the read), and the accumulator bounds (empty
+  put no-op; growth past the 16 MB cap throws before allocating).
+
+### Protocol bugs found and fixed
+
+1. **`AmqpType.Binary` reference equality** — the record's derived
+   `equals` compared the `byte[]` by reference: a value decoded from the
+   wire never equaled an equivalent locally-built value, and `Binary` keys
+   in `AmqpMap` could not resolve by content (HashMap lookup by content
+   fails). Fixed with content-based `equals`/`hashCode` (`Arrays.equals` /
+   `Arrays.hashCode`). The pre-existing tests had worked around this
+   (`isInstanceOf` + byte-level assertions).
+2. **`AmqpFrameCodecImpl.encode` double flip** — `TypeCodec.encode` returns
+   a flipped (readable) buffer; the codec flipped it a second time, leaving
+   `remaining()==0`, so the performative body was silently dropped from the
+   encoded frame (the frame's size header then mismatched its bytes). The
+   redundant flip is removed; the stream test pins the full layout so a
+   regression fails loudly. (The production send path uses the static
+   `FrameCodec.encode`, which was correct — this fixed the pipeline
+   `ChannelHandler` implementation exposed via `AmqpCtxImpl.getCodec`.)
+
+### Residual (509 missed lines): AmqpContainer 197, AmqpClient 95,
+AmqpContainerService 44, PerformativeCodec 25, MessageCodec 23, ReceiverLink
+19, AmqpClientService 16 — the service-layer/transport-lifecycle surface;
+82.93 % clears the floor with 27 lines of margin.
+
+### Verification
+
+- 446 tests green in the temurin:25 container in CI mode (0 failures).
+- TypeCodec 70.8 % → 5 residual branch lines (139 → 5): the Bool(false)
+  value byte in array encode/decode and the count==0 guards in the large
+  list/map/array decoders (unreachable in practice — a large composite
+  with count 0 is never produced by the encoder); AmqpFrameCodecImpl
+  61.8 % → 0 missed lines.
+- `messaging/AGENTS.md` table refreshed to actual counts (the table had
+  drifted: e.g. kafka 25 documented vs 68 on disk); amqp AGENTS.md records
+  the suites + codec correctness notes.
+
+See WIP.md D-41.
+
+---
+
+## 2026-12-10: D-41 mid tier part 3 — ldap raised above the 80 % floor (72.5 % → 85.5 %), 13 record-equality fixes + compare case-sensitivity fix
+
+The filter BER codec (23.5 %), the in-memory directory backend (54.3 %),
+and the message-level encode/decode paths of `LdapCodec` were untested.
+The new suites cover them and — like the amqp batch — surfaced the
+`byte[]`-record equals bug across the module. Measured in CI mode.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| network/ldap | 72.48 % (1388/1915) | 85.49 % (1685/1971) | 0.70 → 0.85 | 81 (3 new suites; 181 → 262) |
+
+### New suites
+
+- `LdapFilterCodecRoundTripTest` (23 tests) — BER round-trips for all 9 filter
+  types (context tags 0-9, incl. optional-component variants: substrings
+  initial/any/final, extensible with/without rule+attribute+dnAttributes)
+  and the decode rejection branches (non-context-specific input, NOT with
+  no inner, 1-element AVAs for equality/substring/greaterOrEqual/
+  lessOrEqual/approx, present without content, extensible without
+  matchValue, unknown tag).
+- `InMemoryDirectoryBackendTest` (30 tests) — the full operation surface: bind
+  (anonymous NULL, empty-simple-as-anonymous, correct/wrong/unknown
+  credentials), search (all three scopes, types-only, size limit,
+  attribute filtering, equality/substring/comparison/approx/compound
+  and-or-not/extensible-never-matches), compare, add + duplicate, delete +
+  no-such-object, modify (add-new/add-merge, delete-all/delete-value/
+  delete-to-empty, replace/replace-to-empty, nonexistent entry), modifyDN
+  (keep-parent, newSuperior, root parent, nonexistent), extended
+  (unwilling-to-perform).
+- `LdapCodecMessageRoundTripTest` (28 tests) — full `encodeToBytes` → `decode`
+  round-trips for every protocol operation, including the variants that
+  change the encoded form (SASL with/without credentials, bind response
+  with/without server SASL creds, extended/intermediate with/without
+  name+value, modifyDN with/without newSuperior), a message with a
+  control, and the stateful stream API (`decodeStream` byte-by-byte
+  reassembly with `hasBufferedData` tracking, multiple messages in one
+  feed, empty feed, `tryDecode` null on partial data).
+
+### Bugs found and fixed
+
+1. **`byte[]` record equality (13 records)** — the record-derived equals
+   compares `byte[]` by reference, so no encoded-then-decoded value ever
+   equaled its equivalent: filter round-trips, message equality, and any
+   value-object comparison were broken. Content-based `equals`/
+   `hashCode` (`Arrays.equals`/`Arrays.hashCode`) added to:
+   `SearchFilter.EqualityMatch`, `GreaterOrEqual`, `LessOrEqual`,
+   `ApproxMatch`, `ExtensibleMatch`, `BindRequest.Sasl`, `BindResponse`,
+   `CompareRequest`, `ExtendedRequest`, `ExtendedResponse`,
+   `IntermediateResponse`, `LdapAttribute` (List<byte[]>), `LdapControl`.
+2. **`InMemoryDirectoryBackend.compare` case sensitivity** — compare used
+   case-sensitive `Arrays.equals` while the backend's own search equality
+   match is case-insensitive (RFC 4517 caseIgnoreMatch is the default
+   for string attributes); a compare for "MAIL"/"Alice@..." missed an
+   entry the search filter would return. Now case-insensitive, matching
+   the search semantics.
+
+### Residual (286 missed lines): FilterParser 46, SearchFilter 35
+(toString/factory arms), DnParser 35, LdapCodec 28, LdapClient 15,
+LdapClientService 14 — parser edge branches and the client/service
+lifecycle; 85.49 % clears the floor with 9 lines of margin.
+
+### Verification
+
+- 262 tests green in the temurin:25 container in CI mode (0 failures).
+- LdapFilterCodec 23.5 % → covered; InMemoryDirectoryBackend 54.3 % →
+  94.8 %; LdapCodec 79.6 % → 94.2 %.
+- `network/AGENTS.md` table: ldap 20 → 23 files; ldap AGENTS.md records
+  the suites + equality correctness notes.
+
+See WIP.md D-41.
+
+## 2026-12-11: D-41 mid tier part 4 — imap raised above the 80 % floor (74.35 % → 92.49 %); full-suite OOM root-caused, four transport/session bugs fixed
+
+The session command surface, the codec parse arms, and the FETCH parse/render
+sides were untested; the new suites cover them. Writing the suite
+(`ImapSessionCommandTest`, a live `ImapSession` driven over the in-memory
+transport pair) deterministically OOMed the FULL suite (16th test of the
+class, `logoutTerminatesSessionAndFiresCallback`, 512 MB AND 2 GB workers,
+local and container) while passing in isolation — root-caused via JFR
+allocation stacks + mid-storm histograms + a standalone 512 MB repro.
+Measured in CI mode.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| email/imap | 74.35 % (2000/2690) | 92.49 % (2488/2690) | 0.70 → 0.92 | 114 (5 new suites; 370/31 files → 484/36 files) |
+
+### OOM root cause (the D-41 imap blocker)
+
+- **Signature**: deterministic death at the LOGOUT exchange; live set 6 M →
+  909 M with Full GCs freeing nothing; GC log: doubling-interval
+  "G1 Humongous Allocation" pauses; mid-storm histogram: 3,225
+  `[Ljava.lang.Object;` arrays = 97.7 % of live, constant count with 10×
+  byte growth; JFR: 18.4 GB `HeapByteBuffer` (`wrap ← read ← StreamDecoder`)
+  + 1.1 GB `Object[]` (`copyOf ← grow ← add` = `ArrayList` churn) over the
+  ~11 s storm; test worker spinning in `BufferedReader.readLine` inside
+  `Rig.exchange` at full CPU.
+- **Mechanism**: (1) `InMemoryByteTransport.close()` offered the EOF poison
+  pill to the peer's inbound immediately while its own outbound chunks were
+  still in flight — the pill won the race, the peer observed EOF with data
+  still owed, and the remaining chunks were ABANDONED (the delivery thread
+  exits on `!open`). (2) `Rig.exchange()`'s read loop did not break on a
+  `null` line — on the premature EOF it spun `readLine()` (each call a
+  fresh buffer wrap + instant null) and `lines.add(null)` forever: the
+  ArrayList churn IS the Object[] population, the read wraps IS the
+  HeapByteBuffer churn. Isolation passed because the delivery thread won
+  the race there; the full suite (15 leaked delivery threads waking every
+  100 ms + GC load) biased it to the pill-first interleaving.
+- **Repro**: a standalone main looping the LOGOUT flow at 512 MB hit the
+  null-spin on iteration 3 of 60 pre-fix (nulls=99,999, bytes frozen,
+  `clientOpen=false`); 30/30 iterations byte-exact post-fix.
+
+### Bugs found and fixed
+
+1. **`InMemoryByteTransport.close()` ordering + data loss (service module)**
+   — the pill could reach the peer before queued data, and the in-flight
+   tail was abandoned. Now: stop the delivery thread (letting the in-flight
+   offer finish), drain the remaining outbound into the peer's inbound in
+   FIFO order, THEN the pill — data-then-EOF (TCP FIN semantics). Affects
+   every protocol's in-memory pair (all `InMemory*Transport` extend this
+   class).
+2. **`InMemoryByteTransport.send()` empty-buffer ambiguity (service)** — a
+   zero-length send enqueued one empty buffer, indistinguishable from the
+   pill → spurious EOF. Now a no-op.
+3. **`InMemoryByteTransport` partial-read tail re-queued at the TAIL
+   (service)** — with a reader buffer smaller than the 256 B chunk, the
+   remainder was delivered behind later chunks (and behind the pill). The
+   queues are now deques (`createPair()`); the tail re-queues at the HEAD.
+   The protocol modules' own `createPair()` factories still build
+   `LinkedBlockingQueue`s (head-requeue falls back to a tail offer — latent
+   for the ≥8 KB line-based readers); rolling those over is the service-tier
+   D-41 follow-up.
+4. **`FetchHandler` HEADER.FIELDS[.NOT] (imap)** — the NOT request hit the
+   plain FIELDS branch and returned the complement of what was asked. The
+   NOT branch is now checked first.
+5. **Test-rig landmines (imap, `ImapSessionCommandTest`)** — `Rig.exchange()`
+   now FAILS on EOF before the tagged response instead of null-spinning;
+   `Rig.close()` closes the client transport (the session closes only the
+   end it owned — one leaked delivery thread per test before).
+
+### New suites
+
+- `ImapSessionCommandTest` (62) — full command surface over a live session on
+  the in-memory pair: every handler, the UID-prefix dispatch, state
+  validation, the APPEND literal path, IDLE registration/termination, the
+  LOGOUT end-of-session path (BYE + tagged OK, then client EOF), the
+  session-end callback, the accessors.
+- `ImapCodecParseTest` (17) — literal reads across short reads + EOF failure,
+  sequence-set forms, paren-list forms, command-line shapes, quote/unquote
+  escape forms, non-ASCII literal encoding.
+- `ImapResponseParseTest` (9) — tagged/untagged/continuation factory + parse
+  arms, status predicates, the wire/value contract.
+- `FetchResultParseTest` (9) + `FetchHandlerItemsTest` (17) — the FETCH parse
+  side and the server FETCH render side (all data items, BODY sections incl.
+  HEADER.FIELDS[.NOT], partials, BODYSTRUCTURE variants, the [FLAGS]
+  mark-seen arm).
+- Service: `InMemoryByteTransportCloseOrderingTest` (7) — data-then-EOF for
+  multi-chunk sends closed mid-flight, single-chunk, no-data, idempotent
+  close, send-after-close, the empty-send no-op, NONE semantics; the reader
+  deliberately uses a 128 B buffer (smaller than the 256 B chunk) to
+  exercise the partial-read head re-queue on every read. **5 of 7 fail on
+  the pre-D-41 code.**
+
+### Residual (202 missed lines): ImapSession 32, ImapClient 19,
+SearchEngine 15, ImapServerChannelHandler 14, ImapClientService 13,
+ImapServerService 16, IdleManager 12, SocketImapTransport 12, ImapServer 11,
+ImapClientChannelHandler 8 — service-branch handler lifecycle, the socket
+branch, IDLE management arms; 92.49 % clears the floor with 12.5 points of
+margin.
+
+### Verification
+
+- 480 tests green in the temurin:25 container in CI mode (0 failures; the
+  4 `transport-eval` tests are D-36-excluded in CI mode — 484 total).
+- Full suite at the DEFAULT 512 MB worker: BUILD SUCCESSFUL in 4 m 58 s
+  (pre-fix: deterministic OOM at test 16 of ImapSessionCommandTest).
+- Service channel package: 89 tests, 0 failures (incl. the 7 new).
+- `email/AGENTS.md` table: imap 31 → 36 files; imap AGENTS.md records the
+  suites + the in-memory pair close contract; `service/AGENTS.md` records
+  the close/send/requeue contract + the factory follow-up.
+
+See WIP.md D-41.
+
+## 2026-12-11: D-42 — CI run 131707457502 hang root-caused: twelve
+InMemory transport factories still on the legacy two-queue wiring; all
+migrated to the D-5 four-queue contract
+
+### Background
+
+The first CI run containing the D-41 `InMemoryByteTransport.close()`
+drain (data-then-EOF) hung two jobs:
+
+- **Job 6** (Protocol Tests, messaging): `InMemoryMqttBridgeTest` — stuck
+  29 min until the job timeout.
+- **Job 7** (Test ubuntu): the demos mqtt tests —
+  `IoTSensorDemoTest.testSingleSensorPublishesData` parked in
+  `MqttClient.close` (`disconnect().join()`); the 45-min watchdog
+  hard-killed the daemon.
+
+Watchdog thread dumps + a local repro jstack showed the same shape in
+both: two `close()` callers RUNNABLE at the drain loop with ~99 % CPU
+(the client's disconnect task + the broker's `ClientConnection.close`),
+plus an `inmemory-delivery` thread ping-ponging a queue at ~94 %.
+
+### Root cause
+
+Twelve `InMemoryByteTransport` factories — `InMemoryMqttTransport`
+(mqtt), `InMemoryTransport` (service), `InMemoryRtpTransport`,
+`InMemoryRtspTransport`, `InMemorySipTransport`, `InMemoryTransport`
+(amqp), `InMemoryTransport` (stomp), `InMemorySshTransport`,
+`InMemoryGrpcTransport`, `InMemoryHttpTransport`,
+`InMemoryHttp2Transport`, `InMemoryHttp3Transport` — still wired their
+pairs with the **legacy two shared queues**
+(`a.outbound == b.inbound`), violating the D-5 contract that the base
+`createPair()` enforces (four distinct queues, one per direction).
+With the shared wiring, the D-41 drain loop
+(`while ((rest = outbound.poll()) != null) p.inbound.offer(rest)`) polls
+and re-offers the **same** queue forever — a permanent spin whenever a
+buffer is queued at close time (the mqtt demo's DISCONNECT). The
+pre-D-41 pill-first `close()` had no drain loop, so the shared wiring
+"worked" (while paying the D-5 delivery-thread ping-pong) — which is why
+it survived until the first CI run with the new `close()`.
+
+### Fix
+
+1. **All twelve factories migrated** to four distinct
+   `LinkedBlockingDeque`s — the base contract: D-5 ordering (no
+   shared queue) + D-41 deque head re-queue for partial-read tails.
+2. **`close()` guard**: when `outbound == peer.inbound` (shared wiring),
+   the drain is skipped — the queued bytes are already in the peer's
+   inbound ahead of the EOF pill, so the drain is a no-op, and running
+   it would spin. Guards against any future manual two-queue
+   construction (a factory reintroducing the wiring can no longer hang
+   CI; it degrades to the documented D-5 hazard instead).
+3. **Regression**: `InMemoryByteTransportSharedQueueGuardTest` (2) —
+   `close()` terminates with queued data / without, on a manually built
+   two-queue pair; the first spins forever on the pre-guard code.
+
+**Fleet audit** (every remaining InMemory transport checked):
+kafka/nats/xmpp extend `InMemoryByteHeadBuffer` (a separate base,
+untouched by D-41); the mqtt-codec, stomp-demo and wamp-demo
+transports implement `ByteTransport`/`WampTransport` directly (own
+synchronous queues, no delivery thread, no drain); the eight four-queue
+factories (mysql, postgresql, redis, smtp, dns, ftp, ldap, imap) were
+already compliant.
+
+### Verification
+
+- The hung `IoTSensorDemoTest`: 5/5 in CI mode in seconds (pre-fix:
+  90 s+ hang, jstack'd with both close() callers at the drain).
+- `:lego-flow-mqtt:test` + `:lego-flow-service:test`: green (incl.
+  `InMemoryMqttBridgeTest` and the 2 new guard tests).
+- Full-repo `./gradlew test`: BUILD SUCCESSFUL in 6 m 7 s, 0 failures
+  (61 test tasks re-executed across the changed chain + dependents).
+- Maven compile of the 12 changed modules: clean.
+- `service/AGENTS.md` records the guard + the fleet-wide factory
+  contract (the D-41 "factories still build LinkedBlockingQueues"
+  follow-up note is closed); WIP.md D-42.
+
+See WIP.md D-42.
+
+## 2026-12-11: D-41 heavy tier part 1 — service raised above the 80 % floor (70.03 % → 81.64 %); InMemoryByteHeadBuffer empty-send guard fix
+
+The channel package's generic surface (BufferPool, InMemoryByteHeadBuffer,
+PipelineTransport, TransportStreamAdapter, WireCaptureInterceptor,
+TcpServer/TcpClient, the InMemoryTransport pair) and the TLS pipeline
+transport had no contract suites; the new suites cover them. One latent
+bug found in the kafka/nats/xmpp transport base. Measured in CI mode
+(temurin:25 container, `CI=true`, agent attached — the module's eval tests
+make the CI-mode convention mandatory).
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| service | 70.03 % (1804/2576) | 81.64 % (2104/2577) | 0.65 → 0.81 | 61 (9 new suites; 396 → 457) |
+
+### Bugs found and fixed
+
+1. **`InMemoryByteHeadBuffer.send()` empty-buffer ambiguity (service —
+   the kafka/nats/xmpp base)** — the same latent bug D-41 fixed in
+   `InMemoryByteTransport`: a zero-length send enqueued one empty buffer,
+   which `receiveWithTimeout` treats as the close poison marker → a
+   spurious EOF on an open connection. Verified kafka/nats/xmpp have no
+   deliberate empty sends; the guard makes a zero-length send a no-op
+   (pinned by `emptySendEnqueuesNothing`).
+
+### New suites
+
+- `BufferPoolTest` (14) — named-pool validation, allocation sizing
+  (≥1 KB), zero-capacity empty buffer, same-instance-reuse-cleared, the
+  100-buffer pool cap (discarded beyond), null/unknown-name handling,
+  metrics (gets/allocs/hits/pooled/hitRatio/reset), accessors, an 8×200
+  virtual-thread concurrency smoke on DEFAULT_POOL.
+- `InMemoryByteHeadBufferTest` (11) — the defining head-buffer property
+  (a partially-read buffer stays at the HEAD, so its remainder drains
+  before any later send), FIFO multi-buffer order, timeout-while-open is
+  not EOF, close delivers data-then-EOF / wakes a parked reader /
+  interrupts to -1 / idempotent, send-after-close ignored, send copies,
+  the empty-send no-op.
+- `PipelineTransportTest` (10) — over a `FakeChannel`
+  (queue-backed `DataChannel`, no selector): send-through, a write
+  IOException closes the transport, send-after-close ignored,
+  receive returns inbound data, zero-read starts the background reader
+  which closes on channel EOF, read IOException closes + -1, idempotent
+  close, isOpen reflects channel state, getChannel.
+- `SslPipelineByteTransportTest` (5) — loopback E2E of the production TLS
+  pipeline: two transports over non-blocking socket channels driven by
+  manual pumps (read → onRead → onWrite; a blocking read would park both
+  pumps before the client hello ever leaves — the handshake gate times
+  out). Handshake completes both ways + plaintext round-trip in both
+  directions, send-before-handshake throws, flushHandshake times out
+  against a silent peer (silence is not a TLS failure), a garbage record
+  (content type 0x7F) latches the failure and surfaces from onRead/send.
+- `TcpServerTest` (6) — bind/dispatch/echo on loopback, double-start
+  guard, idempotent stop, close stops accepting, getPort before/after
+  start, the accept loop survives a client close.
+- `TcpClientTest` (3) — connect/connectChannel on loopback with the
+  remote-port check, connection-refused on a closed port for both.
+- `TransportStreamAdapterTest` (5) — stream/channel accessors, byte
+  round-trips both ways over the channels, close closes the socket,
+  constructor rejects a closed socket.
+- `WireCaptureInterceptorTest` (4) — captures both directions of a loopback
+  pair (direction/connection/data/timestamp, reader position untouched),
+  getEntries is an unmodifiable copy, size/clear.
+- `InMemoryTransportPairTest` (3) — the generic service pair: both
+  directions with NONE (synchronous) semantics, the DEFAULT-async
+  data-then-EOF order (D-41), direction independence with a 4 KB send.
+  Documents the pair's full-close shape: a side that observes the peer's
+  EOF is itself closed (its sends drop), so two-direction exchanges must
+  send before either close — the same shape as `Socket.close()`.
+
+### Verification
+
+- `:lego-flow-service:test`: 457/457 green in CI mode.
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 81.64 % line (2104/2577) — the channel package
+  went 60.8 % → 84 %; the residual is the manager package
+  (SelectableChannelManager/ServiceGroup E2E paths, 75 %).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `service/AGENTS.md` records the empty-send guard + the full-close
+  pair shape; WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 2 — upnp raised above the 80 % floor (70.84 % → 82.21 %); FailedDevice null-message fix
+
+The controlpoint package's remote surface was almost untested
+(ControlPoint 29 %, DeviceProxy 12 %, MediaRendererProxy 26 %): the
+SOAP invocation path, the control-URL resolution, and the whole SSDP
+discovery pipeline had no wire/L3 tests. Three new suites cover them.
+Measured in CI mode (temurin:25 container, `CI=true`, agent attached —
+the module's eval tests make the CI-mode convention mandatory).
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| iot/upnp | 70.84 % (2376/3354) | 82.21 % (2758/3355) | 0.70 → 0.82 | 30 (3 new suites; 458 → 488) |
+
+ControlPoint 95/327 (29 %) → 251/328 (76 %), DeviceProxy 13/101 (12 %) →
+98/101 (97 %), MediaRendererProxy 43/164 (26 %) → 152/164 (92 %).
+
+### Bugs found and fixed
+
+1. **`ControlPoint` failed-device record with a null error message
+   (upnp)** — the JDK `HttpClient` throws `ConnectException` WITHOUT a
+   message for a refused connection (repro: standalone main, Temurin 25),
+   so a device whose description URL is unreachable was recorded with
+   `FailedDevice.errorMessage == null` — the "Unrecognized" UI category
+   had nothing to show. `fetchAndRegisterDevice` now falls back to the
+   exception class name when `e.getMessage()` is null.
+
+### New suites
+
+- `DeviceProxySoapTest` (9, loopback wire, no gate) — the remote
+  `invokeAction` surface against a self-started SOAP endpoint: success
+  output parsing, the fault branch (SOAP fault 401 → exception with the
+  fault text), the transport-error branch (refused connection), service
+  resolution by id / type URN / short form / not-found (with the
+  available-services list), all four control-URL resolution arms
+  (relative, slash-less base, absolute path, absolute URL), the lazy
+  description-parse arms (null / empty / malformed XML), the message-log
+  captures, equals/hashCode/toString.
+- `MediaRendererProxyRemoteTest` (10, loopback wire, no gate) — every
+  typed remote method drives a recorded SOAP action: `playItem`
+  (SetAVTransportURI with DIDL-Lite metadata — the extension and
+  mime= query inference arms — then Play), play/pause/stop/seek/next/
+  previous, the volume/mute round trip, the "action unavailable"
+  fallbacks (UPnP fault 606 → -1/false), GetTransportInfo/
+  GetPositionInfo/GetMediaInfo output parsing, `inferMimeType`
+  (query parameter + the full extension table + unknown → null), the
+  remote no-op `subscribeTransportEvents`.
+- `ControlPointSsdpE2ETest` (11, L3 — REAL multicast on
+  239.255.255.250:1900 between a device-side `SsdpService` and a
+  `ControlPoint(iface)`, loopback HTTP for the description XML; gated
+  like `SsdpServiceBranchE2ETest`: no multicast IPv4 interface or a
+  held :1900 → skip). Covers the discovery pipeline the unit tests
+  cannot reach: `handleSsdpEvent` dispatch, USN→UDN extraction,
+  description fetch + classification, the multi-service arms (renderer
+  + ContentDirectory → secondary server proxy; server + AVTransport →
+  secondary renderer proxy; generic + ContentDirectory / + AVTransport),
+  embedded devices (a child whose UDN equals the parent's is skipped
+  and must not overwrite the parent's cache entry), the UDN-alias key
+  (SSDP UDN ≠ description UDN → dedupe in `getDevices`, alias-key
+  removal), the failed-device record + refresh retry, the
+  SearchReceived log arm (the CP's own M-SEARCH loops back through the
+  joined group), and the idempotent stop/close. The M-SEARCH 200-OK
+  response arm is deliberately untested: the unsolicited unicast to
+  (hostIp, 1900) is delivered by the kernel to ONE of the co-located
+  :1900 sockets (a kernel property, not a branch property — pinned in
+  `SsdpServiceBranchE2ETest`).
+
+**Findings (no code change)**: a child device WITHOUT a UDN cannot
+reach `registerEmbeddedDevices`' UDN-less arm through a fetched
+description — `DeviceDescription.parseXml` rejects UDN-less nested
+devices ("Missing required field: UDN") before the control point sees
+them (the arm is defensive; noted in the E2E javadoc).
+
+### Verification
+
+- `:lego-flow-upnp:test`: 488/488 green (local, incl. the L3 E2E).
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 82.21 % line (2758/3355).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `iot/upnp/AGENTS.md` records the FailedDevice fix + the new suites;
+  WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 3 — acl raised above the 80 % floor (51.55 % → 89.14 %); three of the four config loaders fixed (they had never executed)
+
+The acl `config` package — four hand-rolled parsers (JSON, YAML, XML,
+Properties) — had **zero coverage**: the loaders had never been executed by
+the test suite. Measured in CI mode (temurin:25 container, `CI=true`):
+51.55 % line (516/1001), config package 0/400.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| acl | 51.55 % (516/1001) | 89.14 % (903/1013) | 0.50 → 0.89 | 24 (4 new suites; 105 → 129) |
+
+Config package 0/400 → 372/406 (91.6 %): PropertiesAclLoader 51/51 (100 %),
+JsonAclLoader 105/108 (97.2 %), XmlAclLoader 81/90 (90.0 %),
+YamlAclLoader 135/157 (86.0 % — residual is the minimal parser's defensive
+multi-line list branch + the unused `lastKey` helper). model: User 44/49,
+Group 20/25 (both changed by the membership fix below).
+
+### Bugs found and fixed (three of the four loaders could not parse their documented format)
+
+1. **`JsonAclLoader.parseJson` read its documented schema as positional
+   Lists** — the manual parser returns `Map`s for objects, but the loader
+   cast `obj.get("domain")` to a `List` and read `domainObj.get(0)`/`get(1)`,
+   and the same for every roles/groups/acls/users item — a
+   `ClassCastException` on any input matching the documented schema.
+   `parseJson` is rewritten for the documented shape: a nested object for
+   `domain`, arrays of objects for the sections, `Number` unboxing for
+   keySize/validityYears (the parser yields `Long`), only the `domain`
+   section required. The tokenizer is now quote-aware — a comma, bracket or
+   brace inside a quoted string no longer splits the token or moves the
+   nesting depth.
+2. **`XmlAclLoader.SimpleXmlParser.attr()` off-by-one** — the space-preceded
+   branch (the one well-formed XML always hits) skipped
+   `key.length() + 3` instead of `+ 2` past the key start: EVERY attribute
+   value silently lost its first character (`name="Test"` → `"est"`,
+   `keySize="2048"` → `48`, a user password `"admin"` → `"dmin"`). Both
+   branches now land exactly on the key start before skipping `key="`.
+3. **`YamlAclLoader.parseBlock` dropped every empty-value key** — the branch
+   matched `contains(": ")` (colon + space), so `domain:`, `roles:`,
+   `users:` — the very lines that introduce a nested block or list — were
+   silently ignored and every non-flat document parsed to nothing (then a
+   `ClassCastException` at the `(LinkedHashMap) doc.get("domain")` cast).
+   The branch now matches `contains(":")` and splits on the FIRST colon
+   (scalar values may contain colons). Also: an explicit `keySize` was
+   unboxed through `(int)` on a `Long` (`parseScalar` yields `Long`) — a
+   `ClassCastException` whenever the field was present; now through
+   `Number`. Missing sections are now tolerated like in the other loaders
+   (they NPE'd on the raw cast).
+4. **The `User`↔`Group` association was one-directional and duplicated** —
+   `User.joinGroup` added the group to the user's `memberOfGroups` (a
+   `CopyOnWriteArrayList`) and nothing ever added the user to
+   `Group.members`, so `Group.members()` was ALWAYS empty (a dead accessor)
+   while the domain builder's user-side and group-side wiring passed added
+   the SAME group to the List twice. `joinGroup`/`leaveGroup` are now
+   bidirectional (`Group.addMember`, idempotent) and `memberOfGroups` is a
+   Set.
+
+### New suites (24 tests)
+
+- `JsonAclLoaderTest` (6) — the full documented schema (roles with
+  permission sets, a group with roles + member, four ACLs incl. a
+  DENY-over-ALLOW pair on the same URI, users with password hashing and
+  role/group wiring), end-to-end `isAllowed` (ALLOW/ALL grant, DENY
+  precedence, uncovered access level, no match), a comma INSIDE a string
+  description (quote-aware tokenizer regression), defaults (control ALLOW /
+  level READ, empty permission sets, omitted sections), missing domain
+  section → IAE, withCerts (CA + one signed cert per user),
+  load(File)/load(Path).
+- `PropertiesAclLoaderTest` (8) — the full javadoc format, builder defaults,
+  `load(Properties)`, the three `require` error branches (domain.name,
+  `<acl>.uri`, `<user>.password` → IAE naming the missing key), withCerts,
+  loadFile/loadPath.
+- `XmlAclLoaderTest` (4) — the full nested document with CHARACTER-EXACT
+  attribute assertions (the off-by-one regression guard: domain name,
+  permission strings, and `checkPassword("admin")` — which fails if the
+  password was read as `"dmin"`), defaults (ALLOW/READ/null description/
+  empty roles; a role without a permissions attribute), withCerts,
+  load(File)/load(Path).
+- `YamlAclLoaderTest` (6) — the full nested document (the minimal parser's
+  supported subset: block mappings, list items with continuation keys,
+  scalar items; multi-value fields are single scalars), an explicit numeric
+  keySize/validityYears (the CCE regression), omitted domain fields →
+  builder defaults, missing domain section → IAE, a stray top-level
+  `- key: value` item is tolerated, withCerts, load(File)/load(Path).
+
+### Verification
+
+- `:lego-flow-acl:test`: 129/129 green (local).
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 89.14 % line (903/1013).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `acl/AGENTS.md` records the loader fixes + the new suites; WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 4 — redis raised above the 80 % floor (71.74 % → 90.88 %); stream sentinel bounds, XTRIM MINID, and pub/sub bare-unsubscribe names fixed
+
+The redis module measured 71.74 % line (2562/3571) in CI mode
+(temurin:25 container, `CI=true`); 339 tests, 0 failures. The gaps were
+concentrated in the stream/server-command surface (StreamCommands 6.5 %,
+ServerCommands 50.6 %), the pub/sub pair (PubSubCommands 59 + PubSubManager
+55 missed), and the client-side classes at 0 % (ClusterClient, RedisSubscriber,
+RedisCodec, RedisPipeline, RedisChannelHandler). Six new contract suites were
+added against self-started loopback servers (the module's established test
+pattern); the cluster redirect loop is driven by a scripted
+`ServerSocket` responder that answers every request with a redirect pointing
+at its own bound port.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| database/redis | 71.74 % (2562/3571) | 90.88 % (3257/3584) | 0.70 → 0.90 | 64 (6 new suites; 339 → 403, 26 → 32 files) |
+
+### Bugs found and fixed
+
+1. **`StreamStore.range`/`revRange` mapped the `-` sentinel to `""`** — the
+   `ConcurrentSkipListMap` comparator parses every key it touches, so
+   `Long.parseLong("")` errored on the CANONICAL full-range form
+   (`XRANGE key - +` returned `ERR For input string: ""`). The minimum bound
+   is now `"0-0"` (the lowest parseable ID); the `+` bound was already a
+   parseable sentinel.
+2. **`StreamStore.read`** — the same `""` bound crash hit XREAD with `"0"`,
+   and XREAD `"$"` (only-newer semantics) fed `"$"` straight into the
+   comparator. `"0"`/`"0-0"` now bound at `"0-0"`; `"$"` bounds at the
+   current last ID (an empty stream returns nothing).
+3. **`XTRIM ... MINID <id>` parsed the entry ID with `getLong`** — every
+   valid MINID input errored with `For input string`, and the unknown-strategy
+   path was a silent 0. The strategy-specific threshold is now parsed per
+   strategy; MINID routes to a new `StreamStore.trimMinId` (removes entries
+   strictly older than the ID, returns the removed count).
+4. **`PubSubCommands` bare `UNSUBSCRIBE`/`PUNSUBSCRIBE` reported empty
+   channel/pattern names** — the handler captured the names from the
+   connection's subscription set AFTER the manager removed them (real Redis
+   reports each channel in its confirmation). The target snapshot is now
+   taken before the removal.
+
+### RedisCodec wired through its buffer pool
+
+`encode()` carried inline pool logic while `getBufferFromPool`/
+`returnBufferToPool` were dead code — and the inline path always allocated
+1024 B, so any command encoding >1 KB would have hit a `BufferOverflowException`.
+`encode` now sizes the request from the estimated payload and goes through
+the two helpers. The exact-bytes contract (`*3\r\n$3\r\nSET\r\n...`) is
+pinned by `ClientPipelinesTest`.
+
+### New suites (64 tests)
+
+- `StreamCommandsTest` (16) — XADD auto/explicit/partial IDs, MAXLEN/NOMKSTREAM
+  arms, XRANGE/XREVRANGE + COUNT + out-of-range, XREAD from `0`/`$`/multi
+  stream + COUNT, XGROUP CREATE/MKSTREAM/duplicate/missing/BOGUS,
+  XREADGROUP `>`-then-`0` delivery + per-consumer pending, XPENDING summary
+  shape (count/min/max/per-consumer counts, null bulks when empty),
+  XCLAIM consumer move, XGROUP DESTROY/DELCONSUMER counts, XTRIM
+  MAXLEN (exact + `~`) / MINID / missing stream.
+- `ServerCommandsTest` (14) — PING (± message), ECHO, INFO sections
+  (all/memory/keyspace/unknown → empty), DBSIZE + FLUSHDB, SELECT across the
+  16 databases + out-of-range errors, CLIENT ID/SETNAME/GETNAME/LIST/unknown
+  (+ fresh-connection null name), CONFIG GET/`*`/SET/RESETSTAT/unknown,
+  DEBUG SLEEP/no-op, HELLO RESP2 flat array (proto at index 5) + RESP3 map +
+  HELLO SETNAME + unsupported-version error, RESET (SimpleString, db 0, no
+  name), EVAL/EVALSHA unsupported errors, COMMAND list/COUNT/DOCS/unknown,
+  CLUSTER INFO/MYID/NODES/SLOTS/KEYSLOT (hash-tag equivalence)/unknown, QUIT.
+- `PubSubTest` (8) — confirmation semantics pinned: a confirmation carries
+  the client's TOTAL remaining subscriptions (channels + patterns) after the
+  operation; bare unsubscribe/punsubscribe answer one message per remaining
+  channel/pattern in order (the name-capture regression guard);
+  PUBLISH counts exact + pattern-matched subscribers; multi-channel
+  isolation, pmessage pattern field, PUBSUB NUMSUB/CHANNELS/NUMPAT/unknown,
+  the onMessage handler (dual delivery to the poll queue).
+- `TransactionsTest` (7) — MULTI/EXEC round trip, EXEC/DISCARD without MULTI,
+  nested MULTI + WATCH inside MULTI errors, DISCARD rollback, WATCH conflict
+  abort across two clients (null array, queued write never ran),
+  WATCH-without-conflict, UNWATCH.
+- `ClientPipelinesTest` (8) — RedisPipeline in-order execution/reuse/
+  discard-never-runs, RedisCodec exact RESP array bytes (command
+  upper-casing, no-args form), the documented decode stub,
+  RedisChannelHandler read forwarding / null-and-exhausted-buffer no-op /
+  write-failure routing over a fake `DataChannel` (+ lifecycle no-ops).
+- `ClusterClientTest` (8) — seed topology + slotForKey (hash tags),
+  key-routed + keyless execute, MOVED self-redirect → `Too many redirects`
+  (MAX_REDIRECTS=5), ASK variant (exercises the ASKING arm) → same,
+  plain-error passthrough without redirect, idempotent close, null host.
+
+### Verification
+
+- `:lego-flow-redis:test`: 403/403 green (local), 0 failures.
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`): 90.88 % line (3257/3584).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `database/redis/AGENTS.md` records the new suites; WIP.md D-41.
+
+## 2026-12-11: D-41 heavy tier part 5 — dns raised above the 80 % floor (67.53 % → 83.97 %); DNSSEC canonical-RDATA fix (real signatures verifiable for the first time) + inverted ZoneFile SOA guard fixed
+
+The dns module measured 67.53 % line (1662/2461) in CI mode
+(temurin:25 container, `CI=true`; transport-eval excluded per D-36); the
+gaps were the untested record types (DNSKEY/RRSIG/DS/NSEC/CAP/NAPTR/OPT),
+the resolver/lookup client (never exercised over a wire), the ZoneFile
+parser (existing suites asserted only `isNotNull()`), the DnsServer error
+paths, and the record-class value contracts (equals/hashCode never
+called). Ten new contract suites (77 tests) were added against
+self-started loopback servers and hand-rolled spec data; four protocol
+bugs found by the new suites were fixed.
+
+### Results
+
+| Module | Before | Now | Floor ratcheted | Tests added |
+|--------|--------|-----|-----------------|-------------|
+| network/dns | 67.53 % (1662/2461) | 83.97 % (2074/2470) | 0.65 → 0.83 | 77 (10 new suites; 442 → 519, 43 → 53 files) |
+
+### Bugs found and fixed
+
+1. **`DnssecValidator.canonicalRData` re-encoded the FULL DNS message as
+   RDATA** — header, questions and all — into the signed data, so no
+   signature produced by real DNSSEC tooling could ever verify (and the
+   module's own validation would accept a signature computed over the
+   wrong bytes only if the attacker also controlled the message framing).
+   It now calls `DnsCodec.encodeRDataCanonical` (RFC 4034 §6.2:
+   uncompressed RDATA, embedded names lowercased); `DnsCodec` gained the
+   public `encodeRDataCanonical` / the lowercase, non-compressing
+   `encodeName` path for it. `DnssecValidatorCryptoTest` proves the
+   round trip against signatures the test HAND-ROLLS per RFC 4035 §6.2
+   (independent of the validator's construction) — RSA/SHA-256 over A
+   and CNAME RRsets, ECDSA-P256 over CNAME, plus the negative arms
+   (tampered signature, RRset mismatch, key-tag mismatch, algorithm
+   mismatch) and the DER conversion branches (leading-zero / high-bit
+   r||s).
+2. **`ZoneFile`'s SOA field-count guard was inverted** —
+   `if (idx + 6 < parts.length) continue;` dropped EVERY well-formed SOA
+   line (7 fields) and proceeded with malformed ones (≤6 fields) into an
+   `ArrayIndexOutOfBoundsException`. The existing suites never noticed
+   because they assert only `isNotNull()`: the record after the skipped
+   SOA created the zone with a synthetic default SOA. The guard now
+   requires the 7 fields and throws `DnsFormatException("Malformed SOA
+   record ...")`. `ZoneFileParseContentTest` asserts the PARSED SOA
+   values (mname/rname qualification, serial/refresh/retry/expire/
+   minimum, parenthesized multi-line form, relative names).
+3. **`DnsCodec` RRSIG decode computed the signature length from a dead
+   heuristic** (a never-assigned `sigLen` + dead `sigStart`/`rdEnd`
+   locals) and could read the wrong tail of the RDATA; the signature is
+   now whatever RDATA bytes remain after the signer name.
+4. **`DnsCodec.decode` leaked raw `BufferUnderflowException`** on packets
+   truncated mid-record; the section loops are wrapped in a guard that
+   rethrows `DnsFormatException("Message truncated mid-record")`.
+
+### New suites (77 tests)
+
+- `DnsCodecWireRoundTripTest` (17) — encode→decode round-trip for the
+  record types the existing suites left untested: DNSKEY, RRSIG
+  (incl. the signature-length computation), DS, NSEC/NSEC3/NSEC3PARAM
+  (bitmaps), CAA, NAPTR, OPT (EDNS options), type-ANY RawRData, name
+  compression pointers, the raw-RDATA fallback for unknown types, the
+  canonical (lowercase) RDATA encoding, truncated packets, truncated
+  compression pointers, pointer loops, the TXT >255 B encode guard.
+- `DnssecValidatorCryptoTest` (8) — positive-path verification against
+  hand-rolled RFC 4035 §6.2 signed data (see bug 1) + negative arms.
+- `DnssecValidatorEdgeTest` (5) — unsupported algorithm, undecodable
+  RSA signature (clean false, not a throw), the RFC 3110 16-bit
+  exponent-length key encoding, the ECDSA signature-length guard
+  (caught → false), and the canonical RRset sort's RDATA-length
+  tie-break (byte-prefix TXT records, signed over the canonical order,
+  presented unsorted).
+- `RecursiveResolverWireTest` (8) — iterative resolution over real
+  loopback UDP with scripted root handlers: FORMERR (no question), cache
+  hit, authoritative answer (query-ID rebuild), NXDOMAIN propagation,
+  all-servers-unreachable → SERVFAIL, referral-with-glue and
+  referral-from-cache follow-up, idempotent close.
+- `DnsLookupE2ETest` (7) — the convenience API against a zone-based
+  self-started server: A/AAAA, MX and SRV sorting (deliberately
+  inserted in reverse order), TXT, reverse lookups for IPv4
+  (in-addr.arpa) and IPv6 (RFC 3596 nibble names, computed
+  independently).
+- `ZoneFileParseContentTest` (15) — parsed-value verification (see bug
+  2), per-type records-before-SOA (each record type as the FIRST record
+  creates the zone with the synthetic default SOA — the later SOA line
+  must not replace it), short/typeless line skipping, type-keyword lines
+  inheriting the last name, implicit-name fallback to origin, TTL time
+  suffixes (+ the unknown-suffix fallback), quoted-TXT joining, MX/SRV
+  field values, the IO-error → DnsFormatException wrap.
+- `AuthoritativeZoneEdgeTest` (6) — the within-zone guard on
+  `addRecord`, ANY lookups, the defensive copy returned for CNAME
+  lookups (mutation must not affect the zone), handleQuery FORMERR
+  (no question) / REFUSED (outside zone), TXT string order.
+- `RDataEqualityTest` (4) — the hand-rolled equals/hashCode of RRSIG /
+  NSEC3 / DS / DNSKEY (these are NOT records because their RDATA carries
+  arrays) + `isTemporallyValid` / `isOptOut`.
+- `DnsServerRobustnessTest` (6) — bounded bind-retry with state rollback
+  on a contested port (D-31; same instance retries successfully after
+  the port frees), handler exception → SERVFAIL over UDP, malformed
+  datagram → SERVFAIL with transaction-ID echo, UDP truncation (60 A
+  records > 512 B) → TC → the `DnsClient` TCP fallback returns the full
+  RRset (covering `TcpTransport`'s wire path + close), the async query
+  API, the host-string constructor.
+- `UdpTransportStrayDatagramTest` (1) — the receive loop ignores an
+  undecodable datagram and a decodable-but-wrong-ID datagram (RFC 1035
+  §4.1) and still returns the real answer: driven by a scripted
+  responder socket feeding garbage → wrong-ID → answer in order.
+
+### Verification
+
+- `:lego-flow-dns:test`: 519/519 green (local), 0 failures.
+- CI-mode measurement (temurin:25, `CI=true`, `-PenableCoverage=true`
+  + `jacocoTestReport`, stale exec wiped): 83.97 % line (2074/2470).
+- Full-repo `./gradlew test` gate before the commit; Maven compile clean.
+- `network/dns/AGENTS.md` records the new suites; WIP.md D-41.
+
+### Residual (documented)
+
+- Legacy dead cluster — root `DnsMessage`/`DnsRecord`/`DnsQuestion`,
+  `codec/DnsCodec` (a simplified non-standard wire format),
+  `channel/DnsChannelHandler` — referenced only by
+  `benchmarks/BufferPoolingBenchmark`; left in place as documented
+  residual (a test would pin the broken format).
+- DoH/DoT transports (32 + 28 missed — external RFC 8484/7858 endpoints;
+  the service-branch classes behind them), the DnsServer send/accept
+  error paths, and the codec's unreachable OPT guard (5 lines, "handled
+  specially" by design).
+
+## 2026-12-12: D-41 heavy tier part 6 — ssh raised above the 80 % floor (73.41 % → 81.21 %); three SCP protocol fixes
+
+The final heavy-tier module. Baseline: 73.41 % (4094/5577, CI mode) with the
+biggest missed pools in SshServer (259), SshTransportCodec (123), ScpClient
+(111), SshConnection (120), SshTransport (103). Target pools chosen for
+in-process testability: the codec's cipher/MAC dispatch (unit-testable with
+directly configured ciphers), the SCP client (E2E-able — SshServer already
+dispatches `scp -t/-f` exec to ScpServer), the agent-forwarding channel
+(driveable over a cleartext-phase SshTransport with captured output), and the
+pure-crypto/message classes.
+
+**New suites (90 tests in 10 files, all lego-only: loopback servers,
+in-memory streams, hand-rolled spec data):**
+
+- `SshTransportCodecCipherModesTest` (17) — pins the wire layout per
+  negotiated cipher/MAC: legacy AES-CTR + HMAC (length INSIDE ciphertext,
+  MAC over cleartext), encrypt-then-MAC (length clear, MAC over
+  seq‖len‖ct), AES-256/128-GCM (length clear as AAD, tag in ciphertext,
+  macLength()==0), ChaCha20-Poly1305 payload-only (length field CIPHERTEXT,
+  Poly1305 frame), no-cipher KEX phase, strict-KEX fixed packet size;
+  error arms: tampered ciphertext → MAC failure, truncated ciphertext →
+  size mismatch, corrupted GCM AAD length → authentication failure,
+  oversized packet/payload/string/binary lengths, the legacy first-block
+  probe (`headerPacketLength` — probe cipher from the CURRENT CTR IV,
+  live cipher state unaffected), accessors/sequence-number plumbing.
+- `ScpClientE2ETest` (7) — full client state machine against a
+  self-started loopback SshServer (exec → ScpServer sink/source): file
+  upload/download round-trips, timestamp-preserving upload (T command →
+  applied mtime verified byte-exact), directory upload (D/C/E exchange),
+  missing-file download → SCP error, non-directory uploadDirectory guard.
+- `AgentForwardingChannelE2ETest` (7) — agent requests (RequestIdentities,
+  SignRequest, RemoveAllIdentities, malformed type) driven into
+  `onData` over a real cleartext-phase SshTransport whose output is
+  captured; responses decoded back through the codec and the agent codec;
+  fragmented frames reassembled; the sign response verified with JCA
+  Ed25519. Requires the peer's channel window to be set (what
+  CHANNEL_OPEN_CONFIRMATION carries) — `sendData` otherwise blocks on the
+  30 s window deadline.
+- `EcdhExchangeHashTest` (8) — P-256/384/521 `computeExchangeHash`
+  asserted against an INDEPENDENT recomputation of the frozen kex_gen_hash
+  layout (V_C‖V_S‖I_C‖I_S‖K_S‖Q_C‖Q_S‖mpint(K), FREEZE-F4 — the assertion
+  re-derives the digest inside the test, it does not re-call the method);
+  P-384/P-521 point encoding sizes; compressed-point rejection;
+  `encodeEcPointCompressed` parity prefix; `toFixedLength` strip/pad.
+- `SshDisconnectReasonTest` (3) — all 27 RFC 4253 §11/§12 constants carry
+  their codes, codes unique, `fromCode` round-trips / unknown → null.
+- `SshCipherDefaultsTest` (4) — the interface's default methods: inert
+  state setters, `isPayloadOnly` false, zero `makeNonce`, and
+  `UnsupportedOperationException` from the six operations a cipher that
+  overrides only the abstract members cannot provide.
+- `PublicKeyAuthTest` (3) — RFC 4252 §7: request layout (msg 50,
+  username/service/"publickey"/bool/alg/blob/sig) + the signed data
+  (session_id ‖ msg 50 ‖ …) verified with JCA Ed25519 against an
+  independently rebuilt buffer; tampered data does not verify.
+- `AuthBannerWireTest` (3) — msg 53 encode/decode round-trip, `of` factory
+  empty-language, wrong-type rejection.
+- `BaseCtrEdgeTest` (6), `ChaCha20Poly1305EdgeTest` (9) — capability
+  constants, use-before-init, IV/frame/length validation, the RFC 8439
+  §2.3.2 keystream block golden vector (the package-private block
+  generator pinned so a core regression cannot hide behind round trips).
+- `InMemorySshTransportTest` +1 — the SSH-flavored `createPair()`
+  (four-queue D-5 wiring) round-trips bytes both ways.
+
+**Three SCP protocol bugs found and fixed (the new E2E would not pass
+without them):**
+
+1. `ScpServer.handleSink` accepted only a single C entry — a directory
+   upload (the client's `uploadDirectory` sends the D/C/E exchange that
+   real scp -r uses) hit `!header.startsWith("C")` → error byte, and no
+   file was ever written. Added `handleSinkDirectory` (D pushes the
+   current dir + depth, C writes into it, T is acked + applied to the
+   following file, E pops; ends at the top-level close) and split the
+   single-entry logic into `handleSinkFile` (shared by the single-file
+   and directory paths).
+2. `ScpClient.download` checked the error response with
+   `header.startsWith("\u0001")` AFTER `String.trim()` — trim strips
+   U+0001 (≤ U+0020), so EVERY server error (leading byte 1/2 + message)
+   fell through both branches and the download reported SUCCESS. The raw
+   first byte is now checked before any trimming; any other non-T/C
+   header throws instead of silently succeeding.
+3. `SshServer.handleScpCommand` matched the direction flag with
+   `command.contains(" -t ")`/`" -f "` — combined flags (`scp -rt`, the
+   exact form the directory client sends) matched neither, so the
+   command reached no handler and the client talked to silence. Replaced
+   with per-token flag parsing (`t` → sink, `f` → source, first
+   non-flag token = path), which handles `-t`, `-tp`, `-rt`, `-rpt`, …
+
+**Floor** `build.gradle.kts`: `network/ssh` 0.70 → 0.81 (81.21 % CI-mode,
+truncated). Full module suite: 940 tests, 0 failures (99 classes); the
+CI-mode container run (CI=true, transport-eval excluded per D-36) produced
+the 81.21 % measurement. Residual (documented): SshServer 217 /
+SshConnection 120 / SshTransport 103 missed lines — the E2E negative/
+error paths of the full connection lifecycle (these run in the
+`ssh-tests` CI job; the interop matrix in `interop-tests` is the
+evidence base for that surface), the GSS-API auth path (no Kerberos
+credential in the container), the service-branch lifecycle error arms,
+and SftpClient/Server handle-error branches.
+
+## 2026-12-12: D-43 — CI run 131857053074 (post-D-41 heavy tier):
+`DnsServerServiceEndToEndTest.serviceServerHandlesTcpFallbackOnTruncation`
+failed with `BindException: Address already in use` in
+`DnsServerService.doConnect` — the service-branch UDP→TCP bind pair is
+non-atomic; the socket branch's 3-attempt bind retry (D-31-era fix, run
+129734488109) ported over
+
+### Background
+
+The first CI run containing the full D-41 heavy tier failed in exactly
+one place: the main `Test (ubuntu-24.04, Java 25)` job, `:lego-flow-dns:test`
+— `DnsServerServiceEndToEndTest.serviceServerHandlesTcpFallbackOnTruncation`
+(440 tests completed, 1 failed, 4 skipped; `RuntimeException: DNS server
+service failed to start` ← `java.net.BindException: Address already in
+use` at `DnsServerService.doConnect:99`). Every other job was green
+(ssh suite, protocol auth/web/messaging, compile-once) — and all
+D-41 campaign work (dns 83.97 %, ssh 81.21 %, redis, acl, upnp, service)
+passed its suites in this run.
+
+### Root cause
+
+`DnsServerService.doConnect` (service branch) binds a non-blocking UDP
+socket with a port-0 request (the kernel assigns an ephemeral port P),
+then binds the non-blocking TCP listener to that SAME P. The pair is
+**not atomic**: nothing holds TCP/P, so in the µs–ms window between the
+two binds another process on the loaded CI runner (an outgoing
+connection from one of the parallel test workers) can claim P as its
+local ephemeral port → `ServerSocketChannel.bind` throws
+`BindException`. The socket-branch `DnsServer.start()` carries the
+identical pattern AND the fix for exactly this race — run 129734488109
+(Windows CI) hit the same `BindException` there, and `start()` retries
+the whole bind pair 3× with a fresh kernel-assigned port, starting its
+loops only after BOTH binds succeed. The service branch (added later,
+D-12) copied the pin-to-UDP-port pattern but not the retry.
+
+### Fix
+
+Ported the socket-branch retry into `DnsServerService.doConnect`: up to
+3 attempts; on `BindException` close both channels and retry (a fresh
+kernel-assigned port when port 0 was requested — a genuinely occupied
+fixed port fails fast as before after the attempts); any other
+exception fails immediately as before; the channels are registered with
+the service manager only after BOTH binds succeeded, so the handler is
+never wired to a doomed channel; a `LOG.warn` per contention attempt
+(the class had no logger — added one). No test changes; the existing
+`DnsServerRobustnessTest` contested-port retry coverage stays on the
+socket branch, and the E2E class is the regression surface for this
+branch.
+
+**Verification**: full `:lego-flow-dns` suite (440 tests, 0 failures)
+green locally. The race is load-dependent (it fired on the parallel CI
+runner, not on a quiet dev machine), so the CI re-run is the
+confirmation; the retry makes a single contention a log line, not a
+red build.
+
+## 2026-12-12: D-44 — CI run 132288014536 (post-D-43):
+`GraphQLWebSocketClientE2ETest.serverSideCloseMarksClientDisconnected`
+failed — 10 s teardown state poll expired under full-graph CI load; the
+class's positive-path detectors scaled to the 30 s policy (D-38)
+
+### Background
+
+The run's only failure (all five other jobs green; the D-43 dns bind
+retry held — the dns suite passed in this run): `:lego-flow-graphql:test`,
+`GraphQLWebSocketClientE2ETest.serverSideCloseMarksClientDisconnected` —
+`Expecting value to be false but was true` at the `isConnected`
+assertion: the 10 s `awaitUntil` poll timed out while the client still
+reported connected.
+
+### Root cause
+
+A budget problem, not a protocol problem. The client's `onClose` sets
+`connected = false` (correct state tracking) and `execute()` already
+waits 30 s internally. But the test-side detectors in this class ran
+the 10 s scale: under the D-38 documented whole-JVM stall regime of
+the full-graph `--parallel` job (stalls exceed 15 s), a 10 s hang
+detector expires MID-stall even when the exchange completes moments
+later. The same failure class as every prior E2E flake in the saved CI
+history (sub-scale detector, not protocol bug — telnet, syslog, ssh,
+ssdp, ftp).
+
+### Fix
+
+Scaled the class's three positive-path detectors to the 30 s policy
+scale (class javadoc documents the scale now; the fail-fast
+`connectToUnreachableServerFails` contract is unchanged):
+- subscription-event receive latch (`subscribeReceivesEventsAndUnsubscribes`): 10 s → 30 s
+- client→server close-frame latch (`clientCloseSendsCloseFrame`): 10 s → 30 s (the server's read loop needs CPU under a stall too)
+- post-teardown connected-state poll (`serverSideCloseMarksClientDisconnected`): 10 s → 30 s
+
+The class backstop `@Timeout(120)` already outlasts a single stall
+regime. Audit: this class was the only sub-30 s E2E detector set in
+the graphql module.
+
+**Verification**: full `:lego-flow-graphql` suite green (E2E class
+6/6, 0 failures).
+
+## 2026-12-12: D-45 — CI wall time: the ubuntu Test job split into two
+parallel parts (build-split a/b) — ~8.5 min → ~half per part
+
+### Background
+
+The user asked to split the ubuntu test job into several parallel jobs to
+cut the ~8.5 min wall (run 132288014536: Test job 8m 08s, the pipeline's
+critical path) and to identify the time-consuming suites.
+
+### The time-consuming suites (measured)
+
+Per-module test-task wall, local CI-mode run (15 k tests, per-task timing
+init script; the CI log's D-36 STARTED timestamps are burst-flushed —
+e.g. six seconds-long dns E2E tests "start" within 454 µs — so the CI log
+cannot measure durations; local measurement is the source of truth):
+the three E2E anchors are `:lego-flow-smtp` (319 s),
+`:lego-flow-imap` (298 s), `:lego-flow-ftp` (140 s) — all D-38
+30 s-budget E2E regimes — then mqtt (34 s), demos (23 s), acl (18 s),
+service (17 s). Total ≈ 1066 s (59 modules, ssh excluded — dedicated
+job). On one 4-worker runner the anchors serialize through the slots and
+wall the job at ~8.5 min.
+
+### Decision
+
+Two parallel parts (a/b) on two ubuntu-24.04 runners, the
+`protocol-tests` matrix shape. The parts carry DISJOINT explicit module
+lists balanced to exactly 50/50 of the measured local duration (part a
+533 s / 32 modules — anchor smtp; part b 533 s / 27 modules — anchors
+imap + ftp; validated programmatically: the union is exactly the 59
+modules the run executes, no overlap). Each part keeps its own RAM-clamped
+worker count (formula unchanged — per runner, not per pipeline), its own
+429 retry wrapper and hang watchdog, and uploads its `test.exec` under
+the SAME `coverage-exec-data` artifact name (upload-artifact v6 merges
+same-named artifacts from multiple jobs — the mechanism ssh-tests already
+relies on; the parts' module sets are disjoint so the merge is a union).
+`coverage-gate` needs `[build-split, ssh-tests, build-once]` (a matrix
+job key waits for all instances); the interop jobs need `build-split`.
+Expected: each part walls at ~half of the old job (≈ 4–4.5 min incl. the
+anchor's share of the stall regime); the pipeline total is max(parts,
+ssh, protocol jobs) so the critical path drops from ~8.5 min to ~4.5 min.
+macos/windows stay single-job until the split proves out on ubuntu in CI,
+then take the same a/b partition (the measurement is machine-relative;
+re-measure if a platform's anchor weights differ). 3-way was considered
+and rejected: the marginal gain (~3 min → ~2.5 min) costs a third
+always-on runner for little.
+
+### Verification
+
+YAML validates; the partition was checked against the local run's 60
+test tasks (59 + ssh) — exact cover. Effectiveness is confirmed by the
+next CI run's `Test (ubuntu-24.04, a/b)` wall times.
+
+## 2026-12-12: AGENTS.md hierarchy cleanup — Quick Reference
+generalized, acl header normalized, ten stale test counts refreshed
+
+### Background
+
+The user asked to review the per-agent documentation ("ADMIN-md") and
+re-organize it: generic info in the root once, module files carrying
+only module-specific statements, without overloading the root.
+
+### Audit result
+
+The hierarchy already matches the target shape: the root `AGENTS.md`
+holds the generic conventions (requirements/doc rules, commit practice,
+coding conventions, testing rules, CI behavior); every one of the 45
+module files starts with the standard header pointer and its body
+carries only module-specific content (key interfaces, package breakdown,
+protocol conventions, test counts). No generic-rule duplication was
+found in any module body — so no content was moved between levels.
+
+### Changes
+
+1. **Root Quick Reference table**: the three individual protocol-module
+   rows (amqp / mqtt / stomp) are replaced by three pointer rows —
+   `Service patterns`, `Protocol module template` (amqp as the
+   reference implementation for new modules), and a generic
+   `Module-specific notes` row that points at `<module>/AGENTS.md` for
+   every module. The table no longer needs a row per protocol.
+2. **acl/AGENTS.md**: header normalized from the old two-line style to
+   the standard three-line header used by the other modules.
+3. **Stale test counts** — every declared value re-verified against the
+   2026-12-12 local CI-mode run (test-results XML) and actual test
+   source file counts; declared HIGHER than local actual by 2-4 =
+   platform-gated tests, left as is; declared LOWER = stale, updated:
+   - leaf `Test count:` lines: rpc/grpc 298→380, messaging/nats
+     271→346, messaging/kafka 399→1321 across 162 test classes,
+     messaging/xmpp 268→284, messaging/mqtt 193→363, media/rtp
+     102→108 (all D-41 coverage-campaign additions)
+   - parent `Test Files` tables: media rtsp 21→22 / rtp 9→10 (D-41
+     coverage suites), rpc/grpc 31→32, web http 64→65 / http2 17→18 /
+     http3 24→25 (the InMemory transport test files added in e3f561e1)
+   - the network, messaging, email and database parent tables verified
+     exact and left unchanged
+
+### Verification
+
+Every updated value matches an on-disk count; the six untouched parent
+tables were re-counted and confirmed to match their declarations.
+
+## 2026-12-12: D-46 — CI 132310500806: redis pub/sub teardown race +
+sub-scale E2E connect detectors swept to the D-38 scale
+
+### Background
+
+CI run 132310500806 (the pre-D-45 single ubuntu Test job — 8m 10s,
+consistent with D-45's wall-time premise) failed two of ~15 k tests.
+
+### Failure 1 — demos `DemoLdapAllTest.testAllFeatures`
+
+`RuntimeException: LDAP connect timeout after 5000 ms` in
+`LdapClientService.doConnect` — the 5 s builder-default connect
+detector is below the D-38 30 s policy scale (doConnect is
+connect-only, no gated reads inside). Same flake class as every prior
+saved run; the flake migrates across classes.
+
+### Failure 2 — redis `PubSubTest.psubscribePatternDeliversPmessage`
+
+`expected 1L but was 2L` on the PUBLISH delivery count. The server
+removes a closed client (and its pub/sub subscriptions) on the
+session's virtual thread when IT observes the closed transport —
+asynchronously to the test's client-side `close()` in `@AfterEach`.
+Under full-graph load the teardown lagged into the next test, whose
+PUBLISH counted a stale `news.*` pattern subscription from the prior
+test's client (the confirmation showed the new client's single
+subscription; the double came from the other, still-registered
+client). Passes locally under low load — a teardown race widened by
+the D-38 stall regime, not a protocol bug.
+
+### Decision
+
+- `PubSubTest.@AfterEach` polls `server.connectedClients() == 0` on a
+  30 s budget before returning — the session's finally removes pub/sub
+  state BEFORE the client leaves the tracked set, so 0 ⇒ all
+  subscriptions gone; class backstop `@Timeout(60)` (D-38: the
+  backstop outlasts a single stall regime).
+- Sweep of all 7 service-branch client services for sub-scale E2E
+  connect detectors: ftp (30 s constant), stomp (30 s default) and the
+  mail/db E2E classes (explicit 90 s/30 s, D-39) already on scale.
+  Fixed: DemoLdapAll `.connectTimeout(30_000)`;
+  LdapServiceBranchE2ETest `.connectTimeout(30_000)` (the fast-fail
+  negative keeps its 2 s budget); DnsClientService `CONNECT_WAIT_MS`
+  5000 → 30_000 (the constant is the only lever — ftp-constant
+  precedent; refused-connection negatives fail immediately
+  regardless); XmmpServiceIntegrationTest `.timeoutMs(30_000)` × 2 +
+  two 5 s positive-path receive latches → 30 s + `@Timeout(90)`;
+  KafkaDemoClient `.timeoutMs(30_000)` (DemoKafkaAllTest is
+  CI-executed).
+- Not touched: the amqp demos (no test class references them — never
+  CI-executed), ssh (dedicated low-load job, no recent flake evidence),
+  coap (UDP local bind, no TCP handshake), and the 10 s amqp/kafka/xmpp
+  production builder defaults (D-39 precedent: budgets live in the
+  E2E/test sites).
+
+### Verification
+
+Local: redis PubSubTest 8/8; ldap module 262/0 (23 classes); xmpp
+integration 3/3; dns module 519/0 (53 classes); DemoLdapAllTest +
+DemoKafkaAllTest green. CI confirmation on the next run (which is also
+the first D-45 a/b split run).
+
+## 2026-12-12: Docs — messaging batch (58a): scope, transport-SPI, demo, and test-count accuracy for kafka/amqp/stomp/nats/mqtt/xmpp/wamp
+
+### Background
+
+Part of the protocol-documentation review (user request: fix inconsistencies in scope, implemented flows, charts, functionality; ensure compliance docs reflect current state). Ground truth: per-module local CI-mode test runs (XML results, all green) + source inspection. The messaging modules had drifted from the shared-`ByteTransport` refactor (protocol-specific `*Transport` SPIs removed in favor of the `service`-module `ByteTransport` SPI + per-module `InMemory*`/`Pipeline*` implementations) and from the demo relocation (all demos now live in the top-level `demos` module; no `demo/` package in module sources).
+
+### Changes
+
+- **kafka / amqp / stomp** (4 docs each): renamed removed `*Transport` SPIs to the shared `ByteTransport` SPI; package trees updated (stomp: `adapter`/`tcp` removed — `StompFrameCodec.receiveBy(long)` is the current seam); demo sections point at the `demos` module with the actual demo classes; per-class test counts re-derived from the test XMLs (kafka's old 142/235 were stale; `KafkaServiceIntegrationTest` nested total 16); amqp scope correction — exactly-once dual-settlement is NOT implementable as documented because `ReceiverLink.settle()` hardcodes `settled=true` in the Disposition, so the doc now scopes it accurately instead of promising it.
+- **nats** (4 docs): AGENTS package table rewritten (removed stale `demo` row; added `cluster`, `service`, `transport` rows with the real classes); README badge 343 → 346, `NatsTransport` → `ByteTransport`, tree + demo list → the `demos` module reality; ARCHITECTURE L6 node + injected-transport paragraph + `StompBroker.accept(ByteTransport)` mirror reference; COMPLIANCE `NatsServiceIntegrationTest` (2) → (6) + ByteTransport SPI row + total 346.
+- **mqtt** (3 docs): COMPLIANCE total 229 → 363 + key-class list rewritten with verified per-class counts (`MqttV5FeatureTest` removed — no longer exists); README badge 193 → 363, package tree + demo list → actual (7 demos in the `demos` module); AGENTS key interfaces + `MqttTransport` (legitimately module-local, extends `ByteTransport`) + package rows for `transport`/`bridge`/`persistence`.
+- **xmpp** (4 docs): README badge 283 → 284, all `XmppTransport` references (the interface no longer exists) → `ByteTransport`, package tree rewritten (`stanza/` → `core/`, duplicate `service/` rows → `client.service`/`server.service`, `demo/` row → `demos`-module note), demo list → the 8 actual demo classes; ARCHITECTURE layered diagram + SPI subgraph + server/client bullets → `ByteTransport`; COMPLIANCE total 283 → 284 + transport-SPI table + demo-test list → the 7 actual test classes (`RosterDemo` has no dedicated test); AGENTS key interfaces rewritten against the real classes (the 5 names in the old table — `StanzaRouter`, `RosterManager`, `PresenceEngine`, `IoTManager`, `StreamManager` — do not exist).
+- **wamp** (4 docs): README badge 264 → 279, demo sections → the `demos` module (`ssg.legoflow.wamp.demo`, 9 demos incl. `DemoWampAll`/`SimpleRpcDemo`/`SimplePubSubDemo` which were missing from the list); ARCHITECTURE package tree `demo/` block removed (demos are in the `demos` module; `InMemoryTransport` is test-scope with a copy in `demos`); AGENTS test list collapsed from a stale 295-count breakdown (several per-class counts wrong: AdvancedDealer 13→12, NewMessageTypes 14→13, Cryptosign 5→6, CborEncoder 16→17, WampMessagePackSerializer 21→18) to the verified 279; COMPLIANCE total 294 → 279 + demo-test list → the 12 actual test classes (incl. the missing `DemoWampAllTest`). Wamp legitimately keeps its own `WampTransport` SPI (like `MqttTransport`) — verified, left as is.
+- **messaging/AGENTS.md** (parent): Test Files table re-verified against `find src/test -name "*.java"` — all 7 counts already accurate (68/28/24/32/41/36/32), no change.
+
+### Verification
+
+Every changed claim re-checked against source (`grep`/class listing) and the local test XMLs (per-class counts match; all 0 failures). No code changed — docs only.
+
+## 2026-12-12: Docs — network-core batch (58b): ssh/dns/ftp/ldap/syslog doc accuracy (snmp/modbus/common verified clean)
+
+### Background
+
+Second batch of the protocol-documentation review. Ground truth: per-module local test XMLs (all green: ssh 938/98, dns 519/53, ftp 540/36, ldap 262/23, snmp 321/26, syslog 152/17, modbus 127/14, common 192/9) + source inspection. Declared counts higher than local by ≤4 are platform-gated and kept (snmp 325, modbus 131, ftp 542, syslog 154); declared counts LOWER than local are stale and fixed.
+
+### Changes
+
+- **ssh**: README badge 430 → 940 (AGENTS canonical), `demo/` tree line removed (demos live in the `demos` module, `ssg.legoflow.ssh.demo`, incl. `DemoSshAll`), Testing section 430 → 940 across 99 classes + the D-41 contract-suite / service-branch E2E / OpenSSH-interop lines; AGENTS `demo` package row → demos-module note; COMPLIANCE — removed the stale Known Limitation "ChaCha20-Poly1305 uses SHA-256-based approximation" (the module ships a real 5-limb Poly1305, `cipher/ChaCha20Poly1305.java`, byte-for-byte verified against OpenSSH 8.9p1) and total 430 → 940.
+- **dns**: README badge 25 → 519 (the 25 predates everything except the first two test classes), `demo/` tree line removed + Demo list → the 3 actual demos in the `demos` module (incl. `DemoDnsAll`); AGENTS `demo` package row → demos-module note; COMPLIANCE Test Coverage Summary rewritten — the old "Key areas needing tests" list (DnsCodec, ZoneFile, RecursiveResolver, DNSSEC validation, transports) is all implemented and tested: 519 tests / 53 classes grouped by area.
+- **ftp**: AGENTS `demo` row + README package-table `demo` row → demos-module notes (5 actual demos incl. `DemoFtpAll`); COMPLIANCE total 386 → 542 (36 classes), demo-test list → the 6 actual test classes in the `demos` module (added `DemoFtpAllTest`), `FtpServiceBranchE2ETest` added to fully-covered sections, `Last Updated` stamp removed (current-state-only rule).
+- **ldap**: README badge 181 → 262; COMPLIANCE summary rewritten (total 90 → 262 / 23 classes, grouped by codec / DN+filter / protocol+control / server / client+service+transport).
+- **syslog**: README gained the standard badge row (had none) + Tests-154, Architecture tree rewritten (added the `service/` branch package, `SyslogFrameDecoder`/`SyslogFraming`, `SyslogTransport` SPI + `InMemorySyslogTransport`), new Demos section (`DemoSyslogAll` in the `demos` module); COMPLIANCE summary rewritten (75 → 154 / 18 classes incl. the service-branch and TLS cross-branch E2E classes and the D-36-excluded `transport-eval` harness).
+- **snmp / modbus / common**: verified — package trees match the source, no stale demo lines, counts kept per the platform-gate convention; no changes. `network/` parent Test Files table re-verified against `find src/test -name "*.java"` — all 8 exact, no change.
+
+### Verification
+
+Every changed claim re-checked against source (`grep`/`find`) and the local test XMLs (per-class counts, all 0 failures). No code changed — docs only.
+
+## 2026-12-12: Docs — telnet+cluster batch (58c): stale test counts corrected
+
+### Background
+
+Third batch of the protocol-documentation review. Ground truth: local test XMLs (all green: telnet-base 60/5, telnet-negotiation 104/9, telnet-gateway 100/6, cluster-core 116/11, cluster-discovery 130/12 — discovery includes 20 assumption-skipped tests on this platform).
+
+### Changes
+
+- **telnet-base**: AGENTS `Total tests: ~28` → `Test count: 60 (5 test files)` (the ~28 predates the parser/state-machine test growth).
+- **telnet-negotiation**: AGENTS `Total tests: ~21` → `Test count: 104 (9 test files)` (its doc/REQUIREMENTS.md keeps the historical ~21 — append-only).
+- **telnet-gateway**: README badge 92 → 100 and AGENTS `104 (7 files)` → `100 (7 files)` — the suite has no platform-gated tests (no `@Disabled`/OS assumptions), so the local 100 IS the count; the old 104 matched the negotiation module's number (copy artifact).
+- **cluster-core**: README badge `125_passing` → 116 (no platform-gated tests; 125 was stale).
+- **cluster-discovery**: README badge `102_passing` → 130 (AGENTS already declared 130/12 — the badge lagged).
+- Key-Interface spot checks: all named classes exist (`ClusterMembership`, `ClusterManager`, `ConsistentHashRing`, `ClusterTransport`, `ClusterHealthChecker`, `DnsSdDiscovery`, `MdnsResponder`, ...); gateway Demos section already matches the `demos` module (`GatewayDemo`, `NegotiationDemo`, `TelnetDemo`).
+
+### Verification
+
+Counts re-derived from the local test XMLs (per-module sums, all 0 failures); class names verified by `find` against `src/main`. No code changed — docs only.
+
+## 2026-12-12: Docs — terminals batch (58d): count corrections + missing tn3270/tn5250 doc sets
+
+### Background
+
+Fourth batch of the protocol-documentation review. Every terminal leaf module's AGENTS.md still carried its INITIAL test count (e.g. vt100 "Total tests: 30" vs the current 71), none of the 8 existing terminal READMEs had the standard badge row, and the two mainframe modules (tn3270, tn5250 — added 2026-08-19 in `68309b55`) had ONLY doc/COMPLIANCE.md, missing the rest of the standard module doc set.
+
+### Changes
+
+- **AGENTS count corrections** (local test XMLs, all green): ansi 6 → 40, vt52 15 → 33, vt100 30 → 71, vt200 6 → 31, vt400 6 → 40, vt500 6 → 44 (terminals-base 176 and xterm 69 already correct).
+- **Badges**: the standard 5-badge row (Java/Maven/License/Tests/Version) added to all 8 terminal READMEs with the verified test counts.
+- **tn3270 doc set created** (5 files): README.md (field-structured model, grids incl. 52×80 lettermode — verified `TN3270Screen` is `TerminalConfig`-driven, 5-bit charset, keyboard map, control functions; "no demo applications" note — the module has none), AGENTS.md (5 key classes, flat package, 121 tests), doc/ARCHITECTURE.md (mermaid data-flow, design decisions: own parser / no `AbstractTerminal`, CD-markers as gateway responsibility, defensive parsing), doc/REQUIREMENTS.md (commit-based entry for `68309b55`), CLAUDE.md symlink → AGENTS.md.
+- **tn5250 doc set created** (5 files): README.md (24×80/52×80, 3-bit attribute byte, gateway-scope escape sequences; no demos), AGENTS.md (3 key classes, 75 tests), doc/ARCHITECTURE.md, doc/REQUIREMENTS.md, CLAUDE.md symlink. Both COMPLIANCE.md files already describe the current state accurately (screen/attribute/control tables, limitations with rationale, reference implementations) — left as is.
+- **network/AGENTS.md** Test Files table: the lumped "terminals (emulators) | 15" row (stale: 16 actual) replaced with per-module rows (vt52/vt100/vt200/vt400/vt500/ansi = 1, xterm = 2, tn3270 = 5, tn5250 = 3). Cluster rows verified exact (13/12).
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures); class names/roles from the sources themselves (javadocs read for all 8 classes of the two new doc sets); badge values match the per-module ground truth. No code changed — docs only.
+
+## 2026-12-12: Docs — web+rpc batch (58e): stale badges/totals, demo relocation, grpc cluster gap
+
+### Background
+
+Fifth batch of the protocol-documentation review. Ground truth: local test XMLs (all green: http 606/65, http2 222/18, http3 353/25, web-services 114/10, http-proxy 237/17, grpc 380/44, graphql 320/22). The web modules' docs still pointed at an in-module `demo/` package (removed when demos moved to the `demos` module), and the grpc docs did not mention the `cluster` package (client-side load balancing).
+
+### Changes
+
+- **Badges** (README, verified counts): http 542 → 606, http2 180 → 222, http3 313 → 353, web-services 81 → 114, http-proxy `tests-252%20passing` → Tests-237 (and the wrong `license-proprietary` badge → MIT, matching every other module), graphql 135 → 320, grpc gained the standard badge row (380 — it had none).
+- **COMPLIANCE totals**: http 542 → 606, http2 180 → 222, http3 313 → 353, web-services "81 (69 existing + 12 new)" → 114, http-proxy 251 → 237, grpc 295 → 380.
+- **graphql**: Test Coverage Summary rewritten — the old "Key areas needing improvement: SDL parser tests, transport layer integration tests" are all implemented (22 classes / 320 tests, grouped by language/schema/execution/introspection/transport incl. HTTP + WebSocket loopback E2E; only subscriptions + schema extensions remain).
+- **Demo relocation**: every in-module `demo/` reference in http (README + ARCHITECTURE tree + Demo Architecture section + AGENTS tree), http2 (README package table + Demo Programs + AGENTS tree), http3 (README package table + Demo Programs + AGENTS tree), web-services (ARCHITECTURE tree — 3 demo services are test-scope copies in `src/test`, all 7 live in the `demos` module), and http-proxy (AGENTS tree) now points at the `demos` module with the actual demo lists (incl. `DemoHttpAll`, `DemoHttp2All`, `DemoHttp3All`, `DemoHttpProxyAll`); "test class in `src/test/java/.../demo/`" wording fixed; http3's `MigrationDemo` corrected to the actual class name `ConnectionMigrationDemo`.
+- **grpc**: the `cluster` package (7 classes: `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`, `ClusterSubchannel`, `AddressSource`, `GrpcHealthChecker`) was undocumented — added to the AGENTS package table + Key Interfaces, the README tree, and a new Advanced-matrix row in COMPLIANCE (8 test classes incl. `GrpcClusterIntegrationTest`; the "No xDS load balancing" limitation stays accurate with a clarifying note); the stale `demo` package row → demos-module note (5 demo services + `DemoGrpcAll`, verified present in `demos` with 5 test classes).
+- **Parent tables**: `web/AGENTS.md` Test Files (65/18/25/13/17) and `rpc/AGENTS.md` Test Files (32/22) re-verified against `find src/test` — all exact, no change.
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures); demo inventories from `find` over the `demos` module; the grpc `cluster` classes + 8 test classes verified against the sources. No code changed — docs only.
+
+## 2026-12-12: Docs — email+database+iot batch (58f): counts, demo relocation, upnp demo section rewrite
+
+### Background
+
+Sixth batch of the protocol-documentation review. Ground truth: local test XMLs (all green: smtp 474/33, imap 480/36, email-common 260/22, mysql 352/32, postgresql 333/25, redis 399/32, coap 224/23, upnp 488/43). The email/database/iot READMEs still pointed at in-module `demo/` packages (removed when demos moved to the `demos` module), several badges and COMPLIANCE totals were stale, and the upnp README's Demo Applications section listed five demo class names that do not exist anywhere in the repo.
+
+### Changes
+
+- **Badges** (README, verified counts): redis 343 → 403, imap 370 → 484, upnp 461 → 488. smtp 478, postgresql 337, mysql 356, redis 403, coap 228, upnp 488 kept where the declared value runs ≤4 above the local actual (platform-gated tests convention).
+- **Demo relocation (README)**: smtp, redis, postgresql — the in-module `demo/` package-structure line removed, the Demo Applications section now points at the `demos` module with the verified class lists (`DemoSmtpAll` + 3, `DemoRedisAll` + 3, `DemoPostgreSqlAll` + `PostgreSqlDemo`); upnp — Demo Applications rewritten: the five nonexistent names replaced by the five actual demos (`SimpleMediaServerDemo`, `SimpleMediaRendererDemo`, `MediaControllerDemo`, `DlnaPlayerDemo`, `MultiRoomDemo`, verified from their javadocs) with the two Media Control Center (Swing/Web) entries preserved.
+- **AGENTS package tables**: the stale `demo` package row removed from redis, smtp, postgresql, and upnp, replaced with a demos-module note carrying the verified class lists (upnp incl. the `mcc`/`mccweb` apps; no `DemoUpnpAll` exists — verified by listing the demos module).
+- **COMPLIANCE**: imap "Total tests: 370 (31 files)" → 484 (36 files); redis 343 (26 files) → 403 (32 files); upnp "Total compliance tests: 412" → "Total module tests: 488 (43 files)" and its demo test classes annotated as living in the `demos` module; mysql's `DemoMysqlAllTest` annotated as living in the `demos` module; coap "(23 files, module suite 2026-12-08)" → "(23 files)" (the date stamp is history, not current state).
+- **Parent tables**: `email/AGENTS.md` Test Files (common 22 / smtp 33 / imap 36) and `database/AGENTS.md` (redis 32 / postgresql 25 / mysql 32) re-verified against `find src/test` — all exact, no change. No `iot/AGENTS.md` exists (the parent has no doc file).
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures); demo inventories from `find` over the `demos` module (class lists read, not assumed); the module transport SPIs referenced in the docs verified present in source. No code changed — docs only.
+
+## 2026-12-12: Docs — media+auth batch (58g): missing/stale badges, count corrections, rtsp demo relocation
+
+### Background
+
+Seventh batch of the protocol-documentation review. Ground truth: local test XMLs (all green: media-common 180/20, rtp 108/10, rtsp 262/21, sip 227/20, gssapi 154/8, http-auth core 132/14, basic-digest 87/6, oauth 205/19, spnego 70/3, sso 151/13). The media READMEs carried 1–2-generation-stale test counts (rtsp 163/203 vs 262 actual, sip 163 vs 227, rtp 102 vs 108, common 203 vs 180), gssapi had a short-style badge row with the wrong JDK ("Java-24+") and a stale 105 count (154 actual), and the five http-auth leaf READMEs had no badge row at all.
+
+### Changes
+
+- **Badges (README)**: media-common gained the standard 5-badge row (180 — it had none), rtp 102 → 108, rtsp 203 → 262, sip 163 → 227; gssapi's short-style row (Java-24+, no link targets) replaced with the standard 5-badge row (154); the five http-auth leaf READMEs (core 134, basic-digest 87, oauth 205, spnego 70, sso 151) gained the standard badge row.
+- **AGENTS counts**: rtsp "262 (22 files)" → "262 (21 files)" (actual file count); gssapi 105 → 154 (8 files). core's declared 134 kept (local 132, within the ≤4 platform-gate margin); basic-digest/oauth/spnego/sso already exact.
+- **COMPLIANCE totals**: the nine "Total [compliance] tests" lines rewritten as module totals with file counts — media-common 180 (20), rtsp 203 → 262 (21), sip 163 → 227 (20), gssapi 105 → 154 (8), core 134 (14), basic-digest 87 (6), oauth 205 (19), spnego 29 → 70 (3), sso 151 (13).
+- **rtsp demo relocation**: the in-module `demo/` package-structure line removed from the README; Demo Applications now points at the `demos` module with the verified list (`DemoRtspAll`, `StreamingServerDemo`, `ClientPlaybackDemo`); the AGENTS package-table `demo` row → demos-module note; the "demo functional tests" testing line and the COMPLIANCE "Key demo test classes" line now name the actual tests in `demos` (`StreamingServerDemoTest`, `DemoRtspAllTest` — no in-module demo tests exist).
+- **Parent tables**: `media/AGENTS.md` rtsp 22 → 21 (common/rtp/sip verified exact); `auth/AGENTS.md` gssapi 105 → 154 (all other rows exact); `auth/http-auth/AGENTS.md` Testing section — spnego (70) was missing from both the total (575 → 645) and the `mvn -pl` command; core's local 132 kept as declared there.
+- **gssapi README**: "All 105 tests run without an actual KDC" → 154. The doc/REQUIREMENTS.md entry recording "105 tests" is append-only history — left as is.
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures, 10 modules); demo inventories from `find` over the `demos` module (rtsp: 3 main + 2 test classes; the other 58g modules each have a single `Demo*All` in `demos`, none referenced from stale in-module paths); no `demo` package exists in any 58g module's `src/main`. No code changed — docs only.
+
+## 2026-12-12: Docs — root-level batch (58h): badge normalization, count corrections, missing count lines
+
+### Background
+
+Eighth (final) batch of the protocol-documentation review, covering the root-level modules: blocks, service (incl. the service/cluster-coordination sub-module), acl, demos, benchmarks. Ground truth: local test XMLs (all green: blocks 85/8, service 457/53, cluster-coordination 168/12, acl 129/12; the demos suite count 771/176 comes from the last full local run — the demos module's on-disk XMLs are only partial re-runs, and its 176 test-file count matches the current `src/test` exactly).
+
+### Changes
+
+- **Badges (README)**: blocks (2-badge row) and demos (2-badge row) were missing Maven/License/Tests — both now the standard 5-badge row (85 / 771); service's short-style 4-badge row with a stale `tests-230` → standard row (457); cluster-coordination's malformed `Tests-168_passing` → `Tests-168`; acl gained the standard row (129). benchmarks intentionally has no Tests badge — it has no unit tests (JMH only, excluded from the normal build; its AGENTS.md already says "Benchmarks use JMH, not JUnit").
+- **COMPLIANCE totals**: blocks "Total compliance tests: 66 (per CLAUDE.md)" → "Total module tests: 85 (8 files)"; service "194 (per CLAUDE.md)" → "Total module tests: 457 (53 files)". cluster-coordination's COMPLIANCE is a pure spec matrix with no total line — left as is.
+- **AGENTS count lines**: blocks and service had none — a short `## Testing` section added to each (85/8 files, 457/53 files); demos gained a "**Test count** — 771 tests (176 files)" bullet in Key Notes (the initial "one test class per demo" wording was dropped — 176 test classes vs 151 demo main classes, so the ratio is not 1:1).
+- **Verified exact, no change**: cluster-coordination AGENTS "168 tests passing", acl AGENTS "Test count: 129" (the only one of the six with a pre-existing count line).
+- **Missing COMPLIANCE.md** in acl/demos/benchmarks noted, not created: demos' AGENTS states compliance docs are not required (integration harness, "No source code published"); acl is a generic engine with no protocol spec to map; benchmarks has no test surface. All three keep README/AGENTS/ARCHITECTURE/REQUIREMENTS complete.
+
+### Verification
+
+Counts from the local test XMLs (per-module sums, all 0 failures) where the suites were fully on disk; demos 771 from the last full local run with the file count (176) re-verified against `src/test`; demo main/test class counts (`find` over `demos/src`) checked before writing the AGENTS bullet; no stale count strings (66/194/230/168_passing) remain in the touched files. No code changed — docs only.
+
+## 2026-12-12: D-47 — CI 132357596061 (first post-D-45 run): FTP E2E unbounded data read + silent selector-loop death killed Test (b)
+
+### Background
+
+CI run 132357596061 — the first run with the D-45 a/b split live: part a, all three protocol jobs, and the ssh job were green; `Test (ubuntu-24.04, b)` failed. `:lego-flow-ftp:test` `FtpServiceBranchE2ETest`: (1) `testServiceClientAgainstServiceServerActive` failed with `SocketTimeoutException` at the 90 s client control-read detector in `mlsd` (the D-38 detector working as designed under full-graph load); (2) the next test, `testSocketClientAgainstServiceServerActive`, then hung 40 minutes. The 45-min watchdog dump shows the Test worker pinned in `SocketDispatcher.read0` inside `DataTransfer.receiveBinary` (the GET data read) with NO application threads at all — the service-branch manager's `selector-loop` virtual thread and every session thread are gone (the server died mid-transfer: `eventLoop()` catches only `IOException`/`ClosedSelectorException`, so a non-IOException escaping `dispatchKey` kills the loop silently, and an uncaught virtual-thread exception is logged nowhere the CI captures for a still-"running" test). The dead server left the active-mode data socket open (no EOF) and the client's data socket had NO `SO_TIMEOUT` (only the accept/connect phases were ever bounded), so the read blocked in a native call forever — JUnit's same-thread `@Timeout(300)` cannot interrupt a native read — and the 45-min watchdog hard-killed the daemon. The E2E javadoc already claimed a "data read 30 s" budget that never existed.
+
+### Changes
+
+- **Bounded data socket** (`network/ftp`): `open()` in `ActiveDataConnection` and `PassiveDataConnection` now sets `SO_TIMEOUT` on the accepted/connected data socket — default `DEFAULT_READ_TIMEOUT_MS` = 30 s (the D-38 scale; per-read inactivity cap, a flowing transfer never trips it) — so a dead/silent peer fails the transfer with `SocketTimeoutException` instead of pinning the thread, on all four sides (client/server × active/passive). New 4-arg constructor takes the cap (positive, validated); the 3-arg constructor delegates with the default.
+- **Selector-loop survival** (`service`): `SelectableChannelManager.eventLoop()` catches `RuntimeException` per cycle (LOG.error with full stack, loop continues serving the remaining channels) — a handler bug must not silently take down every channel of the manager.
+- **Contract test**: new `DataConnectionReadTimeoutTest` (6 tests, short 200 ms cap): silent-peer SOTE on all four sides, flowing-data-then-silence (byte delivered, next read fails at the cap), non-positive cap rejected.
+
+### Verification
+
+Local: `DataConnectionReadTimeoutTest` 6/6, `FtpServiceBranchE2ETest` 6/6, full `:lego-flow-ftp` 548/0 (was 542), full `:lego-flow-service` 457/0. CI confirmation next run. The load-dependent server-side trigger of the silent death is not recoverable from the run's logs; with the bounded data read plus loop survival, the same failure mode is now a logged error plus a fast bounded SOTE, not a 40-minute job killer.

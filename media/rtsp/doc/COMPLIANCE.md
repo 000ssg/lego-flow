@@ -119,8 +119,8 @@ stateDiagram-v2
 - **SDP parsing delegated** — session descriptions are parsed by the `media-common` module, not by this module
 
 ## Test Coverage Summary
-- Total compliance tests: 203
+- Total module tests: 262 (21 files)
 - Key unit test classes: `RtspCodecTest`, `RtspHeadersTest`, `TransportHeaderTest`, `RangeHeaderTest`, `RtspMethodTest`, `RtspStatusTest`, `RtspServerTest`, `RtspSessionTest`, `StreamControllerTest`, `RtspClientTest`, `RtspClientSessionTest`, `InterleavedFrameCodecTest`, `InterleavedTransportTest`
-- Key demo test classes: `StreamingServerDemoTest`
+- Key demo test classes (in the top-level `demos` module, `ssg.legoflow.media.rtsp.demo`): `StreamingServerDemoTest`, `DemoRtspAllTest`
 - Sections fully covered: All core RTSP methods (OPTIONS through TEARDOWN), message codec, transport header, range header, interleaved binary framing, session management, stream state machine
 - Key areas needing improvement: SET_PARAMETER, REDIRECT, RTSPS/TLS, authentication, session timeout enforcement

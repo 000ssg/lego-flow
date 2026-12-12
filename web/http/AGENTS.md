@@ -1,6 +1,6 @@
 # web / http — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -100,8 +100,9 @@ ssg.legoflow.http/
   config/         — server/client configuration
   server/         — HTTP server implementation
   client/         — HTTP client implementation
-  demo/           — demo servers and clients
 ```
+
+Demo applications (servers, clients, multi-component, `DemoHttpAll`) live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
 
 ## Testing
 

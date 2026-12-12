@@ -304,6 +304,64 @@ graph TD
 - GEOSEARCH iterates all members and filters by Haversine distance
 - Distance units: meters (m), kilometers (km), miles (mi), feet (ft)
 
+## Transport Branches
+
+Both transport branches share one protocol core; only the byte path differs
+(D-27: keep both).
+
+```mermaid
+graph TD
+    subgraph Shared["Shared protocol core"]
+        RC["RedisClient<br/>(client core)"]
+        REG["CommandRegistry + Database[16]<br/>+ PubSubManager<br/>(server core)"]
+    end
+
+    subgraph Socket["Direct-socket branch (high-rate)"]
+        SC["RedisClient.connect<br/>(blocking Socket)"]
+        SS["RedisServer<br/>(own acceptor + vthread per session)"]
+        SRT["SocketRedisTransport<br/>(60 s client / 600 s session SO_TIMEOUT)"]
+    end
+
+    subgraph Service["DP/DF/service branch (unified default)"]
+        CS["RedisClientService"]
+        SRV["RedisServerService"]
+        PRT["PipelineRedisTransport<br/>(DataChannel ring)"]
+        SEL["SelectableChannelManager<br/>(selector drives the channel)"]
+    end
+
+    SC -->|"SocketRedisTransport"| RC
+    SRT --> RC
+    CS -->|"TcpDataChannel"| PRT
+    PRT --> RC
+    SEL --> PRT
+    SS -->|"handleConnection(transport)"| REG
+    SRV -->|"handleConnection(transport, sessionReadWait)"| REG
+    SEL -->|"per-client ring"| SRV
+```
+
+- **One core, two byte paths** — the `RedisClient` client core and the
+  `CommandRegistry`/`Database[16]`/`PubSubManager` server core are shared;
+  the socket branch feeds them socket-stream bytes, the service branch
+  feeds them manager-driven channel reads. Protocol logic is never
+  duplicated per branch.
+- **`RedisServer.handleConnection(RedisTransport[, sessionReadWaitMs])`** is
+  the branch-neutral serve seam: it builds the `ClientConnection`, tracks
+  it in the server's client set, and runs the command loop on a virtual
+  thread the seam spawns. The loop gate is `transport.isOpen()` (not the
+  server's started state) because the service branch's shared core is
+  never "started".
+- **Bounded reads on both branches, same bound** — a silent peer is not
+  EOF: `RedisTransportStreamAdapter` retries until its cap, then fails with
+  `SocketTimeoutException`; `-1` only when the peer is closed and drained.
+  Socket client 60 s / service client `readTimeout` (default 60 s); socket
+  session 600 s / service session `sessionReadWait` (default 600 s).
+- **`RedisTransport` SPI** — `SocketRedisTransport` (socket),
+  `PipelineRedisTransport` (DataChannel), `InMemoryRedisTransport`
+  (in-memory pair); `RedisTransportStreamAdapter` is the bounded stream
+  view.
+- **TLS gap (R-4)** — no TLS in the protocol path in either branch; redis
+  TLS is a transport concern wrapped out of band in the real world.
+
 ## Thread Safety Model
 
 - **Server**: `AtomicBoolean` for running state; `ConcurrentHashMap.newKeySet()` for client tracking
@@ -313,13 +371,15 @@ graph TD
 - **PubSubManager**: `ConcurrentHashMap` for subscribers; `CopyOnWriteArraySet` for per-channel client sets
 - **StreamStore**: `ConcurrentSkipListMap` for ordered entries; `AtomicLong` for ID generation
 - **TransactionExecutor**: `ConcurrentHashMap` for global key versions; per-client `TransactionState` is single-threaded
+- **Service branch**: the `PipelineRedisTransport` ring is one-writer/one-reader; per-client session state is created idempotently from BOTH `onConnect` and the first `onRead` (WIP.md D-16) and torn down on `onDisconnect`
 
 ## Extension Points
 
 - **CommandHandler**: functional interface -- register custom commands via `CommandRegistry.register(name, handler)`
 - **CommandRegistry**: add new command categories by following the static `register()` pattern
 - **Database**: data type storage is extensible via the `DataType` enum and `ConcurrentHashMap<String, Object>` backing store
+- **RedisTransport**: add a new transport implementation to plug a different byte path into the shared core
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

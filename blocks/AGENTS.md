@@ -1,6 +1,6 @@
 # blocks — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -26,6 +26,11 @@ The **blocks** module is the core data processing framework for Lego Flow. It de
 
 ### ProcessorState
 - IDLE → CONNECTING → READY → PAUSED → FAILED → STOPPED
+
+## Testing
+
+- **Framework**: JUnit 5 + AssertJ
+- **85 tests passing** (8 files)
 
 ## Dependencies
 - None (this is the base module)

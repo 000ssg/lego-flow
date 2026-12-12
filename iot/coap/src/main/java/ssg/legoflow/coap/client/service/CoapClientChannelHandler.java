@@ -1,35 +1,49 @@
 package ssg.legoflow.coap.client.service;
 
-import ssg.legoflow.service.channel.ChannelHandler;
 import ssg.legoflow.service.channel.DataChannel;
-import java.nio.ByteBuffer;
-/** Channel handler for CoAP client service. */
-public final class CoapClientChannelHandler implements ChannelHandler {
-    private final CoapClientService coapService;
+import ssg.legoflow.service.channel.DatagramHandler;
+import ssg.legoflow.service.channel.DatagramPacketInfo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import java.net.SocketAddress;
 
-    public CoapClientChannelHandler(CoapClientService coapService) { this.coapService = coapService; }
+/**
+ * Channel handler for the CoAP client service (DP/DF/service branch).
+ *
+ * <p>Feeds received datagrams into the shared {@code CoapClient} core's
+ * {@code onDatagram} — response correlation, CON retransmission, and
+ * observe dispatch are the same code the socket branch runs (WIP.md D-14).
+ * Sends need no callback — datagrams are fire-and-forget from the
+ * requesting thread through the core's sink.
+ *
+ * @since 0.3.0
+ */
+public final class CoapClientChannelHandler implements DatagramHandler {
 
-    @Override
-    public void onRead(DataChannel channel, ByteBuffer data) {
-        if (data == null || !data.hasRemaining()) return;
-        try { coapService.consume(coapService.getServiceContext(), data); }
-        catch (Exception e) { onError(channel, e); }
+    private static final Logger LOG = LoggerFactory.getLogger(CoapClientChannelHandler.class);
+
+    private final CoapClientService coapClientService;
+
+    public CoapClientChannelHandler(CoapClientService coapClientService) {
+        this.coapClientService = coapClientService;
     }
 
-    @Override public void onWrite(DataChannel channel) {}
-    @Override public void onConnect(DataChannel channel) {}
-
     @Override
-    public void onDisconnect(DataChannel channel) {
-        try { if (coapService.isConnected()) coapService.disconnect(coapService.getServiceContext()); }
-        catch (Exception e) { onError(channel, e); }
+    public void onDatagram(DataChannel channel, DatagramPacketInfo packet) {
+        try {
+            coapClientService.onDatagram(packet.data());
+        } catch (Exception e) {
+            // A bad datagram must never take down the manager's dispatch.
+            LOG.debug("CoAP client datagram dispatch failed: {}", e.getMessage());
+        }
     }
 
     @Override
-    public void onError(DataChannel channel, Throwable cause) {
-        var ctx = coapService.getServiceContext();
-        if (ctx != null) ctx.setAttribute("coap.client.error", cause);
+    public void onSendComplete(DataChannel channel, SocketAddress target) {
+        // Fire-and-forget — the requesting thread owns the response wait.
     }
 
-    public CoapClientService getCoapService() { return coapService; }
+    public CoapClientService getCoapClientService() {
+        return coapClientService;
+    }
 }

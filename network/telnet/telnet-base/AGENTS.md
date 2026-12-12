@@ -1,6 +1,6 @@
 # network / telnet / base — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -31,4 +31,4 @@ Example: feeding `"a\xFF\xFFb"` produces two `onData` events: `[97]` and `[255, 
 - Test SB...SE subnegotiation
 - Test connection send/receive
 
-Total tests: ~28
+Test count: 60 (5 test files)

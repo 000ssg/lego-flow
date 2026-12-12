@@ -1,11 +1,13 @@
 package ssg.legoflow.network.dns.server;
 
 import ssg.legoflow.network.dns.protocol.*;
+import ssg.legoflow.network.dns.transport.DnsTcpFraming;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -25,6 +27,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Uses virtual threads for handling concurrent requests. Delegates
  * query handling to a {@link DnsHandler} implementation, which can be
  * an {@link AuthoritativeZone} or a custom handler.
+ *
+ * <p>Transport branches: {@link #start()} opens the server's own
+ * {@code DatagramChannel}/{@code ServerSocket} (socket branch). The
+ * DP/DF/service branch uses this class as the <b>transport-agnostic
+ * protocol core without {@code start()}</b> — the channel manager drives
+ * a {@code UdpDataChannel}/{@code ServerDataChannel} and feeds the same
+ * cores: {@link #handleUdpQuery(byte[], SocketAddress, DnsResponseSink)}
+ * and {@link #handleTcpExchange}. Only where the bytes come from differs.
  *
  * @since 0.1.0
  */
@@ -91,19 +101,68 @@ public final class DnsServer implements AutoCloseable {
 
         executor = Executors.newVirtualThreadPerTaskExecutor();
 
-        // Start UDP
-        udpChannel = DatagramChannel.open();
-        udpChannel.bind(bindAddress);
-        LOG.info("DNS server listening on UDP {}", bindAddress);
+        // Start UDP first, then pin TCP to the port UDP actually got: with a
+        // port-0 request each bind to the original address would land on a
+        // DIFFERENT kernel-assigned ephemeral port, leaving the TCP listener
+        // unreachable through boundAddress() (observed: client TCP fallback
+        // connect-refused against a self-started test server).
+        //
+        // The UDP→TCP bind pair is not atomic: under parallel load another
+        // socket can take the UDP-allocated port for TCP in the gap between
+        // the two binds (observed: BindException in start() on a Windows CI
+        // runner, run 129734488109). Retry the whole pair with a fresh
+        // kernel-assigned port; the vthreads start only after BOTH binds
+        // succeeded so no loop ever runs against a doomed channel.
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            DatagramChannel udp = null;
+            ServerSocket tcp = null;
+            try {
+                udp = DatagramChannel.open();
+                udp.bind(bindAddress);
+                var bound = (InetSocketAddress) udp.getLocalAddress();
+                tcp = new ServerSocket();
+                // Same port as UDP (wildcard preserved when the request was wildcard)
+                tcp.bind(new InetSocketAddress(bound.getAddress(), bound.getPort()));
+                udpChannel = udp;
+                tcpSocket = tcp;
+                LOG.info("DNS server listening on UDP+TCP {}", bound);
+                udpThread = Thread.ofVirtual().name("dns-udp").start(this::udpLoop);
+                tcpThread = Thread.ofVirtual().name("dns-tcp").start(this::tcpLoop);
+                return;
+            } catch (BindException e) {
+                last = e;
+                LOG.warn("DNS server bind contention, attempt {}: {}", attempt, e.toString());
+                closeQuietly(udp);
+                closeQuietly(tcp);
+            } catch (IOException e) {
+                closeQuietly(udp);
+                closeQuietly(tcp);
+                failStart(e);
+            }
+        }
+        failStart(last);
+    }
 
-        udpThread = Thread.ofVirtual().name("dns-udp").start(this::udpLoop);
+    /**
+     * Rolls back a failed start so a subsequent {@link #start()} can retry
+     * cleanly: the running flag is cleared and the executor is shut down
+     * (no channel was published, so there is nothing else to release).
+     */
+    private void failStart(IOException e) throws IOException {
+        running.set(false);
+        executor.shutdownNow();
+        throw e;
+    }
 
-        // Start TCP
-        tcpSocket = new ServerSocket();
-        tcpSocket.bind(bindAddress);
-        LOG.info("DNS server listening on TCP {}", bindAddress);
-
-        tcpThread = Thread.ofVirtual().name("dns-tcp").start(this::tcpLoop);
+    private static void closeQuietly(AutoCloseable c) {
+        if (c != null) {
+            try {
+                c.close();
+            } catch (Exception ignored) {
+                // best-effort teardown of a bind that already failed
+            }
+        }
     }
 
     /**
@@ -177,7 +236,13 @@ public final class DnsServer implements AutoCloseable {
                 byte[] data = new byte[buf.remaining()];
                 buf.get(data);
 
-                executor.submit(() -> handleUdpQuery(data, sender));
+                executor.submit(() -> {
+                    try {
+                        handleUdpQuery(data, sender, this::sendUdp);
+                    } catch (IOException e) {
+                        LOG.error("Error sending UDP response to {}", sender, e);
+                    }
+                });
             } catch (IOException e) {
                 if (running.get()) {
                     LOG.error("UDP receive error", e);
@@ -186,31 +251,85 @@ public final class DnsServer implements AutoCloseable {
         }
     }
 
-    private void handleUdpQuery(byte[] data, SocketAddress sender) {
+    /**
+     * Query → response message, shared by both transport branches.
+     *
+     * <p>Never goes silent — RFC 1035 requires a server that cannot
+     * process a query to still answer (SERVFAIL). Silence makes the
+     * client burn its entire query budget waiting (observed in CI
+     * 128510470262: macos DnsLookupTest timed out on an in-process
+     * loopback query).
+     *
+     * @param query  the decoded query message
+     * @param sender the query's sender address
+     * @return the response message (SERVFAIL when the handler fails)
+     * @since 0.3.0
+     */
+    public DnsMessage respondTo(DnsMessage query, SocketAddress sender) {
         try {
-            queriesReceived.incrementAndGet();
-            DnsMessage query = DnsCodec.decode(data);
-            DnsMessage response = handler.handle(query, sender);
-
-            byte[] responseData = DnsCodec.encode(response);
-
-            // Check truncation for UDP
-            if (responseData.length > DnsCodec.MAX_UDP_SIZE) {
-                response = DnsMessage.builder()
-                        .header(response.header().toBuilder()
-                                .tc(true)
-                                .anCount(0).nsCount(0).arCount(0)
-                                .build())
-                        .questions(response.questions())
-                        .build();
-                responseData = DnsCodec.encode(response);
-            }
-
-            udpChannel.send(ByteBuffer.wrap(responseData), sender);
-            responsesSent.incrementAndGet();
+            return handler.handle(query, sender);
         } catch (Exception e) {
-            LOG.error("Error handling UDP query from {}", sender, e);
+            LOG.error("Error handling DNS query from {}", sender, e);
+            return DnsMessage.builder()
+                    .id(query.header().id())
+                    .qr(true)
+                    .ra(true)
+                    .rCode(ResponseCode.SERVFAIL)
+                    .build();
         }
+    }
+
+    /**
+     * UDP branch core, shared by both transport branches: count → decode →
+     * {@link #respondTo} (SERVFAIL on failure) → truncation → TC response →
+     * encode → {@code sink}. The socket branch passes a sink over its own
+     * {@code DatagramChannel}; the service branch one over the manager-driven
+     * {@code UdpDataChannel}.
+     *
+     * @param data   the raw query datagram
+     * @param sender the query's sender address
+     * @param sink   where the encoded response goes
+     * @throws IOException if the response cannot be sent
+     * @since 0.3.0
+     */
+    public void handleUdpQuery(byte[] data, SocketAddress sender, DnsResponseSink sink) throws IOException {
+        queriesReceived.incrementAndGet();
+        DnsMessage response;
+        try {
+            response = respondTo(DnsCodec.decode(data), sender);
+        } catch (Exception e) {
+            // Malformed header — cannot even build a query; answer with the
+            // raw-byte transaction ID (see respondTo's silence rationale).
+            LOG.error("Error handling UDP query from {}", sender, e);
+            int id = data.length >= 2 ? ((data[0] & 0xFF) << 8) | (data[1] & 0xFF) : 0;
+            response = DnsMessage.builder()
+                    .id(id)
+                    .qr(true)
+                    .ra(true)
+                    .rCode(ResponseCode.SERVFAIL)
+                    .build();
+        }
+
+        byte[] responseData = DnsCodec.encode(response);
+
+        // Check truncation for UDP
+        if (responseData.length > DnsCodec.MAX_UDP_SIZE) {
+            response = DnsMessage.builder()
+                    .header(response.header().toBuilder()
+                            .tc(true)
+                            .anCount(0).nsCount(0).arCount(0)
+                            .build())
+                    .questions(response.questions())
+                    .build();
+            responseData = DnsCodec.encode(response);
+        }
+
+        sink.send(responseData, sender);
+        responsesSent.incrementAndGet();
+    }
+
+    private void sendUdp(byte[] data, SocketAddress to) throws IOException {
+        udpChannel.send(ByteBuffer.wrap(data), to);
     }
 
     private void tcpLoop() {
@@ -226,30 +345,34 @@ public final class DnsServer implements AutoCloseable {
         }
     }
 
+    /**
+     * TCP branch core, shared by both transport branches: one
+     * request/response per connection over the 2-byte length-prefix
+     * framing ({@link DnsTcpFraming}).
+     * The socket branch passes the accepted socket's streams; the service
+     * branch the pipeline transport's stream view.
+     *
+     * @param in    stream to read the query from
+     * @param out   stream to write the response to
+     * @param peer  the client's address
+     * @throws IOException on read/write failure or a malformed query
+     * @since 0.3.0
+     */
+    public void handleTcpExchange(InputStream in, OutputStream out, SocketAddress peer) throws IOException {
+        byte[] data = DnsTcpFraming.read(in);
+        queriesReceived.incrementAndGet();
+
+        DnsMessage query = DnsCodec.decode(data);
+        DnsMessage response = respondTo(query, peer);
+        byte[] responseData = DnsCodec.encode(response);
+
+        DnsTcpFraming.write(out, responseData);
+        responsesSent.incrementAndGet();
+    }
+
     private void handleTcpClient(Socket client) {
         try (client) {
-            InputStream in = client.getInputStream();
-            OutputStream out = client.getOutputStream();
-
-            // Read 2-byte length prefix
-            int hi = in.read();
-            int lo = in.read();
-            if (hi < 0 || lo < 0) return;
-            int len = (hi << 8) | lo;
-
-            byte[] data = in.readNBytes(len);
-            queriesReceived.incrementAndGet();
-
-            DnsMessage query = DnsCodec.decode(data);
-            DnsMessage response = handler.handle(query, client.getRemoteSocketAddress());
-            byte[] responseData = DnsCodec.encode(response);
-
-            // Write 2-byte length prefix + response
-            out.write((responseData.length >> 8) & 0xFF);
-            out.write(responseData.length & 0xFF);
-            out.write(responseData);
-            out.flush();
-            responsesSent.incrementAndGet();
+            handleTcpExchange(client.getInputStream(), client.getOutputStream(), client.getRemoteSocketAddress());
         } catch (Exception e) {
             LOG.error("Error handling TCP client", e);
         }

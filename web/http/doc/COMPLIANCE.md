@@ -134,7 +134,7 @@
 - SSL/TLS is modeled (`SslFilter`, `SslHandshakeHandler`, `SslConfig`) but delegates to JDK SSLEngine; not a from-scratch TLS implementation
 
 ## Test Coverage Summary
-- Total compliance tests: 542 (per CLAUDE.md)
+- Total module tests: 606
 - Key unit test classes: `HttpProtocolCodecTest`, `HttpRequestTest`, `HttpResponseTest`, `HttpStatusTest`, `HttpHeadersTest`, `ChunkedCodecTest`, `FixedLengthCodecTest`, `CloseDelimitedCodecTest`, `ByteRangeHandlerTest`, `IfRangeHandlerTest`, `MultipartByteRangeHandlerTest`, `ContentNegotiatorTest`, `CacheControlTest`, `CacheValidatorTest`, `ExpiresHandlerTest`, `PreconditionEvaluatorTest`, `InMemoryResponseCacheTest`, `AuthorizationHandlerTest`, `ConnectionManagerTest`, `PipeliningHandlerTest`, `UpgradeHandlerTest`, `WebSocketHandshakeTest`, `WebSocketFrameCodecTest`, `WebSocketSessionTest`, `WebSocketCloseCodeTest`, `WebSocketCloseHandshakeTest`, `WebSocketSubprotocolTest`, `WebSocketExtensionTest`, `HstsPolicyTest`, `SslFilterTest`, `SslHandshakeHandlerTest`, `HttpRouterTest`, `HttpServerTest`, `HttpClientTest`, `RedirectHandlerTest`, `ConnectHandlerTest`, `OptionsTraceTest`, `DateHeaderGeneratorTest`, `ExpectContinueHandlerTest`
 - Key demo test classes: `SimpleServerClientDemoTest`, `UserManagementDemoTest`, `ChunkedTransferDemoTest`, `ByteRangeDemoTest`, `CachingDemoTest`, `CompressionDemoTest`, `ContentNegotiationDemoTest`, `KeepAliveDemoTest`, `WebSocketDemoTest`, `SecureServerDemoTest`, `StaticContentDemoTest`
 - Sections fully covered: Message syntax (RFC 7230), Semantics (RFC 7231), Conditional requests (RFC 7232), Byte ranges (RFC 7233), Caching (RFC 7234), Authentication (RFC 7235 partial), WebSocket (RFC 6455), HSTS (RFC 6797)

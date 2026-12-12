@@ -1,6 +1,6 @@
 # network / terminals / vt500 — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -30,4 +30,4 @@ VT500 terminal emulator. Extends VT400 with DEC character set support and window
 - Test character set selection
 - Test G0/G1 switching
 
-Total tests: 6
+Total tests: 44

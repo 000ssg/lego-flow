@@ -50,12 +50,78 @@ Three parsers handle the non-standardized LIST output:
 
 Auto-detection tries Unix first, then Windows.
 
+## Transport Branches
+
+The protocol core (`FtpProtocolCodec`, `FtpSession`, `FtpCommandHandler`,
+`FtpControlLoop`, `DataTransfer`, the `DataConnection` SPI) is
+transport-agnostic; two branches supply its byte source/sink:
+
+```mermaid
+graph LR
+    subgraph core [shared protocol core]
+        CL[FtpControlLoop]
+        DH[FtpCommandHandler]
+        DT[DataTransfer]
+    end
+
+    subgraph socket [direct-socket branch]
+        SC[FtpClient / FtpServer<br/>raw Socket / ServerSocket]
+        SD[SocketDataConnectionSource<br/>blocking data sockets]
+    end
+
+    subgraph service [DP/DF/service branch]
+        SVC[FtpClientService / FtpServerService]
+        CM[SelectableChannelManager<br/>selector-driven pipeline]
+        AUX[FtpServiceDataHandler<br/>+ ServiceDataConnectionSource]
+    end
+
+    CL --> DH --> DT
+    SC -->|control streams + data sockets| core
+    SD --> DT
+    SVC -->|control channel = primary slot| CM
+    CM -->|data = auxiliary channel per transfer| AUX
+    AUX -->|PipelineByteTransport stream view| DT
+```
+
+- **Dual-stream mapping**: the *control* channel is the service's primary
+  channel (client: connectable; server: server channel, per-client state in
+  channel-identity maps); each transfer opens a short-lived *auxiliary*
+  data channel on the same pipeline — passive: a listener advertised in the
+  PASV/EPSV reply (accepted socket inherits the listener's bound port,
+  which routes the accept back); active: a connectable channel. Handlers
+  route by channel identity — a pipeline fires every event at every
+  handler, so each control-side handler is bound to its channel(s) and
+  skips the data handler's channels.
+- **Channel lifecycle**: auxiliaries are registered before use and torn
+  down before the owner's primary channel; data connections flush their
+  outbound queue before close (a transfer that closes right after its
+  last byte must not discard it).
+- **Branch selection**: the direct-socket branch is the high-rate
+  alternative (in the module A/B evaluation it ran ~12× the service
+  branch's exchange rate — 5342 vs 433 exchanges/s — with a 0.30 ms p99
+  against 60.75 ms: the service branch pays the manager's 50 ms selector
+  poll per transfer's auxiliary channel). The service branch is the
+  unified default: bounded on both read and write, composable with the
+  service manager. Cross-branch E2E tests verify wire compatibility in
+  both directions and service↔service, passive and active.
+- **FTPS**: the direct-socket branch performs the control-channel TLS
+  upgrade (`FtpsHandler`). The service branch serves plain FTP; a
+  mid-stream TLS insert on the control pipeline is the planned follow-up
+  via the service module's shared TLS data filter.
+
 ## Threading Model
 
-- **Server**: one virtual thread per client connection
-- **Client**: single-threaded (one control connection)
-- **Data transfers**: blocking I/O on the data connection socket
-- **Concurrency**: `ConcurrentHashMap` for session registry, `AtomicBoolean` for server state
+- **Socket branch** — server: one virtual thread per client connection;
+  client: single-threaded (one control connection); data transfers:
+  blocking I/O on the data connection socket
+- **Service branch** — the channel manager's selector thread drives all
+  channels; the server runs one control loop per accepted client on a
+  virtual thread (it blocks on `readLine`); transfers stream through
+  `PipelineByteTransport` ring buffers
+- **Concurrency**: `ConcurrentHashMap` for session registry,
+  `AtomicBoolean` for server state; channel-identity maps are
+  concurrent (per-client state created idempotently, since the manager's
+  accept path is not ordered with the first read)
 
 ## Security Model
 
@@ -69,4 +135,4 @@ Auto-detection tries Unix first, then Windows.
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)

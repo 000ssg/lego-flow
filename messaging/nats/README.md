@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-343-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-346-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 NATS protocol module for the Lego Flow framework, providing cloud-native messaging with core pub/sub and JetStream persistent streaming.
@@ -19,7 +19,7 @@ NATS Client / Server (headless core, transport-injected)
     -> Message Router (subscription matching, queue groups, echo suppression)
       -> Subject Engine (subject model, wildcard matching *, >)
         -> Protocol Codec (text-based encode/decode for all 12 operations)
-          -> NatsTransport SPI (InMemory for tests/demos, Pipeline for real TCP)
+          -> ByteTransport SPI (InMemory for tests/demos, Pipeline for real TCP)
             -> Service Layer (NatsService / NatsServerService + SelectableChannelManager)
 ```
 
@@ -33,7 +33,7 @@ NATS Client / Server (headless core, transport-injected)
 - **Headers (NATS/1.0)** -- HPUB/HMSG with multi-value headers, status codes, and case-insensitive lookup
 - **Server** -- headless core (connections via `handleConnection`), client registry, message routing, authentication; real TCP owned by the service layer
 - **Client** -- transport-injected connect, publish, subscribe, request/reply, auto-unsubscribe, reader loop on virtual thread
-- **Transport SPI** -- `NatsTransport` byte-level SPI: `InMemoryNatsTransport` (tests/demos), `PipelineNatsTransport` (production, selector-thread driven)
+- **Transport SPI** -- `ByteTransport` byte-level SPI: `InMemoryNatsTransport` (tests/demos), `PipelineNatsTransport` (production, selector-thread driven)
 - **Service layer** -- `NatsService` / `NatsServerService` drive real TCP through `SelectableChannelManager`; zero raw sockets in the protocol core
 - **Authentication** -- pluggable Authenticator interface with token-based and user/password implementations
 - **JetStream** -- persistent streaming with streams, consumers, pull subscriptions, and acknowledgement
@@ -136,17 +136,19 @@ var client = clientService.getClient();
 ## Package Structure
 
 ```
-ssg.legoflow.messaging.nats/
-├── protocol/          -- Protocol codec: 12 operations, ConnectOptions, ServerInfo, NatsHeaders, NatsStatus
-├── client/            -- Client: connect, pub/sub, request/reply, inbox management, subscriptions (transport-injected)
-├── server/            -- Server: headless core, client connections, message routing, queue groups
-│   └── auth/          -- Authentication: Authenticator interface, token, user/pass
-├── subject/           -- Subject engine: Subject model, SubjectMatcher (wildcards), SubscriptionRegistry
-├── transport/         -- NatsTransport SPI: InMemoryNatsTransport (tests/demos), PipelineNatsTransport (production)
-├── service/           -- NatsService / NatsServerService: the only layer that owns (manager-managed) channels
-├── jetstream/         -- JetStream: streams, consumers, pull subscriptions, ack policies, stream store
-└── demo/              -- Demo applications and examples
+- ssg.legoflow.messaging.nats/
+    - protocol/ — Protocol codec: 12 operations, ConnectOptions, ServerInfo, NatsHeaders, NatsStatus
+    - client/ — Client: connect, pub/sub, request/reply, inbox management, subscriptions (transport-injected)
+    - server/ — Server: headless core, client connections, message routing, queue groups
+    - auth/ — Authentication: Authenticator interface, token, user/pass
+    - subject/ — Subject engine: Subject model, SubjectMatcher (wildcards), SubscriptionRegistry
+    - transport/ — ByteTransport implementations: InMemoryNatsTransport (tests/demos), PipelineNatsTransport (production)
+    - service/ — NatsService / NatsServerService: the only layer that owns (manager-managed) channels
+    - jetstream/ — JetStream: streams, consumers, pull subscriptions, ack policies, stream store
+    - cluster/ — Cluster bus: NatsClusterBus, NatsDistributedPubSub, NatsClusterHealthBus
 ```
+
+The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.nats.demo`).
 
 ## Demo Applications
 

@@ -174,10 +174,17 @@ public class StompBroker implements AutoCloseable {
                 }
             }
         } catch (Exception e) {
-            LOG.debug("Connection error for session {}: {}", sessionId, e.getMessage());
+            LOG.warn("STOMP connection error for session {}", sessionId, e);
         } finally {
             if (sessionId != null) {
                 cleanupSession(sessionId, !gracefulDisconnect);
+            }
+            // Close the transport on every exit path — including handler death
+            // before the session was established — so the peer observes EOF
+            // promptly instead of waiting on a dead connection.
+            try {
+                codec.getTransport().close();
+            } catch (Exception ignored) {
             }
         }
     }

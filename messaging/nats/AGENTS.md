@@ -1,6 +1,6 @@
 # messaging / nats — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -30,7 +30,11 @@ The `nats` module implements the NATS protocol (core pub/sub + JetStream persist
 | `server.auth` | Authentication: Authenticator interface, TokenAuthenticator, UserPassAuthenticator |
 | `subject` | Subject engine: Subject model, SubjectMatcher (wildcards `*` and `>`), SubscriptionRegistry |
 | `jetstream` | JetStream: streams, consumers, pull subscriptions, ack policies, retention, StreamStore |
-| `demo` | Demo applications: pub/sub, request/reply, queue groups, JetStream |
+| `cluster` | Cluster bus over NATS: `NatsClusterBus`, `NatsDistributedPubSub`, `NatsClusterHealthBus`, `NatsClusterConfig` |
+| `service` | `NatsService` / `NatsServerService` + channel handlers — the only layer that owns (manager-managed) channels |
+| `transport` | `InMemoryNatsTransport` + `PipelineNatsTransport` (`ByteTransport` implementations), `TransportStreams` stream adapter |
+
+Demo applications (pub/sub, request/reply, queue groups, JetStream, cluster bus) live in the top-level `demos` module, not in this module.
 
 ## NATS-Specific Coding Conventions
 
@@ -87,5 +91,5 @@ Key: Value\r\n
 - Queue group tests: round-robin distribution, member add/remove
 - Demo functional tests: PubSub, RequestReply, QueueGroup, JetStream
 - All tests use loopback transport (no external NATS server required)
-- Test count: 271
+- Test count: 346
 

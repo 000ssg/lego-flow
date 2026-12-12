@@ -1,0 +1,26 @@
+# Reference OpenSSH server for SSH interop work (see network/ssh/doc/plans/claude-fixes/WIP.md).
+# TEMPORARY: until the `interop-rest` CI group's compose file exists (doc/ci-groups.md),
+# the sshd service lives here. Port 2222 is a SHARED resource — only one SSH server
+# (this container OR local sshd) may bind it at a time. See WIP.md §port discipline.
+#
+# Usage:
+#   docker compose -f docker-compose.ssh.yml up -d --build
+#   docker compose -f docker-compose.ssh.yml ps
+#   docker compose -f docker-compose.ssh.yml down
+#
+# Login: legoflow / legoflow (password) or pubkey (add to /home/legoflow/.ssh/authorized_keys)
+
+services:
+  sshd:
+    image: interop-tests-sshd:latest
+    build:
+      context: .
+      dockerfile: docker/sshd/Dockerfile
+    container_name: sshd-interop
+    ports:
+      - "2222:22"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 22 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

@@ -1,10 +1,10 @@
 # Lego Flow GSSAPI
 
-![Java](https://img.shields.io/badge/Java-24%2B-blue)
-![Maven](https://img.shields.io/badge/Maven-3.9%2B-blue)
-![License](https://img.shields.io/badge/License-MIT-green)
-![Tests](https://img.shields.io/badge/Tests-105-brightgreen)
-![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-orange)
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-154-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 Shared GSS-API / Kerberos V5 / SPNEGO authentication module for the Lego Flow framework. Wraps the JDK's `org.ietf.jgss` and JAAS APIs behind simpler abstractions used by SSH (gssapi-with-mic) and HTTP (Negotiate/SPNEGO) modules.
 
@@ -82,7 +82,7 @@ GSSCredential cred = KerberosCredentialManager.getServiceCredential(subject, con
 
 ## Testing
 
-All 105 tests run without an actual KDC, verifying parameter validation, OID values, SPNEGO token format, and configuration building.
+All 154 tests run without an actual KDC, verifying parameter validation, OID values, SPNEGO token format, and configuration building.
 
 ```bash
 mvn test -pl auth/gssapi -am

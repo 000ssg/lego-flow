@@ -3,23 +3,21 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-157-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-228-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
-CoAP protocol module for the Lego Flow framework, providing constrained RESTful communication for IoT devices.
-
-## Overview
-
-This module implements CoAP (RFC 7252) and its key extensions, enabling Java applications to build servers and clients for constrained networks. The architecture layers REST semantics on top of a reliable UDP message transport:
+CoAP protocol module for the Lego Flow framework, providing constrained RESTful communication (RFC 7252) for IoT devices. The protocol core (`CoapClient` on the client side, `CoapServer` — resource registry, deduplication, observe — on the server side) is branch-agnostic at the MESSAGE level: only where the datagrams come from and go differs, so both the direct-socket branch and the DP/DF/service branch share one core:
 
 ```
 CoAP Client / Server (application layer)
-  → Resource Handlers (GET, PUT, POST, DELETE on URI paths)
-    → Observe Engine (RFC 7641: server-push notifications)
-      → Block Transfer (RFC 7959: Block1/Block2 for large payloads)
-        → Message Layer (CON/NON/ACK/RST, retransmission, dedup)
-          → UDP Transport (service module datagram channels)
+  -> Resource Handlers (GET, PUT, POST, DELETE on URI paths)
+    -> Observe (RFC 7641: observer registry, server-push notifications)
+      -> Blockwise Transfer (RFC 7959: Block1/Block2 for large payloads)
+        -> Message Layer (CON/NON/ACK/RST, retransmission, deduplication)
+          -> CoapDatagramSink (message seam: socket-channel send in the
+             socket branch, manager-driven UdpDataChannel.sendTo in the
+             DP/DF/service branch)
 ```
 
 ## Features
@@ -29,84 +27,117 @@ CoAP Client / Server (application layer)
 - **REST methods** — GET, PUT, POST, DELETE mapped to CoAP request/response codes
 - **Observe (RFC 7641)** — server-push notifications on resource state changes
 - **Blockwise transfer (RFC 7959)** — Block1 (request) and Block2 (response) for large payloads
-- **Resource discovery** — /.well-known/core endpoint with CoRE Link Format (RFC 6690)
-- **Content-Format** — negotiation for text/plain, application/json, application/cbor, application/xml
-- **Reliability** — retransmission with exponential backoff, message deduplication by Message ID
-- **Congestion control** — NSTART limiting, default ACK_TIMEOUT, ACK_RANDOM_FACTOR
-- **Dual API** — sync + async (CompletableFuture), procedural + functional styles
+- **Resource discovery** — /.well-known/core endpoint with CoRE Link Format (RFC 6690) + multicast probing
+- **Content-Format** — text/plain, application/link-format, xml, octet-stream, json, cbor
+- **Reliability** — CON retransmission with exponential backoff, server deduplication by source + Message ID
+- **Dual API** — sync + async (CompletableFuture) request variants
+- **DP/DF/service branch** — `CoapClientService` / `CoapServerService` on the service-manager `UdpDataChannel`, sharing the exact same `CoapClient` / `CoapServer` core as the socket branch (D-30: the service branch is the module default — client-side throughput is tied, server-side delta below the keep-both threshold; the socket branch is kept as the measured high-rate alternative, ~18–20% ahead in the hottest server runs)
 
 ## Quick Start
 
-### Create a CoAP server with resources
+### Start a server (socket branch)
 
 ```java
-var server = CoapServer.builder()
-    .port(5683)
-    .resource("/temperature", exchange -> {
-        exchange.respond(ResponseCode.CONTENT, "22.5",
-            ContentFormat.TEXT_PLAIN);
-    })
-    .resource("/led", exchange -> {
-        var payload = exchange.requestPayloadAsString();
-        setLed(payload);
-        exchange.respond(ResponseCode.CHANGED);
-    })
-    .build();
+var server = new CoapServer(CoapServerConfig.withPort(5683));
+
+var temperature = new CoapResource("temperature", "/temperature") {
+    @Override
+    public void handleGet(CoapExchange exchange) {
+        exchange.respond(CoapCode.CONTENT, readSensor().getBytes(), 0); // ct=0 text/plain
+    }
+};
+server.add(temperature);
 server.start();
+int port = server.getPort();
 ```
 
-### Send a GET request
+### Send a GET request (socket branch)
 
 ```java
-var client = CoapClient.builder()
-    .host("localhost").port(5683)
-    .build();
-var response = client.get("/temperature");
-System.out.println("Temperature: " + response.payloadAsString());
+var client = new CoapClient("127.0.0.1", port);   // RFC 7252 defaults: 2000 ms ACK, 4 retransmits
+CoapResponse response = client.get("/temperature");
+System.out.println(response.isSuccess() + " " + response.getPayloadString());
 ```
 
 ### Observe a resource for changes
 
 ```java
-client.observe("/temperature", notification ->
-    System.out.println("Updated: " + notification.payloadAsString()));
+ObserveRelation relation = client.observe("/temperature", notification ->
+    System.out.println("Updated: " + notification.getPayloadString()));
+// ... state change ... resource.notifyObservers() pushes to the observer ...
+client.cancelObserve(relation);
 ```
 
-### Blockwise transfer for large payloads
+### Service branch (DP/DF)
+
+The same core on the service-manager channel pipeline — no self-owned
+channel or receive vthread, manager-driven `UdpDataChannel`:
 
 ```java
-var firmware = loadFirmwareBytes();
-client.put("/firmware", firmware, ContentFormat.APPLICATION_OCTET_STREAM);
+// Server: the unstarted shared core is available from build time —
+// register resources BEFORE connect().
+var server = CoapServerService.builder(0)   // ephemeral port
+    .name("coap-server")
+    .build();
+server.server().add(temperature);           // the shared CoapServer core
+server.connect(ctx);
+int port = server.localPort();
+
+// Client: family-matched datagram channel driven by the manager's selector.
+var client = CoapClientService.builder("127.0.0.1", port)
+    .ackTimeout(2000)                        // RFC 7252 default
+    .maxRetransmit(4)                        // RFC 7252 default
+    .build();
+client.connect(ctx);
+CoapResponse response = client.client().get("/temperature");
 ```
+
+## Transport Branches
+
+Both branches share one core (`CoapClient` on the client side, `CoapServer` on the server side); only where the datagrams come from and go differs (D-30):
+
+| Branch | Client | Server | Datagram path |
+|--------|--------|--------|---------------|
+| Direct socket (measured high-rate alternative) | `CoapClient(config)` — own `DatagramChannel` + a dedicated receive vthread | `CoapServer` — own bound channel + a dedicated receive vthread + dedup-cleanup scheduler | Own-channel send (the `CoapDatagramSink` default) |
+| DP/DF/service (module default) | `CoapClientService` | `CoapServerService` | Manager-driven `UdpDataChannel` — `sendTo` as the sink, `onDatagram` dispatch from the channel handler (the family-matched client channel, D-13b) |
+
+The branch seam is the `CoapDatagramSink` functional interface (`send(ByteBuffer, SocketAddress)`): the socket branch passes its own channel, the service branch passes `UdpDataChannel::sendTo`. `CoapServer.setResponseSink(...)` redirects replies, observe notifications, and separate-response flushes; `CoapClient(config, sink)` + `CoapClient.onDatagram(ByteBuffer)` are the client-side pair. The `CoapServer` core is reused UNSTARTED by the service branch — no self-owned channel or receive vthread (`startDedupMaintenance()` instead of `start()`'s channel open).
+
+**Bounded failure**: the client request path is bounded in both branches — `pending-future get(ackTimeout)` + CON retransmit with exponential backoff; a silent server fails the request after the retransmit budget (≈ `ackTimeout × (1 + 2 + … + 2^maxRetransmit)`), it never hangs.
+
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-30).
 
 ## Package Structure
 
 ```
-ssg.legoflow.coap/
-├── server/            — CoAP server: resource registry, request dispatch, response building
-├── client/            — CoAP client: request construction, response handling, observe management
-├── message/           — Message model: CON/NON/ACK/RST types, options, codes, Message ID
-├── resource/          — Resource abstraction: URI paths, handlers, content format negotiation
-├── observe/           — Observe engine (RFC 7641): observer registry, notification delivery
-├── block/             — Blockwise transfer (RFC 7959): Block1/Block2 assembly, size negotiation
-├── discovery/         — Resource discovery: /.well-known/core, CoRE Link Format (RFC 6690)
-├── reliability/       — Retransmission, deduplication, congestion control
-└── demo/              — Demo applications and examples
+- ssg.legoflow.coap/
+    - protocol/ — Message model: CoapMessage, CoapType (CON/NON/ACK/RST),
+        CoapCode (methods + response codes), CoapVersion, CoapOption,
+        CoapOptionRegistry, ContentFormat
+    - codec/ — CoapCodec (message encode/decode), CoapOptionCodec (delta encoding)
+    - server/ — CoapServer (resource registry, deduplication, observe
+        register/deregister, separate responses, multicast; the
+        CoapDatagramSink seam), CoapServerConfig
+    - client/ — CoapClient (request construction, CON retransmit, observe
+        dispatch; the sink seam), CoapClientConfig, CoapResponse,
+        CoapObserveHandler
+    - resource/ — CoapResource (URI path, handlers), CoapExchange,
+        ResourceAttributes, WellKnownCoreResource, LinkFormatParser
+    - observe/ — ObserveRegistry (RFC 7641 observer registry + notification
+        delivery), ObserveRelation
+    - block/ — BlockOption (SZX/M-flag encoding), BlockTransfer (assembly)
+    - discovery/ — CoapDiscovery (multicast probe, non-blocking + selector),
+        LinkFormatEntry
+    - transport/ — CoapDatagramSink (the branch seam)
+    - client.service/ — CoapClientService + CoapClientChannelHandler
+    - server.service/ — CoapServerService + CoapServerChannelHandler
 ```
-
-## Demo Applications
-
-1. **SimpleServerDemo** — CoAP server with temperature and LED resources
-2. **ClientRequestDemo** — Client GET/PUT/POST/DELETE requests with various content formats
-3. **ObserveDemo** — Observe a resource and receive push notifications on changes
-4. **BlockTransferDemo** — Large payload transfer using blockwise options
-5. **DiscoveryDemo** — Resource discovery via /.well-known/core and link parsing
 
 ## Dependencies
 
 This module depends on:
 - `lego-flow-blocks` — DP/DF data processing primitives
-- `lego-flow-service` — UDP transport (UdpDataChannel), lifecycle management, virtual threads
+- `lego-flow-service` — UDP transport (`UdpDataChannel`), lifecycle management, virtual threads
 
 ---
 

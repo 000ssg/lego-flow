@@ -47,14 +47,35 @@ public class SsdpService implements Closeable {
     private static final Logger LOG = LoggerFactory.getLogger(SsdpService.class);
     private static final int RECEIVE_BUFFER_SIZE = 4096;
 
-    private final DatagramChannel multicastChannel;
+    /**
+     * A device identity this core represents: the LOCATION/NT/USN/SERVER
+     * it advertises in NOTIFY messages and answers for in M-SEARCH
+     * responses (UDA §1.5.2 — a device MUST answer matching searches).
+     *
+     * @param location the device description URL
+     * @param nt       the notification type (e.g. {@code upnp:rootdevice})
+     * @param usn      the unique service name
+     * @param server   the SERVER identification string
+     * @param maxAge   the CACHE-CONTROL max-age in seconds
+     * @since 0.2.0
+     */
+    public record DeviceIdentity(String location, String nt, String usn, String server, int maxAge) {
+    }
+
+    /** The socket-branch channel; null in managed (service-branch) cores. Set once by the branch constructor. */
+    private DatagramChannel multicastChannel;
     private final NetworkInterface networkInterface;
     private final List<SsdpListener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, CachedDevice> deviceCache = new ConcurrentHashMap<>();
+    private final Map<String, DeviceIdentity> identities = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final ScheduledExecutorService scheduler;
     private final int multicastTtl;
     private final ServiceGroup serviceGroup;
+    /** Managed (service-branch) mode: no self-owned channel or receive vthread. */
+    private boolean managed = false;
+    /** The transport-branch seam — where outgoing datagrams go. */
+    private volatile SsdpDatagramSink sendSink;
     private volatile ScheduledFuture<?> expiryTask;
     private volatile Thread receiveThread;
 
@@ -107,27 +128,27 @@ public class SsdpService implements Closeable {
      * @since 0.1.0
      */
     public SsdpService(NetworkInterface networkInterface, int multicastTtl) throws IOException {
+        this(networkInterface, multicastTtl, false);
+        this.multicastChannel = openMulticastChannel(networkInterface, multicastTtl);
+        this.sendSink = this.multicastChannel::send; // socket-branch default
+    }
+
+    /**
+     * Sole field-initializing constructor: {@code managed} selects the
+     * transport-branch mode (false = the socket branch opens the channel
+     * in the public constructors; true = the service branch drives a
+     * manager-owned channel and the field stays null).
+     */
+    private SsdpService(NetworkInterface networkInterface, int multicastTtl, boolean managed) {
         this.networkInterface = Objects.requireNonNull(networkInterface, "networkInterface must not be null");
         if (multicastTtl < 1 || multicastTtl > 255) {
             throw new IllegalArgumentException("multicastTtl must be between 1 and 255: " + multicastTtl);
         }
         this.multicastTtl = multicastTtl;
-
-        this.multicastChannel = DatagramChannel.open(StandardProtocolFamily.INET)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true)
-                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_TTL, multicastTtl)
-                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
-                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, networkInterface);
-        this.multicastChannel.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
-        this.multicastChannel.join(SsdpConstants.getMulticastAddress(), networkInterface);
-
+        this.managed = managed;
+        this.multicastChannel = null;
         this.serviceGroup = null;
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            var t = Thread.ofVirtual().unstarted(r);
-            t.setName("ssdp-scheduler");
-            return t;
-        });
+        this.scheduler = newScheduler();
     }
 
     /**
@@ -144,12 +165,77 @@ public class SsdpService implements Closeable {
         this.multicastChannel = Objects.requireNonNull(multicastChannel, "multicastChannel must not be null");
         this.networkInterface = Objects.requireNonNull(networkInterface, "networkInterface must not be null");
         this.multicastTtl = DEFAULT_MULTICAST_TTL;
+        this.sendSink = this.multicastChannel::send; // socket-branch default
         this.serviceGroup = null;
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        this.scheduler = newScheduler();
+    }
+
+    /**
+     * Creates an UNSTARTED core for the DP/DF/service branch (enforce_dpdf
+     * Phase 15): no self-owned channel, no receive vthread — datagrams
+     * arrive through the channel-manager-driven {@code MulticastDataChannel}
+     * (the {@link SsdpChannelHandler} pipeline handler feeds
+     * {@link #processMessage}) and leave through the sink installed with
+     * {@link #setSendSink} (the branch wires {@code UdpDataChannel::sendTo}
+     * in {@code connect()}). The cache-expiry maintenance starts with
+     * {@link #startMaintenance()} in place of {@link #start()}'s channel
+     * open — the WIP D-30 unstarted-core shape (one core, two datagram
+     * paths).
+     *
+     * @param networkInterface the interface this core represents (multicast
+     *                         configuration identity; the branch opens and
+     *                         joins the channel)
+     * @param multicastTtl     the multicast Time-To-Live (1-255)
+     * @throws NullPointerException     if {@code networkInterface} is {@code null}
+     * @throws IllegalArgumentException if {@code multicastTtl} is out of range
+     * @since 0.2.0
+     */
+    public static SsdpService forManagedChannel(NetworkInterface networkInterface, int multicastTtl) {
+        Objects.requireNonNull(networkInterface, "networkInterface must not be null");
+        if (multicastTtl < 1 || multicastTtl > 255) {
+            throw new IllegalArgumentException("multicastTtl must be between 1 and 255: " + multicastTtl);
+        }
+        return new SsdpService(networkInterface, multicastTtl, true);
+    }
+
+    /**
+     * Creates a new {@code SsdpService} using the specified network interface
+     * with the default multicast TTL of 4.
+     *
+     * <p>Convenience for the managed (service-branch) core with the default
+     * TTL. See {@link #forManagedChannel(NetworkInterface, int)}.
+     *
+     * @param networkInterface the network interface for multicast communication
+     * @throws NullPointerException if {@code networkInterface} is {@code null}
+     * @since 0.2.0
+     */
+    public static SsdpService forManagedChannel(NetworkInterface networkInterface) {
+        return forManagedChannel(networkInterface, DEFAULT_MULTICAST_TTL);
+    }
+
+    private static ScheduledExecutorService newScheduler() {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
             var t = Thread.ofVirtual().unstarted(r);
             t.setName("ssdp-scheduler");
             return t;
         });
+    }
+
+    /**
+     * Opens and binds the SSDP multicast channel on the given interface
+     * (fixed 239.255.255.250:1900, SO_REUSEADDR+SO_REUSEPORT, loopback
+     * enabled — local discovery depends on it).
+     */
+    private static DatagramChannel openMulticastChannel(NetworkInterface iface, int ttl) throws IOException {
+        var channel = DatagramChannel.open(StandardProtocolFamily.INET)
+                .setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true)
+                .setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true)
+                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_TTL, ttl)
+                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
+                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, iface);
+        channel.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
+        channel.join(SsdpConstants.getMulticastAddress(), iface);
+        return channel;
     }
 
     /**
@@ -196,20 +282,9 @@ public class SsdpService implements Closeable {
         }
         this.multicastTtl = multicastTtl;
 
-        this.multicastChannel = DatagramChannel.open(StandardProtocolFamily.INET)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true)
-                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_TTL, multicastTtl)
-                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
-                .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, networkInterface);
-        this.multicastChannel.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
-        this.multicastChannel.join(SsdpConstants.getMulticastAddress(), networkInterface);
-
-        this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-            var t = Thread.ofVirtual().unstarted(r);
-            t.setName("ssdp-scheduler");
-            return t;
-        });
+        this.multicastChannel = openMulticastChannel(networkInterface, multicastTtl);
+        this.sendSink = this.multicastChannel::send; // socket-branch default
+        this.scheduler = newScheduler();
     }
 
     /**
@@ -239,6 +314,11 @@ public class SsdpService implements Closeable {
      * @since 0.1.0
      */
     public void start() {
+        if (managed) {
+            throw new IllegalStateException(
+                    "Managed (service-branch) core: the channel is manager-driven — "
+                            + "the branch wires the sink in connect() and runs startMaintenance()");
+        }
         if (running.compareAndSet(false, true)) {
             if (serviceGroup != null) {
                 // Register with ServiceGroup — no blocking receive thread needed
@@ -262,6 +342,70 @@ public class SsdpService implements Closeable {
             }
             expiryTask = scheduler.scheduleAtFixedRate(this::purgeExpiredDevices, 30, 30, TimeUnit.SECONDS);
         }
+    }
+
+    /**
+     * Starts ONLY the protocol maintenance (the max-age cache purge) — the
+     * managed (service-branch) half of {@link #start()}: no channel open,
+     * no receive vthread (the manager-driven channel feeds
+     * {@link #processMessage} through the pipeline handler).
+     *
+     * @since 0.2.0
+     */
+    public void startMaintenance() {
+        if (running.compareAndSet(false, true)) {
+            expiryTask = scheduler.scheduleAtFixedRate(this::purgeExpiredDevices, 30, 30, TimeUnit.SECONDS);
+            LOG.info("SSDP maintenance started (managed core, interface {})",
+                    networkInterface != null ? networkInterface.getName() : "?");
+        }
+    }
+
+    /**
+     * Installs the transport-branch seam: where outgoing datagrams go.
+     * The socket-branch constructors default to the core's own channel;
+     * the service branch passes the manager-driven channel
+     * ({@code UdpDataChannel::sendTo}).
+     *
+     * @param sink the datagram sink; must not be {@code null}
+     * @throws NullPointerException if {@code sink} is {@code null}
+     * @since 0.2.0
+     */
+    public void setSendSink(SsdpDatagramSink sink) {
+        this.sendSink = Objects.requireNonNull(sink, "sink must not be null");
+    }
+
+    /**
+     * Registers a device identity this core represents: advertised in
+     * {@link #advertise} and answered for in M-SEARCH responses
+     * (UDA §1.5.2 — a device MUST answer matching searches; before this
+     * the core logged M-SEARCH devices and answered nothing).
+     *
+     * @param identity the device identity to register
+     * @throws NullPointerException if {@code identity} is {@code null}
+     * @since 0.2.0
+     */
+    public void registerDevice(DeviceIdentity identity) {
+        identities.put(Objects.requireNonNull(identity, "identity must not be null").usn(), identity);
+    }
+
+    /**
+     * Unregisters a previously registered device identity.
+     *
+     * @param usn the USN to unregister
+     * @since 0.2.0
+     */
+    public void unregisterDevice(String usn) {
+        identities.remove(usn);
+    }
+
+    /**
+     * Returns an unmodifiable snapshot of the registered device identities.
+     *
+     * @return the registered identities
+     * @since 0.2.0
+     */
+    public List<DeviceIdentity> registeredDevices() {
+        return List.copyOf(identities.values());
     }
 
     /**
@@ -456,8 +600,11 @@ public class SsdpService implements Closeable {
     public void close() throws IOException {
         stop();
         scheduler.shutdownNow();
-        multicastChannel.close();
+        if (multicastChannel != null) {
+            multicastChannel.close();
+        }
         deviceCache.clear();
+        identities.clear();
         LOG.info("SSDP service closed");
     }
 
@@ -474,9 +621,15 @@ public class SsdpService implements Closeable {
      * @throws IOException if sending fails
      */
     void sendMessage(SsdpMessage message, SocketAddress target) throws IOException {
+        var sink = sendSink;
+        if (sink == null) {
+            throw new IllegalStateException(
+                    "No send sink installed — the service branch wires "
+                            + "UdpDataChannel::sendTo in connect() (setSendSink)");
+        }
         var data = message.serialize().getBytes(StandardCharsets.UTF_8);
         try {
-            multicastChannel.send(ByteBuffer.wrap(data), target);
+            sink.send(ByteBuffer.wrap(data), target);
         } catch (java.net.NoRouteToHostException e) {
             LOG.error("Cannot send multicast to {} on interface {}: {}. "
                             + "A VPN may have captured the multicast route (224.0.0.0/4). "
@@ -496,8 +649,46 @@ public class SsdpService implements Closeable {
             case NOTIFY_ALIVE, NOTIFY_UPDATE -> handleAlive(message);
             case NOTIFY_BYEBYE -> handleByebye(message);
             case M_SEARCH_RESPONSE -> handleSearchResponse(message);
-            case M_SEARCH -> LOG.trace("Received M-SEARCH from {}", message.source());
+            case M_SEARCH -> {
+                LOG.trace("Received M-SEARCH from {}", message.source());
+                notifyListeners(new SsdpEvent.SearchReceived(message));
+                respondToSearch(message);
+            }
         }
+    }
+
+    /**
+     * Answers a matching M-SEARCH with a 200 OK to the request source
+     * (UDA §1.5.2 — the device's search-response duty; matches when the
+     * ST is {@code ssdp:all} or equals a registered identity's NT/USN).
+     * A core with no registered identities answers nothing.
+     */
+    private void respondToSearch(SsdpMessage search) {
+        if (search.source() == null || identities.isEmpty()) {
+            return;
+        }
+        var st = search.searchTarget().orElse(null);
+        if (st == null) {
+            return;
+        }
+        for (var identity : identities.values()) {
+            if (matchesSearchTarget(st, identity)) {
+                try {
+                    var response = SsdpMessage.searchResponse(
+                            identity.location(), st, identity.usn(), identity.server(), identity.maxAge());
+                    sendMessage(response, search.source());
+                    LOG.debug("Answered M-SEARCH (ST={}) for USN={}", st, identity.usn());
+                } catch (IOException e) {
+                    LOG.warn("Failed to answer M-SEARCH from {}", search.source(), e);
+                }
+            }
+        }
+    }
+
+    private static boolean matchesSearchTarget(String st, DeviceIdentity identity) {
+        return "ssdp:all".equalsIgnoreCase(st)
+                || st.equalsIgnoreCase(identity.nt())
+                || st.equalsIgnoreCase(identity.usn());
     }
 
     private void handleAlive(SsdpMessage message) {

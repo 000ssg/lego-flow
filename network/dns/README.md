@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-25-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-519-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 DNS protocol module for the Lego Flow framework, providing a complete Domain Name System implementation with authoritative server, resolvers, and client.
@@ -36,6 +36,7 @@ DNS Server (authoritative query handling)
 - **Stub resolver** -- forwarding queries to upstream with TTL-based caching
 - **Recursive resolver** -- iterative resolution from root hints, follows NS referrals, glue record extraction
 - **DNS client** -- UDP-first with TCP fallback on truncation, sync + async (CompletableFuture)
+- **DP/DF/service branch** -- `DnsClientService` + `DnsServerService`: manager-driven datagram/TCP channels over the same protocol core as the socket branch (transport-branch A/B decision in `doc/plans/enforce_dpdf/WIP.md`)
 - **High-level lookup** -- resolveA, resolveAAAA, lookupMx, lookupSrv, lookupTxt, reverseLookup (PTR)
 - **DNS-over-HTTPS** (RFC 8484) -- POST (binary) and GET (base64url) methods via java.net.http
 - **DNS-over-TLS** (RFC 7858) -- TLS on port 853 with configurable SSLContext
@@ -105,22 +106,24 @@ DnsMessage response = doh.send(DnsMessage.query("example.com", RecordType.A));
 ## Package Structure
 
 ```
-ssg.legoflow.network.dns/
-├── protocol/          -- Wire format: DnsMessage, DnsHeader, DnsName, DnsCodec, DnsRecord,
+- ssg.legoflow.network.dns/
+    - protocol/ — Wire format: DnsMessage, DnsHeader, DnsName, DnsCodec, DnsRecord,
 |                         DnsQuestion, RecordType, RecordClass, OpCode, ResponseCode
-├── rdata/             -- Typed RDATA: sealed RData interface + 19 record type implementations
-│   └── dnssec/        -- DNSSEC utilities: DnssecValidator, TypeBitMaps
-├── server/            -- DNS server: DnsServer (UDP+TCP), DnsHandler, AuthoritativeZone, ZoneFile
-├── resolver/          -- Resolvers: DnsResolver interface, StubResolver, RecursiveResolver, DnsCache
-├── client/            -- Client: DnsClient (UDP+TCP, sync+async), DnsLookup (high-level convenience)
-├── transport/         -- Transports: UdpTransport, TcpTransport, DohTransport, DotTransport
-└── demo/              -- Demo applications: DnsServerDemo, ZoneManagementDemo
+    - rdata/ — Typed RDATA: sealed RData interface + 19 record type implementations
+    - dnssec/ — DNSSEC utilities: DnssecValidator, TypeBitMaps
+    - server/ — DNS server: DnsServer (UDP+TCP), DnsHandler, AuthoritativeZone, ZoneFile
+    - resolver/ — Resolvers: DnsResolver interface, StubResolver, RecursiveResolver, DnsCache
+    - client/ — Client: DnsClient (UDP+TCP, sync+async), DnsLookup (high-level convenience)
+    - transport/ — Transports: UdpTransport, TcpTransport, DohTransport, DotTransport
 ```
 
 ## Demo Applications
 
-1. **DnsServerDemo** -- Creates an authoritative server with example.com zone, adds various record types (A, AAAA, NS, MX, TXT, SRV, CNAME), and resolves queries against it
-2. **ZoneManagementDemo** -- Parses a BIND-format zone file, queries the zone for A, MX, and nonexistent records (NXDOMAIN)
+The demo applications live in the top-level `demos` module (`ssg.legoflow.network.dns.demo`):
+
+1. **DemoDnsAll** — Full feature tour (query types, zone management, DNSSEC, transports)
+2. **DnsServerDemo** -- Creates an authoritative server with example.com zone, adds various record types (A, AAAA, NS, MX, TXT, SRV, CNAME), and resolves queries against it
+3. **ZoneManagementDemo** -- Parses a BIND-format zone file, queries the zone for A, MX, and nonexistent records (NXDOMAIN)
 
 ## Dependencies
 
@@ -136,4 +139,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

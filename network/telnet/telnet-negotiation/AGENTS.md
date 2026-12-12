@@ -1,6 +1,6 @@
 # network / telnet / negotiation — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -33,4 +33,4 @@ OFF → OFF_DEF (tentative OFF → ON) → ON_DEF (tentative ON → OFF) → ON
 - Test negotiator default behavior
 - Test TTYPE, NAWS, Speed handlers
 
-Total tests: ~21
+Test count: 104 (9 test files)

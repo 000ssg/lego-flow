@@ -3,9 +3,9 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-204-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-356-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 MySQL wire protocol module for the Lego Flow framework, providing both client and server implementations of the MySQL client/server protocol.
 
@@ -46,6 +46,7 @@ MySQL Client / Server (application layer)
 - **Connection Attributes** — client metadata sent during handshake (client name, OS, PID)
 - **Error Handling** — structured ERR packets with MySQL error codes and SQLSTATE values
 - **Character Sets** — charset/collation ID mapping (utf8mb4, latin1, binary, etc.)
+- **DP/DF/service branch** — `MysqlClientService` / `MysqlServerService` on the service-manager `DataChannel` pipeline, sharing the exact same `MysqlConnection` / `MysqlClient` / `ClientSession` core as the socket branch (D-25: keep both — the socket branch is the measured high-rate alternative, ≈1.55× client / ≈1.52× server on the OLTP-polling workload)
 
 ## Quick Start
 
@@ -104,20 +105,59 @@ try (var client = MysqlClient.connect("localhost", 3306, "root", "pass", null)) 
 }
 ```
 
+### Service branch (DP/DF/service)
+
+```java
+// Server on the service manager — no self-owned acceptor loop
+var server = MysqlServerService.builder("0.0.0.0", 3306)
+        .name("mysql-server")
+        .build();
+server.server().createDatabase("testdb");
+server.server().addUser("root", "password123");
+server.connect(ctx);
+
+// Client on the service manager — the full MysqlClient surface
+var client = MysqlClientService.builder("127.0.0.1", server.localPort())
+        .username("root").password("password123").database("testdb")
+        .name("mysql-client")
+        .connectTimeout(5000)
+        .readTimeout(60_000)
+        .build();
+client.connect(ctx);
+var result = client.client().query("SELECT * FROM users");
+```
+
+## Transport Branches
+
+Both branches share one core; only the byte path differs (D-25):
+
+| Branch | Client | Server | Byte path |
+|--------|--------|--------|-----------|
+| Direct socket (high-rate) | `MysqlClient.connect` (blocking `SocketChannel`) | `MysqlServer` (own acceptor + virtual thread per session) | `SocketChannel` wrapped in `MysqlTransport`, blocking stream reads |
+| DP/DF/service (unified default) | `MysqlClientService` | `MysqlServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelineMysqlTransport` → the same shared core (the manager's selector drives the channel; per-client `ClientSession` on a virtual thread) |
+
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-25).
+
 ## Package Structure
 
 ```
-ssg.legoflow.database.mysql/
-├── protocol/          — Wire protocol: MysqlPacket framing, MysqlCodec, HandshakeV10,
-│                        OkPacket, ErrPacket, EofPacket, LengthEncodedInt/String,
-│                        CapabilityFlags, StatusFlags, ColumnType
-├── server/            — Server: MysqlServer, ClientSession, QueryExecutor,
-│                        InMemoryDatabase, ResultSetWriter, PreparedStatement, ColumnDefinition
-├── client/            — Client: MysqlClient, MysqlConnection, MysqlStatement,
-│                        MysqlPreparedStatement, MysqlResult, ConnectionAttributes
-├── auth/              — Authentication: AuthPlugin, MysqlNativePassword, CachingSha2Password,
-│                        AuthSwitchRequest
-└── common/            — Shared: Charset, MysqlError
+- ssg.legoflow.database.mysql/
+    - protocol/ — Wire protocol: MysqlPacket framing, MysqlCodec, HandshakeV10,
+        OkPacket, ErrPacket, EofPacket, LengthEncodedInt/String,
+        CapabilityFlags, StatusFlags, ColumnType
+    - server/ — Server: MysqlServer, ClientSession, QueryExecutor,
+        InMemoryDatabase, ResultSetWriter, PreparedStatement, ColumnDefinition
+    - client/ — Client: MysqlClient, MysqlConnection, MysqlStatement,
+        MysqlPreparedStatement, MysqlResult, ConnectionAttributes
+    - client/service/ — MysqlClientService + MysqlClientChannelHandler (service branch)
+    - server/ — Server: MysqlServer, ClientSession, QueryExecutor,
+        InMemoryDatabase, ResultSetWriter, PreparedStatement, ColumnDefinition,
+        MysqlServerService + MysqlServerChannelHandler (service branch)
+    - transport/ — MysqlTransport SPI, PipelineMysqlTransport, InMemoryMysqlTransport,
+        MysqlTransportStreamAdapter
+    - auth/ — Authentication: AuthPlugin, MysqlNativePassword, CachingSha2Password,
+        AuthSwitchRequest
+    - common/ — Shared: Charset, MysqlError
 ```
 
 ## Dependencies
@@ -133,4 +173,4 @@ This module depends on:
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

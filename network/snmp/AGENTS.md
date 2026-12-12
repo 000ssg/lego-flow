@@ -1,6 +1,6 @@
 # network / snmp — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -11,8 +11,12 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 
 ## Key Interfaces
 
-- `SnmpAgent` -- agent (server) with UDP listener, MIB tree, request processing (GET/GETNEXT/GETBULK/SET), trap/inform sender
-- `SnmpManager` -- manager (client) with GET/GETNEXT/GETBULK/SET operations, trap/inform listener, retransmission
+- `SnmpRequestProcessor` -- transport-agnostic agent core: `processRequest(SnmpPdu)` (GET/GETNEXT/GETBULK/SET/INFORM), `buildResponse` (envelope echo + engineId), `buildTrapV2`/`buildInform`, LongAdder stats -- shared by both transport branches
+- `SnmpMessageExchange` -- static manager core: `buildRequest` (scoped PDU + security params) and `decodeResponse` (Response validation) -- shared by both transport branches
+- `SnmpAgent` -- agent (server), direct-socket branch: UDP listener, MIB tree, trap/inform sender (delegates to `SnmpRequestProcessor`)
+- `SnmpManager` -- manager (client), direct-socket branch: GET/GETNEXT/GETBULK/SET, trap/inform listener, retransmission (builds/decodes via `SnmpMessageExchange`)
+- `SnmpAgentService` -- DP/DF/service branch agent: owner-bound `UdpDataChannel`, answers datagrams through the manager's processing pool
+- `SnmpManagerService` -- DP/DF/service branch manager: family-matched wildcard-ephemeral `UdpDataChannel`, in-flight map msgId -> future, trap listener on the auxiliary channel slot
 - `SnmpCodec` -- stateless BER codec for SNMPv3 messages, PDUs, VarBinds, USM security parameters
 - `SnmpPdu` -- sealed interface with 7 PDU types: GetRequest, GetNextRequest, Response, SetRequest, GetBulkRequest, InformRequest, TrapV2
 - `SnmpValue` -- sealed interface with 12 SMIv2 data types: Integer32, Counter32, Counter64, Gauge32, TimeTicks, OctetString, Oid, IpAddress, Opaque, Null, NoSuchObject, NoSuchInstance, EndOfMibView
@@ -26,8 +30,10 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 |---------|---------|
 | `protocol` | Message format: SnmpMessage (v3 wrapper), ScopedPdu, SnmpPdu (7 types), VarBind/VarBindList, SnmpValue (12 types), SnmpCodec (BER), SecurityLevel, UsmSecurityParameters, SnmpOids (well-known OIDs) |
 | `security` | USM and VACM: UsmEngine (auth+priv), UsmUser (credentials), UsmKeyUtils (password-to-key, key localization), AuthProtocol (HMAC-MD5-96, HMAC-SHA-96), PrivProtocol (DES-CBC, AES-128-CFB), VacmAccessControl (RFC 3415) |
-| `server` | Agent: SnmpAgent (UDP listener, request dispatcher, trap/inform sender), MibTree (sorted OID-value store with GETNEXT/GETBULK/subtree support) |
-| `client` | Manager: SnmpManager (GET/GETNEXT/GETBULK/SET, retransmission with timeout, trap/inform listener) |
+| `server` | Agent core: SnmpRequestProcessor (transport-agnostic request processing, response/notification building), MibTree (sorted OID-value store with GETNEXT/GETBULK/subtree support), SnmpAgent (direct-socket branch) |
+| `server.service` | DP/DF/service branch: SnmpAgentService, SnmpAgentChannelHandler |
+| `client` | Manager core: SnmpMessageExchange (request building + response decoding), SnmpManager (direct-socket branch, retransmission with timeout, trap/inform listener) |
+| `client.service` | DP/DF/service branch: SnmpManagerService, SnmpManagerServiceHandler |
 
 ## SNMP-Specific Coding Conventions
 
@@ -62,6 +68,39 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 - Supports exact get, lexicographic getNext (higherEntry), getCeiling, subtree queries
 - ObjectIdentifier implements Comparable for natural OID ordering
 
+### Transport Branches (D-22: keep both)
+- **One core, two byte paths** -- socket branch (`SnmpAgent` + `SnmpManager`)
+  and service branch (`SnmpAgentService` + `SnmpManagerService`) run the same
+  `SnmpRequestProcessor` / `SnmpMessageExchange` / `SnmpCodec` logic; only the
+  byte source/sink differs. Never re-introduce a protocol-core fork per
+  branch.
+- **Why both survive** -- synchronous UDP request/response: the socket
+  branch has zero thread hops (blocking `receive` with `SO_TIMEOUT` on the
+  manager side, per-datagram virtual thread on the agent side) and sustained
+  ~2.2x (manager) / ~1.5x (agent) throughput over the service branch in
+  every run of every metric (WIP.md D-22 + snmp measurement table). The
+  service branch is the unified default (manager-driven lifecycle, bounded
+  failure, capability parity); the socket branch is the measured
+  high-rate alternative.
+- **Bounded service-branch round trip** -- `SnmpManagerService` parks on
+  `future.get(timeoutMs)`, woken by the processing-pool `onDatagram`
+  dispatch (D-9). Do not "simplify" it to a blocking
+  `receiveDatagram()` + `SO_TIMEOUT`: on JDK 25 / Darwin 25.6
+  blocking-mode NIO UDP receive ignores `SO_TIMEOUT` (WIP.md D-13a). The
+  socket branch's classic `DatagramSocket.setSoTimeout` is unaffected.
+- **Family-matched UDP channels** (D-13b) -- `SnmpManagerService` opens
+  its `UdpDataChannel` in the family of the resolved target
+  (`INET6` for Inet6 targets, else `INET`).
+- **Trap listener = auxiliary channel slot** -- `SnmpManagerService`
+  registers the trap `UdpDataChannel` with `registerAuxiliaryChannel`;
+  `SnmpManagerServiceHandler` routes `onDatagram` by channel identity
+  (`service.isTrapChannel(channel)`); teardown unregisters the auxiliary
+  BEFORE the primary (the primary unregister removes the shared pipeline
+  entry).
+- **Stray datagrams are never accepted** -- the service manager completes
+  the in-flight future only on a `msgId` match, mirroring the socket
+  branch's ID-match discipline; undecodable datagrams are dropped (parity).
+
 ## Testing Practices
 
 - Unit tests for BER codec: encode -> decode round-trip for all 7 PDU types and all value types
@@ -71,6 +110,9 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 - VACM tests: security-to-group mapping, access table lookups, view inclusion/exclusion with masks
 - MibTree tests: get, getNext, getCeiling, subtree, put, remove, clear, boundary conditions
 - Agent tests: processRequest for GET/GETNEXT/GETBULK/SET/INFORM, noSuchObject, endOfMibView
+- L2 core tests: `SnmpRequestProcessorTest` -- transport-agnostic core incl. the byte-level loop both branches run (request bytes -> decode -> process -> wrap -> encode -> decode through `SnmpCodec`)
 - Integration tests: SnmpManager + SnmpAgent over loopback UDP (GET, GETNEXT, GETBULK, SET)
+- Service-branch E2E: `SnmpServiceBranchE2ETest` -- service manager <-> service agent over loopback UDP, full operation surface, trap delivery to the auxiliary listener channel, bounded failure on a non-responding agent
+- Transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) -- A/B evidence harness for the keep-both decision (WIP.md D-22), rerunnable
 - All tests use loopback transport (no external SNMP agent required)
-- Test count: 113
+- Test count: 325 (27 test files)

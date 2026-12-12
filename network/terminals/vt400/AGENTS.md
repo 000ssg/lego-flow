@@ -1,6 +1,6 @@
 # network / terminals / vt400 — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -16,4 +16,4 @@ VT400 terminal emulator. Extends VT200 with extended SGR codes and 2-window supp
 - Test window selection
 - Test extended SGR codes
 
-Total tests: 6
+Total tests: 40

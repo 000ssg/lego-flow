@@ -52,8 +52,7 @@ public final class EcdhSha2Nistp521 implements KexAlgorithm {
             ka.init(keyPair.getPrivate());
             ka.doPhase(remotePub, true);
             byte[] secret = ka.generateSecret();
-            // Return raw big-endian bytes for use in exchange hash.
-            // computeExchangeHash wraps with writeBinary → correct mpint [4-len][raw-bytes]
+            // [FREEZE-F4] Return minimal big-endian bytes (OpenSSH bignum2 K).
             BigInteger K = new BigInteger(1, secret);
             byte[] rawBytes = K.toByteArray();
             if (rawBytes.length > 0 && rawBytes[0] == 0) {
@@ -74,29 +73,40 @@ public final class EcdhSha2Nistp521 implements KexAlgorithm {
             byte[] hostKey, byte[] e, byte[] f, byte[] sharedSecret) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-512");
-            ByteBuffer buf = ByteBuffer.allocate(
-                    4 + clientVersion.length() + 4 + serverVersion.length()
-                    + 4 + clientKexInit.length + 4 + serverKexInit.length
-                    + 4 + hostKey.length + 4 + e.length + 4 + f.length + 4 + sharedSecret.length + 256);
-            writeBuf(buf, clientVersion.getBytes(StandardCharsets.UTF_8));
-            writeBuf(buf, serverVersion.getBytes(StandardCharsets.UTF_8));
-            writeBuf(buf, clientKexInit);
-            writeBuf(buf, serverKexInit);
-            writeBuf(buf, hostKey);
-            writeBuf(buf, e);
-            writeBuf(buf, f);
-            writeBuf(buf, sharedSecret);
-            buf.flip();
-            byte[] data = new byte[buf.remaining()];
-            buf.get(data);
-            return digest.digest(data);
+            // [FREEZE-F4] H per OpenSSH kex_gen_hash (kexgen.c, identical in
+            // 8.7/8.9/master), verified against a captured OpenSSH 8.9p1
+            // server signature (doc/plans/claude-fixes/WIP.md):
+            // string(V_C) || string(V_S) || string(I_C) || string(I_S) || string(K_S)
+            // || string(Q_C) || string(Q_S) || mpint(K)
+            // I_C/I_S are full KEXINIT messages (type byte + payload, no packet
+            // padding). mpint(K) = [4-byte length][big-endian K, 0x00 pad if MSB
+            // set] — OpenSSH hashes the shared-secret bignum2 buffer verbatim;
+            // no leading K. See doc/plans/claude-fixes/WIP.md.
+            digest.update(toLengthPrefixed(clientVersion.getBytes(StandardCharsets.UTF_8)));
+            digest.update(toLengthPrefixed(serverVersion.getBytes(StandardCharsets.UTF_8)));
+            digest.update(toLengthPrefixed(clientKexInit));
+            digest.update(toLengthPrefixed(serverKexInit));
+            digest.update(toLengthPrefixed(hostKey));
+            digest.update(toLengthPrefixed(e));
+            digest.update(toLengthPrefixed(f));
+            digest.update(BigIntegerUtils.toMpintBytes(sharedSecret)); // mpint K
+            return digest.digest();
         } catch (NoSuchAlgorithmException ex) {
             throw new RuntimeException("SHA-512 not available", ex);
         }
     }
 
-    private static void writeBuf(ByteBuffer buf, byte[] data) {
+    /** Encodes data as SSH length-prefixed string (4-byte length + data). */
+    private static byte[] toLengthPrefixed(byte[] data) {
+        byte[] len = new byte[4];
+        ByteBuffer buf = ByteBuffer.allocate(4);
         buf.putInt(data.length);
-        buf.put(data);
+        buf.flip();
+        buf.get(len);
+        byte[] result = new byte[4 + data.length];
+        System.arraycopy(len, 0, result, 0, 4);
+        System.arraycopy(data, 0, result, 4, data.length);
+        return result;
     }
+
 }

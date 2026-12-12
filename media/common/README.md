@@ -1,5 +1,11 @@
 # Lego Flow Media Common -- SDP Parser (RFC 4566)
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-180-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 Shared SDP (Session Description Protocol) parser, serializer, and negotiator used by the RTSP and SIP modules. Pure JDK implementation with no external dependencies.
 
 ## Features

@@ -112,7 +112,7 @@
 | DM-7 | Response formats demo (JSON, XML, plain-text) | ✅ Implemented | `DemoWebServicesAll.demoResponseFormats()`; `DemoWebServicesAllTest` |
 
 ## Test Coverage Summary
-- Total compliance tests: 81 (69 existing + 12 new)
+- Total module tests: 114
 - Key unit test classes: `WebServiceTest`, `WebServiceRegistryTest`, `WebServiceFilterTest`, `JsonCodecTest`, `ContentNegotiatorTest`
 - Key demo test classes: `HelloWorldDemoTest`, `EchoDemoTest`, `TodoApiDemoTest`, `UserApiDemoTest`, `MultiEndpointDemoTest`, `ContentNegotiationDemoTest`, `WebServiceFilterDemoTest`
 - Full request/response pipeline verified (filter → route → map → handle → map → filter)

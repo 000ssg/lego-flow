@@ -1,6 +1,6 @@
 # web / http3 — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -63,8 +63,9 @@ ssg.legoflow.http3/
   client/            — Http3Client, QuicSessionCache
   feature/           — Http3Feature, AltSvcHandler
   config/            — Http3Config, Http3Profiles
-  demo/              — SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, MigrationDemo, ServerPushDemo
 ```
+
+Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionMigrationDemo, ServerPushDemo, `DemoHttp3All`) live in the top-level `demos` module (`ssg.legoflow.http3.demo`), not in this module.
 
 ## Key Design Decisions
 

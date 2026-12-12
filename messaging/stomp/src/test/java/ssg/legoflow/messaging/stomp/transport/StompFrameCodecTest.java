@@ -5,6 +5,7 @@ import org.junit.jupiter.api.*;
 import static org.assertj.core.api.Assertions.*;
 import ssg.legoflow.messaging.stomp.core.StompCommand;
 import ssg.legoflow.messaging.stomp.core.StompFrame;
+import ssg.legoflow.messaging.stomp.core.StompProtocolException;
 import ssg.legoflow.messaging.stomp.core.StompHeaders;
 import ssg.legoflow.messaging.stomp.core.StompCodec;
 import ssg.legoflow.service.channel.InMemoryByteTransport;
@@ -127,6 +128,41 @@ class StompFrameCodecTest {
         var buf = ByteBuffer.allocate(1024);
         int n = pair[1].receiveWithTimeout(buf, 50, TimeUnit.MILLISECONDS);
         assertThat(n).isEqualTo(-1);
+    }
+
+    @Test
+    void testReceiveByDeadlineThrowsOnSilentPeer() {
+        var t = new FrameChunkTransport();
+        t.receiveTimeoutMs = 50;
+        var codec = new StompFrameCodec(t);
+        long start = System.nanoTime();
+        assertThatThrownBy(() -> codec.receiveBy(System.currentTimeMillis() + 300))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Timed out");
+        assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
+                .describedAs("the deadline must bound the wait")
+                .isLessThan(2_000);
+    }
+
+    @Test
+    void testReceiveBySurvivesBrokerSilenceWithinDeadline() throws Exception {
+        // Silence on individual reads must not fail the receive: a frame
+        // arriving after several silent reads completes within the deadline.
+        var t = new FrameChunkTransport();
+        t.receiveTimeoutMs = 50;
+        var codec = new StompFrameCodec(t);
+        var sender = new Thread(() -> {
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException ignored) {
+                return;
+            }
+            t.deliver("CONNECTED\nversion:1.2\n\n\0");
+        });
+        sender.start();
+        var f = codec.receiveBy(System.currentTimeMillis() + 2_000);
+        sender.join();
+        assertThat(f.command()).isEqualTo(StompCommand.CONNECTED);
     }
 
     // --- Stream reassembly (TCP semantics: batched + split frames) ---

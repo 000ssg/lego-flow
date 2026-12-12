@@ -507,7 +507,6 @@ public final class MqttBroker implements AutoCloseable {
     private void disconnectClient(ClientConnection conn) {
         String clientId = conn.clientId();
         MqttEventListener ev = listener;
-        connectedClients.remove(clientId);
         MqttSession session = sessions.get(clientId);
         if (session != null) {
             session.setConnected(false);
@@ -544,9 +543,21 @@ public final class MqttBroker implements AutoCloseable {
                 }
             }
             if (session.isCleanSession()) {
-                sessions.remove(clientId);
+                // Drop the clean session before the connection leaves the
+                // registry below: an observer that no longer sees the client
+                // must already see the settled session store. The old order
+                // (registry first) left a window that
+                // SessionExpiryTest.testCleanSessionRemovedOnDisconnect raced
+                // (CI 128551267005: Coverage Gate failed the mqtt suite).
+                // Conditional remove: a same-ID reconnect may have registered
+                // a newer session between the get() above and this line.
+                sessions.remove(clientId, session);
             }
         }
+        // Last step of the disconnect: leave the connected registry.
+        // Conditional remove so a same-ID reconnect registered meanwhile is
+        // not dropped.
+        connectedClients.remove(clientId, conn);
         if (ev != null) {
             ev.onEvent(MqttEventListener.EventType.CLIENT_DISCONNECTED, clientId, null);
         }

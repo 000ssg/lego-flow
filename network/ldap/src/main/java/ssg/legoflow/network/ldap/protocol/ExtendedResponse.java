@@ -25,6 +25,20 @@ public record ExtendedResponse(
     /** APPLICATION tag number for ExtendedResponse. */
     public static final int TAG = 24;
 
+    // Content-based equality (record default compares byte[] by reference)
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof ExtendedResponse e
+                && java.util.Objects.equals(result, e.result)
+                && java.util.Objects.equals(responseName, e.responseName)
+                && java.util.Arrays.equals(responseValue, e.responseValue);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(result, responseName, java.util.Arrays.hashCode(responseValue));
+    }
+
     /** Creates an extended response with validation. */
     public ExtendedResponse {
         if (result == null) throw new IllegalArgumentException("Result must not be null");

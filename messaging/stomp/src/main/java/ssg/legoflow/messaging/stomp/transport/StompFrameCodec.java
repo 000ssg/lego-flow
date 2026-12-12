@@ -70,7 +70,32 @@ public final class StompFrameCodec {
      * @throws StompProtocolException if the byte stream is malformed (unknown
      *         command, unterminated header line, invalid content-length)
      */
+    /**
+     * Receives the next complete frame with unlimited broker-silence tolerance.
+     *
+     * <p>Intended for session receive loops (broker background threads), where
+     * silence is normal between messages. For handshakes use
+     * {@link #receiveBy(long)}, which bounds the wait.
+     */
     public StompFrame receive() {
+        return receiveBy(Long.MAX_VALUE);
+    }
+
+    /**
+     * Receives the next complete STOMP frame, bounding the total wait.
+     *
+     * <p>Broker silence between reads is tolerated (each individual read
+     * re-waits up to 5 s), but the cumulative wait is capped at the deadline:
+     * a broker that never responds surfaces as
+     * {@link StompProtocolException} instead of an unbounded hang.
+     *
+     * @param deadlineMillis epoch millis by which a complete frame must arrive
+     * @return the next complete frame, or {@code null} when the transport is
+     *         closed with no complete frame left to deliver
+     * @throws StompProtocolException if the deadline passes, the byte stream is
+     *         malformed, or a frame exceeds the maximum size
+     */
+    public StompFrame receiveBy(long deadlineMillis) {
         while (true) {
             // Try to complete a frame from what we already have.
             while (accumulator.size() > 0) {
@@ -95,16 +120,23 @@ public final class StompFrameCodec {
                 return frame;
             }
 
+            long remainingMs = deadlineMillis - System.currentTimeMillis();
+            if (remainingMs <= 0) {
+                throw new StompProtocolException("Timed out waiting for STOMP frame");
+            }
+
             // No complete frame: block for the next read.
             readBuffer.clear();
-            int n = transport.receiveWithTimeout(readBuffer, 5, java.util.concurrent.TimeUnit.SECONDS);
+            int n = transport.receiveWithTimeout(readBuffer,
+                    Math.min(5_000, remainingMs), java.util.concurrent.TimeUnit.MILLISECONDS);
             if (n < 0) {
                 if (!transport.isOpen()) {
                     // Closed: a partial frame can never complete.
                     return null;
                 }
-                // Timed out with no data — keep waiting, do not kill the
-                // caller's receive loop on broker silence.
+                // Timed out with no data — keep waiting until the deadline.
+                // Broker silence is normal on a live session; a dead broker is
+                // caught by the deadline check above.
                 continue;
             }
             if (n == 0) {

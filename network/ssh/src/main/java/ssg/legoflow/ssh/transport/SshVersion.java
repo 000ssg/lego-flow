@@ -20,7 +20,7 @@ public final class SshVersion {
     public static final String SOFTWARE_VERSION = "legoflow_1.0";
 
     /** The full version string sent during version exchange. */
-    public static final String VERSION_STRING = "SSH-" + PROTOCOL_VERSION + "-" + SOFTWARE_VERSION;
+    public static final String VERSION_STRING = "SSH-2.0-legoflow_1.0";
 
     /** Maximum allowed length for a version string per RFC 4253 (255 bytes including CR LF). */
     public static final int MAX_VERSION_LENGTH = 255;
@@ -140,7 +140,8 @@ public final class SshVersion {
      * @return the default SshVersion
      */
     public static SshVersion defaultVersion() {
-        return new SshVersion(PROTOCOL_VERSION, SOFTWARE_VERSION, null);
+        // Use a different version than the server to ensure unique exchange hash
+        return new SshVersion("2.0", "legoflow_1.0", null);
     }
 
     @Override

@@ -18,6 +18,7 @@ import java.nio.channels.CancelledKeyException;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,6 +38,14 @@ public class SelectableChannelManager extends AbstractServicesManager {
     private final Map<String, DataChannel> channelsByService = new ConcurrentHashMap<>();
     private final Map<String, ChannelPipeline> pipelinesByService = new ConcurrentHashMap<>();
     private final Map<String, ServerDataChannel> serverChannelsByService = new ConcurrentHashMap<>();
+    /**
+     * Per-transfer (auxiliary) channels — dual-channel protocols (e.g. FTP's
+     * control + per-transfer data connection, enforce_dpdf Phase 4) own
+     * short-lived extra channels that share the owner service's pipeline
+     * without occupying its 1:1 primary slots.
+     */
+    private final Set<DataChannel> auxiliaryChannels = ConcurrentHashMap.newKeySet();
+    private final Set<ServerDataChannel> auxiliaryServerChannels = ConcurrentHashMap.newKeySet();
     private volatile Thread selectorThread;
 
     public SelectableChannelManager(ServiceContext context) {
@@ -163,6 +172,118 @@ public class SelectableChannelManager extends AbstractServicesManager {
         LOG.debug("Unregistered channel for service: {}", name);
     }
 
+    /**
+     * Registers a per-transfer (auxiliary) channel owned by a service
+     * (enforce_dpdf Phase 4 — dual-channel protocols such as FTP open a
+     * second channel per data transfer in addition to the control channel).
+     *
+     * <p>Auxiliary channels share the owner service's pipeline — handlers
+     * route by channel identity (the per-client map pattern) — but do NOT
+     * occupy the owner's primary slot: the 1:1 primary channel maps are
+     * left untouched, so one service can own one control channel plus any
+     * number of short-lived data channels. Teardown order: unregister the
+     * auxiliaries before the owner's primary channel/server channel
+     * (the primary unregister removes the shared pipeline map entry).
+     *
+     * <p>Connectable channels register with {@code OP_CONNECT} and follow
+     * the primary lifecycle (finishConnect → READ|WRITE → fireConnect);
+     * datagram channels register with {@code OP_READ}.
+     *
+     * @param owner    the owning service (its pipeline receives the events)
+     * @param channel  the channel to register
+     * @param handler  additional handler to append (may be null)
+     */
+    public void registerAuxiliaryChannel(Service<?, ?> owner, DataChannel channel, ChannelHandler handler) {
+        var name = owner.getDescriptor().name();
+        var pipeline = pipelinesByService.computeIfAbsent(name, _ -> new ChannelPipeline());
+        if (handler != null) {
+            pipeline.addLast(handler);
+        }
+        try {
+            var reg = new ChannelRegistration(channel, pipeline, bufferSize);
+            if (channel instanceof TcpDataChannel tcp) {
+                var key = tcp.getSocketChannel().register(selector, SelectionKey.OP_CONNECT, reg);
+                tcp.setSelectionKey(key);
+            } else if (channel instanceof UdpDataChannel udp) {
+                var key = udp.getDatagramChannel().register(selector, SelectionKey.OP_READ, reg);
+                udp.setSelectionKey(key);
+            } else {
+                throw new IllegalArgumentException(
+                        "Unsupported auxiliary channel type: " + channel.getClass().getName());
+            }
+            auxiliaryChannels.add(channel);
+        } catch (IOException e) {
+            try { channel.close(); } catch (IOException ignored) {}
+            throw new UncheckedIOException("Failed to register auxiliary channel for service: " + name, e);
+        }
+    }
+
+    /**
+     * Unregisters a previously registered auxiliary channel: cancels its
+     * selection key and closes it.
+     *
+     * @param owner   the owning service
+     * @param channel the channel to unregister
+     */
+    public void unregisterAuxiliaryChannel(Service<?, ?> owner, DataChannel channel) {
+        auxiliaryChannels.remove(channel);
+        try {
+            if (channel instanceof TcpDataChannel tcp) {
+                var key = tcp.getSelectionKey();
+                if (key != null) key.cancel();
+            } else if (channel instanceof UdpDataChannel udp) {
+                var key = udp.getSelectionKey();
+                if (key != null) key.cancel();
+            }
+            if (channel.isOpen()) channel.close();
+        } catch (IOException e) {
+            LOG.warn("Error closing auxiliary channel for service: {}", owner.getDescriptor().name(), e);
+        }
+    }
+
+    /**
+     * Registers a per-transfer auxiliary <b>server</b> channel (listener)
+     * owned by a service — e.g. FTP's passive data port, one per
+     * transfer. Accepted clients follow the primary accept path: each is
+     * registered with {@code OP_READ} and fired on the owner's pipeline.
+     *
+     * @param owner   the owning service
+     * @param channel the bound server channel
+     */
+    public void registerAuxiliaryServerChannel(Service<?, ?> owner, ServerDataChannel channel) {
+        var name = owner.getDescriptor().name();
+        var pipeline = pipelinesByService.computeIfAbsent(name, _ -> new ChannelPipeline());
+        try {
+            channel.registerWith(selector);
+            var key = channel.getSelectionKey();
+            if (key != null) {
+                key.attach(new ServerChannelRegistration(channel, pipeline));
+            }
+            channel.setSelectionKey(key);
+            auxiliaryServerChannels.add(channel);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to register auxiliary server channel for service: " + name, e);
+        }
+    }
+
+    /**
+     * Unregisters a previously registered auxiliary server channel:
+     * cancels its selection key and closes it.
+     *
+     * @param owner   the owning service
+     * @param channel the server channel to unregister
+     */
+    public void unregisterAuxiliaryServerChannel(Service<?, ?> owner, ServerDataChannel channel) {
+        auxiliaryServerChannels.remove(channel);
+        try {
+            var key = channel.getSelectionKey();
+            if (key != null) key.cancel();
+            if (channel.isOpen()) channel.close();
+        } catch (IOException e) {
+            LOG.warn("Error closing auxiliary server channel for service: {}", owner.getDescriptor().name(), e);
+        }
+    }
+
     public ChannelPipeline getChannelPipeline(Service<?, ?> service) {
         return pipelinesByService.get(service.getDescriptor().name());
     }
@@ -220,6 +341,16 @@ public class SelectableChannelManager extends AbstractServicesManager {
             } catch (ClosedSelectorException e) {
                 LOG.debug("Selector closed, exiting event loop");
                 break;
+            } catch (RuntimeException e) {
+                // D-47: a non-IOException escaping dispatchKey (handler bug,
+                // null attachment, ...) must not kill the loop — an uncaught
+                // exception in the selector-loop virtual thread dies SILENTLY
+                // and takes every channel of this manager with it, leaving
+                // peers blocked on open sockets (CI run 132357596061: the
+                // FTP E2E server died mid-transfer and the client's then
+                // unbounded data read pinned the build for 40 min). Log and
+                // keep serving the other channels.
+                LOG.error("Error in selector event loop — continuing", e);
             } catch (IOException e) {
                 if (running.get()) {
                     LOG.error("Error in selector event loop", e);
@@ -242,6 +373,17 @@ public class SelectableChannelManager extends AbstractServicesManager {
      *       read/write cycle. Nothing is cleared or discarded in this class — the buffer position
      *       is the consumption contract (the handler advances {@code position} as it consumes).</li>
      * </ol>
+     *
+     * <h2>UDP (datagram) contract</h2>
+     * <p>A readable event on a {@link UdpDataChannel} is handled by
+     * {@link #processUdpRead}: every datagram queued on the channel is drained
+     * via {@code receiveDatagram()} — preserving the sender address — and each
+     * is fired as {@code fireDatagram} on the processing pool. A stream
+     * {@code read()} + {@code fireRead} would discard the sender and hand the
+     * payload to {@code onRead}, whose {@code DatagramHandler} default then
+     * called {@code receiveDatagram()} a second time: with two queued datagrams
+     * it delivered the second and lost the first, and with one queued it lost
+     * it entirely (WIP.md D-9).</p>
      *
      * <h2>Responsibility separation</h2>
      * <p>TCP lifecycle (finishConnect, reads, EOF detection, key cancellation) belongs here.
@@ -319,9 +461,13 @@ public class SelectableChannelManager extends AbstractServicesManager {
                         try { channel.close(); } catch (IOException ignored) {}
                         pipeline.fireDisconnect(channel);
                     }
+                } else if (channel instanceof UdpDataChannel) {
+                    // Datagram semantics — preserved sender address, all queued
+                    // datagrams drained, each fired as fireDatagram (WIP.md D-9).
+                    processUdpRead(key, channel, pipeline);
                 } else {
-                    // Non-TCP (e.g. UDP): fresh buffer per read — datagram boundary semantics,
-                    // no remainder carried across cycles.
+                    // Other non-TCP channel types: stream read of one buffer per
+                    // cycle, no remainder carried across cycles.
                     var buf = ByteBuffer.allocate(bufferSize);
                     try {
                         int n = channel.read(buf);
@@ -357,6 +503,46 @@ public class SelectableChannelManager extends AbstractServicesManager {
             LOG.debug("CancelledKeyException during dispatch for {}", channel);
         }
     }
+    /**
+     * Handles a readable event on a datagram channel: drains every datagram
+     * currently queued on the channel and fires each as a
+     * {@code fireDatagram} event, preserving the sender address.
+     *
+     * <p>Runs on the processing pool — {@code onDatagram} handlers do
+     * protocol work. The selector may fire a readable event per queued
+     * datagram, so several drain tasks can overlap; the drain therefore runs
+     * under the channel monitor, and delivery happens inline within the
+     * single task that holds it. Both properties keep the per-channel
+     * datagram stream exactly FIFO: an overlapping task waits for the lock,
+     * then finds the queue already drained.
+     *
+     * <p>Subclasses may override to route the dispatch through their own
+     * pool — but must keep the same lock-and-inline-delivery discipline.
+     *
+     * @param key      the selection key that fired (checked for validity during the drain)
+     * @param channel  the datagram channel; must be a {@link UdpDataChannel}
+     * @param pipeline the channel's handler pipeline
+     */
+    protected void processUdpRead(SelectionKey key, DataChannel channel, ChannelPipeline pipeline) {
+        processingPool.submit(() -> {
+            if (!(channel instanceof UdpDataChannel udp)) return;
+            synchronized (channel) {
+                try {
+                    while (key.isValid()) {
+                        var packet = udp.receiveDatagram();
+                        if (packet == null) return;
+                        pipeline.fireDatagram(udp, packet);
+                    }
+                } catch (IOException e) {
+                    LOG.debug("Datagram channel error on {}: {}", channel, e.getMessage());
+                    if (key.isValid()) key.cancel();
+                    try { channel.close(); } catch (IOException ignored) {}
+                    pipeline.fireDisconnect(channel);
+                }
+            }
+        });
+    }
+
     private void handleAccept(ServerChannelRegistration srvReg) {
         try {
             var clientChannel = srvReg.serverChannel().accept();
@@ -365,7 +551,6 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 var reg = new ChannelRegistration(clientChannel, pipeline, bufferSize);
                 var key = clientChannel.getSocketChannel().register(selector, SelectionKey.OP_READ, reg);
                 clientChannel.setSelectionKey(key);
-                System.out.println("[MANAGER] Accepted connection, channel=" + System.identityHashCode(clientChannel) + " reg=" + System.identityHashCode(reg) + " key=" + System.identityHashCode(key));
                 pipeline.fireConnect(clientChannel);
                 LOG.debug("Accepted client connection");
             }
@@ -377,6 +562,26 @@ public class SelectableChannelManager extends AbstractServicesManager {
     @Override
     public void close() {
         stopEventLoop();
+        for (var channel : auxiliaryChannels) {
+            try {
+                var key = channel.getSelectionKey();
+                if (key != null) key.cancel();
+                if (channel.isOpen()) channel.close();
+            } catch (IOException e) {
+                LOG.warn("Error closing auxiliary channel", e);
+            }
+        }
+        auxiliaryChannels.clear();
+        for (var channel : auxiliaryServerChannels) {
+            try {
+                var key = channel.getSelectionKey();
+                if (key != null) key.cancel();
+                if (channel.isOpen()) channel.close();
+            } catch (IOException e) {
+                LOG.warn("Error closing auxiliary server channel", e);
+            }
+        }
+        auxiliaryServerChannels.clear();
         channelsByService.values().forEach(channel -> {
             try {
                 if (channel.isOpen()) channel.close();

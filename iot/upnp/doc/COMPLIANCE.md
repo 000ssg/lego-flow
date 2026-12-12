@@ -21,7 +21,8 @@
 | §1.2.2 | M-SEARCH with ST header (ssdp:all, upnp:rootdevice, device/service type) | ✅ Implemented | `SsdpService.searchAll/searchRootDevices/searchByType`; `SsdpServiceTest` |
 | §1.2.2 | MX header (max wait time) | ✅ Implemented | `SsdpMessage.search` includes MX; `SsdpMessageTest` |
 | §1.2.2 | MAN header ("ssdp:discover") | ✅ Implemented | `SsdpMessage.search` sets MAN; `SsdpMessageTest` |
-| §1.2.3 | M-SEARCH response (HTTP 200 OK) | ✅ Implemented | `SsdpMessage.searchResponse`; `SsdpMessageTest` |
+| §1.2.3 | M-SEARCH response (HTTP 200 OK) | ✅ Implemented | `SsdpMessage.searchResponse`; the core responder (`SsdpService.respondToSearch` — registered identities, unicast back to the request source); `SsdpMessageTest`, `SsdpServiceTest.ManagedCore`, `SsdpServiceBranchE2ETest` |
+| §1.5.2 | A device MUST answer a matching M-SEARCH with 200 OK | ✅ Implemented | `SsdpService.registerDevice` + `respondToSearch` (matches `ssdp:all`/NT/USN; a core with no registered identities answers nothing); `SsdpServiceTest.ManagedCore` (recording sink — match, construction, unicast target), `SsdpServiceBranchE2ETest` (request leg over real multicast) |
 | §1.2.3 | LOCATION header in response | ✅ Implemented | `SsdpMessage.location()`; `SsdpMessageTest` |
 | §1.2.3 | USN header (Unique Service Name) | ✅ Implemented | `SsdpMessage.usn()`; `SsdpMessageTest` |
 | §1.3.1 | NOTIFY ssdp:alive (device advertisement) | ✅ Implemented | `SsdpMessage.alive`, `SsdpService.advertise`; `SsdpMessageTest`, `SsdpServiceTest` |
@@ -167,7 +168,7 @@
 - **DIDL-Lite generation uses simplified XML** — manually constructed rather than using a proper XML builder, which could produce invalid XML for edge-case metadata values
 
 ## Test Coverage Summary
-- Total compliance tests: 412
+- Total module tests: 488 (43 files)
 - Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`
-- Key demo test classes: `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
+- Key demo test classes (in the top-level `demos` module, `ssg.legoflow.upnp.demo`): `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
 - All compliance matrix items: ✅ Implemented

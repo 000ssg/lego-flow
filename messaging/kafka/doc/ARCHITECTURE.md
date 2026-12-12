@@ -22,7 +22,7 @@ graph TD
     L4a["Replica Manager<br/>(leader/ISR/epoch state per partition)"]
     L5["Record Batch Codec<br/>(v2 format magic=2, CRC32C, varint,<br/>GZIP compression, record headers)"]
     L6["Wire Protocol Codec<br/>(37 API types, frame encoding,<br/>request/response header, string/array primitives)"]
-    L7["Transport SPI<br/>(KafkaTransport: in-memory for tests,<br/>PipelineKafkaTransport for TCP)"]
+    L7["ByteTransport SPI<br/>(InMemoryKafkaTransport for tests,<br/>PipelineKafkaTransport for TCP)"]
     L8["service module (TCP)<br/>(SelectableChannelManager,<br/>DataChannel, virtual threads)"]
     L9["blocks module<br/>(DP&lt;I,O&gt;, DF&lt;T&gt;, Context, State, Statistics)"]
 
@@ -213,7 +213,7 @@ Each record uses varint encoding:
 ## Broker Architecture
 
 The broker core is **headless** — it opens no sockets. It exposes
-`KafkaBroker.handleConnection(KafkaTransport)` and reads/writes exclusively through the
+`KafkaBroker.handleConnection(ByteTransport)` and reads/writes exclusively through the
 transport SPI. A `KafkaBrokerService` (in the service layer) owns the TCP listener and
 hands each inbound connection a `PipelineKafkaTransport` to the broker core.
 
@@ -251,12 +251,13 @@ graph TD
 
 ### Transport SPI
 
-`KafkaTransport` is the seam between the headless broker core and the byte stream. The
+`ByteTransport` (the service channel SPI) is the seam between the headless broker core and
+the byte stream. The
 core reads length-prefixed frames and writes responses through this interface only.
 
 ```mermaid
 graph LR
-    IF["KafkaTransport<br/>(interface)"]
+    IF["ByteTransport<br/>(interface)"]
     IM["InMemoryKafkaTransport<br/>(LinkedBlockingQueue byte stream,<br/>tests + in-memory pairs)"]
     PL2["PipelineKafkaTransport<br/>(DataChannel ring buffer,<br/>selector-driven, no sockets)"]
     IF --> IM
@@ -266,7 +267,7 @@ graph LR
 | Implementation | Backing | Used by |
 |---|---|---|
 | `InMemoryKafkaTransport` | `LinkedBlockingQueue<ByteBuffer>` + head-buffer partial-read semantics | Unit tests, `InMemoryKafka` test seam |
-| `PipelineKafkaTransport` | 64 KB ring buffer over a `DataChannel` | `KafkaClientService` / real TCP |
+| `PipelineKafkaTransport` | Growable inbound buffer (64 KB initial) over a `DataChannel` + FIFO outbound queue | `KafkaClientService` / real TCP |
 
 The in-memory transport keeps a partially-read buffer at the **head** of the stream so a
 frame split across reads reassembles in order (a partial read must not be re-queued behind
@@ -383,7 +384,7 @@ graph LR
 | `service` | `SelectableChannelManager` for TCP, `DataChannel`/`TcpDataChannel` for client I/O, virtual thread pools, lifecycle management |
 
 The Kafka module follows the framework's conventions: the broker and client cores are
-headless (no sockets), all TCP I/O is owned by the service layer through the `KafkaTransport`
+headless (no sockets), all TCP I/O is owned by the service layer through the `ByteTransport`
 SPI, virtual threads provide concurrency, ConcurrentHashMap is used for thread-safe state,
 AutoCloseable for resource management, and record types for immutable data carriers.
 
@@ -391,11 +392,12 @@ AutoCloseable for resource management, and record types for immutable data carri
 
 ## Version Negotiation
 
-All 37 Kafka APIs are pinned to their spec-maximum versions in `KafkaApiVersions.java`. The broker and client use negotiated versions via:
+Each of the 37 Kafka APIs has a pinned implemented-maximum version in `KafkaApiVersions.java`
+(the floor used for API version negotiation). The broker and client use negotiated versions via:
 
-- `KafkaApiVersions` — static map of API key → max supported version
+- `KafkaApiVersions` — static map of API key → implemented max version
 - `KafkaAdminClient.getNegotiatedVersion(apiKey)` — returns cached negotiated version
-- All 12 admin methods use negotiated version instead of hardcoded v0
+- All 13 admin methods use negotiated version instead of hardcoded v0
 
 ### Pinned Versions
 
@@ -405,14 +407,14 @@ All 37 Kafka APIs are pinned to their spec-maximum versions in `KafkaApiVersions
 | LeaderAndIsr | v7 | v4 |
 | StopReplica | v4 | v2 |
 | UpdateMetadata | v8 | v6 |
-| ControlledShutdown | v1 | — |
+| ControlledShutdown | v1 | v3 |
 | OffsetForLeaderEpoch | v4 | v4 |
-| Produce | v9 | — |
-| Fetch | v15 | v14 |
-| ListOffsets | v8 | v7 |
-| ApiVersions | v3 | — |
+| Produce | v9 | v9 |
+| Fetch | v15 | v12 |
+| ListOffsets | v8 | v6 |
+| ApiVersions | v3 | v3 |
 | SaslHandshake | v1 | — |
-| SaslAuthenticate | v2 | — |
+| SaslAuthenticate | v2 | v2 |
 
 ### Flexible Encoding (KIP-482)
 
@@ -423,21 +425,21 @@ Codecs support flexible encoding from specified versions:
 
 ## Test Coverage Audit
 
-All 35 codec test files have full version coverage (verified via `doc/work/check_coverage.py`):
+All 37 codec test files have full version coverage:
 
 | Codec | Versions | Tests |
 |-------|----------|-------|
 | ApiVersions | 0–3 | 8 |
 | SaslHandshake | 0–1 | 4 |
 | SaslAuthenticate | 0–2 | 6 |
-| UpdateMetadata | 0–8 | 15 |
-| Heartbeat | 0–4 | 15 |
-| LeaveGroup | 0–5 | 20 |
-| SyncGroup | 0–5 | 21 |
-| DeleteTopics | 0–6 | 15 |
-| Fetch | 0–15 | 32 |
+| UpdateMetadata | 0–8 | 16 |
+| Heartbeat | 0–4 | 17 |
+| LeaveGroup | 0–5 | 22 |
+| SyncGroup | 0–5 | 22 |
+| DeleteTopics | 0–6 | 24 |
+| Fetch | 0–15 | 88 |
 | InitProducerId | 0–4 | 22 |
-| CreateTopics | 0–7 | 15 |
+| CreateTopics | 0–7 | 27 |
 | LeaderAndIsr | 0–7 | 19 |
 | StopReplica | 0–4 | 11 |
 | OffsetForLeaderEpoch | 0–4 | 5 |
@@ -445,10 +447,10 @@ All 35 codec test files have full version coverage (verified via `doc/work/check
 | Metadata | 0–12 | 17 |
 | All others | — | — |
 
-**Total: 35/35 codecs fully tested, 1320+ test methods**
+**Total: 37/37 codecs fully tested, 1321 test methods**
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
 
 ---
 

@@ -1,6 +1,6 @@
 # network / modbus — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -11,9 +11,11 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 
 ## Key Interfaces
 
-- `ModbusClient` — high-level client with typed methods for all 9 function codes
-- `ModbusConnection` — low-level TCP connection with frame send/receive and transaction ID tracking
-- `ModbusServer` — TCP server using virtual threads, one thread per connection
+- `ModbusClient` — high-level client with typed methods for all 9 function codes (both branches share it)
+- `ModbusConnection` — stream-seam connection: frame send/receive over any InputStream/OutputStream + closeable, transaction ID tracking (socket branch passes the socket streams; the service branch passes `ByteTransportStreamAdapter` streams)
+- `ModbusClientService` — DP/DF/service-branch client: `TcpDataChannel` → `PipelineByteTransport` → stream adapter → the shared `ModbusClient` core; bounded connect (default 5 s) and read (default 30 s)
+- `ModbusServer` — socket-branch TCP server using virtual threads, one thread per connection
+- `ModbusServerService` — DP/DF/service-branch server: `ServerDataChannel` registered with the service manager, per-client `ModbusFrameAccumulator` + `RequestHandler` pipeline
 - `RequestHandler` — processes request PDUs against DeviceMemory, returns response PDUs
 - `DeviceMemory` — thread-safe in-memory store for all four Modbus data tables
 - `ModbusCodec` — encodes/decodes Modbus TCP frames (MBAP header + PDU) over streams
@@ -25,9 +27,10 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 
 | Package | Purpose |
 |---------|---------|
-| `protocol` | Wire protocol: MBAP header, frame, codec, function codes, exception handling |
-| `client` | Client implementation: ModbusClient (high-level API), ModbusConnection (TCP socket) |
-| `server` | Server implementation: ModbusServer (virtual threads), RequestHandler, DeviceMemory |
+| `protocol` | Wire protocol: MBAP header, frame, codec, function codes, exception handling, `ModbusFrameAccumulator` (service-branch inbound reassembly) |
+| `client` | Client implementation: ModbusClient (high-level API), ModbusConnection (stream seam) |
+| `client.service` | Service-branch client: ModbusClientService, ModbusClientChannelHandler |
+| `server` | Server implementation: ModbusServer (socket branch), ModbusServerService + ModbusServerChannelHandler (service branch), RequestHandler, DeviceMemory |
 | `data` | Data type records: Coil, DiscreteInput, Register, InputRegister with validation |
 
 ## Modbus-Specific Coding Conventions
@@ -43,6 +46,14 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 - **Discrete Inputs** (10001-19999) — single-bit, read-only (FC 02)
 - **Holding Registers** (40001-49999) — 16-bit, read/write (FC 03, 06, 16, 23)
 - **Input Registers** (30001-39999) — 16-bit, read-only (FC 04)
+
+### Transport Branches (D-23: keep both)
+- **One core, two byte paths**: `ModbusClient` (client) and `RequestHandler`/`DeviceMemory` (server) are shared; the socket branch feeds them `Socket` streams, the service branch feeds them `PipelineByteTransport`-backed streams / `ModbusFrameAccumulator`. Never duplicate protocol logic per branch.
+- **Why both**: the SCADA-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈2.0× (client) / ≈1.7× (server) better in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake. The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Service-branch reads are bounded** (`readTimeout`, default 30 s) — do NOT simplify the client to `receive`+`SO_TIMEOUT`-style blocking on the channel (D-13a); the stream adapter's SOTE-on-timeout is the contract.
+- **Malformed inbound frame = connection ends**: the accumulator clears its buffer and throws; the pipeline routes it to `onError` → `onDisconnect` — parity with the socket branch's catch-and-`return` in `serveConnection`.
+- **Per-client state from BOTH `onConnect` and first `onRead`** (D-16 — the manager may deliver the first read before the connect callback); `onDisconnect` removes state and closes the transport.
+- **Capability nuance**: the socket client's read is unbounded (no SO_TIMEOUT — a hung peer pins its virtual thread); the service branch bounds it. Document, don't "fix" by removing the bound.
 
 ### Exception Codes (6 standard)
 - ILLEGAL_FUNCTION (01), ILLEGAL_DATA_ADDRESS (02), ILLEGAL_DATA_VALUE (03)
@@ -65,6 +76,7 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 - `ModbusServer` spawns one virtual thread per accepted connection
 - `ModbusConnection` uses `AtomicInteger` for transaction ID generation
 - Server acceptor loop runs on its own virtual thread
+- Service branch: `ModbusServerChannelHandler` keeps per-client state in a `ConcurrentHashMap<DataChannel, ClientState>`; each `ModbusFrameAccumulator` is single-threaded (fed only from its own channel's read events, which the manager serializes); responses are written through `PipelineByteTransport` (write-ordering invariant, D-4)
 
 ## Testing Practices
 
@@ -75,4 +87,9 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 - Exception code tests: all 6 standard codes, lookup by value
 - Data type tests: Coil, DiscreteInput, Register, InputRegister with validation
 - All tests use loopback transport (no external devices required)
-- Test count: 57
+- L2 frame reassembly: `ModbusFrameAccumulatorTest` (multi-frame chunks, splits, malformed → cleared + throw)
+- L2 stream seam: `ModbusConnectionStreamTest` over the service module's in-memory transport pair
+- Service-branch unit suites: `ModbusClientServiceTest` / `ModbusServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
+- L3 E2E: `ModbusServiceBranchE2ETest` — service client ↔ service server over loopback, all 9 FCs, exception propagation, bounded connect failure (manager rig: `SelectableChannelManager` on `DefaultServiceContext`, clients torn down BEFORE the rig)
+- A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-23, asserts correctness/sanity only, never an A/B ordering
+- Test count: 131 (15 files)

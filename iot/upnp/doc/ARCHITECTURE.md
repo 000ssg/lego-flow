@@ -30,7 +30,54 @@ graph TD
 
 ### SSDP Layer (UDP Multicast)
 
-SSDP operates over raw UDP multicast on 239.255.255.250:1900. Uses the `service` module's `MulticastDataChannel` for group join/leave and datagram send/receive. Discovery is asynchronous: M-SEARCH sends a multicast query, devices respond with unicast replies containing their LOCATION URL. NOTIFY messages announce device arrival (ssdp:alive), departure (ssdp:byebye), and updates (ssdp:update). A device cache tracks known devices with TTL based on CACHE-CONTROL max-age.
+SSDP operates over raw UDP multicast on the FIXED 239.255.255.250:1900 (the protocol pins the port — there is no port-0 option). Uses the `service` module's `MulticastDataChannel` for group join/leave and datagram send/receive. Discovery is asynchronous: M-SEARCH sends a multicast query, a device that has registered matching identities answers with a unicast 200 OK reply containing its LOCATION URL (UDA §1.5.2), and received M-SEARCHes are surfaced as `SsdpEvent.SearchReceived`. NOTIFY messages announce device arrival (ssdp:alive), departure (ssdp:byebye), and updates (ssdp:update). A device cache tracks known devices with TTL based on CACHE-CONTROL max-age.
+
+### SSDP Transport Branches (enforce_dpdf D-32)
+
+The SSDP core (`SsdpService`) is branch-agnostic at the MESSAGE level —
+the seam is `SsdpDatagramSink` (`send(ByteBuffer, SocketAddress)`):
+
+```mermaid
+graph LR
+    core["SsdpService<br/>(shared core: device cache, identities,<br/>M-SEARCH responder, expiry maintenance)"]
+    sink["SsdpDatagramSink<br/>(the branch seam)"]
+    core -->|outgoing datagrams| sink
+    s1["Socket branch<br/>self-owned DatagramChannel<br/>+ blocking receive vthread"]
+    s2["Service branch<br/>SsdpServiceService<br/>MulticastDataChannel on the<br/>SelectableChannelManager"]
+    sink -.->|default| s1
+    sink -.->|mdc::sendTo| s2
+    s1 -->|own receive loop| core
+    s2 -->|SsdpChannelHandler.onDatagram| core
+```
+
+- **Service branch (the module default)** — `SsdpServiceService`:
+  a channel-manager-driven `MulticastDataChannel` bound to fixed
+  wildcard:1900 (SO_REUSEADDR + SO_REUSEPORT — two or more services per
+  host), group join on the configured interface (TTL from the builder,
+  loopback enabled — local discovery depends on it). The core runs
+  unstarted (`SsdpService.forManagedChannel` + `startMaintenance()`);
+  datagrams arrive through the shared `SsdpChannelHandler` and leave
+  through `UdpDataChannel::sendTo`.
+- **Socket branch (kept as the high-rate alternative)** — the
+  self-owned `DatagramChannel` with a blocking receive virtual thread.
+  The firehose A/B (500 unique-USN NOTIFY × 5 runs × 3 passes) measured
+  a consistent 6–13 % saturation-throughput lead (a dedicated vthread
+  blocking-receives straight into the core — zero thread hops — vs
+  selector → drain task → `onDatagram`) with latency metrics tied; SSDP
+  steady state is low-rate, so the unified branch is the default.
+- **Kernel constraint** (probed, macOS/Darwin 25.6): a local unicast to
+  (hostIp, 1900) is delivered to ONE of the co-located :1900 sockets;
+  group delivery reaches EVERY joined :1900 socket. A same-host
+  M-SEARCH *response* round trip is therefore a kernel-delivery
+  property, not a branch property — the L3 E2E asserts the
+  deterministic request leg and the two-services-per-host bind
+  contract; the 200 OK response logic is covered at L1 (recording
+  sink).
+- **Multi-interface** — socket branch: `MultiInterfaceSsdpService`
+  aggregates per-interface cores; service branch: N single-interface
+  `SsdpServiceService` instances on the same manager.
+- `ControlPoint` stays on the socket branch (its public API spawns its
+  own services).
 
 ### HTTP Layer (Descriptions, SOAP, GENA)
 
@@ -683,7 +730,7 @@ The UPnP module provides built-in diagnostic tools:
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../README.md)
 
 ---
 

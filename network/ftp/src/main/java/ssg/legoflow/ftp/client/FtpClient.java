@@ -4,6 +4,9 @@ import ssg.legoflow.ftp.data.*;
 import ssg.legoflow.ftp.protocol.*;
 import ssg.legoflow.ftp.security.FtpsConfig;
 import ssg.legoflow.ftp.security.FtpsHandler;
+import ssg.legoflow.ftp.transport.FtpTransport;
+import ssg.legoflow.ftp.transport.SocketFtpTransport;
+import ssg.legoflow.service.channel.ByteTransportStreamAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.*;
@@ -42,7 +45,10 @@ public final class FtpClient implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(FtpClient.class);
 
     private final FtpClientConfig config;
-    private volatile Socket controlSocket;
+    /** Control channel on the shared transport seam (enforce_dpdf Phase 4). */
+    private volatile FtpTransport control;
+    /** Supplies the per-transfer data connections (dual channel). */
+    private volatile DataConnectionSource dataConnections;
     private volatile BufferedReader reader;
     private volatile OutputStream writer;
     private volatile boolean connected = false;
@@ -71,7 +77,7 @@ public final class FtpClient implements AutoCloseable {
     }
 
     /**
-     * Connects to an FTP server.
+     * Connects to an FTP server (socket branch).
      *
      * @param host the server hostname
      * @param port the server port (usually 21)
@@ -79,16 +85,43 @@ public final class FtpClient implements AutoCloseable {
      * @throws IOException if the connection fails
      */
     public FtpReply connect(String host, int port) throws IOException {
+        var socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(host, port), (int) config.connectTimeout().toMillis());
+        } catch (IOException e) {
+            socket.close();
+            throw e;
+        }
         this.host = host;
         this.port = port;
-        controlSocket = new Socket();
-        controlSocket.setSoTimeout((int) config.soTimeout().toMillis());
-        controlSocket.connect(new InetSocketAddress(host, port), (int) config.connectTimeout().toMillis());
-        reader = new BufferedReader(new InputStreamReader(controlSocket.getInputStream(), StandardCharsets.UTF_8));
-        writer = controlSocket.getOutputStream();
+        this.control = new SocketFtpTransport(socket);
+        this.dataConnections = new SocketDataConnectionSource();
+        wireStreams();
         connected = true;
         FtpReply greeting = FtpProtocolCodec.readReply(reader);
         LOG.info("Connected to {}:{} — {}", host, port, greeting.text());
+        return greeting;
+    }
+
+    /**
+     * Attaches to an already-connected control channel (service branch,
+     * enforce_dpdf Phase 4). The transport is manager-driven
+     * ({@code PipelineFtpTransport} on a {@code DataChannel}); this reads
+     * the server greeting and wires the protocol core onto the transport's
+     * stream view — the same seam the socket branch uses.
+     *
+     * @param transport      the connected control-channel transport
+     * @param source         supplies the per-transfer data connections
+     * @return the server greeting reply
+     * @throws IOException if reading the greeting fails
+     */
+    public FtpReply attach(FtpTransport transport, DataConnectionSource source) throws IOException {
+        this.control = Objects.requireNonNull(transport, "transport");
+        this.dataConnections = Objects.requireNonNull(source, "source");
+        wireStreams();
+        connected = true;
+        FtpReply greeting = FtpProtocolCodec.readReply(reader);
+        LOG.info("Attached to FTP control channel — {}", greeting.text());
         return greeting;
     }
 
@@ -105,10 +138,18 @@ public final class FtpClient implements AutoCloseable {
         } finally {
             loggedIn = false;
             connected = false;
-            if (controlSocket != null) {
-                controlSocket.close();
+            var c = control;
+            if (c != null) {
+                c.close();
             }
         }
+    }
+
+    /** Builds the protocol core's stream view over the control transport. */
+    private void wireStreams() {
+        var streams = new ByteTransportStreamAdapter(control, config.soTimeout().toMillis());
+        reader = new BufferedReader(new InputStreamReader(streams.getInputStream(), StandardCharsets.UTF_8));
+        writer = streams.getOutputStream();
     }
 
     /**
@@ -500,15 +541,19 @@ public final class FtpClient implements AutoCloseable {
      * @throws Exception if the TLS upgrade fails
      */
     public FtpReply enableTls(FtpsConfig ftpsConfig) throws Exception {
+        if (!(control instanceof SocketFtpTransport sft)) {
+            throw new UnsupportedOperationException(
+                    "FTPS (RFC 4217) control upgrade is available on the socket branch; "
+                    + "the service branch adopts the shared TLS data filter (enforce_dpdf R-4 follow-up)");
+        }
         FtpReply reply = sendCommand(FtpCommand.AUTH, "TLS");
         if (reply.code() != 234) {
             throw new IOException("AUTH TLS failed: " + reply);
         }
         ftpsHandler = new FtpsHandler(ftpsConfig);
-        var sslSocket = ftpsHandler.upgradeToTls(controlSocket, host, port);
-        controlSocket = sslSocket;
-        reader = new BufferedReader(new InputStreamReader(sslSocket.getInputStream(), StandardCharsets.UTF_8));
-        writer = sslSocket.getOutputStream();
+        var sslSocket = ftpsHandler.upgradeToTls(sft.socket(), host, port);
+        control = new SocketFtpTransport(sslSocket);
+        wireStreams();
 
         // Set PBSZ 0 and PROT P
         sendCommand(FtpCommand.PBSZ, "0");
@@ -526,7 +571,18 @@ public final class FtpClient implements AutoCloseable {
      * @return true if connected
      */
     public boolean isConnected() {
-        return connected && controlSocket != null && !controlSocket.isClosed();
+        var c = control;
+        return connected && c != null && c.isOpen();
+    }
+
+    /** Returns the control-channel transport (after connect/attach), for transport-branch wiring. */
+    public FtpTransport getControlTransport() {
+        return control;
+    }
+
+    /** Returns the data-connection source (after connect/attach). */
+    public DataConnectionSource getDataConnections() {
+        return dataConnections;
     }
 
     /**
@@ -655,43 +711,40 @@ public final class FtpClient implements AutoCloseable {
         }
     }
 
-    private PassiveDataConnection openPassiveDataConnection() throws IOException {
+    private DataConnection openPassiveDataConnection() throws IOException {
         FtpReply reply = sendCommand(FtpCommand.PASV, null);
         if (reply.code() != 227) {
-            // Try EPSV
+            // Try EPSV — which carries no address, so use the control
+            // channel's remote address.
             reply = sendCommand(FtpCommand.EPSV, null);
             if (reply.code() != 229) {
                 throw new IOException("Cannot enter passive mode: " + reply);
             }
             int dataPort = PassiveDataConnection.parseEpsvReply(reply.text());
-            return DataConnectionFactory.createPassiveClient(
-                    controlSocket.getInetAddress(), dataPort);
+            return dataConnections.passiveClient(control.remoteAddress(), dataPort);
         }
         Object[] addr = PassiveDataConnection.parsePasvReply(reply.text());
-        return DataConnectionFactory.createPassiveClient(
-                (InetAddress) addr[0], (int) addr[1]);
+        return dataConnections.passiveClient((InetAddress) addr[0], (int) addr[1]);
     }
 
-    private ActiveDataConnection openActiveDataConnection() throws IOException {
-        InetAddress localAddr = controlSocket.getLocalAddress();
-        ActiveDataConnection conn = DataConnectionFactory.createActiveClient(localAddr, 0);
-        // Need to create the server socket to get the port
-        // Then send PORT command
-        // For simplicity, use ephemeral port
-        var ss = new java.net.ServerSocket(0, 1, localAddr);
-        int localPort = ss.getLocalPort();
-        ss.close();
-
-        String portArg = ActiveDataConnection.formatPortArgument(localAddr, localPort);
+    private DataConnection openActiveDataConnection() throws IOException {
+        InetAddress localAddr = control.localAddress();
+        // The listener binds in the constructor (the port is learned from
+        // the live listener — no learn-then-rebind race) and is reused for
+        // the transfer; closed again if the PORT is refused.
+        DataConnection conn = dataConnections.activeClient(localAddr);
+        String portArg = ActiveDataConnection.formatPortArgument(localAddr, conn.localPort());
         FtpReply reply = sendCommand(FtpCommand.PORT, portArg);
         if (reply.code() != 200) {
+            conn.close();
             throw new IOException("PORT command failed: " + reply);
         }
-        return new ActiveDataConnection(localAddr, localPort, false);
+        return conn;
     }
 
     private void ensureConnected() throws IOException {
-        if (!connected || controlSocket == null || controlSocket.isClosed()) {
+        var c = control;
+        if (!connected || c == null || !c.isOpen()) {
             throw new IOException("Not connected to FTP server");
         }
     }

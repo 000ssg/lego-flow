@@ -465,6 +465,16 @@ public class ControlPoint implements AutoCloseable {
                         + msg.usn().orElse("?") + " @ " + msg.location().orElse("?"), null);
                 handleSearchResponse(msg);
             }
+
+            case SsdpEvent.SearchReceived received -> {
+                // Another control point is searching — a control point is
+                // not a device, so there is nothing to answer (a core with
+                // registered device identities would already have answered
+                // in processMessage before this event was fired).
+                messageLog.logIncoming("SSDP", "M-SEARCH (ST="
+                        + received.message().searchTarget().orElse("?")
+                        + ") from " + received.message().source(), null);
+            }
         }
     }
 
@@ -613,9 +623,14 @@ public class ControlPoint implements AutoCloseable {
                     location, e.getMessage());
             LOG.debug("Device description fetch error details", e);
 
-            // Track the failure for the "Unrecognized" UI category
+            // Track the failure for the "Unrecognized" UI category. The JDK
+            // HttpClient throws ConnectException WITHOUT a message for a
+            // refused connection, so fall back to the class name — the
+            // failure record must be human-readable.
             failedDeviceCache.put(udn, new FailedDevice(
-                    udn, location, e.getMessage(), responseXml, System.currentTimeMillis()));
+                    udn, location,
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
+                    responseXml, System.currentTimeMillis()));
         } finally {
             // Always clean up pending marker so a retry is possible after refresh
             pendingFetches.remove(udn);

@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-135-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-320-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 GraphQL query language module for the Lego Flow framework, providing schema definition, query parsing, validation, execution, introspection, and transport bindings over HTTP and WebSocket.
@@ -128,24 +128,24 @@ wsHandler.registerSubscription(session, subscriptionId, publisher);
 ## Package Structure
 
 ```
-ssg.legoflow.rpc.graphql/
-├── schema/            -- Type system: GraphQLSchema, GraphQLType (sealed, 8 kinds),
+- ssg.legoflow.rpc.graphql/
+    - schema/ — Type system: GraphQLSchema, GraphQLType (sealed, 8 kinds),
 |                         ObjectType, InterfaceType, UnionType, EnumType, ScalarType,
 |                         InputObjectType, ListType, NonNullType, FieldDefinition,
 |                         ArgumentDefinition, Directive
-├── language/          -- Query language: GraphQLLexer, GraphQLParser, AST nodes
+    - language/ — Query language: GraphQLLexer, GraphQLParser, AST nodes
 |                         (Document, OperationDefinition, SelectionSet, Field,
 |                         FragmentDefinition, FragmentSpread, InlineFragment, Value,
 |                         VariableDefinition, Token, GraphQLSyntaxException)
-├── execution/         -- Execution: ExecutionEngine, ExecutionContext, ExecutionResult,
+    - execution/ — Execution: ExecutionEngine, ExecutionContext, ExecutionResult,
 |                         DataFetcher, DataFetchingEnvironment, SubscriptionPublisher
-├── validation/        -- Validation: QueryValidator, ValidationRule, ValidationError
-├── introspection/     -- Introspection: IntrospectionResolver, IntrospectionTypes
-├── sdl/               -- SDL: SchemaParser, SchemaPrinter
-├── transport/         -- Transport SPI: GraphQLTransport, JsonCodec
-├── transport/http/    -- HTTP: GraphQLHttpHandler (server), GraphQLHttpClient (client)
-├── transport/websocket/ -- WebSocket: GraphQLWebSocketHandler, GraphQLWebSocketClient
-└── demo/              -- Demo schemas: StarWarsSchema, TodoSchema, ChatSchema
+    - validation/ — Validation: QueryValidator, ValidationRule, ValidationError
+    - introspection/ — Introspection: IntrospectionResolver, IntrospectionTypes
+    - sdl/ — SDL: SchemaParser, SchemaPrinter
+    - transport/ — Transport SPI: GraphQLTransport, JsonCodec
+    - transport/http/ — HTTP: GraphQLHttpHandler (server), GraphQLHttpClient (client)
+    - transport/websocket/ — WebSocket: GraphQLWebSocketHandler, GraphQLWebSocketClient
+    - demo/ — Demo schemas: StarWarsSchema, TodoSchema, ChatSchema
 ```
 
 ## Demo Applications

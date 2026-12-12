@@ -74,6 +74,7 @@
 | 4 | Advertise STARTTLS in EHLO | ✅ Implemented | STARTTLS added to extensions when SSLContext is configured |
 | 4 | Reject STARTTLS if already active | ✅ Implemented | Returns 503 "TLS already active" |
 | 4 | Implicit TLS (port 465) | ✅ Implemented | `SmtpClientConfig.TlsMode.IMPLICIT` creates SSLSocket from start |
+| -- | DP/DF service-branch transport | ⚠️ Plaintext only | The service branch never advertises STARTTLS: the mid-stream upgrade is the socket branch's in-path shape, not the whole-channel TLS data filter (documented gap, R-4 — see doc/ARCHITECTURE.md "Transport Branches") |
 
 ### RFC 4954 -- SMTP Authentication
 
@@ -212,7 +213,7 @@
 |----------|:-----------:|:-------:|:---------------:|:-----:|
 | Core SMTP (RFC 5321) | 14 | 2 | 0 | 16 |
 | Reply codes | 6 | 0 | 0 | 6 |
-| STARTTLS (RFC 3207) | 7 | 0 | 0 | 7 |
+| STARTTLS (RFC 3207) | 7 | 1 | 0 | 8 |
 | AUTH (RFC 4954) | 9 | 0 | 0 | 9 |
 | PLAIN (RFC 4616) | 3 | 0 | 0 | 3 |
 | CRAM-MD5 (RFC 2195) | 4 | 0 | 0 | 4 |
@@ -226,9 +227,9 @@
 | DSN (RFC 3461) | 4 | 1 | 0 | 5 |
 | DSN format (RFC 3464) | 9 | 0 | 0 | 9 |
 | SMTPUTF8 (RFC 6531) | 1 | 1 | 0 | 2 |
-| **Total** | **82** | **6** | **0** | **88** |
+| **Total** | **82** | **7** | **0** | **89** |
 
-**Overall compliance: 82 fully implemented, 6 partial, 0 missing out of 88 requirements (93% full compliance).**
+**Overall compliance: 82 fully implemented, 7 partial, 0 missing out of 89 requirements (92% full compliance).**
 
 ### Legend
 - ✅ Fully implemented and tested
@@ -237,4 +238,4 @@
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-08
