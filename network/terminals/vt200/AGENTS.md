@@ -12,7 +12,6 @@ VT200 terminal emulator. Extends VT100 with video reverse (SGR 52/55) and functi
 
 ## Testing
 
-- Tests: 6
 - Test video reverse toggle
 - Test inheritance of VT100 features
 

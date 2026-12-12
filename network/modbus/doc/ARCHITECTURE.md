@@ -48,7 +48,7 @@ graph LR
 ```
 
 Decision evidence (SCADA-polling workload, both directions, socket leads every
-run of every metric: ≈2.0× client, ≈1.7× server): [WIP.md D-23](../../doc/plans/enforce_dpdf/WIP.md).
+run of every metric: ≈2.0× client, ≈1.7× server): [WIP.md D-23](../../../doc/plans/enforce_dpdf/WIP.md).
 Capability nuance: the socket client's read is unbounded; the service branch
 bounds it with `readTimeout` (default 30 s).
 
@@ -194,7 +194,3 @@ graph TD
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)
-
----
-
-**Last Updated**: 2026-12-07

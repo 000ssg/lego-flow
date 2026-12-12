@@ -26,7 +26,6 @@ VT500 terminal emulator. Extends VT400 with DEC character set support and window
 
 ## Testing
 
-- Tests: 6
 - Test character set selection
 - Test G0/G1 switching
 

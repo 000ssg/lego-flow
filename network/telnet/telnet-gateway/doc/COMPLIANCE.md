@@ -147,7 +147,7 @@
 | DP/DF/service | `TelnetClientService` | `TcpDataChannel` → `PipelineByteTransport` → own `TelnetConnection` (bounded connect 5 s / read 30 s) | ✅ Implemented — unified default |
 | DP/DF/service | `TelnetServerService` | `ServerDataChannel` on the manager → per-client `TelnetGateway` via `TelnetServerChannelHandler` | ✅ Implemented — unified default; fail-fast terminal-type validation |
 
-The evaluation evidence and the decision live in [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md) (D-24; `TransportEvaluationTest`, tag `transport-eval`, KEPT in the suite).
+The evaluation evidence and the decision live in [doc/plans/enforce_dpdf/WIP.md](../../../../doc/plans/enforce_dpdf/WIP.md) (D-24; `TransportEvaluationTest`, tag `transport-eval`, KEPT in the suite).
 
 ## Known Limitations
 
@@ -195,6 +195,3 @@ protocol which expects responses to be sent as they are received.
 **Workaround**: For high-throughput scenarios, batch data into larger `feed()`
 calls to reduce the number of render → send cycles.
 
----
-
-**Last Updated**: 2026-12-07

@@ -47,6 +47,3 @@ SGR parameters are processed sequentially. Each code modifies the current `TermA
 - **Bright colors** — SGR 90-97 and 100-107 mapped to 8-color indices 8-15
 - **No 256/RGB** — XTERM adds this; VT100 only supports 8 basic colors
 
----
-
-**Last Updated**: 2026-08-17

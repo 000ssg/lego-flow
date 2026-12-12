@@ -129,6 +129,3 @@ Implementing SUPDUP would add maintenance burden for a protocol that has zero
 modern deployments. No telnet client in the last 30 years requires SUPDUP
 negotiation. The RFC itself notes it was experimental and never widely adopted.
 
----
-
-**Last Updated**: 2026-08-18

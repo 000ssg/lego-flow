@@ -163,6 +163,3 @@ charset queries. This is because:
 3. Applications can query charset state through the proper IS suboption
    mechanism
 
----
-
-**Last Updated**: 2026-08-18

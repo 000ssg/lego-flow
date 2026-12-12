@@ -31,7 +31,7 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 
 ### Transport Branches (D-24: keep both)
 - **One core, two byte paths**: `TelnetConnection` (byte[] feed + `Consumer<byte[]>` writer) and `TelnetGateway` (feed/send) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
-- **feed + flush is the contract**: `TelnetParser` accumulates application data and delivers it only on `flush()` or an IAC byte — every reader loop / pump / channel handler must call `feed()` AND `flush()` per chunk (the socket `TelnetClient` reader loop was missing the flush — pure-text data never reached `onData`; fixed in enforce_dpdf Phase 8).
+- **feed + flush is the contract**: `TelnetParser` accumulates application data and delivers it only on `flush()` or an IAC byte — every reader loop / pump / channel handler must call `feed()` AND `flush()` per chunk.
 - **Inbound is fed directly; the ring is outbound-only**: the service client/server handlers feed the connection/gateway straight from `onRead` chunks (the pipeline-codec contract) — `PipelineByteTransport.send` is used only for responses, drained in `onWrite`.
 - **Why both**: the echo-stream A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈1.67× (client) / ≈1.81× (server) better in every run of every metric — the socket branch's per-session reader thread does a blocking read straight into the parser (zero thread hops) vs selector → onRead → parser → callback per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default (manager-driven lifecycle, no self-owned acceptor/reader threads).
 - **Terminal-type registration is a static-init dependency**: terminal modules (e.g. `VT100Terminal`) register with `TerminalFactory` in a static initializer — the class must be loaded before `create()`. `TelnetServerService.doConnect` fails fast (`IllegalArgumentException`) on an unregistered type; the socket branch's silent per-session death is not replicated.
@@ -50,12 +50,9 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 - L3 E2E: `TelnetServiceBranchE2ETest` — service client ↔ service server over loopback (echo, IAC survival, DM sync, TTYPE subnegotiation, concurrent sessions, teardown, bounded connect failure, 4 KB chunk); manager rig torn down with clients BEFORE the rig; `@BeforeAll` loads `VT100Terminal` for `TerminalFactory` registration
 - **One send per Collector (D-31)**: the E2E `Collector` has a fixed-size
   sink for the expected echo — send the payload ONCE per collector
-  (register → send, the shape of every data test). The old
-  `testEchoRoundTrip` double-send let both echoes arrive coalesced in
-  one TCP segment (26 bytes > the 13-byte sink), overflowed the
-  `arraycopy`, killed the callback on the selector thread, and the latch
-  never fired — a segmentation-dependent flake (CI 129734488109, ≈37 %
-  local). The `Collector` is now overfill-tolerant (copies up to
+  (register → send, the shape of every data test). A double send lets
+  both echoes arrive coalesced in one TCP segment, which can overflow
+  the sink — the `Collector` is overfill-tolerant (copies up to
   capacity, ignores the excess) as a backstop.
 - L3 E2E socket branch: `TelnetSocketBranchE2ETest` — socket client ↔ socket server over loopback (echo round trip with CRLF normalization, IAC byte survival, connection handler + session listener with server-socket port assertions, builder/accessor surface, bounded 500 ms connect failure, double-start)
 - Service-branch send guards: `TelnetClientServiceTest` — send/sendBytes/sendCommand/sendNegotiate/sendSubnegotiation before connect all fail fast ("not connected")

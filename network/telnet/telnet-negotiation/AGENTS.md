@@ -28,7 +28,6 @@ OFF → OFF_DEF (tentative OFF → ON) → ON_DEF (tentative ON → OFF) → ON
 
 ## Testing
 
-- Tests: ~21
 - Test state transitions
 - Test negotiator default behavior
 - Test TTYPE, NAWS, Speed handlers

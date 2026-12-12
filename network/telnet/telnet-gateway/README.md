@@ -189,7 +189,7 @@ Both branches share one core; only the byte path differs (D-24):
 | Direct socket (high-rate) | `TelnetClient` (reader thread) | `TelnetServer` (virtual thread per session) | `java.net.Socket` streams; feed+flush into the shared `TelnetConnection` / `TelnetGateway` |
 | DP/DF/service (unified default) | `TelnetClientService` | `TelnetServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelineByteTransport` → the same shared core (the manager's selector drives the channel; per-client `TelnetGateway` on the server) |
 
-The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-24).
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md) (D-24).
 
 ## Package Structure
 

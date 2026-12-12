@@ -28,7 +28,6 @@ VT52 terminal emulator. Unlike other terminal types, VT52 does NOT extend Abstra
 
 ## Testing
 
-- Tests: 15
 - Test cursor addressing with boundary values
 - Test clear and erase operations
 - Test scroll on line feed at bottom

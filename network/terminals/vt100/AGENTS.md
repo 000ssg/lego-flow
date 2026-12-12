@@ -41,7 +41,6 @@ VT100 terminal emulator. Extends AbstractTerminal with VT100-specific CSI sequen
 
 ## Testing
 
-- Tests: 30
 - Test all cursor motion sequences
 - Test SGR attribute combinations
 - Test DECSET/DECRST mode toggling

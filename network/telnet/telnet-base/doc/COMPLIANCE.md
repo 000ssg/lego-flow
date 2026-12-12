@@ -97,6 +97,3 @@ negotiation commands. Byte-level translation (RFC 856) is in the negotiation
 module because it requires awareness of the binary state machine, which is a
 negotiation-level concern, not a protocol-level one.
 
----
-
-**Last Updated**: 2026-08-18

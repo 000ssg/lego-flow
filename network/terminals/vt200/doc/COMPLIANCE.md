@@ -64,6 +64,3 @@ the software controls exactly what characters appear on screen. The
 software display model. This is a known limitation that does not affect
 practical usage.
 
----
-
-**Last Updated**: 2026-08-18

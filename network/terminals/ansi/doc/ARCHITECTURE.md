@@ -38,6 +38,3 @@ CSI sequences to VT100.
 | SGR attributes | ✅ Standard codes 0–9, 30–47 |
 | Type identifier | Returns `"ansi"` |
 
----
-
-**Last Updated**: 2026-08-17

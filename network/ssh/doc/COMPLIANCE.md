@@ -172,7 +172,3 @@
 - Key unit test classes: `SshTransportCodecTest`, `SshVersionTest`, `SshPacketTest`, `SshMessageTypeTest`, `KexInitTest`, `DiffieHellmanGroup14Test`, `DiffieHellmanGroup16Test`, `EcdhKexTest`, `CipherTest`, `MacTest`, `CompressionTest`, `HostKeyTest`, `KnownHostsTest`, `SshPublicKeyTest`, `AuthTest`, `ConnectionTest`, `SftpTest`, `ScpTest`, `SshAgentTest`, `SshAgentCodecTest`, `AgentForwardingChannelTest`, `X11ForwardingConfigTest`, `X11ForwardingChannelTest`, `SshCertificateTest`, `CertificateHostKeyAlgorithmTest`, `GssApiAuthTest`
 - Key integration test classes: `SshClientTest`, `SshServerTest`, `SshClientConfigTest`, `SshServerConfigTest`
 - Sections fully covered: Transport layer (RFC 4253), Authentication (RFC 4252), GSS-API methods (RFC 4462), Connection (RFC 4254), Key exchange (RFC 5656, 8268, 8731), Signatures (RFC 8332, 8709), SFTP (draft-ietf-secsh-filexfer-02), Agent forwarding (draft-miller-ssh-agent), X11 forwarding (RFC 4254 §6.3.1), Certificate host keys (OpenSSH PROTOCOL.certkeys)
-
----
-
-**Last Updated**: 2026-06-26

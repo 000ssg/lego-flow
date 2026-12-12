@@ -79,31 +79,26 @@ Demo applications (client, server, FTPS, file transfer, virtual FS, `DemoFtpAll`
   primary slot, data = auxiliary channel per transfer) is wire-verified
   across the branch boundary. **Load-tolerance budgets (D-36/D-38, the
   D-31/D-33 policy)**: the service-branch real-time wall-clock budgets
-  are hang detectors, not rate limiters — data-connect wait 60 s
-  (was 10 s), teardown flush 30 s (was 5 s — a timeout here discards
-  queued bytes), control-connect wait 30 s (was 5 s), E2E class
-  backstop `@Timeout(300)` (was 90 s). CI run 130688521811: two
-  service-branch client-data failures (IOException on the 256 KiB
-  `put` / a timed eval exchange) under full-graph load; the budgets
-  must outlast the JVM-wide stall regime, while the class backstops
-  still bound a genuinely hung lifecycle. **Budget hierarchy (D-38,
-  run 130804720092)**: in ACTIVE mode the server's per-exchange work
-  runs under the 60 s data-connect latch, so a client-side hang
-  detector must OUTLAST the server's legitimate worst case or a stall
-  fails the client with a bare read timeout while the server would
-  still have answered — the E2E clients use a 90 s control-read
-  detector (`e2eClientConfig()` = 60 s server worst-case + 30 s
-  margin, was the 30 s `FtpClientConfig` default); the server-side
-  final-reply flush is 30 s (`FtpServerServiceHandler`, was 5 s — a
+  are hang detectors, not rate limiters — data-connect wait 60 s,
+  teardown flush 30 s (a timeout here discards queued bytes),
+  control-connect wait 30 s, E2E class backstop `@Timeout(300)`. The
+  budgets must outlast the JVM-wide stall regime, while the class
+  backstops still bound a genuinely hung lifecycle. **Budget hierarchy
+  (D-38)**: in ACTIVE mode the server's per-exchange work runs under
+  the 60 s data-connect latch, so a client-side hang detector must
+  OUTLAST the server's legitimate worst case or a stall fails the
+  client with a bare read timeout while the server would still have
+  answered — the E2E clients use a 90 s control-read detector
+  (`e2eClientConfig()` = 60 s server worst-case + 30 s margin); the
+  server-side final-reply flush is 30 s (`FtpServerServiceHandler` — a
   timeout there discards the 221/QUIT reply).
 - A/B transport evaluation (`TransportEvaluationTest`, tag
   `transport-eval`): greppable `EVAL ftp ...` lines; excludable by tag
   (excluded on CI by default — D-36; `-PrunTransportEval` to include)
-- Data socket bounded reads (D-47, CI run 132357596061): the accepted/connected
+- Data socket bounded reads (D-47): the accepted/connected
   data socket in `ActiveDataConnection`/`PassiveDataConnection` carries a
   30 s `SO_TIMEOUT` (the D-38 scale; per-read inactivity cap) — a peer that
   dies mid-transfer fails the transfer with `SocketTimeoutException` instead
-  of pinning the thread in an unbounded native read (that unbounded read
-  hung the E2E 40 min and killed the CI job; JUnit's same-thread
+  of pinning the thread in an unbounded native read (JUnit's same-thread
   `@Timeout` cannot interrupt a native read). Contract: `DataConnectionReadTimeoutTest`.
 - Test count: 548 (31 files)

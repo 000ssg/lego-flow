@@ -108,5 +108,5 @@
 - Protocol/control: `LdapMessagesTest`, `LdapProtocolTest`, `LdapControlsTest`, `SortControlTest`
 - Server: `InMemoryDirectoryBackendTest`
 - Client/service/transport: `LdapClientExceptionTest`, `LdapClientServiceTest`, `LdapServiceTest`, `LdapServiceBranchE2ETest`, `InMemoryLdapTransportTest`
-- Sections fully covered: All 17 protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec, service-branch E2E
+- Sections fully covered: All protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec, service-branch E2E
 - Key areas needing improvement: SASL authentication, TLS/StartTLS, referral chasing, schema validation

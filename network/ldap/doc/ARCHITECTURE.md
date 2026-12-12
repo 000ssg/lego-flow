@@ -11,7 +11,7 @@ graph TD
     L1["Service Branch<br/>(LdapClientService, LdapService)"]
     L1b["Transport-Agnostic Core<br/>(LdapClient, LdapRequestDispatcher)"]
     L2["Controls<br/>(PagedResults, Sort)"]
-    L3["Protocol<br/>(17 operation records, LdapMessage, LdapResult)"]
+    L3["Protocol<br/>(21 operation records, LdapMessage, LdapResult)"]
     L4["Codec<br/>(LdapCodec BER, LdapFilterCodec)"]
     L5["DN / Filter<br/>(DnParser, FilterParser)"]
     L6["network-common<br/>(BER/ASN.1 primitives)"]
@@ -22,12 +22,8 @@ graph TD
 
 ## Transport Branches
 
-The module runs on the **service channel pipeline only**. The former
-direct-socket branch was A/B-evaluated and removed (decision D-21,
-`doc/plans/enforce_dpdf/WIP.md`): on a single persistent connection the
-service branch led on every metric (median throughput 10589.71 vs
-9663.98 searches/s; p99 0.17 vs 0.35 ms — better in every run), so no
-keep-both condition was met.
+The module runs on the **service channel pipeline only** (decision D-21,
+`doc/plans/enforce_dpdf/WIP.md`).
 
 ```mermaid
 graph LR
@@ -115,7 +111,7 @@ inspection and follow the service lifecycle (connect/disconnect,
 statistics, dependencies, priority).
 
 ### LdapProtocolOp (sealed)
-Sealed interface with 17 permitted record implementations covering all LDAP operations:
+Sealed interface with 21 permitted record implementations covering all LDAP operations:
 - Bind (request/response), Unbind
 - Search (request, result entry, result done, result reference)
 - Modify, Add, Delete, ModifyDN, Compare (request/response each)
@@ -141,7 +137,7 @@ Top-level message record: `messageId` + `protocolOp` + `controls`.
 | Package | Contents |
 |---|---|
 | `codec` | LdapCodec, LdapFilterCodec, LdapCodecException |
-| `protocol` | LdapMessage, LdapProtocolOp (sealed), all 17 operation records, LdapResult, LdapResultCode, LdapAttribute, SearchScope, DerefAliases |
+| `protocol` | LdapMessage, LdapProtocolOp (sealed), all 21 operation records, LdapResult, LdapResultCode, LdapAttribute, SearchScope, DerefAliases |
 | `dn` | DistinguishedName, Rdn, DnParser, DnParseException |
 | `filter` | SearchFilter (sealed hierarchy), FilterParser, FilterParseException |
 | `control` | LdapControl, PagedResultsControl, SortControl |

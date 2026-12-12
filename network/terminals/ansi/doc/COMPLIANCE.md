@@ -126,6 +126,3 @@ that some DEC terminals used for decimal alignment. They are not part of
 ECMA-48 or ANSI X3.64. The VT100+ variants recognize them but the ANSI
 terminal (being strict-compliant) does not.
 
----
-
-**Last Updated**: 2026-08-18

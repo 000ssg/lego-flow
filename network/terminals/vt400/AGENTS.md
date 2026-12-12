@@ -12,7 +12,6 @@ VT400 terminal emulator. Extends VT200 with extended SGR codes and 2-window supp
 
 ## Testing
 
-- Tests: 6
 - Test window selection
 - Test extended SGR codes
 

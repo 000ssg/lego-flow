@@ -1,6 +1,6 @@
 # Lego Flow SSH
 
-![Java](https://img.shields.io/badge/Java-24%2B-blue)
+![Java](https://img.shields.io/badge/Java-25%2B-blue)
 ![Maven](https://img.shields.io/badge/Maven-3.9%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Tests](https://img.shields.io/badge/Tests-940-brightgreen)
@@ -96,7 +96,7 @@ Demo applications (connect, terminal, port forwarding, SFTP, SCP, server) live i
 - `lego-flow-blocks` -- Core data processing framework
 - `lego-flow-service` -- Service framework for TCP transport
 - SLF4J -- Logging facade
-- JDK 24+ standard crypto libraries (no third-party crypto)
+- JDK 25 standard crypto libraries (no third-party crypto)
 
 ## Testing
 

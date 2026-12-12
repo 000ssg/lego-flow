@@ -26,7 +26,7 @@ SNMP Manager / Agent (application layer)
 
 - **SNMPv3** -- full v3 message format with scoped PDUs, message IDs, and security model
 - **7 PDU types** -- GetRequest, GetNextRequest, Response, SetRequest, GetBulkRequest, InformRequest, TrapV2
-- **12 SMIv2 data types** -- Integer32, Counter32, Counter64, Gauge32, TimeTicks, OctetString, OID, IpAddress, Opaque, Null, plus exception values (NoSuchObject, NoSuchInstance, EndOfMibView)
+- **13 SMIv2 value types** -- Integer32, Counter32, Counter64, Gauge32, TimeTicks, OctetString, OID, IpAddress, Opaque, Null, plus exception values (NoSuchObject, NoSuchInstance, EndOfMibView)
 - **USM security** -- User-based Security Model with HMAC-MD5-96 and HMAC-SHA-96 authentication, DES-CBC and AES-128-CFB privacy
 - **VACM access control** -- security-to-group mapping, access table, view tree family with OID mask filtering
 - **Agent (server)** -- UDP listener, MIB tree request processing, trap and inform notification sender
@@ -126,7 +126,7 @@ boolean allowed = vacm.isAccessAllowed(3, "admin", SecurityLevel.AUTH_PRIV,
 ```
 ssg.legoflow.network.snmp/
 +-- protocol/          -- Message format: SnmpMessage, ScopedPdu, SnmpPdu (7 types),
-|                         VarBind/VarBindList, SnmpValue (12 types), SnmpCodec (BER),
+|                         VarBind/VarBindList, SnmpValue (13 types), SnmpCodec (BER),
 |                         SecurityLevel, UsmSecurityParameters, SnmpOids
 +-- security/          -- USM: UsmEngine (auth + priv), UsmUser, UsmKeyUtils,
 |                         AuthProtocol, PrivProtocol, VacmAccessControl (RFC 3415)
@@ -150,7 +150,7 @@ source/sink differs:
 | Direct socket | `SnmpAgent` | `SnmpManager` | Measured high-rate alternative (D-22) |
 | DP/DF/service | `SnmpAgentService` | `SnmpManagerService` | Unified default: manager-driven `UdpDataChannel` lifecycle, trap listener on the auxiliary channel slot |
 
-A/B measurement (2026-12-07, loopback UDP, 5 runs of 400 exchanges, identical
+A/B measurement (loopback UDP, 5 runs of 400 exchanges, identical
 peer per direction): the socket branch sustains ~2.2x (manager) and ~1.5x
 (agent) the service branch's throughput in every run of every metric, with
 ~0 resource deltas — synchronous request/response with zero thread hops on

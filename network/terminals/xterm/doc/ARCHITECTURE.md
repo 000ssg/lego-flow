@@ -47,6 +47,3 @@ stateDiagram-v2
     CELL_MOTION --> OFF : DECRST 1003
 ```
 
----
-
-**Last Updated**: 2026-08-17

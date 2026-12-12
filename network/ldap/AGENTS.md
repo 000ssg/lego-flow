@@ -7,12 +7,12 @@
 
 ## Module Purpose
 
-The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER codec for all protocol operations, DN parsing (RFC 4514), search filter parsing (RFC 4515), a stream-based client core, and the service-branch client/server with pluggable directory backend. The module runs on the service channel pipeline only (D-21, enforce_dpdf Phase 5 — the direct-socket branch was A/B-evaluated and removed; `doc/plans/enforce_dpdf/WIP.md`).
+The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER codec for all protocol operations, DN parsing (RFC 4514), search filter parsing (RFC 4515), a stream-based client core, and the service-branch client/server with pluggable directory backend. The module runs on the service channel pipeline only (decision D-21, `doc/plans/enforce_dpdf/WIP.md`).
 
 ## Key Interfaces
 
 - `LdapCodec` — dual-mode BER codec: static methods for one-shot encode/decode, instance methods for stream-oriented ByteBuffer accumulation
-- `LdapProtocolOp` — sealed interface with 17 operation records (Bind, Search, Modify, Add, Delete, etc.)
+- `LdapProtocolOp` — sealed interface with 21 operation records (Bind, Search, Modify, Add, Delete, etc.)
 - `LdapMessage` — top-level message: messageId + protocolOp + controls
 - `DnParser` / `DistinguishedName` — RFC 4514 DN parsing
 - `FilterParser` / `SearchFilter` — RFC 4515 search filter parsing
@@ -27,7 +27,7 @@ The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER co
 | Package | Purpose |
 |---------|---------|
 | `codec` | BER encoder/decoder for LDAP messages, filter BER codec |
-| `protocol` | All 17 operation records, LdapMessage, LdapResult, result codes, attributes |
+| `protocol` | All 21 operation records, LdapMessage, LdapResult, result codes, attributes |
 | `dn` | Distinguished name parsing per RFC 4514 |
 | `filter` | Search filter sealed hierarchy and parser per RFC 4515 |
 | `control` | LDAP controls (paged results, sort) |
@@ -52,11 +52,11 @@ This follows the same accumulator pattern as `Http2FrameCodec`, `RtspCodec`, and
 All LDAP messages use APPLICATION-tagged BER structures as defined in the RFC 4511 ASN.1 schema. The codec depends on `network-common` for BER/ASN.1 primitives.
 
 ### Sealed Hierarchies
-`LdapProtocolOp` is a sealed interface with 17 record implementations. `SearchFilter` is a sealed hierarchy of filter types.
+`LdapProtocolOp` is a sealed interface with 21 record implementations. `SearchFilter` is a sealed hierarchy of filter types.
 
 ## Testing Practices
 
-- Codec tests: BER encode/decode round-trips for all 17 operations, tryDecode for partial data
+- Codec tests: BER encode/decode round-trips for all 21 operations, tryDecode for partial data
 - DN tests: parsing, formatting, RFC 4514 escaping edge cases
 - Filter tests: all filter types, nested expressions, RFC 4515 syntax
 - Protocol tests: LdapMessage construction, result codes
@@ -67,21 +67,19 @@ All LDAP messages use APPLICATION-tagged BER structures as defined in the RFC 45
 - Message round-trips: `LdapCodecMessageRoundTripTest` — full `LdapCodec.encodeToBytes` → `decode` round-trip for every operation incl. optional-component variants (SASL with/without credentials, extend/intermediate with/without name+value, bind response with/without server SASL creds), message with controls, and the stateful stream API (`decodeStream` byte-by-byte reassembly, multiple messages per feed, `hasBufferedData`, `tryDecode` partial data)
 - Test count: 262 (23 test files)
 
-### Equality correctness notes (found by the round-trip suites)
+### Equality semantics
 
-- **`byte[]` record components** — 13 records relied on the record-derived
-  equals, which compares `byte[]` by reference: a decoded value never equaled
-  an equivalent encoded-then-decoded value, so round-trips (and any
-  value-object comparison, e.g. filter matching, message equality) failed.
-  Fixed with content-based `equals`/`hashCode` (`Arrays.equals` /
-  `Arrays.hashCode`) on: `SearchFilter.EqualityMatch`, `GreaterOrEqual`,
-  `LessOrEqual`, `ApproxMatch`, `ExtensibleMatch`, `BindRequest.Sasl`,
-  `BindResponse`, `CompareRequest`, `ExtendedRequest`, `ExtendedResponse`,
+- **`byte[]` record components** — records that carry `byte[]` (or
+  `List<byte[]>`) components override `equals`/`hashCode` with content-based
+  comparison (`Arrays.equals` / `Arrays.hashCode`); the record-derived
+  reference comparison would break round-trip and value-object equality.
+  Applies to: `SearchFilter.EqualityMatch`, `GreaterOrEqual`, `LessOrEqual`,
+  `ApproxMatch`, `ExtensibleMatch`, `BindRequest.Sasl`, `BindResponse`,
+  `CompareRequest`, `ExtendedRequest`, `ExtendedResponse`,
   `IntermediateResponse`, `LdapAttribute` (List<byte[]>), `LdapControl`.
-- **`InMemoryDirectoryBackend.compare` case sensitivity** — compare used
-  case-sensitive `Arrays.equals` while the backend's own search equality
-  match is case-insensitive (RFC 4517 caseIgnoreMatch is the default for
-  string attributes); the two now agree.
+- **`InMemoryDirectoryBackend.compare` case sensitivity** — compare is
+  case-insensitive, agreeing with the backend's search equality match
+  (RFC 4517 caseIgnoreMatch is the default for string attributes).
 
 ## Dependencies
 - lego-flow-service (service channel pipeline)

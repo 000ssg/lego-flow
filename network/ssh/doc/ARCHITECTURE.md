@@ -19,7 +19,7 @@ graph TD
 ### Transport Layer (`transport`)
 - `SshVersion`: Version string exchange (SSH-2.0-legoflow_0.1)
 - `SshMessageType`: Enum with all message type codes (1-100)
-- `SshPacket`: Sealed interface with 30 inner record types for exhaustive pattern matching
+- `SshPacket`: Sealed interface with 31 inner record types for exhaustive pattern matching
 - `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers. Padding alignment follows the negotiated cipher: non-AEAD uses the RFC 4253 `(4 + packet_length) % block_size == 0` rule; AEAD ciphers align `packet_length` itself to the block size (OpenSSH `packet.c`: `need = packlen` when AAD is present), i.e. `packet_length % 16 == 0` for AES-GCM. Legacy (length-encrypted) packets are sized by `headerPacketLength(firstBlock)`: a throwaway probe cipher initialized from the LIVE decode cipher's current counter position (`BaseCtr.currentIv()`), not the base IV — from the second packet on the peer's counter has already advanced
 - `SshTransport`: Full transport over blocking streams (`InputStream`/`OutputStream` + `AutoCloseable`) with cipher/MAC/compression layers, ReentrantLock thread safety — transport-agnostic: the socket branch passes socket streams, the service branch passes the `ByteTransportStreamAdapter` over the service pipeline
 
@@ -102,7 +102,7 @@ graph LR
 
 **Both branches are kept** (enforce_dpdf decision, PLAN.md §2 rule): on the
 A/B evaluation workload (300×256 B + 30×64 KB stdin-echo exchanges per run,
-5 runs, local mac 2026-12-05) the service branch measured 15.7% lower
+5 runs, local mac) the service branch measured 15.7% lower
 throughput (742 vs 880 exchanges/s median) and +0.99 ms p99 latency — the
 per-hop ring+semaphore cost of the decoupled pipeline. The delta exceeds
 the 10% keep-both threshold, so the direct-socket branch is a justified
@@ -111,7 +111,7 @@ tag `transport-eval`) live in `doc/plans/enforce_dpdf/WIP.md`.
 
 ## Design Patterns
 
-- **Sealed interfaces**: SshPacket (30 permits), SftpPacket (25 permits), AuthResult (3 permits)
+- **Sealed interfaces**: SshPacket (31 permits), SftpPacket (27 permits), AuthResult (3 permits)
 - **Records**: All packet types, KexInit, KexResult, AuthBanner, ChannelRequest, NameEntry
 - **Factory pattern**: CipherFactory, MacFactory, HostKeyFactory
 - **Builder pattern**: SshClientConfig.Builder, SshServerConfig.Builder
@@ -139,7 +139,3 @@ tag `transport-eval`) live in `doc/plans/enforce_dpdf/WIP.md`.
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-12-05

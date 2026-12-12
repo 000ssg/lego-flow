@@ -18,7 +18,7 @@ LdapClientService / LdapService (service branch)
   → PipelineLdapTransport + ByteTransportStreamAdapter
     → LdapClient / LdapRequestDispatcher (transport-agnostic core)
       → Controls (paged results, sort)
-        → Protocol (17 operation records, LdapMessage, LdapResult)
+        → Protocol (21 operation records, LdapMessage, LdapResult)
           → DN / Filter Parsing (RFC 4514, RFC 4515)
             → BER Codec (LdapCodec, LdapFilterCodec)
               → network-common (BER/ASN.1 primitives)
@@ -26,9 +26,9 @@ LdapClientService / LdapService (service branch)
 
 ## Features
 
-- **LDAP v3 (RFC 4511)** — full protocol implementation with all 17 operations
+- **LDAP v3 (RFC 4511)** — full protocol implementation with all operations
 - **BER codec** — dual-mode: static one-shot encode/decode (thread-safe) and stream-oriented ByteBuffer accumulation (per-connection)
-- **All 17 operations** — Bind, Unbind, Search, Modify, Add, Delete, ModifyDN, Compare, Abandon, Extended, plus response variants
+- **All operations** — Bind, Unbind, Search, Modify, Add, Delete, ModifyDN, Compare, Abandon, Extended, plus response variants
 - **DN parsing (RFC 4514)** — distinguished name parsing with proper escaping/unescaping
 - **Search filters (RFC 4515)** — sealed hierarchy: and, or, not, equality, substring, comparison, present, approx, extensible match
 - **Controls** — paged results and sort controls
@@ -36,7 +36,7 @@ LdapClientService / LdapService (service branch)
 - **Service-branch client** — `LdapClientService` on the `SelectableChannelManager`: non-blocking TCP, bounded connect timeout, read timeout
 - **Service-branch server** — `LdapService` on the manager's selector with pluggable `DirectoryBackend` and `LdapRequestDispatcher` as the transport-agnostic server core
 - **In-memory backend** — ConcurrentHashMap-based directory for testing and development
-- **Sealed hierarchies** — `LdapProtocolOp` (17 records) and `SearchFilter` use sealed interfaces
+- **Sealed hierarchies** — `LdapProtocolOp` (21 records) and `SearchFilter` use sealed interfaces
 
 ## Quick Start
 
@@ -111,17 +111,15 @@ is the BER-accumulator transport (client and server); inbound data feeds the
 `LdapCodec` accumulator directly (the pipeline-codec contract) and outbound
 data rides the transport ring. The stream view for the client core is the
 service module's shared `ByteTransportStreamAdapter` (SOTE-while-open, `-1`
-only on true EOF). The single-channel profile was A/B-evaluated against the
-former direct-socket implementation — the service branch led on every metric
-(median throughput 10589.71 vs 9663.98 searches/s; p99 0.17 vs 0.35 ms), so
-the socket branch was removed (decision D-21, `doc/plans/enforce_dpdf/WIP.md`).
+only on true EOF). The single-channel profile is the module's only transport
+path (decision D-21, `doc/plans/enforce_dpdf/WIP.md`).
 
 ## Package Structure
 
 ```
 - ssg.legoflow.network.ldap/
     - codec/ — BER encoder/decoder for LDAP messages, filter BER codec
-    - protocol/ — All 17 operation records, LdapMessage, LdapResult, result codes, attributes
+    - protocol/ — All 21 operation records, LdapMessage, LdapResult, result codes, attributes
     - dn/ — Distinguished name parsing per RFC 4514
     - filter/ — Search filter sealed hierarchy and parser per RFC 4515
     - control/ — LDAP controls (paged results, sort)

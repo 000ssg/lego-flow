@@ -4,7 +4,7 @@ Core Telnet protocol implementation (RFC 854).
 
 ## Features
 
-- `TelnetCommand` — all 14 Telnet commands (SB, SE, NOP, DM, BRK, IP, AO, AYT, EC, EL, GA, WILL, WONT, DO, DONT)
+- `TelnetCommand` — all 15 Telnet commands (SB, SE, NOP, DM, BRK, IP, AO, AYT, EC, EL, GA, WILL, WONT, DO, DONT)
 - `TelnetOption` — standard option codes (BINARY, ECHO, SUPPRESS_GO_AHEAD, TTYPE, NAWS, LINEMODE, etc.)
 - `TelnetParser` — RFC 854 byte-level state machine (DATA, COMMAND, NEGOTIATE, SUBNEGOTIATION)
 - `TelnetListener` — callback interface for data, commands, negotiation, subnegotiation

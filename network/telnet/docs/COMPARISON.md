@@ -113,10 +113,6 @@
 
 ---
 
-**Last Updated**: 2026-08-18
-
----
-
 ## Interoperability Test Coverage
 
 The `interop-tests` module provides automated interoperability verification
@@ -136,6 +132,3 @@ against real reference implementations:
 **Test locations**: `interop-tests/src/test/java/ssg/legoflow/interop/`
 **Test infrastructure**: See `interop-tests/doc/COMPARISON.md` for full matrix.
 
----
-
-**Last Updated**: 2026-08-18

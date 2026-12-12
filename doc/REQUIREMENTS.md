@@ -6124,3 +6124,26 @@ The user reported that architecture documents do not reflect the actual code/CI 
 ### Verification
 
 Every job in the new section checked against `.github/workflows/ci.yml` (job list, matrix, labels, `needs`); all relative doc links in ARCHITECTURE.md resolve; no dates/branch refs remain (grep).
+
+## 2026-12-12: Docs — network category freshness + de-historizing sweep
+
+### Request
+
+"Architecture documents do not reflect actual code/CI state — ensure ALL documentation is actualized… no stale documents, minimal historical things in current-state documents."
+
+### Changes by module (each: current-state docs corrected against code; historical narrative stripped — dates, "Last Updated", branch refs, CI-run stories, "was N → M" accounts)
+
+- `network/common`, `network/modbus` — "Last Updated" lines; modbus: broken WIP.md link fixed (6→7 levels).
+- `network/dns`, `network/ssh` — AGENTS.md CI-run stories + coverage-change accounts removed (current contracts kept); ssh: SshPacket 30→31 / SftpPacket 25→27 permits (verified against `permits` clauses), Java-24 badge → 25 (pom `maven.compiler.release=25`).
+- `network/ftp` — AGENTS.md "(was N s)" budget-change accounts + CI-run stories removed; the D-38/D-47 budget contracts remain.
+- `network/ldap` — stale "17 operation records" → **21** across README (×2), AGENTS (×2), doc/ARCHITECTURE (×2) (the `LdapProtocolOp` sealed interface has 21 record implementations); "Equality correctness notes (found by the round-trip suites)" → current "Equality semantics".
+- `network/snmp` — "12 SMIv2 types" → **13** (code has 13 sealed `SnmpValue` types) in 6 places; dates removed.
+- `network/syslog` — CI-run story + "reorder tried and reverted" account removed (D-16 kept as a live constraint); **stale stray `network/syslog/COMPLIANCE.md` deleted** (a since-2025 pre-service-branch duplicate of `doc/COMPLIANCE.md`); test files 18→19.
+- `network/cluster/core` — "125 tests passing" → 116 (XML 116; the 9-test `ClusterMembershipContractTest` is an abstract contract base with no concrete subclass).
+- `network/telnet/telnet-base` — stale "Tests: ~28" bullet removed; "14 Telnet commands" → **15** (the enum has 15). `telnet-negotiation` — stale "Tests: ~21" bullet removed. `telnet-gateway` — "missing flush… fixed in Phase 8" + old flake story → current contracts; 3 broken WIP.md links fixed.
+- `network/terminals/*` (10 leaves) — stale "Tests: N" bullets removed (the "Total tests" lines match the XML); terminals-base: 3 test classes added to the Test Counts table (total still 176).
+- `network/AGENTS.md` (category parent) — Test Files table re-verified (all 23 rows match `find src/test -name "*.java" | wc -l`); `network/telnet/docs/COMPARISON.md` — "Last Updated" lines removed.
+
+Test counts re-derived from today's local test-results XML (transport-eval + assumption-gated interop tests account for the ≤4 deltas that were KEPT: dns 519, snmp 325, syslog 154, modbus 131, ssh 940, ftp 548).
+
+No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed).

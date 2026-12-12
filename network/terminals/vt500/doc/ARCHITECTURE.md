@@ -28,6 +28,3 @@ graph TD
     SI --> G1
 ```
 
----
-
-**Last Updated**: 2026-08-17

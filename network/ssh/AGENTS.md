@@ -82,8 +82,7 @@ Both branches share the identical protocol core (`SshTransport` +
   teardown runs; the loser is a no-op, NOT a `StateTransitionException`
   (STOPPED is terminal, so the claim cannot strand a second lifecycle;
   every other invalid transition still throws). Do not re-add a bare
-  `isConnected()` guard as the only protection — that is the TOCTOU race
-  (CI 130048558049).
+  `isConnected()` guard as the only protection — that is the TOCTOU race.
 - E2E tests (self-started in-process counterpart over loopback TCP with the
   production selector): `SshClientServiceEndToEndTest`,
   `SshServerServiceTest`.
@@ -111,8 +110,8 @@ Both branches share the identical protocol core (`SshTransport` +
 - Auto-adjust when local window falls below half initial size
 
 ### Sealed Interface Pattern
-- `SshPacket` -- sealed interface with 30 inner record implementations (all in transport package)
-- `SftpPacket` -- sealed interface with 25 inner record implementations
+- `SshPacket` -- sealed interface with 31 inner record implementations (all in transport package)
+- `SftpPacket` -- sealed interface with 27 inner record implementations
 - `AuthResult` -- sealed interface with Success, Failure, Continuation variants
 - `KexInit` is a separate record (not part of SshPacket due to cross-package sealed restriction)
 
@@ -135,14 +134,14 @@ Both branches share the identical protocol core (`SshTransport` +
   (`windowManager().setRemoteWindow(…)` — what CHANNEL_OPEN_CONFIRMATION
   carries); with the zero initial remote window `sendData` blocks on the
   30 s window deadline and fails silently through the LOG.warn arm.
-- **D-41 contract suites (2026-12-12)** — 90 tests in 10 suites:
+- **D-41 contract suites** — 90 tests in 10 suites:
   `SshTransportCodecCipherModesTest` (17 — one wire-layout pin per
   cipher/MAC mode: legacy CTR+HMAC [length encrypted, MAC over cleartext],
   ETM [length clear, MAC over seq‖len‖ct], AES-GCM [length clear as AAD],
   ChaCha20-Poly1305 [length field ciphertext], no-cipher KEX phase,
-  strict-KEX fixed size + 8 error arms), `ScpClientE2ETest` (7 — exposed
-  and pinned the three SCP protocol fixes: no D/E directory sink,
-  trim()-stripped error byte, combined-flag dispatch),
+  strict-KEX fixed size + 8 error arms), `ScpClientE2ETest` (7 — pins the
+  SCP wire contract: D/E directory sink, RAW error byte before
+  `String.trim()`, combined-flag dispatch),
   `AgentForwardingChannelE2ETest` (7), `EcdhExchangeHashTest` (8 —
   P-256/384/521 exchange hashes recomputed independently inside the test
   per the FREEZE-F4 layout), `SshDisconnectReasonTest` (3),
@@ -150,7 +149,7 @@ Both branches share the identical protocol core (`SshTransport` +
   data verified with JCA against an independently rebuilt buffer),
   `AuthBannerWireTest` (3), `BaseCtrEdgeTest` (6),
   `ChaCha20Poly1305EdgeTest` (9 — RFC 8439 §2.3.2 block golden vector).
-  Module line coverage 73.41 → 81.21 % (CI mode), floor 0.81.
+  Module line-coverage floor 0.81 (CI mode).
 - Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest` (30 tests), which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
 - Test count: 940 across 99 test classes (`./gradlew :lego-flow-ssh:test` —
   the Gradle project is `lego-flow-ssh`, mapped to `network/ssh` in
@@ -160,10 +159,9 @@ Both branches share the identical protocol core (`SshTransport` +
 - **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
   per-exchange `EXCHANGE_DEADLINE_MS` is 60 s, not a rate limit: a healthy
   loopback exchange (fresh kex + exec + verified read-back) is well under
-  1 s, while whole-JVM stalls under loaded CI runners exceed 15 s (CI
-  130048558049, macos-latest). The class-level `@Timeout(300)` still
-  catches a genuinely hung exchange. Never "tighten" it back toward the
-  round-trip latency.
+  1 s, while whole-JVM stalls under loaded CI runners can exceed 15 s.
+  The class-level `@Timeout(300)` still catches a genuinely hung
+  exchange. Never "tighten" it back toward the round-trip latency.
 - **The suite runs outside the per-platform CI matrix** (D-33): excluded
   from the matrix (`-x :lego-flow-ssh:test`) and run per-PR in the
   dedicated `ssh-tests` job (single ubuntu runner, the shape of the
@@ -188,8 +186,7 @@ placement, chacha20-poly1305 nonce layout, KEX message numbers, KEXINIT
 padding, exec exit-status ordering, ...) is frozen in the FREEZE registry
 (`doc/plans/claude-fixes/WIP.md`, FREEZE-F1..F13); the canonical
 verified-fix list is [FINDINGS.md](FINDINGS.md).
-The earlier fix effort cycled because fixes were applied from unverified
-claims — the root causes and guardrails are documented in
+The root-cause analysis and the guardrails are documented in
 [`interop-tests/doc/CYCLING_PREVENTION.md`](../../interop-tests/doc/CYCLING_PREVENTION.md).
 Changing a frozen formula requires new capture evidence **and** a registry
 update.

@@ -19,7 +19,7 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 - `SnmpManagerService` -- DP/DF/service branch manager: family-matched wildcard-ephemeral `UdpDataChannel`, in-flight map msgId -> future, trap listener on the auxiliary channel slot
 - `SnmpCodec` -- stateless BER codec for SNMPv3 messages, PDUs, VarBinds, USM security parameters
 - `SnmpPdu` -- sealed interface with 7 PDU types: GetRequest, GetNextRequest, Response, SetRequest, GetBulkRequest, InformRequest, TrapV2
-- `SnmpValue` -- sealed interface with 12 SMIv2 data types: Integer32, Counter32, Counter64, Gauge32, TimeTicks, OctetString, Oid, IpAddress, Opaque, Null, NoSuchObject, NoSuchInstance, EndOfMibView
+- `SnmpValue` -- sealed interface with 13 SMIv2 value types: Integer32, Counter32, Counter64, Gauge32, TimeTicks, OctetString, Oid, IpAddress, Opaque, Null, NoSuchObject, NoSuchInstance, EndOfMibView
 - `MibTree` -- thread-safe in-memory MIB tree using ConcurrentSkipListMap for sorted OID storage
 - `UsmEngine` -- USM security engine: HMAC-MD5-96/HMAC-SHA-96 auth, DES-CBC/AES-128-CFB privacy
 - `VacmAccessControl` -- view-based access control with security-to-group, access table, view tree family
@@ -28,7 +28,7 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 
 | Package | Purpose |
 |---------|---------|
-| `protocol` | Message format: SnmpMessage (v3 wrapper), ScopedPdu, SnmpPdu (7 types), VarBind/VarBindList, SnmpValue (12 types), SnmpCodec (BER), SecurityLevel, UsmSecurityParameters, SnmpOids (well-known OIDs) |
+| `protocol` | Message format: SnmpMessage (v3 wrapper), ScopedPdu, SnmpPdu (7 types), VarBind/VarBindList, SnmpValue (13 types), SnmpCodec (BER), SecurityLevel, UsmSecurityParameters, SnmpOids (well-known OIDs) |
 | `security` | USM and VACM: UsmEngine (auth+priv), UsmUser (credentials), UsmKeyUtils (password-to-key, key localization), AuthProtocol (HMAC-MD5-96, HMAC-SHA-96), PrivProtocol (DES-CBC, AES-128-CFB), VacmAccessControl (RFC 3415) |
 | `server` | Agent core: SnmpRequestProcessor (transport-agnostic request processing, response/notification building), MibTree (sorted OID-value store with GETNEXT/GETBULK/subtree support), SnmpAgent (direct-socket branch) |
 | `server.service` | DP/DF/service branch: SnmpAgentService, SnmpAgentChannelHandler |

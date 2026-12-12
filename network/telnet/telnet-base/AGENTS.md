@@ -8,7 +8,7 @@ Telnet protocol core (RFC 854). Provides the parser, connection abstraction, and
 
 ## Key Classes
 
-- `TelnetCommand` — enum of 14 commands, `hasOption()` helper
+- `TelnetCommand` — enum of 15 commands, `hasOption()` helper
 - `TelnetOption` — enum of standard options with code numbers
 - `ParserState` — DATA, COMMAND, NEGOTIATE, SUBNEGOTIATION
 - `TelnetListener` — callback interface (onData, onCommand, onNegotiate, onSubnegotiation)
@@ -25,7 +25,6 @@ Example: feeding `"a\xFF\xFFb"` produces two `onData` events: `[97]` and `[255, 
 
 ## Testing
 
-- Tests: ~28
 - Test all command types
 - Test IAC escaping/doubling
 - Test SB...SE subnegotiation
