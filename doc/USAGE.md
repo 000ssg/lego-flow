@@ -111,7 +111,7 @@ points, two or three short scenarios, and the demos that exercise it:
 | database (mysql, postgresql, redis) | `database/*/doc/USAGE.md` |
 | iot (coap, upnp) | `iot/*/doc/USAGE.md` |
 | media (common, rtp, rtsp, sip) | `media/*/doc/USAGE.md` |
-| auth (gssapi, http-auth/core, basic-digest, oauth, sso, spnego) | `auth/*/doc/USAGE.md` |
+| auth (gssapi, http-auth/{core, basic-digest, oauth, spnego, sso}) | `auth/{gssapi,http-auth/*}/doc/USAGE.md` |
 | rpc (grpc, graphql) | `rpc/*/doc/USAGE.md` |
 
 ---

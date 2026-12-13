@@ -6609,3 +6609,30 @@ available forms without a D-ID).
   .transport()`; sip `SipUserAgent(aor, contact[, registrar])`,
   `SipRegistrar(domain)`, `SipRegistrationClient(registrarUri, aor,
   contact).register(int expires)`.
+
+## 2026-12-14: doc — USAGE.md tier, part 9 — auth modules (final)
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the six auth leaves (gssapi,
+http-auth/core, basic-digest, oauth, spnego, sso) — all shared
+libraries over the core `AuthenticationScheme` SPI with no transport
+of their own. This completes the per-module USAGE.md tier: every
+module in the root usage index now has a `doc/USAGE.md` (58 module
+files + the root guide), and the root index paths for the cluster and
+auth leaves were corrected.
+
+### Verification
+
+- Doc-only; entry points verified against `src/main`: gssapi
+  `GssContextFactory.createClientContext(config, targetPrincipal)` /
+  `createServerContext(config)` / `createSpnegoClientContext(…)`; core
+  `new AuthSchemeRegistry().register(scheme)` + `get(schemeName)`,
+  `AuthContext.ofRealm(realm)`, `JwtTokenProvider.hmac256(secret,
+  issuer, lifetime)`; basic-digest `BasicAuthScheme(BasicUserStore)`,
+  `DigestAuthScheme(NonceManager[, algorithm, qop[, proxyMode]])`,
+  `NonceManager([Duration])`; oauth `new OAuth2Client(OAuth2Config)`
+  + `OAuth2Config.builder()`, `BearerAuthScheme(JwtTokenProvider[,
+  TokenStore])`; spnego `NegotiateAuthScheme(SpnegoConfig)` +
+  `SpnegoConfig.builder()`; sso `SsoManager(SsoConfig,
+  JwtTokenProvider)`, `ReverseProxySso(config[, SessionManager])`.
