@@ -125,3 +125,34 @@ instead of hanging).
 ### Verification
 
 - `:demos:test` 773/0 (772 + the new `CoapReliabilityDemoTest`).
+
+
+## 2026-12-13: RTP/RTCP over real UDP demo — paired ports, jitter-buffer receive path, SR/RR exchange
+
+### Summary
+
+New `ssg.legoflow.media.rtp.demo.RtpUdpDemo` (+ `RtpUdpDemoTest`) wires the
+rtp module's transport layer through a real UDP round trip — the earlier
+`DemoRtpAll` covered the codecs, jitter buffer, and session state in isolation.
+
+- Two loopback peers, each with an `RtpTransport.bind` on a free EVEN port
+  pair (RTP + RTCP = +1 per RFC 3550 §11; port-0 cannot be used because the
+  RTCP channel would bind port 1, so a single-port probe + re-roll on
+  `BindException` allocates the pair).
+- **RTP**: the sender transmits 50 media packets (`RtpPacket.of`, PT 96,
+  incrementing seq/timestamp); the peer's `RtpReceiver` vthread decodes,
+  runs the SSRC collision check, registers the remote participant in the
+  session, inserts into the `JitterBuffer`, and hands accepted packets to
+  the consumer — all 50 arrive with undamaged payloads, and the receiving
+  session holds a participant for the sender's SSRC.
+- **RTCP**: the sender emits an SR (true send counters) on the RTCP channel;
+  the receiver answers with an RR whose `ReceptionReport` is built from its
+  actual participant statistics (zero cumulative loss on loopback, highest
+  sequence = last packet). Each peer runs a decode vthread on its own RTCP
+  channel.
+- Latches run the D-38 30 s scale; class backstop 120 s.
+
+### Verification
+
+- `RtpUdpDemoTest` green on three consecutive runs (UDP loopback + port
+  re-roll checked for flakiness).

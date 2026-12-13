@@ -6272,3 +6272,22 @@ injector wraps the `CoapDatagramSink` seam over a real loopback UDP channel. `:d
 
 - `demos/doc/REQUIREMENTS.md` — CoAP reliability demo entry (scenarios, JDK 25 `receive`
   API note, verification).
+
+
+## 2026-12-13: demos — RTP/RTCP over real UDP (paired ports, jitter-buffer receive, SR/RR exchange)
+
+### Summary
+
+New `RtpUdpDemo` (+ test) in the demos module wires the rtp module's
+transport through a real UDP round trip (the earlier `DemoRtpAll` covered
+codecs/jitter/session in isolation): two loopback peers on free even RTP
+port pairs (RTCP = +1), 50 RTP packets through the `RtpReceiver`
+decode → SSRC-collision → jitter-buffer path with session participant
+registration, and the SR/RR RTCP exchange over the RTCP channel (the RR's
+reception report built from the receiver's actual statistics). `:demos:test`
+774/0.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — RTP/RTCP UDP demo entry (port-pair
+  allocation note, flow, verification).
