@@ -6499,3 +6499,28 @@ demos module.
   bind(0)/startExternalAccept/port()`, `SshClient.connect(host, port)` +
   `openSession().requestExec`; syslog `SyslogSender.udp(host, port)` +
   `send(Facility, Severity, String)`, `UdpCollector(port).start(handler)`.
+
+## 2026-12-13: doc — USAGE.md tier, part 5 — telnet trio, cluster, acl
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the telnet leaves (base,
+negotiation — shared parser/negotiation libraries; gateway — both
+branches kept per WIP D-24), the cluster leaves (core, discovery —
+service-only; there is no `coordination` leaf, the root usage index was
+corrected to list only core + discovery), and the root-level `acl`
+library (authorization domains, key/cert generation, SASL glue — no
+transport of its own).
+
+### Verification
+
+- Doc-only; entry points verified against `src/main`: telnet
+  `TelnetClient.builder().connect(host, port).negotiator(…).build()`,
+  `TelnetServer.builder().port(…).onConnection(…).build()` + `getPort()`,
+  `OptionNegotiator.negotiate(TelnetCommand, int)` (option codes are
+  `TelnetOption.code()` ints — the enum is not the second argument);
+  cluster `ClusterManager(localNode, config, transport, healthChecker)`,
+  `ClusterNode.fromAddress(addr, port, role)`,
+  `MdnsResponder(DnsSdServiceRecord)`, `DnsSdBrowser(serviceType, domain,
+  ifaceAddr)`; acl `AclDomainBuilder().name(…).role(…).withCerts()
+  .build()`, `JsonAclLoader.load(Path)`.

@@ -106,7 +106,7 @@ points, two or three short scenarios, and the demos that exercise it:
 | network (common, dns, ftp, ldap, modbus, snmp, ssh, syslog) | `network/*/doc/USAGE.md` |
 | telnet (base, negotiation, gateway) | `network/telnet/*/doc/USAGE.md` |
 | terminals (10 leaves) | `network/terminals/*/doc/USAGE.md` |
-| cluster (core, coordination, discovery) | `cluster/*/doc/USAGE.md` |
+| cluster (core, discovery) | `network/cluster/*/doc/USAGE.md` |
 | email (common, smtp, imap) | `email/*/doc/USAGE.md` |
 | database (mysql, postgresql, redis) | `database/*/doc/USAGE.md` |
 | iot (coap, upnp) | `iot/*/doc/USAGE.md` |
