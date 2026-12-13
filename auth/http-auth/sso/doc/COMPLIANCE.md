@@ -81,13 +81,6 @@
 | Algorithm extraction | Parse key and data encryption algorithm URIs from XML | ✅ Implemented | `SamlEncryptedAssertionTest` |
 | Namespace support | `xenc:` prefixed and unprefixed element support | ✅ Implemented | `SamlEncryptedAssertionTest` |
 
-## Known Limitations
-
-| Feature | Reason |
-|---------|--------|
-| Artifact binding | Complex SOAP backchannel implementation; out of scope for current lightweight approach |
-| Full Single Logout (SLO) protocol | Requires front-channel + back-channel coordination with multiple SPs; LogoutRequest/Response generation and parsing are implemented for basic SLO |
-
 ### SSO Session Federation
 
 | Section | Requirement | Status | Verification |

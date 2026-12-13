@@ -17,6 +17,7 @@
     - basic-digest/ — HTTP Basic (RFC 7617) and Digest (RFC 7616)
     - oauth/ — OAuth 2.0 (RFC 6749), Bearer (RFC 6750), PKCE (RFC 7636), OIDC, providers
     - sso/ — SSO federation, reverse proxy SSO, SAML 2.0
+    - spnego/ — HTTP Negotiate (SPNEGO, RFC 4559)
 ```
 
 ## Key Design Decisions
@@ -48,7 +49,7 @@ ssg.legoflow.http.auth.saml/       — SamlAssertionParser, SamlConfig, SamlAuth
 
 ## Testing
 
-- **Total tests**: 645 (core: 132, basic-digest: 87, oauth: 205, spnego: 70, sso: 151)
+- **Total tests**: 647 (core: 134, basic-digest: 87, oauth: 205, spnego: 70, sso: 151)
 - Run all tests: `mvn test -pl http-auth/core,http-auth/basic-digest,http-auth/oauth,http-auth/spnego,http-auth/sso -am`
 - Run single module: `mvn test -pl http-auth/core -am`
 

@@ -21,12 +21,12 @@ Aggregator module for HTTP/HTTPS and web service implementations in the Lego Flo
 
 | Module | Test Files |
 |--------|------------|
-| http | 64 |
-| http2 | 17 |
-| http3 | 24 |
+| http | 65 |
+| http2 | 18 |
+| http3 | 25 |
 | web-services | 13 |
 | http-proxy | 17 |
-| **Total** | **135** |
+| **Total** | **138** |
 
 ## Build Commands
 

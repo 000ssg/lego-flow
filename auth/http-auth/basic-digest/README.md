@@ -32,7 +32,7 @@ var nonceManager = new NonceManager(Duration.ofMinutes(5));
 var digestScheme = new DigestAuthScheme(nonceManager, "SHA-256", "auth");
 ```
 
-## Tests: 73
+## Tests: 87
 
 ## Documentation
 

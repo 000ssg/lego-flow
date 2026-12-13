@@ -51,7 +51,7 @@ lego-flow (root)
 
 ```bash
 # Build all auth modules
-mvn test -pl auth/gssapi,auth/http-auth/core,auth/http-auth/basic-digest,auth/http-auth/oauth,auth/http-auth/sso -am
+mvn test -pl auth/gssapi,auth/http-auth/core,auth/http-auth/basic-digest,auth/http-auth/oauth,auth/http-auth/sso,auth/http-auth/spnego -am
 
 # Build single module
 mvn test -pl auth/gssapi -am

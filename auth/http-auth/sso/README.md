@@ -45,7 +45,7 @@ var parser = new SamlAssertionParser(samlConfig);
 var assertion = parser.parseResponse(samlXml);
 ```
 
-## Tests: 103
+## Tests: 151
 
 ## Documentation
 

@@ -23,13 +23,13 @@ Aggregator module for authentication and security implementations in the Lego Fl
 
 | Module | Test Files |
 |--------|------------|
-| gssapi | 105 |
-| http-auth/core | 134 |
-| http-auth/basic-digest | 87 |
-| http-auth/oauth | 205 |
-| http-auth/sso | 151 |
-| http-auth/spnego | 29 |
-| **Total** | **711** |
+| gssapi | 8 |
+| http-auth/core | 14 |
+| http-auth/basic-digest | 6 |
+| http-auth/oauth | 19 |
+| http-auth/sso | 13 |
+| http-auth/spnego | 3 |
+| **Total** | **63** |
 
 ## Build Commands
 

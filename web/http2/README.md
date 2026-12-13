@@ -18,80 +18,70 @@ Full HTTP/2 implementation compliant with RFC 7540 and RFC 9113. Provides binary
 - **H2c upgrade** — HTTP/1.1 → HTTP/2 cleartext upgrade handshake
 - **HttpRouter bridge** — `Http2RequestAdapter` maps HTTP/2 streams to `HttpRequest`/`HttpResponse`; no handler changes needed
 - **Http2Feature** — plugs into the `http` module's feature system (`HttpFeatureCategory.HTTP2`)
-- **Virtual threads** — one virtual thread per stream for non-blocking frame processing
-- **Standard profiles** — `Http2Profiles.SERVER_DEFAULT`, `SERVER_PUSH_ENABLED`, `CLIENT_DEFAULT`
+- **Standard profiles** — `Http2Profiles.serverHttp2()`, `clientHttp2()`, `serverHttp2Full()`
 
 ## Quick Start
 
 ### Minimal HTTP/2 Server
 
 ```java
-var server = Http2Server.builder()
-    .port(8443)
-    .profile(Http2Profiles.SERVER_DEFAULT)
-    .route("/hello", (ctx, req) -> HttpResponse.ok("Hello, HTTP/2!"))
-    .build();
-
-server.start(new DefaultContext());
+var server = new Http2Server(Http2Config.defaults());
+server.router().get("/hello", (ctx, req) ->
+    HttpResponse.of(HttpStatus.OK, "Hello, HTTP/2!"));
 ```
 
 ### HTTP/2 Client
 
 ```java
-var client = Http2Client.builder()
-    .profile(Http2Profiles.CLIENT_DEFAULT)
-    .build();
+var client = new Http2Client(Http2Config.defaults());
 
-var response = client.send(new DefaultContext(),
-    HttpRequest.get("https://localhost:8443/hello"));
+var request = HttpRequest.of(HttpMethod.GET, "http://localhost:8443/hello");
+request.getHeaders().set(HttpHeaders.HOST, "localhost");
+var frames = client.sendRequest(request);
 ```
 
-### Enabling HTTP/2 on an Existing HTTP/1.1 Server
+### Enabling HTTP/2 in an HTTP Feature Set
 
 ```java
-var featureSet = HttpFeatureSet.builder()
-    .profile(HttpFeatureSet.SERVER_STANDARD)
-    .add(HttpFeatureCategory.HTTP2)   // adds Http2Feature
-    .build();
-
-var server = HttpServer.builder()
-    .port(8443)
-    .featureSet(featureSet)
-    .sslFilter(new SslDataFilter(keyStore, trustStore))
-    .build();
+var config = new ServerConfig(Http2Profiles.serverHttp2());
+config.setPort(8443);
+var server = new HttpServer("h2-server", config);
 ```
 
 ### Server Push
 
 ```java
-var server = Http2Server.builder()
-    .port(8443)
-    .profile(Http2Profiles.SERVER_PUSH_ENABLED)
-    .route("/index.html", (ctx, req) -> {
-        // Push stylesheet before sending the main response
-        ctx.push("/styles.css", HttpRequest.get("/styles.css"));
-        return HttpResponse.ok(indexHtml).contentType("text/html");
-    })
-    .build();
+var config = Http2Config.defaults().enablePush(true);
+var server = new Http2Server(config);
+
+// After the request response, push the stylesheet on a reserved stream
+var pushRequest = HttpRequest.of(HttpMethod.GET, "/style.css");
+var pushResponse = HttpResponse.of(HttpStatus.OK, "body { color: black; }");
+var pushFrames = server.handlePushPromise(connection, requestStream.streamId(),
+    pushRequest, pushResponse);
 ```
 
 ### H2c Upgrade (cleartext HTTP/2)
 
 ```java
-var server = Http2Server.builder()
-    .port(8080)
-    .profile(Http2Profiles.SERVER_DEFAULT)
-    .upgradeHandler(new Http2UpgradeHandler())  // handles Upgrade: h2c
-    .build();
+var upgradeHandler = new Http2UpgradeHandler();
+if (upgradeHandler.isH2cUpgradeRequest(request)) {
+    var response = upgradeHandler.createH2cUpgradeResponse();   // 101 Switching Protocols
+    var connection = upgradeHandler.upgradeToH2c(request);
+}
 ```
 
 ## Standard Profiles
 
-| Profile              | Settings                                                        |
-|----------------------|-----------------------------------------------------------------|
-| SERVER_DEFAULT       | Max concurrent streams=100, initial window=65535, push disabled |
-| SERVER_PUSH_ENABLED  | Max concurrent streams=100, initial window=65535, push enabled  |
-| CLIENT_DEFAULT       | Max concurrent streams=100, initial window=65535                |
+`Http2Profiles` provides `HttpFeatureSet` values that bundle the http module's categories with the `Http2Feature`:
+
+| Profile Method    | Feature Set                                                |
+|-------------------|------------------------------------------------------------|
+| serverHttp2()     | CORE, TRANSFER, CONNECTION + HTTP2                         |
+| clientHttp2()     | CORE, TRANSFER, CONNECTION + HTTP2                         |
+| serverHttp2Full() | CORE, TRANSFER, CONTENT, CACHING, CONNECTION, ENTITY, METADATA, SECURITY + HTTP2 |
+
+Connection-level settings (max concurrent streams, initial window size, push) are configured per connection via `Http2Config` (`Http2Settings` defaults: 100 concurrent streams, 65535 initial window).
 
 ## Package Layout
 
@@ -105,6 +95,7 @@ var server = Http2Server.builder()
 | `client/`     | Http2Client                                                        |
 | `feature/`    | Http2Feature, Http2UpgradeHandler                                 |
 | `config/`     | Http2Config, Http2Profiles                                        |
+| `transport/`  | Http2Transport, InMemoryHttp2Transport, PipelineHttp2Transport    |
 
 ## Demo Programs
 
@@ -131,4 +122,4 @@ mvn test -pl http2
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)
+- [Web Module README](../README.md) | [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

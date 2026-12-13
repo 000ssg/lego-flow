@@ -30,7 +30,7 @@
 | §8.1 | Request/response exchange over QUIC streams | ✅ Implemented | `Http3RequestAdapter`; `Http3RequestAdapterTest`, `Http3ServerTest` |
 | §8.1.1 | Pseudo-header fields (:method, :scheme, :authority, :path, :status) | ✅ Implemented | `Http3RequestAdapter` handles pseudo-headers; `Http3RequestAdapterTest` |
 | §8.4 | Server push | ✅ Implemented | `ServerPushDemoTest` |
-| §9 | Alt-Svc for HTTP/3 discovery | ✅ Implemented | `Http3UpgradeHandler` (per CLAUDE.md: AltSvcHandler); `Http3UpgradeHandlerTest` |
+| §9 | Alt-Svc for HTTP/3 discovery | ✅ Implemented | `Http3UpgradeHandler`; `Http3UpgradeHandlerTest` |
 
 ### RFC 9000 — QUIC Transport
 
@@ -61,7 +61,7 @@
 |---------|------------|--------|-------------|
 | §4 | TLS 1.3 integration with QUIC | ✅ Implemented | `QuicTlsEngine` wraps JDK `SSLEngine` for TLS 1.3, ALPN (h3), handshake data produce/consume for CRYPTO frames; `QuicTlsEngineTest` |
 | §4.6 | 0-RTT early data | ✅ Implemented | `ZeroRttDemo`; `ZeroRttDemoTest` |
-| §4.9 | Session resumption | ✅ Implemented | Session cache per CLAUDE.md (QuicSessionCache); `ZeroRttDemoTest` |
+| §4.9 | Session resumption | ✅ Implemented | 0-RTT enabled via `Http3Config.enable0Rtt`; `ZeroRttDemoTest` |
 
 ### RFC 9002 — QUIC Loss Detection and Congestion Control
 
@@ -77,8 +77,8 @@
 |---------|------------|--------|-------------|
 | §3.1 | Static table (99 entries) | ✅ Implemented | `QpackStaticTable`; `QpackStaticTableTest` |
 | §3.2 | Dynamic table | ✅ Implemented | `QpackDynamicTable`; `QpackDynamicTableTest` |
-| §4.3 | Encoder stream | ✅ Implemented | Per CLAUDE.md: dedicated encoder stream; `QpackEncoderTest` |
-| §4.4 | Decoder stream | ✅ Implemented | Per CLAUDE.md: dedicated decoder stream; `QpackDecoderTest` |
+| §4.3 | Encoder stream | ✅ Implemented | `QpackEncoder` encoder instructions; `QpackEncoderTest` |
+| §4.4 | Decoder stream | ✅ Implemented | `QpackDecoder` decoder instructions; `QpackDecoderTest` |
 | §4.5 | Header block encoding/decoding | ✅ Implemented | `QpackEncoder/QpackDecoder`; `QpackEncoderTest`, `QpackDecoderTest` |
 | §5 | Huffman encoding | ✅ Implemented | `QpackHuffman`; `QpackHuffmanTest` |
 
@@ -95,7 +95,7 @@
 
 ## Test Coverage Summary
 - Total module tests: 353
-- Test breakdown: quic=121, qpack=45, frame=22, stream=35, connection=30, server=24, client=18, demo=18
+- Test breakdown: quic=172, qpack=86, http3=32, server=15, client=16, feature=16, config=10, transport=6
 - Key unit test classes: `QuicConnectionTest`, `QuicStreamTest`, `QuicStreamManagerTest`, `QuicFlowControlTest`, `QuicPacketCodecTest`, `QuicSettingsTest`, `QpackEncoderTest`, `QpackDecoderTest`, `QpackHuffmanTest`, `QpackStaticTableTest`, `QpackDynamicTableTest`, `Http3FrameCodecTest`, `Http3SettingsTest`, `Http3ConnectionTest`, `Http3ClientTest`, `Http3RequestAdapterTest`, `Http3ServerTest`
 - Key demo test classes: `SimpleHttp3DemoTest`, `MultiplexingDemoTest`, `ServerPushDemoTest`, `ZeroRttDemoTest`, `ConnectionMigrationDemoTest`
 - Sections fully covered: HTTP/3 framing (§7), QUIC stream states (§3), QUIC flow control (§4), QPACK static/dynamic table and Huffman (RFC 9204), QUIC packet types (§7/§17)

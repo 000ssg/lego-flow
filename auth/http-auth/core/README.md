@@ -26,11 +26,8 @@ registry.register(basicScheme);
 registry.register(bearerScheme);
 
 // Protect endpoints
-var middleware = AuthMiddleware.builder(registry, handler)
-    .realm("api")
-    .excludePath("/public")
-    .requireRole("admin")
-    .build();
+var filter = new AuthFilter(registry, AuthContext.ofRealm("api"));
+var middleware = new AuthMiddleware(handler, filter, Set.of("/public"), Set.of("admin"));
 
 // JWT tokens
 var jwt = JwtTokenProvider.hmac256("secret-key-32-bytes-minimum!!!!!", "issuer", Duration.ofHours(1));

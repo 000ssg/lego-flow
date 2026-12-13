@@ -45,5 +45,5 @@
 
 ## Test Coverage Summary
 - Total module tests: 70 (3 files)
-- Key test classes: `NegotiateAuthSchemeTest` (19 tests), `SpnegoConfigTest` (10 tests)
+- Key test classes: `NegotiateAuthSchemeTest` (40 tests), `NegotiateAuthSchemeCoverageTest` (12 tests), `SpnegoConfigTest` (18 tests)
 - Coverage areas: scheme name, null config, missing auth header, wrong scheme, empty token, invalid Base64, invalid SPNEGO, challenge header, credential extraction, case-insensitive matching, realm stripping, builder defaults, fluent chaining, factory method, toString

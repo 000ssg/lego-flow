@@ -19,7 +19,7 @@ The web-services module provides web service components that plug into the HTTP 
     - RequestMapper — HTTP request → domain object
     - ResponseMapper — domain object → HTTP response
     - content/
-    - ContentNegotiator — selects best codec from Accept/Content-Type headers
+    - ContentNegotiator — selects best media type from Accept headers
         (q-factor parsing, specificity tiebreaking, wildcard handling)
     - JsonCodec — JSON serialization/deserialization
     - XmlCodec — XML serialization/deserialization
@@ -75,7 +75,7 @@ Codecs are registered per web service and are independent, pluggable components:
 
 - **Sync procedural** — `webService.handle(ctx, request)`, `registry.getService(path)`
 - **Async wrapper** — `AsyncWebService`, `AsyncWebServiceRegistry`, `AsyncEndpointInvoker` return `CompletableFuture<T>`, delegating to sync on virtual threads via `Executors.newVirtualThreadPerTaskExecutor()`
-- **Functional style** — lambda-friendly endpoint builders, composable filter chains, codec registration via fluent API
+- **Functional style** — functional-interface handlers (`HttpRequestHandler`, `WebServiceFilter` predicates), composable filter chains
 
 ### Wrapper Pattern (Async)
 
@@ -100,9 +100,5 @@ Each async wrapper:
 
 ## Related Documentation
 
-- [Module README](../README.md) | [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-07-07
+- [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

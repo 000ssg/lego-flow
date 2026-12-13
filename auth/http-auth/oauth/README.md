@@ -45,7 +45,7 @@ var oidc = new OpenIdConnectClient(client, jwtProvider);
 var idToken = oidc.parseIdToken(rawToken);
 ```
 
-## Tests: 175
+## Tests: 205
 
 ## Documentation
 

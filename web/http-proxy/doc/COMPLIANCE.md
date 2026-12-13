@@ -75,4 +75,4 @@
 
 ## Test Coverage Summary
 - Total module tests: 237
-- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ReverseProxyTest`, `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `ProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest`, `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyDemoTest`
+- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ReverseProxyTest`, `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `InMemoryProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest`, `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyHandlerTest`

@@ -6164,3 +6164,22 @@ No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-acc
 - `messaging/AGENTS.md`, `rpc/AGENTS.md` (category parents) — Test Files tables re-verified row-by-row (all rows match).
 
 No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed).
+
+## 2026-12-12: Docs — web + auth category freshness sweep
+
+### Changes by module (current-state docs corrected against code; historical narrative stripped)
+
+- `web/http` — missing CLUSTER feature category added (the `HttpFeatureCategory` enum has 13 values incl. CLUSTER; `cluster/` package exists); AGENTS profile table aligned to `StandardProfiles.java` (SERVER_STANDARD +Entity, CLIENT_STANDARD +Connection+Entity); nonexistent `HttpServerConfig` → `HttpServer.setCompressionEnabled(false)`; self-linking "Root Architecture/README" links fixed.
+- `web/http2` — stale test breakdown (summed 180, mislabeled "demo=21") → actual per-package breakdown (config=36, connection=26, feature=21, frame=27, hpack=42, server=16, stream=48, transport=6 = 222).
+- `web/http3` — stale "Version Negotiation" packet-type bullet removed (`QuicPacketType` has no such value; VN remains a documented known limitation).
+- `web/web-services` — missing Compliance link (README + doc/ARCHITECTURE) added; Root links fixed.
+- `web/http-proxy` — `HealthEvent` "(UP/DOWN)" → actual `EventType` values (UNHEALTHY, RECOVERED, ADDED, REMOVED); stale test-class names fixed (`ProxyCacheStoreTest` → `InMemoryProxyCacheStoreTest`, `ProxyDemoTest` → `ProxyHandlerTest`).
+- `auth/gssapi` — "Last Updated" removed; diagram label NegotiateScheme → `NegotiateAuthScheme`.
+- `auth/http-auth` (parent) — README core 132→134 / total 645→647 (aligned to the module declaration); `generateToken("alice")` → `generateToken("alice", Map.of())` (1-arg overload does not exist); AGENTS structure missing spnego row added.
+- `auth/http-auth/core` — non-compiling `AuthMiddleware.builder(...)` snippet → real constructor (`new AuthMiddleware(handler, new AuthFilter(registry, AuthContext.ofRealm("api")), Set.of("/public"), Set.of("admin"))`).
+- `auth/http-auth/basic-digest` — README "Tests: 73" → 87 (badge/AGENTS/XML agree).
+- `auth/http-auth/oauth` — README "Tests: 175" → 205. `auth/http-auth/sso` — README "Tests: 103" → 151; duplicated "Known Limitations" table removed.
+- `auth/http-auth/spnego` — README "Tests: 29" → 70; COMPLIANCE per-class counts → actual 40/12/18 (missing `NegotiateAuthSchemeCoverageTest` added).
+- `web/AGENTS.md`, `auth/AGENTS.md` (parents) — Test Files / Test Counts tables re-verified row-by-row (all rows match).
+
+No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed).

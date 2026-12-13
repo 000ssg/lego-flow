@@ -9,7 +9,7 @@ The GSSAPI module provides a shared authentication layer abstracting the JDK's G
 ```mermaid
 graph TD
     SSH["SSH Module<br/>(GssApiAuth)"] --> GSSAPI
-    SPNEGO["HTTP Auth SPNEGO<br/>(NegotiateScheme)"] --> GSSAPI
+    SPNEGO["HTTP Auth SPNEGO<br/>(NegotiateAuthScheme)"] --> GSSAPI
 
     subgraph GSSAPI["gssapi module"]
         GCW["GssContextWrapper"]
@@ -74,7 +74,3 @@ JAAS-based credential lifecycle management:
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)
-
----
-
-**Last Updated**: 2026-06-26

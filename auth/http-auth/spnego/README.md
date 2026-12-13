@@ -46,7 +46,7 @@ var registry = new AuthSchemeRegistry();
 registry.register(negotiateScheme);
 ```
 
-## Tests: 29
+## Tests: 70
 
 ## Documentation
 

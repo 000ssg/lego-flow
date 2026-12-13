@@ -27,13 +27,13 @@ Connection-level and stream-level flow control. Tracks send/receive windows and 
 Central coordinator for a single HTTP/2 connection: reads/writes frames, manages streams, handles settings negotiation, and delegates request processing to `Http2ServerHandler`.
 
 ### Http2Settings / Http2Config / Http2Profiles
-`Http2Settings` maps the 6 SETTINGS parameters. `Http2Config` is the module-level configuration bean. `Http2Profiles` provides predefined profiles (SERVER_DEFAULT, SERVER_PUSH_ENABLED, CLIENT_DEFAULT).
+`Http2Settings` maps the 6 SETTINGS parameters. `Http2Config` is the module-level configuration bean. `Http2Profiles` provides predefined feature-set profiles (`serverHttp2()`, `clientHttp2()`, `serverHttp2Full()`).
 
 ### Http2Feature
 Implements `HttpFeature` from the http module. Category: `HttpFeatureCategory.HTTP2`. Registers itself with the existing feature system so HTTP/1.1 → HTTP/2 upgrade is transparent to callers.
 
 ### Http2Server / Http2Client
-Standalone HTTP/2 server and client. `Http2Server` accepts connections and spawns one virtual thread per connection. `Http2Client` supports multiplexed requests over a single connection.
+Standalone HTTP/2 server and client. `Http2Server` accepts `Http2Connection`s and dispatches requests to the `HttpRouter`. `Http2Client` supports multiplexed requests over a single connection.
 
 ### Http2RequestAdapter
 Converts an HTTP/2 headers+data stream into an `HttpRequest` and routes it through `HttpRouter`, then serializes the `HttpResponse` back into HEADERS + DATA frames.
@@ -50,6 +50,7 @@ ssg.legoflow.http2/
   client/        — Http2Client
   feature/       — Http2Feature, Http2UpgradeHandler
   config/        — Http2Config, Http2Profiles
+  transport/     — Http2Transport, InMemoryHttp2Transport, PipelineHttp2Transport
 ```
 
 Demo applications (SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgradeDemo, FlowControlDemo, `DemoHttp2All`) live in the top-level `demos` module (`ssg.legoflow.http2.demo`), not in this module.
@@ -58,7 +59,7 @@ Demo applications (SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgra
 
 - **Binary framing layer is self-contained** — `Http2FrameCodec` encodes/decodes raw bytes independently of any transport, making it testable in isolation
 - **HPACK static + dynamic table** — static table is a singleton constant (61 entries per RFC 7541 Appendix A); dynamic table is per-connection and updated on each HEADERS frame
-- **Virtual threads per stream** — each stream's data processing runs on a dedicated virtual thread, keeping the frame-reading loop non-blocking
+- **Transport-agnostic core** — the protocol logic consumes/produces `Http2Frame`s; byte I/O is provided by the `transport/` adapters (`PipelineHttp2Transport` over `DataChannel`, in-memory for tests)
 - **Flow control at two levels** — connection window and per-stream window are tracked separately; WINDOW_UPDATE is emitted automatically as data is consumed
 - **HttpRouter bridge** — `Http2RequestAdapter` reconstructs a standard `HttpRequest` from pseudo-headers, calls the existing router, and serializes the response; no handler changes required
 - **H2c upgrade** — `Http2UpgradeHandler` intercepts HTTP/1.1 requests with `Upgrade: h2c`, completes the upgrade handshake, then hands the connection to `Http2Connection`
@@ -72,10 +73,10 @@ Demo applications (SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgra
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **180 tests passing** (frame=27, hpack=42, stream=48, connection=26, server=16, demo=21)
+- **222 tests passing** (config=36, connection=26, feature=21, frame=27, hpack=42, server=16, stream=48, transport=6)
 - Frame tests: encode/decode round-trips for all 10 frame types
 - HPACK tests: static table lookups, dynamic table eviction, Huffman encode/decode
 - Stream tests: state machine transitions, flow control arithmetic, concurrent stream limits
 - Connection tests: settings negotiation, preface validation, GOAWAY handling
 - Server tests: end-to-end request/response, server push, H2c upgrade
-- Demo tests: functional tests exercising each demo scenario end-to-end
+- Demo tests live in the `demos` module (`ssg.legoflow.http2.demo`)
