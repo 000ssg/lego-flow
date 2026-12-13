@@ -6418,3 +6418,29 @@ composition). Remaining modules follow in category batches.
   `src/main` (blocks: `DataProcessor`/`DataFilter`/`DefaultContext`;
   service: `ServiceBuilder`, `SelectableChannelManager`,
   `PipelineByteTransport`, `InMemoryByteTransport`, `ServiceGroup`).
+
+## 2026-12-13: doc — USAGE.md tier, part 2 — messaging modules
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the seven messaging leaves (all
+service-only branch): amqp (`AmqpContainer`/`AmqpClient` over injected
+`InMemoryTransport`/`PipelineTransport`, credit-based links), kafka
+(`KafkaBroker` + producer/consumer/admin over the framed
+`KafkaConnection`), mqtt (`MqttBroker`/`MqttClient` over the
+`MqttTransport` SPI), nats (headless `NatsServer.handleConnection` +
+`NatsClient`), stomp (`StompBroker`/`StompClient` with the
+`StompFrameCodec` reassembly), wamp (message-driven `WampRouter` +
+`WampSession` + role classes `Caller`/`Callee`, serializers,
+`WampCraAuth`), xmpp (`XmppClient`/`XmppServer` + `MucRoomManager` +
+IoT XEP extensions). Each file: branch status, entry-point table, two
+scenarios with code checked against `src/main` and the demo sources,
+demo list, references.
+
+### Verification
+
+- Doc-only; entry points and snippet APIs verified against `src/main`
+  (amqp `createSender/createReceiver/send`, kafka `KafkaProducer(transport, id)` +
+  `poll(5000)`, stomp `subscribe(dest, ackMode, handler)`, wamp
+  `Caller.call`/`Callee.register`, xmpp `MucMessage` record +
+  `setRole(roomJid, nick, MucOccupant.Role)`).
