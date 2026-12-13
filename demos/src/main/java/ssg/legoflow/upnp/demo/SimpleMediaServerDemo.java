@@ -8,6 +8,7 @@ import ssg.legoflow.upnp.mediaserver.MediaServerDevice;
 import java.net.URI;
 import java.net.URL;
 import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 /**
  * Demo application: UPnP Media Server hosting a sample content library.
  *
@@ -40,7 +41,7 @@ public class SimpleMediaServerDemo {
      */
     public SimpleMediaServerDemo() {
         server = new MediaServerDevice("Lego Flow Demo Media Server");
-        server.setHttpPort(8200);
+        server.setHttpPort(0);
         server.setHostAddress("127.0.0.1");
         buildContentLibrary();
     }
@@ -74,7 +75,6 @@ public class SimpleMediaServerDemo {
     }
 
     private void buildContentLibrary() {
-        String baseUrl = server.getBaseUrl();
 
         // Root container (id=0) is auto-created
         // Music container
@@ -92,9 +92,9 @@ public class SimpleMediaServerDemo {
                 .setDate("2024-01-15")
                 .setDuration(Duration.ofMinutes(3).plusSeconds(45))
                 .setSize(5_200_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track1.mp3"));
-        server.addContent(track1);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track1, "track1 demo content".getBytes(StandardCharsets.UTF_8));
 
         // Track2
         var track2 = new ContentItem("101", "10", "Track2.mp3", ContentItemType.AUDIO_ITEM);
@@ -103,9 +103,9 @@ public class SimpleMediaServerDemo {
                 .setDate("2024-01-15")
                 .setDuration(Duration.ofMinutes(4).plusSeconds(20))
                 .setSize(6_100_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track2.mp3"));
-        server.addContent(track2);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track2, "track2 demo content".getBytes(StandardCharsets.UTF_8));
 
         // Video container
         var video = new ContentContainer("2", "0", "Video", true);
@@ -119,9 +119,9 @@ public class SimpleMediaServerDemo {
                 .setDuration(Duration.ofHours(1).plusMinutes(42))
                 .setSize(1_500_000_000L)
                 .setResolution("1920x1080")
-                .setProtocolInfo(DlnaMediaFormat.AVC_MP4_MP_SD.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/movie1.mp4"));
-        server.addContent(movie1);
+                .setProtocolInfo(DlnaMediaFormat.AVC_MP4_MP_SD.toProtocolInfo());
+
+        server.addContent(movie1, "movie1 demo content".getBytes(StandardCharsets.UTF_8));
 
         // Photos container
         var photos = new ContentContainer("3", "0", "Photos", true);
@@ -133,9 +133,9 @@ public class SimpleMediaServerDemo {
                 .setDate("2024-03-20")
                 .setSize(2_500_000L)
                 .setResolution("4000x3000")
-                .setProtocolInfo(DlnaMediaFormat.JPEG_LRG.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/photo1.jpg"));
-        server.addContent(photo1);
+                .setProtocolInfo(DlnaMediaFormat.JPEG_LRG.toProtocolInfo());
+
+        server.addContent(photo1, "photo1 demo content".getBytes(StandardCharsets.UTF_8));
     }
 
     private static URL createUrl(String urlString) {

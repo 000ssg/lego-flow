@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.nio.charset.StandardCharsets;
 /**
  * Application launcher for the Media Control Center demo.
  *
@@ -191,8 +192,7 @@ public class MediaControlCenterApp {
 
     private MediaServerDevice createDemoServer() {
         var server = new MediaServerDevice("MCC Demo Media Server");
-        server.setHttpPort(8200).setHostAddress("127.0.0.1");
-        String baseUrl = server.getBaseUrl();
+        server.setHttpPort(0).setHostAddress("127.0.0.1");
 
         // Music container
         var music = new ContentContainer("1", "0", "Music", true);
@@ -207,9 +207,9 @@ public class MediaControlCenterApp {
                 .setDate("2025-01-10")
                 .setDuration(Duration.ofMinutes(3).plusSeconds(45))
                 .setSize(5_200_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track1.mp3"));
-        server.addContent(track1);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track1, "track1 demo content".getBytes(StandardCharsets.UTF_8));
 
         var track2 = new ContentItem("101", "10", "Midnight Drive", ContentItemType.AUDIO_ITEM);
         track2.setCreator("Demo Artist")
@@ -217,9 +217,9 @@ public class MediaControlCenterApp {
                 .setDate("2025-01-10")
                 .setDuration(Duration.ofMinutes(4).plusSeconds(20))
                 .setSize(6_100_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track2.mp3"));
-        server.addContent(track2);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track2, "track2 demo content".getBytes(StandardCharsets.UTF_8));
 
         var track3 = new ContentItem("102", "10", "Sunset Boulevard", ContentItemType.AUDIO_ITEM);
         track3.setCreator("Demo Band")
@@ -227,9 +227,9 @@ public class MediaControlCenterApp {
                 .setDate("2025-02-20")
                 .setDuration(Duration.ofMinutes(5).plusSeconds(10))
                 .setSize(7_300_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track3.mp3"));
-        server.addContent(track3);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track3, "track3 demo content".getBytes(StandardCharsets.UTF_8));
 
         // Video container
         var video = new ContentContainer("2", "0", "Video", true);
@@ -242,9 +242,9 @@ public class MediaControlCenterApp {
                 .setDuration(Duration.ofHours(1).plusMinutes(30))
                 .setSize(1_800_000_000L)
                 .setResolution("1920x1080")
-                .setProtocolInfo(DlnaMediaFormat.AVC_MP4_MP_SD.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/movie1.mp4"));
-        server.addContent(movie1);
+                .setProtocolInfo(DlnaMediaFormat.AVC_MP4_MP_SD.toProtocolInfo());
+
+        server.addContent(movie1, "movie1 demo content".getBytes(StandardCharsets.UTF_8));
 
         // Photos container
         var photos = new ContentContainer("3", "0", "Photos", true);
@@ -255,16 +255,16 @@ public class MediaControlCenterApp {
                 .setDate("2025-04-01")
                 .setSize(3_200_000L)
                 .setResolution("4000x3000")
-                .setProtocolInfo(DlnaMediaFormat.JPEG_LRG.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/photo1.jpg"));
-        server.addContent(photo1);
+                .setProtocolInfo(DlnaMediaFormat.JPEG_LRG.toProtocolInfo());
+
+        server.addContent(photo1, "photo1 demo content".getBytes(StandardCharsets.UTF_8));
 
         return server;
     }
 
     private MediaRendererDevice createDemoRenderer() {
         var renderer = new MediaRendererDevice("MCC Demo Renderer");
-        renderer.setHttpPort(8300).setHostAddress("127.0.0.1");
+        renderer.setHttpPort(0).setHostAddress("127.0.0.1");
         return renderer;
     }
 

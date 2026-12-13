@@ -35,7 +35,7 @@ public class SimpleMediaRendererDemo {
      */
     public SimpleMediaRendererDemo(String name) {
         renderer = new MediaRendererDevice(name);
-        renderer.setHttpPort(8300);
+        renderer.setHttpPort(0);
         renderer.setHostAddress("127.0.0.1");
         loggingListener = new LoggingPlaybackListener(name);
         renderer.addPlaybackListener(loggingListener);

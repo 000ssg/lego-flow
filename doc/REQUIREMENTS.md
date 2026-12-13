@@ -6243,3 +6243,14 @@ The last hidden stub on the UPnP client side: `MediaRendererProxy.subscribeTrans
 ### References
 
 - `iot/upnp/doc/REQUIREMENTS.md` — remote GENA transport events entry (design decisions, mapping table, verification).
+
+## 2026-12-13: demos — UPnP composite demo rewritten on the completed module (ServiceGroup-hosted SSDP, full handler set on the wire)
+
+### Summary
+
+The UPnP composite demo (`DlnaDiscoveryDemo`) now demonstrates the full handler set with the SSDP endpoint driven by a single `ServiceGroup` (the service branch): both devices start their own `UpnpDeviceHttpServer` hosts (description/SCPD/content bytes/SOAP/GENA), advertise over the group-hosted `SsdpService`, and are driven end to end by a real `ControlPoint` — SOAP browse, content bytes fetched from the DIDL `<res>` URL and verified against the stored payload, real GENA (`subscribeTransportEvents` → wire Play/SetVolume → `PlayStarted`/`VolumeChanged` NOTIFYs), and BYE-BYE departure. The WIP rig (hand-rolled TCP HTTP host with the double-read request bug, manual SSDP identities, "GENA is client-only" javadoc) is gone. Legacy UPnP demos moved to ephemeral device ports (fixed 8200/8300 collided across demo test classes — 31 BindException failures) and use `addContent(item, payload)` so every res URL is actually served at `/media/<id>` (the old hand-rolled `/content/*` URLs were served by nothing). `:demos:test` 772/0.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — composite demo rewrite + legacy demo port/URL fixes (details, verification).
+- `iot/upnp/doc/REQUIREMENTS.md` — the two device-completion entries this demo builds on (device-side completion, remote GENA).

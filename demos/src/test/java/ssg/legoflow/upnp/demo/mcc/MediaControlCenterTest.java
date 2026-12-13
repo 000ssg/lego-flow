@@ -19,6 +19,7 @@ import java.net.URL;
 import java.time.Duration;
 import java.util.List;
 import static org.assertj.core.api.Assertions.*;
+import java.nio.charset.StandardCharsets;
 /**
  * Tests for the Media Control Center application model and logic (non-UI).
  *
@@ -40,12 +41,12 @@ class MediaControlCenterTest {
         controlPoint.start();
 
         serverDevice = new MediaServerDevice("Test Media Server");
-        serverDevice.setHttpPort(8200).setHostAddress("127.0.0.1");
+        serverDevice.setHttpPort(0).setHostAddress("127.0.0.1");
         buildTestLibrary(serverDevice);
         serverDevice.start();
 
         rendererDevice = new MediaRendererDevice("Test Media Renderer");
-        rendererDevice.setHttpPort(8300).setHostAddress("127.0.0.1");
+        rendererDevice.setHttpPort(0).setHostAddress("127.0.0.1");
         rendererDevice.start();
 
         controlPoint.registerLocalServer(serverDevice);
@@ -209,7 +210,6 @@ class MediaControlCenterTest {
     }
 
     private void buildTestLibrary(MediaServerDevice server) {
-        String baseUrl = server.getBaseUrl();
 
         var music = new ContentContainer("1", "0", "Music", true);
         server.addContainer(music);
@@ -222,18 +222,18 @@ class MediaControlCenterTest {
                 .setGenre("Electronic")
                 .setDuration(Duration.ofMinutes(3).plusSeconds(30))
                 .setSize(4_800_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track1.mp3"));
-        server.addContent(track1);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track1, "track1 demo content".getBytes(StandardCharsets.UTF_8));
 
         var track2 = new ContentItem("101", "10", "Track Two", ContentItemType.AUDIO_ITEM);
         track2.setCreator("Test Artist")
                 .setGenre("Rock")
                 .setDuration(Duration.ofMinutes(4).plusSeconds(15))
                 .setSize(5_600_000L)
-                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/track2.mp3"));
-        server.addContent(track2);
+                .setProtocolInfo(DlnaMediaFormat.MP3.toProtocolInfo());
+
+        server.addContent(track2, "track2 demo content".getBytes(StandardCharsets.UTF_8));
 
         var video = new ContentContainer("2", "0", "Video", true);
         server.addContainer(video);
@@ -243,9 +243,9 @@ class MediaControlCenterTest {
                 .setDuration(Duration.ofHours(1).plusMinutes(45))
                 .setSize(2_000_000_000L)
                 .setResolution("1920x1080")
-                .setProtocolInfo(DlnaMediaFormat.AVC_MP4_MP_SD.toProtocolInfo())
-                .setResourceUrl(createUrl(baseUrl + "/content/movie.mp4"));
-        server.addContent(movie);
+                .setProtocolInfo(DlnaMediaFormat.AVC_MP4_MP_SD.toProtocolInfo());
+
+        server.addContent(movie, "movie demo content".getBytes(StandardCharsets.UTF_8));
     }
 
     private static URL createUrl(String urlString) {
