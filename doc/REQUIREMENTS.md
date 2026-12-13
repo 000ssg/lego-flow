@@ -6183,3 +6183,14 @@ No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-acc
 - `web/AGENTS.md`, `auth/AGENTS.md` (parents) — Test Files / Test Counts tables re-verified row-by-row (all rows match).
 
 No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed).
+
+## 2026-12-13: D-49 — CI run 132651145794 (first post-D-48 run): graphql WS E2E 30 s teardown poll outlasted on part c; client-side detector raised to the 90 s scale
+
+### Summary
+
+The D-48 3-way split proved effective — part a 5 m 54 s, part b 5 m 06 s (both green, vs 6 m 22 s pre-D-48). The run's only failure was `:lego-flow-graphql:test` `GraphQLWebSocketClientE2ETest.serverSideCloseMarksClientDisconnected` in part c: the 30 s post-teardown connected-state poll expired with the JDK client's `onClose` never fired, on the 51-module / 4-core / 4-worker heaviest pipeline regime. A local pure-JDK repro (150 iterations, 36 saturated load threads) showed 0 misses — no deterministic bug; the failure is the D-38 stall regime on the client's close processing. Fix: the poll moves to the 90 s client-side detector scale (D-38/D-39 precedent), class backstop 120 s → 150 s.
+
+### References
+
+- `rpc/graphql/doc/REQUIREMENTS.md` — D-49 entry (evidence gate, scale rationale, verification).
+- `doc/plans/enforce_dpdf/WIP.md` — D-49 decision row.

@@ -32,16 +32,18 @@ import static org.assertj.core.api.Assertions.*;
  * unsubscribe, ping/pong, and the close handshake in both directions.
  *
  * <p>Load-tolerance scale (D-31/D-38): the positive-path detectors (the
- * subscription-event latch, the client→server close-frame latch, the
- * post-teardown connected-state poll) run 30 s — a healthy loopback
- * exchange is sub-millisecond, but whole-JVM stalls under full-graph CI
- * load outlast the 10 s budgets they originally carried (CI run
- * 132288014536: the 10 s post-teardown poll expired mid-stall while the
- * client was in fact disconnected moments later). The class backstop
- * (120 s) outlasts a single stall regime; {@code execute()} waits 30 s
- * internally.
+ * subscription-event latch, the client→server close-frame latch) run
+ * 30 s — a healthy loopback exchange is sub-millisecond, but whole-JVM
+ * stalls under full-graph CI load outlast the 10 s budgets they
+ * originally carried (CI run 132288014536). The post-teardown
+ * connected-state poll is a CLIENT-side detector (the JDK client's close
+ * handling is what must complete) and runs the 90 s client-side scale
+ * (D-38/D-39: CI run 132651145794, part c — the 51-module/4-core
+ * heaviest pipeline regime — stalled the client's close-frame/FIN
+ * processing past the 30 s poll). The class backstop (150 s) outlasts a
+ * single stall regime; {@code execute()} waits 30 s internally.
  */
-@Timeout(120)
+@Timeout(150)
 class GraphQLWebSocketClientE2ETest {
 
     /** Minimal loopback WebSocket server: handshake + text frames only. */
@@ -310,9 +312,11 @@ class GraphQLWebSocketClientE2ETest {
             try (var client = new GraphQLWebSocketClient("ws://127.0.0.1:" + server.port())) {
                 client.connect(); // returns only after connection_ack — was connected
                 // server close frame + socket teardown: the JDK client fires onClose.
-                // 30 s scale (D-38): teardown state poll must outlast a whole-JVM stall
-                // (CI 132288014536 failed this test at the 10 s budget).
-                awaitUntil(() -> !client.isConnected(), 30, TimeUnit.SECONDS);
+                // 90 s client-side scale (D-38/D-39): the poll waits on the JDK
+                // client's close processing, which under the heaviest CI regime
+                // (132651145794, part c: 51 modules / 4 cores / 4 workers) stalled
+                // past the 30 s poll the test carried since 132288014536.
+                awaitUntil(() -> !client.isConnected(), 90, TimeUnit.SECONDS);
                 assertThat(client.isConnected()).isFalse();
             }
         }
