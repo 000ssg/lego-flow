@@ -6636,3 +6636,54 @@ auth leaves were corrected.
   TokenStore])`; spnego `NegotiateAuthScheme(SpnegoConfig)` +
   `SpnegoConfig.builder()`; sso `SsoManager(SsoConfig,
   JwtTokenProvider)`, `ReverseProxySso(config[, SessionManager])`.
+
+## 2026-12-14: doc — PERFORMANCE_IMPROVEMENTS_2.md — end-to-end performance analysis + improvement proposals
+
+### Summary
+
+New root doc `doc/PERFORMANCE_IMPROVEMENTS_2.md`: thorough performance
+analysis of the stack from the DP/DF (`blocks`) abstraction through the
+service layer down to the protocol implementations, with prioritized
+improvement proposals (P0/P1/P2). Complements the Aug-8
+`doc/PERFORMANCE_IMPROVEMENTS.md` (Phase 1: codec-level buffer pooling
++ RTP jitter buffer). Evidence base: the enforce_dpdf A/B
+`TransportEvaluationTest` runs in `doc/plans/enforce_dpdf/WIP.md`
+(D-6 ssh −15.7% ex/s, p50 0.25→0.35 ms; D-14 dns −98.4% q/s, p99
+0.21→60.79 ms ≈289×; D-20 ftp p99 0.30→60.75 ms; D-21 ldap service
+branch +10% with 2× better p99; D-30 coap tied/1.04×; D-32 upnp tied),
+JMH suites in the `benchmarks` module, and code-level hot-path analysis
+(`SelectableChannelManager`, `PipelineByteTransport`, `ProcessingThread`,
+blocks `AbstractDataProcessor`/`ProcessorStatistics`, `SslByteFilter`).
+
+Proposals: P0-1 inline the `onWrite` drain on the selector thread +
+coalesce writable events (attacks the ~0.1 ms/hop measured in D-6);
+P0-2 per-purpose select poll timeout / no-timeout mode with a slow
+wakeup scheduler (attacks the D-14 60 ms tail); P0-3 wait-free SPSC
+inbound ring replacing the Semaphore + synchronized `add`/`fetch`;
+P1-4 pool the `send()` copy via the existing `service.util.BufferPool`;
+P1-5 `receiveUntilIdle` for line/framed protocols (short-read contract
+stays pinned); P1-6 varargs-free single-item DP/DF path; P1-7
+statistics fast path; P1-8 TLS profile-before-change; P2-9 document the
+FTP per-exchange cost; P2-10 CI drift detector (ratcheted redis subset);
+P2-11 JMH extensions for the transport handoffs. Guardrails section
+pins the invariants any change must preserve (D-4 head-requeue FIFO,
+D-12 flush-before-close, D-41/42 in-memory close ordering, short-read
+contract, backpressure gate, the PLAN §2 >10%-sustained decision
+rule, the D-38 30 s E2E budget scale). Order of attack + per-proposal
+verification (A/B re-run is the arbiter, per the protocol-fix
+discipline: measurements, not claims).
+
+### Verification
+
+- Doc-only; every cited number is a WIP.md A/B measurement (5-run
+  median, loopback) or a code fact verified against `src/main`:
+  `SelectableChannelManager.DEFAULT_SELECT_TIMEOUT_MS = 100` /
+  `DEFAULT_BUFFER_SIZE = 8192`; `PipelineByteTransport` inbound ring
+  (64 KB → 4 MB, `add`/`fetch` synchronized, `Semaphore` handoff) and
+  outbound `ArrayDeque` + `writeLock` + per-send `new byte[n]` with the
+  edge-wakeup comment ("~50 ms added to every exchange round trip");
+  `processingPool` = virtual-thread-per-task executor; blocks
+  varargs `consume` + `ProcessorStatistics` 4-map design.
+- Referenced docs verified to exist: `doc/PERFORMANCE_IMPROVEMENTS.md`,
+  `doc/plans/enforce_dpdf/{PLAN.md, WIP.md}`, `doc/COMPARISON.md`,
+  `doc/REVIEW_2026-12-13.md`.
