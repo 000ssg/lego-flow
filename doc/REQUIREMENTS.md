@@ -6291,3 +6291,20 @@ reception report built from the receiver's actual statistics). `:demos:test`
 
 - `demos/doc/REQUIREMENTS.md` — RTP/RTCP UDP demo entry (port-pair
   allocation note, flow, verification).
+
+
+## 2026-12-13: demos — XMPP MUC demo (XEP-0045)
+
+### Summary
+
+New `MucRoomDemo` (+ test) in the demos module demonstrates the XEP-0045
+Multi-User Chat surface (`MucRoomManager`): room join/leave, inbound
+occupant tracking, groupchat message delivery + room record, nickname
+change, moderator role and affiliation updates, and the generated join
+presence XML. The earlier `DemoXmppAll` covered the remaining xmpp
+sections (messaging, presence, roster, IoT, PubSub); MUC was the missing
+demo (the xmpp AGENTS.md already listed it). `:demos:test` 775/0.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — XMPP MUC demo entry (scenarios, verification).

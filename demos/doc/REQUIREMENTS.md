@@ -156,3 +156,31 @@ rtp module's transport layer through a real UDP round trip — the earlier
 
 - `RtpUdpDemoTest` green on three consecutive runs (UDP loopback + port
   re-roll checked for flakiness).
+
+
+## 2026-12-13: XMPP MUC demo — XEP-0045 room join, messages, nick/role/affiliation, leave
+
+### Summary
+
+New `ssg.legoflow.xmpp.demo.MucRoomDemo` (+ `MucRoomDemoTest`) demonstrates the
+XEP-0045 Multi-User Chat surface the xmpp module implements in `MucRoomManager`
+— the module's own AGENTS.md already listed a MUC demo among the demo
+applications, but none existed (the earlier `DemoXmppAll` covers messaging,
+presence, roster, the IoT extensions, and PubSub).
+
+- **Join/leave** — `join` registers the local user as the room's local occupant;
+  `leave` removes the local occupant (under the changed nick) and un-joins.
+- **Inbound occupants** — `handleOccupantJoin` for two simulated occupants
+  (bob, carol); the occupant listener sees them.
+- **Groupchat messages** — one sent via `sendMessage`, one inbound via
+  `handleMessage`; both are delivered to the message listener and recorded in
+  the room.
+- **Nick/role/affiliation** — `changeNick` (local), `setRole` (carol →
+  MODERATOR), `setAffiliation` (bob → MEMBER) — all verified against the room
+  state.
+- **Join presence** — the generated join presence XML carries the XEP-0045
+  namespace and the full `room/nick` JID.
+
+### Verification
+
+- `MucRoomDemoTest` green (two consecutive runs).
