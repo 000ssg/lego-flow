@@ -145,3 +145,16 @@ See WIP.md D-31.
 ---
 
 **Last Updated**: 2026-12-08
+
+## 2026-12-13: doc — AGENTS.md test count refreshed (104)
+
+### Summary
+
+Full local suite run (2026-12-13, all green) regenerated the module's
+test-results: 104 tests (7 files), vs the 100 recorded in AGENTS.md —
+two E2E test methods added with the D-38 30 s budget-scale work were not
+reflected in the count. AGENTS.md refreshed to the run-verified number.
+
+### Verification
+
+- `network/telnet/telnet-gateway` suite green; per-class test-results sum to 104.

@@ -6365,3 +6365,34 @@ pins the serialized body.
   RtspRtpMediaDemo) + the fixture rtpmap fix in the demos RTSP demo
 - `media/rtsp/doc/REQUIREMENTS.md` — SDP serialization in DESCRIBE (SdpWriter),
   strengthened `testDescribe`, fixture rtpmap attribute
+
+## 2026-12-13: doc — current-state code review (doc/REVIEW_2026-12-13.md)
+
+### Summary
+
+New `doc/REVIEW_2026-12-13.md` — the current-state companion to the October
+review: point-in-time metrics (tests per top-level module, assertions,
+@Disabled/Thread.sleep/TODO-FIXME totals, doc-set sizes), the CI pipeline
+configuration with a job graph and the decision→incident table (build-once
+warm cache, 3-way anchor-sized ubuntu split, dedicated SSH job, 429
+exponential-backoff retries, per-test streaming, D-38/D-39 budget scale,
+gated coverage gate, RAM-clamped workers, LF pinning, hang watchdog), the
+strengths, and the remaining problems (coverage floor vs target, the 320
+test-side Thread.sleep instances, 22 @Disabled tests, load-sensitive E2E,
+pending kafka/wamp interop composites) with the open-items list (USAGE.md
+tier, the second performance review, latch migration, coverage ratchet,
+interop composites).
+
+The root `AGENTS.md` "Total Tests" line was refreshed (15,015 → 16,065) from
+the full local suite run, and two drifted module counts were corrected
+against the regenerated test-results.
+
+### References
+
+- `auth/http-auth/core/doc/REQUIREMENTS.md` — AGENTS.md test count refreshed (132)
+- `network/telnet/telnet-gateway/doc/REQUIREMENTS.md` — AGENTS.md test count refreshed (104)
+
+### Verification
+
+- `./gradlew test` full local run — all modules green; the review's totals
+  match the regenerated per-module test-results.

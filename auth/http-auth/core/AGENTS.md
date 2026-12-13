@@ -26,6 +26,6 @@ Core authentication framework providing pluggable scheme registration, session m
 - `JwtClaims` — Claims with JSON parser from scratch
 - `JwtHeader` — Record(alg, typ)
 
-## Tests: 134
+## Tests: 132
 
 Run: `mvn test -pl http-auth/core -am`
