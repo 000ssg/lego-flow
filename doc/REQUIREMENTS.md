@@ -6577,3 +6577,35 @@ email/common is the shared MIME model with no transport of its own.
   port)`, `RedisClient(host, port).connect()`, `set/get`,
   `execute(String… args) → RespType`, `RedisClientService`/
   `RedisServerService` exist as the service branch.
+
+## 2026-12-14: doc — USAGE.md tier, part 8 — iot + media modules
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the iot category (coap, upnp) and
+the media category (common, rtp, rtsp, sip). Branch status: coap
+service = module default with the socket branch kept (WIP D-30); upnp
+keeps both, service default (D-32); media/common is the shared SDP
+library; media/rtp is socket-only today (no service class); rtsp and
+sip expose both forms (service classes + direct socket/in-process
+entries — no A/B decision rows exist for them, so their docs state the
+available forms without a D-ID).
+
+### Verification
+
+- Doc-only; entry points verified against `src/main`: coap
+  `new CoapClient(host[, port])` + `get/post/put/delete/observe`,
+  `new CoapServer([CoapServerConfig]).start()`; upnp
+  `ControlPoint().start()`, `MediaRendererDevice(friendlyName).start()`,
+  `MediaServerDevice(friendlyName)`, `SsdpService` (+ `SsdpServiceService`);
+  media/common `MediaBuilder`/`SessionBuilder` + `SdpWriter.write`
+  (builder path auto-emits `a=rtpmap`); rtp
+  `RtpTransport.bind(addr, evenPort)`, `RtpSender(transport, session,
+  peer)`, `RtpPacket.of(pt, seq, ts, ssrc, payload)` (record with
+  `payload()` accessor), `JitterBuffer(500, 20, 200)`,
+  `RtpReceiver(transport, session, buffer).start(consumer)`; rtsp
+  `RtspServer(port)` (AutoCloseable), `RtspClient(uri, server)`
+  in-process + `describe/setup/play/pause/teardown`, `SetupResult
+  .transport()`; sip `SipUserAgent(aor, contact[, registrar])`,
+  `SipRegistrar(domain)`, `SipRegistrationClient(registrarUri, aor,
+  contact).register(int expires)`.
