@@ -140,9 +140,12 @@ public class MediaRendererDevice {
             host.addEventEndpoint("/renderingControl/event", renderingControlGena);
             host.addEventEndpoint("/connectionManager/event", connectionManagerGena);
 
-            // Publish playback state changes to GENA subscribers
+            // Publish playback state changes to GENA subscribers — volume
+            // and mute changes are fired by the RenderingControl, so the
+            // publisher listens on both services
             playbackPublisher = event -> publishPlaybackEvent(event);
             avTransport.addPlaybackListener(playbackPublisher);
+            renderingControl.addPlaybackListener(playbackPublisher);
 
             running = true;
 
@@ -177,6 +180,7 @@ public class MediaRendererDevice {
             var publisher = playbackPublisher;
             if (publisher != null) {
                 avTransport.removePlaybackListener(publisher);
+                renderingControl.removePlaybackListener(publisher);
                 playbackPublisher = null;
             }
             closeGenaServers();
@@ -204,6 +208,7 @@ public class MediaRendererDevice {
         var publisher = playbackPublisher;
         if (publisher != null) {
             avTransport.removePlaybackListener(publisher);
+            renderingControl.removePlaybackListener(publisher);
             playbackPublisher = null;
         }
         if (ssdpService != null) {

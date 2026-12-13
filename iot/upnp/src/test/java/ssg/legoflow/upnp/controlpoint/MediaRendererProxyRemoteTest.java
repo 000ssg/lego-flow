@@ -235,10 +235,17 @@ class MediaRendererProxyRemoteTest {
     }
 
     @Test
-    void subscribeTransportEventsForARemoteDeviceIsANoOp() {
+    void subscribeTransportEventsOnARemoteDeviceMakesARealGenaSubscription() {
         var p = renderer();
-        assertThatCode(() -> p.subscribeTransportEvents(null)).doesNotThrowAnyException();
-        assertThat(actions).isEmpty();
+        // The recording endpoint is a SOAP endpoint, not a GENA server — it
+        // cannot answer a SUBSCRIBE with a SID, so the subscription must fail
+        // LOUDLY (the pre-completion contract was a silent no-op). The wire
+        // round trip against a real device is covered by
+        // MediaRendererProxyGenaTest.
+        assertThatThrownBy(() -> p.subscribeTransportEvents(e -> { }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("GENA");
+        assertThat(p.isTransportEventsSubscribed()).isFalse();
     }
 
     @Test

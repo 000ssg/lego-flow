@@ -1,12 +1,21 @@
 package ssg.legoflow.upnp.controlpoint;
 
+import ssg.legoflow.upnp.gena.EventMessage;
+import ssg.legoflow.upnp.gena.EventSubscription;
+import ssg.legoflow.upnp.gena.GenaListener;
+import ssg.legoflow.upnp.gena.GenaSubscriber;
 import ssg.legoflow.upnp.mediarenderer.*;
 import ssg.legoflow.upnp.mediaserver.ContentItem;
 import ssg.legoflow.upnp.mediaserver.DidlLiteParser;
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.net.URL;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 /**
@@ -24,6 +33,19 @@ public class MediaRendererProxy extends DeviceProxy {
     private static final DidlLiteParser DIDL_PARSER = new DidlLiteParser();
 
     private MediaRendererDevice localDevice;
+
+    /** Remote-event listeners (the GENA NOTIFY path). */
+    private final List<PlaybackListener> playbackListeners = new CopyOnWriteArrayList<>();
+
+    /** Lazily created per-proxy GENA callback server + subscriptions. */
+    private GenaSubscriber genaSubscriber;
+    /** AVTransport + RenderingControl event subscriptions (the device publishes
+     *  transport state on one endpoint and volume on the other). */
+    private List<EventSubscription> transportSubscriptions;
+    /** Last TransportState seen over GENA (transition detection). */
+    private volatile String lastTransportState;
+    /** Media duration from the first GetMediaInfo (NOTIFY carries no duration). */
+    private volatile Duration mediaDuration;
 
     /**
      * Creates a proxy for a remote media renderer.
@@ -387,14 +409,310 @@ public class MediaRendererProxy extends DeviceProxy {
     /**
      * Subscribes to transport state change events.
      *
+     * <p>For in-process devices the listener is attached to the device
+     * directly. For remote devices this sets up a REAL GENA subscription:
+     * a per-proxy {@link GenaSubscriber} hosts the callback endpoint and
+     * SUBSCRIBEs to the renderer's AVTransport and RenderingControl
+     * {@code eventSubURL}s (from the device description — the device
+     * publishes transport state on one endpoint, volume/mute on the
+     * other), and the arriving NOTIFYs are mapped to
+     * {@link PlaybackEvent}s:
+     * <ul>
+     *   <li>TransportState → PLAYING (from a non-PLAYING state) → {@code PlayStarted}</li>
+     *   <li>TransportState → PAUSED_PLAYBACK → {@code PlayPaused}</li>
+     *   <li>TransportState → STOPPED → {@code PlayStopped} (stop and completed
+     *       are indistinguishable in the NOTIFY payload — both publish
+     *       {@code TransportState: STOPPED}; query {@link #getTransportState()}
+     *       for the transport status if the distinction matters)</li>
+     *   <li>PLAYING with a RelTime and no state change → {@code PositionChanged}</li>
+     *   <li>CurrentVolume/CurrentMute → {@code VolumeChanged}</li>
+     * </ul>
+     *
      * @param listener the playback listener
      * @since 0.1.0
      */
     public void subscribeTransportEvents(PlaybackListener listener) {
         if (localDevice != null) {
             localDevice.addPlaybackListener(listener);
+            return;
         }
-        // For remote devices, GENA subscription would be set up here
+        ensureGenaSubscription();
+        if (!playbackListeners.contains(listener)) {
+            playbackListeners.add(listener);
+        }
+    }
+
+    /**
+     * Removes a transport event listener. For remote devices the GENA
+     * subscription is released and the callback server closed when the
+     * last listener is removed.
+     *
+     * @param listener the playback listener to remove
+     * @since 0.2.0
+     */
+    public void unsubscribeTransportEvents(PlaybackListener listener) {
+        if (localDevice != null) {
+            localDevice.removePlaybackListener(listener);
+            return;
+        }
+        playbackListeners.remove(listener);
+        if (playbackListeners.isEmpty()) {
+            releaseGenaSubscription();
+        }
+    }
+
+    /**
+     * Returns whether a GENA transport subscription is active (remote devices).
+     *
+     * @return true if subscribed
+     * @since 0.2.0
+     */
+    public boolean isTransportEventsSubscribed() {
+        return localDevice != null || transportSubscriptions != null;
+    }
+
+    /**
+     * Creates the GENA subscriber + the AVTransport and RenderingControl
+     * subscriptions on first use (the device publishes transport state on
+     * the AVTransport event endpoint and volume/mute on the RenderingControl
+     * endpoint — the local {@code addPlaybackListener} wires both, so the
+     * remote path subscribes to both).
+     *
+     * @since 0.2.0
+     */
+    private void ensureGenaSubscription() {
+        synchronized (this) {
+            if (transportSubscriptions != null) {
+                return;
+            }
+            var serviceIds = List.of(AvTransport.SERVICE_ID, RenderingControl.SERVICE_ID);
+            for (var serviceId : serviceIds) {
+                if (findService(serviceId) == null) {
+                    throw new IllegalStateException(
+                            "No " + serviceId + " service in the description of "
+                                    + getFriendlyName() + " — cannot subscribe to transport events");
+                }
+            }
+            var createdSubscriber = false;
+            if (genaSubscriber == null) {
+                try {
+                    genaSubscriber = new GenaSubscriber(callbackHost(), 0);
+                    genaSubscriber.start();
+                    createdSubscriber = true;
+                } catch (IOException e) {
+                    throw new IllegalStateException(
+                            "Cannot start the GENA callback server for " + getFriendlyName()
+                                    + ": " + e.getMessage(), e);
+                }
+            }
+            var subscriptions = new java.util.ArrayList<EventSubscription>(serviceIds.size());
+            try {
+                for (var serviceId : serviceIds) {
+                    var serviceUrl = resolveServiceUrl(findService(serviceId).eventSubUrl());
+                    subscriptions.add(genaSubscriber.subscribe(
+                            serviceUrl, serviceId, Duration.ofSeconds(300)));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                closeCreatedSubscriber(createdSubscriber);
+                throw new IllegalStateException(
+                        "GENA SUBSCRIBE on " + getFriendlyName() + " was interrupted", e);
+            } catch (IOException e) {
+                closeCreatedSubscriber(createdSubscriber);
+                throw new IllegalStateException(
+                        "GENA SUBSCRIBE on " + getFriendlyName() + " failed: " + e.getMessage(), e);
+            }
+            var sids = subscriptions.stream().map(EventSubscription::sid)
+                    .collect(java.util.stream.Collectors.toSet());
+            var routing = new GenaListener() {
+                @Override
+                public void onEvent(EventMessage event) {
+                    if (!sids.contains(event.sid())) {
+                        return; // another subscription on the shared subscriber
+                    }
+                    var mapped = mapToPlaybackEvent(event);
+                    if (mapped != null) {
+                        for (var l : playbackListeners) {
+                            l.onPlaybackEvent(mapped);
+                        }
+                    }
+                }
+            };
+            genaSubscriber.addListener(routing);
+            transportSubscriptions = List.copyOf(subscriptions);
+        }
+    }
+
+    /**
+     * Closes a callback server that was created for a failed subscription
+     * attempt (no subscription holds it, so it must not leak).
+     *
+     * @param created whether this call created the subscriber
+     * @since 0.2.0
+     */
+    private void closeCreatedSubscriber(boolean created) {
+        if (created && genaSubscriber != null) {
+            var subscriber = genaSubscriber;
+            genaSubscriber = null;
+            try {
+                subscriber.close();
+            } catch (IOException e) {
+                LOG.warn("GENA subscriber close for {} failed: {}", getFriendlyName(), e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Unsubscribes both event subscriptions and closes the callback server
+     * when no listener remains.
+     *
+     * @since 0.2.0
+     */
+    private void releaseGenaSubscription() {
+        synchronized (this) {
+            var subscriptions = transportSubscriptions;
+            transportSubscriptions = null;
+            lastTransportState = null;
+            if (subscriptions != null && genaSubscriber != null) {
+                for (var subscription : subscriptions) {
+                    try {
+                        genaSubscriber.unsubscribe(subscription);
+                    } catch (Exception e) {
+                        LOG.warn("GENA unsubscribe from {} failed: {}",
+                                getFriendlyName(), e.getMessage());
+                    }
+                }
+            }
+            if (genaSubscriber != null && playbackListeners.isEmpty()) {
+                var subscriber = genaSubscriber;
+                genaSubscriber = null;
+                try {
+                    subscriber.close();
+                } catch (IOException e) {
+                    LOG.warn("GENA subscriber close for {} failed: {}", getFriendlyName(), e.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * Maps a GENA NOTIFY (the variables the device's {@code GenaEventServer}
+     * publishes) to a {@link PlaybackEvent}, or {@code null} if the event
+     * carries no player-relevant change.
+     *
+     * @param event the GENA event
+     * @return the mapped event, or null
+     * @since 0.2.0
+     */
+    private PlaybackEvent mapToPlaybackEvent(EventMessage event) {
+        var vars = event.changedVariables();
+        if (vars.containsKey("CurrentVolume") || vars.containsKey("CurrentMute")) {
+            return new PlaybackEvent.VolumeChanged(
+                    parseIntOrDefault(vars.getOrDefault("CurrentVolume", "0"), 0),
+                    Boolean.parseBoolean(vars.getOrDefault("CurrentMute", "false")));
+        }
+        var stateValue = vars.get("TransportState");
+        if (stateValue == null) {
+            return null;
+        }
+        var state = TransportState.fromValue(stateValue);
+        var previous = lastTransportState;
+        lastTransportState = stateValue;
+        return switch (state) {
+            case PLAYING -> {
+                if (previous == null || !TransportState.PLAYING.value().equals(previous)) {
+                    // entered PLAYING — the device publishes CurrentURI with the
+                    // start notification
+                    yield new PlaybackEvent.PlayStarted(
+                            vars.getOrDefault("CurrentURI", ""), "");
+                }
+                if (vars.containsKey("RelTime")) {
+                    yield new PlaybackEvent.PositionChanged(
+                            ContentItem.parseDuration(
+                                    vars.getOrDefault("RelTime", "0:00:00")),
+                            mediaDuration());
+                }
+                yield null;
+            }
+            case PAUSED_PLAYBACK -> {
+                if (TransportState.PAUSED_PLAYBACK.value().equals(previous)) {
+                    yield null;
+                }
+                yield new PlaybackEvent.PlayPaused(
+                        ContentItem.parseDuration(
+                                vars.getOrDefault("RelTime", "0:00:00")));
+            }
+            case STOPPED -> new PlaybackEvent.PlayStopped();
+            default -> null;
+        };
+    }
+
+    /**
+     * Returns the media duration, fetched lazily via GetMediaInfo (the AVTransport
+     * NOTIFY payload carries no duration) and cached afterwards.
+     *
+     * @return the media duration, or zero if not loaded (fetch failure is logged)
+     * @since 0.2.0
+     */
+    private Duration mediaDuration() {
+        var duration = mediaDuration;
+        if (duration == null) {
+            try {
+                var result = invokeAction(AvTransport.SERVICE_ID, "GetMediaInfo",
+                        Map.of("InstanceID", "0"));
+                duration = ContentItem.parseDuration(
+                        result.getOrDefault("MediaDuration", "0:00:00"));
+                mediaDuration = duration;
+            } catch (Exception e) {
+                LOG.debug("GetMediaInfo for duration failed on {}: {}",
+                        getFriendlyName(), e.getMessage());
+                return Duration.ZERO;
+            }
+        }
+        return duration;
+    }
+
+    /**
+     * Chooses the host the renderer must NOTIFY: loopback for same-host
+     * devices, otherwise this host's first up, non-loopback IPv4 address
+     * (the callback must be reachable FROM the device).
+     *
+     * @return the callback host address
+     * @since 0.2.0
+     */
+    private String callbackHost() {
+        var host = getBaseUrl().getHost();
+        if ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host)) {
+            return "127.0.0.1";
+        }
+        try {
+            var ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces.hasMoreElements()) {
+                var ni = ifaces.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) {
+                    continue;
+                }
+                var addresses = ni.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    if (addresses.nextElement() instanceof Inet4Address i4
+                            && !i4.isLoopbackAddress()) {
+                        return i4.getHostAddress();
+                    }
+                }
+            }
+        } catch (SocketException e) {
+            LOG.warn("Cannot enumerate interfaces for the GENA callback host: {}",
+                    e.getMessage());
+        }
+        return "127.0.0.1";
+    }
+
+    private static int parseIntOrDefault(String value, int fallback) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static URL createUrl(String urlString) {

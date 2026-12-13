@@ -6233,3 +6233,13 @@ A stub audit across all 40 protocol leaf modules found `iot/upnp` the only one w
 
 - `iot/upnp/doc/REQUIREMENTS.md` — full device-side completion entry (request, per-class changes, verification).
 - `doc/ARCHITECTURE.md` — "UPnP/DLNA Architecture → Device Side (Host and Events)" (current-state).
+
+## 2026-12-13: iot/upnp — Remote GENA transport events: MediaRendererProxy.subscribeTransportEvents over the wire (last client-side stub)
+
+### Summary
+
+The last hidden stub on the UPnP client side: `MediaRendererProxy.subscribeTransportEvents` attached listeners in-process for local devices and did nothing for remote ones. It now sets up a real GENA subscription (per-proxy `GenaSubscriber`, SUBSCRIBE to the AVTransport AND RenderingControl event endpoints, NOTIFYs mapped to `PlaybackEvent`s — `PlayStarted`/`PlayPaused`/`PlayStopped`/`PositionChanged`/`VolumeChanged`), with `unsubscribeTransportEvents` cleanup and no leaked callback server on a failed SUBSCRIBE. Also fixed: the device's internal GENA publisher listened on AVTransport only, so volume/mute changes never reached GENA — it now listens on both services. New wire suite `MediaRendererProxyGenaTest` (4); the old no-op assertion in `MediaRendererProxyRemoteTest` replaced with a fail-loud contract. Module suite 523/0.
+
+### References
+
+- `iot/upnp/doc/REQUIREMENTS.md` — remote GENA transport events entry (design decisions, mapping table, verification).

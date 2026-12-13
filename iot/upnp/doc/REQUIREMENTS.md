@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: May 2026
-- **Tests**: 519
+- **Tests**: 523
 - **Dependencies**: service (UDP), http (server), web-services (XML endpoints)
 - **Standards**: UPnP Device Architecture 1.0/2.0, DLNA Guidelines
 
@@ -889,6 +889,54 @@ no NOTIFY delivery. Requirement: complete the implementations with no hidden
 - `MediaServerProxyTest`/`MediaRendererProxyTest` moved to ephemeral ports +
   `@AfterEach` teardown (fixed 8200/8300 bound leaked across runs).
 - `:lego-flow-upnp:test` 519/0.
+
+## Commit: Remote GENA transport events — MediaRendererProxy.subscribeTransportEvents over the wire (2026-12-13)
+
+### Request
+
+The same stub audit that found the device-side gaps also found the last one
+on the client side: `MediaRendererProxy.subscribeTransportEvents` attached
+the listener in-process for local devices and did NOTHING for remote ones
+("For remote devices, GENA subscription would be set up here"). With the
+device-side `GenaEventServer` now in place, the remote path can be real.
+
+### Changes
+
+- **`MediaRendererProxy`** — `subscribeTransportEvents(listener)` on a
+  remote device now sets up a real GENA subscription: a lazily created
+  per-proxy `GenaSubscriber` (callback host: loopback for same-host
+  devices, this host's first up non-loopback IPv4 for remote devices —
+  the callback must be reachable FROM the device) SUBSCRIBEs to BOTH the
+  AVTransport and RenderingControl `eventSubURL`s from the device
+  description (the device publishes transport state on one endpoint and
+  volume/mute on the other — the local `addPlaybackListener` wires both,
+  so the remote path must too). Incoming NOTIFYs (matched by SID) are
+  mapped to `PlaybackEvent`s: entering PLAYING → `PlayStarted` (the
+  device publishes CurrentURI with the start notification),
+  PAUSED_PLAYBACK → `PlayPaused`, STOPPED → `PlayStopped` (stop and
+  completed are indistinguishable in the NOTIFY payload — documented),
+  position-only updates → `PositionChanged` (media duration fetched
+  lazily via GetMediaInfo and cached — the NOTIFY carries none),
+  CurrentVolume/CurrentMute → `VolumeChanged`.
+  `unsubscribeTransportEvents(listener)` removes the listener and, on the
+  last one, unsubscribes both endpoints and closes the callback server.
+  A failed SUBSCRIBE closes the just-created subscriber (no leaked
+  callback server). `DeviceProxy.resolveControlUrl` generalized to
+  `resolveServiceUrl` (control + event URLs); `findService` now protected.
+- **`MediaRendererDevice`** — the internal GENA publisher was wired to
+  `avTransport` only, so volume/mute changes (fired by the RenderingControl)
+  never reached GENA. The publisher now listens on BOTH services
+  (start/stop/cleanup paths all updated).
+
+### Verification
+
+- New `MediaRendererProxyGenaTest` (4 wire tests against a real started
+  `MediaRendererDevice`: wire Play → `PlayStarted`, wire SetVolume →
+  `VolumeChanged`, wire Pause → `PlayPaused`, unsubscribe releases).
+- `MediaRendererProxyRemoteTest.subscribeTransportEventsForARemoteDeviceIsANoOp`
+  replaced — the old assertion encoded the no-op stub; the new test asserts
+  the subscription fails LOUDLY against a non-GENA endpoint.
+- `:lego-flow-upnp:test` 523/0.
 
 ## Document Maintenance
 
