@@ -184,3 +184,29 @@ presence, roster, the IoT extensions, and PubSub).
 ### Verification
 
 - `MucRoomDemoTest` green (two consecutive runs).
+
+
+## 2026-12-13: WAMP advanced-profile demo — WAMP-CRA auth + CBOR/MessagePack serializers
+
+### Summary
+
+New `ssg.legoflow.wamp.demo.base.WampAdvancedDemo` (+ `WampAdvancedDemoTest`)
+covers the WAMP advanced-profile surface the earlier wamp demos (JSON
+transport, base roles) did not exercise:
+
+- **WAMP-CRA authentication** (`WampCraAuth`) — the challenge → sign →
+  verify exchange: the generated challenge carries the auth identity and
+  method, the HMAC-SHA256 signature verifies with the correct secret and
+  is rejected with the wrong one.
+- **Binary serializers** — the CHALLENGE and AUTHENTICATE wire messages
+  round-trip (serialize → deserialize) through BOTH `WampCborSerializer`
+  (wamp.2.cbor) and `WampMessagePackSerializer` (wamp.2.msgpack), with the
+  type, auth method, challenge, and signature fields verified; the factory's
+  subprotocol surface (two binary subprotocols) is asserted.
+- Note: the shared binary base class (`WampBinarySerializer`) is
+  package-private in the module — the demo drives the two public concrete
+  serializers through their public method pairs.
+
+### Verification
+
+- `WampAdvancedDemoTest` green.

@@ -6308,3 +6308,20 @@ demo (the xmpp AGENTS.md already listed it). `:demos:test` 775/0.
 ### References
 
 - `demos/doc/REQUIREMENTS.md` — XMPP MUC demo entry (scenarios, verification).
+
+
+## 2026-12-13: demos — WAMP advanced-profile demo (WAMP-CRA + CBOR/MessagePack)
+
+### Summary
+
+New `WampAdvancedDemo` (+ test) in the demos module covers the WAMP
+advanced-profile surface the earlier wamp demos did not exercise: WAMP-CRA
+challenge → sign → verify (correct secret verifies, wrong secret rejected)
+and the CHALLENGE/AUTHENTICATE wire messages round-tripping through the CBOR
+and MessagePack binary serializers (type + fields verified). `:demos:test`
+776/0.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — WAMP advanced-profile demo entry (scenarios,
+  the package-private binary base note, verification).
