@@ -274,6 +274,21 @@ a registered `DeviceIdentity` set in the shared core.
 - **SCPDs**: XML documents listing actions and state variables per UPnP service
 - Standard URNs: `urn:schemas-upnp-org:device:MediaServer:1`, `urn:schemas-upnp-org:service:ContentDirectory:1`, etc.
 
+### Device Side (Host and Events)
+
+The module implements the protocol in both directions. The `device`
+package owns the device-side HTTP host (`UpnpDeviceHttpServer`): static
+description/SCPD/content-byte resources, SOAP control dispatch with UPnP
+fault mapping, and raw GENA verb routing to per-endpoint event servers.
+The `gena` package's `GenaEventServer` is the server side of eventing —
+SUBSCRIBE/UNSUBSCRIBE handling (SID issue/renewal, 412 on unknown SID)
+plus HTTP NOTIFY delivery with per-subscription monotonic SEQ.
+`MediaServerDevice`/`MediaRendererDevice` bring the host up in
+`start()`, serve their services, and — with an injected `SsdpService` —
+advertise the device and each service over SSDP (BYE-BYE on `stop()`);
+without one they run host-only in local mode. Detail:
+`iot/upnp/doc/ARCHITECTURE.md`.
+
 ### Media Server Architecture
 
 - **ContentDirectory**: Browse/Search actions returning DIDL-Lite XML with item/container metadata

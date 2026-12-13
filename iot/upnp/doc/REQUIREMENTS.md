@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: May 2026
-- **Tests**: 418
+- **Tests**: 519
 - **Dependencies**: service (UDP), http (server), web-services (XML endpoints)
 - **Standards**: UPnP Device Architecture 1.0/2.0, DLNA Guidelines
 
@@ -821,6 +821,74 @@ sibling `SsdpServiceBranchE2ETest` gates both conditions (skip);
   461 now; the CI logs confirm 461 in run 130410383915).
 
 See root WIP.md D-34.
+
+## Commit: Device-side completion — device HTTP host, server-side GENA, real SSDP advertising, content bytes (2026-12-13)
+
+### Request
+
+A stub audit of all 40 protocol modules found this module the only one with
+hidden pseudo-implementations: `MediaServerDevice.start()`/`stop()` were
+no-ops (a comment said SSDP registration "would be done via SsdpService
+(created by other agent)"), `MediaRendererDevice.start()` was a no-op,
+`getBaseUrl()` fabricated URLs nobody served, there was no device-side HTTP
+host, and GENA existed only client-side (`GenaSubscriber`) — no event server,
+no NOTIFY delivery. Requirement: complete the implementations with no hidden
+"delayed" items, with wire-level tests.
+
+### Changes
+
+- **`GenaEventServer` (new, `gena` package)** — server-side GENA: one
+  instance per service event endpoint. `handle(method, headers)` implements
+  SUBSCRIBE (new: CALLBACK required, angle brackets stripped, issues
+  `uuid:` SID + echoed TIMEOUT; with SID: renew, 412 on unknown SID),
+  UNSUBSCRIBE (412 on unknown SID), 405 otherwise. `publish(vars)` sends an
+  HTTP NOTIFY (JDK HttpClient custom verb) fire-and-forget on a virtual
+  thread to every active subscription with per-subscription monotonic SEQ,
+  `NTS: upnp:propchange`, and the `EventMessage.toXml()` body.
+- **`UpnpDeviceHttpServer` (new, `device` package)** — the device-side HTTP
+  host. Static GET resource map (description, SCPD documents, content bytes);
+  SOAP control endpoints dispatched to a per-endpoint `SoapDispatcher` with
+  UPnP fault mapping (unknown action → 401, invalid args → 402, malformed
+  envelope → 400, faults answered HTTP 500 as real devices do); GENA
+  SUBSCRIBE/UNSUBSCRIBE parsed raw (outside the `HttpMethod` enum) and routed
+  to per-endpoint `GenaEventServer`s; all other traffic through the lego
+  `HttpProtocolCodec`/router. Ephemeral-port capable; `Connection: close`,
+  one request per connection, 30 s read timeout. Request reader must consume
+  a body that is ALREADY buffered in the header-accumulation buffer
+  (otherwise the first TCP chunk that carries part of the body stalls the
+  connection for the full read timeout).
+- **`MediaServerDevice`** — `start()` now brings up the device host, serves
+  the description + both SCPDs, registers both control and both event
+  endpoints, registers content resources with real URLs (fixing null
+  `resourceUrl` in Browse results), and — with an injected `SsdpService` —
+  advertises rootdevice (USN=UDN), device type, and both services (1800 s
+  max-age). `stop()` sends a BYE-BYE per advertised identity, stops the host,
+  closes the event servers. `addContent`/`removeContent` serve the content
+  bytes and publish a `SystemUpdateID` GENA event.
+- **`MediaRendererDevice`** — same pattern: host + 3 services
+  (AVTransport/RenderingControl/ConnectionManager) + 3 event endpoints;
+  playback events (sealed `PlaybackEvent`) and volume changes publish GENA
+  events. `start()` wires a `PlaybackListener`, `stop()` removes it and keeps
+  the AVTransport stop.
+- **Local mode semantics**: `start()` without an injected `SsdpService`
+  runs host-only (a WARN log, not a throw) — the in-process proxy contract
+  (`MediaServerProxy(device)`/`MediaRendererProxy(device)`) and the demos
+  are unchanged; LAN discovery is an explicit capability, not a hidden
+  default.
+
+### Verification
+
+- New suites: `UpnpDeviceHttpServerTest` (14 — static/SOAP/GENA/404/lifecycle
+  over loopback JDK HttpClient), `GenaEventServerTest` (11 — raw `handle()`
+  contract + real NOTIFY delivery to a `com.sun.net.httpserver` callback),
+  `MediaServerDeviceSsdpE2ETest` (4 — L3 over real multicast: discovery →
+  Browse → content bytes, SCPD over the device host, GENA subscribe →
+  publish → NOTIFY round trip with the real `GenaSubscriber`, BYE-BYE →
+  ControlPoint forgets the device). D-38 scale (30 s latches, 120 s class
+  backstop); unique per-run UDNs (the LAN carries a real UPnP stack).
+- `MediaServerProxyTest`/`MediaRendererProxyTest` moved to ephemeral ports +
+  `@AfterEach` teardown (fixed 8200/8300 bound leaked across runs).
+- `:lego-flow-upnp:test` 519/0.
 
 ## Document Maintenance
 

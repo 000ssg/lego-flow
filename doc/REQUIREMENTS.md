@@ -6216,3 +6216,20 @@ Same standing request as the earlier category sweeps: ensure all documentation r
 Test counts re-derived from today's local test-results XML (media: common 180, rtp 108, rtsp 262, sip 227).
 
 No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed — the single source change is the `SipUserAgent` javadoc, which documents the already-existing API).
+
+## 2026-12-13: iot/upnp — Device-side completion: device HTTP host, server-side GENA, real SSDP advertising, content bytes (no hidden stubs)
+
+### Summary
+
+A stub audit across all 40 protocol leaf modules found `iot/upnp` the only one with hidden pseudo-implementations: `MediaServerDevice.start()`/`stop()` and `MediaRendererDevice.start()` were no-ops (a comment deferred SSDP registration "to other agent"), `getBaseUrl()` fabricated URLs nobody served, there was no device-side HTTP host, and GENA existed only client-side. The module is now complete with no deferred items:
+
+- **New `GenaEventServer`** (server-side GENA: SUBSCRIBE/UNSUBSCRIBE handling with SID issue/renewal and 412 on unknown SID; HTTP NOTIFY delivery with per-subscription monotonic SEQ and `NTS: upnp:propchange`).
+- **New `UpnpDeviceHttpServer`** (the device-side HTTP host: static description/SCPD/content-byte resources, SOAP control dispatch with UPnP fault mapping 401/402/400, raw GENA verb routing).
+- **`MediaServerDevice`/`MediaRendererDevice`** — `start()` brings the host up, registers control + event endpoints, serves content bytes with real URLs, and advertises over SSDP (rootdevice + device type + each service) when an `SsdpService` is injected; `stop()` sends BYE-BYE and tears down. Without an injected `SsdpService` they run host-only in local mode (WARN, not a throw) — the in-process proxy contract and demos are unchanged.
+- **Tests** — three new suites: `UpnpDeviceHttpServerTest` (14), `GenaEventServerTest` (11), `MediaServerDeviceSsdpE2ETest` (4, L3 real-multicast: discovery → Browse → content bytes, SCPD over the device host, GENA subscribe → publish → NOTIFY round trip, BYE-BYE → ControlPoint forgets). Proxy tests moved to ephemeral ports + `@AfterEach`. Module suite 519/0 (was 488).
+- **Docs** — module README/AGENTS/COMPLIANCE/ARCHITECTURE updated (counts 488 → 519, new classes, GENA both directions, device-host section); root ARCHITECTURE.md gained a "Device Side (Host and Events)" subsection.
+
+### References
+
+- `iot/upnp/doc/REQUIREMENTS.md` — full device-side completion entry (request, per-class changes, verification).
+- `doc/ARCHITECTURE.md` — "UPnP/DLNA Architecture → Device Side (Host and Events)" (current-state).

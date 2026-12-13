@@ -1,9 +1,18 @@
 package ssg.legoflow.upnp.mediarenderer;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ssg.legoflow.upnp.device.UpnpDeviceHttpServer;
 import ssg.legoflow.upnp.dlna.DlnaMediaFormat;
 import ssg.legoflow.upnp.dlna.DlnaProfile;
+import ssg.legoflow.upnp.gena.GenaEventServer;
 import ssg.legoflow.upnp.mediaserver.ConnectionManagerService;
+import ssg.legoflow.upnp.ssdp.SsdpService;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -14,11 +23,22 @@ import java.util.UUID;
  * Provides device description XML, SCPD documents for all services,
  * registers with SSDP for discovery, and manages a playback state machine.
  *
+ * <p>On {@link #start()} the device brings up its own HTTP host
+ * (description, SCPD, SOAP control endpoints, and GENA event endpoints) and
+ * advertises the rootdevice, the device type, and each service over SSDP;
+ * playback state changes are published to GENA subscribers, and
+ * {@link #stop()} sends the matching BYE-BYEs. An {@link SsdpService} must
+ * be injected via {@link #setSsdpService} before start.
+ *
  * <p>State machine: NO_MEDIA -> STOPPED -> PLAYING <-> PAUSED
  *
  * @since 0.1.0
  */
 public class MediaRendererDevice {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MediaRendererDevice.class);
+    private static final int SSDP_MAX_AGE = 1800;
+    private static final String SSDP_SERVER_ID = "Lego Flow UPnP/1.0 (lego-flow)";
 
     /** UPnP device type for MediaRenderer:1. */
     public static final String DEVICE_TYPE = "urn:schemas-upnp-org:device:MediaRenderer:1";
@@ -36,6 +56,13 @@ public class MediaRendererDevice {
     private int httpPort = 8300;
     private String hostAddress = "127.0.0.1";
     private volatile boolean running;
+    private SsdpService ssdpService;
+    private UpnpDeviceHttpServer httpServer;
+    private GenaEventServer avTransportGena;
+    private GenaEventServer renderingControlGena;
+    private GenaEventServer connectionManagerGena;
+    private PlaybackListener playbackPublisher;
+    private List<String[]> advertised = List.of();
 
     /**
      * Creates a new media renderer device.
@@ -57,25 +84,188 @@ public class MediaRendererDevice {
     }
 
     /**
-     * Starts the media renderer: registers with SSDP and begins accepting commands.
+     * Injects the SSDP service used for discovery advertising.
      *
+     * @param ssdpService the SSDP service to advertise through
      * @since 0.1.0
      */
-    public void start() {
-        running = true;
+    public void setSsdpService(SsdpService ssdpService) {
+        this.ssdpService = Objects.requireNonNull(ssdpService, "ssdpService must not be null");
     }
 
     /**
-     * Stops the media renderer.
+     * Starts the media renderer: brings up the device HTTP host
+     * (description, SCPD, SOAP control, and GENA event endpoints), wires
+     * playback state changes to GENA subscribers, and advertises the
+     * rootdevice, the device type, and each service over SSDP when an
+     * {@link SsdpService} was injected via {@link #setSsdpService}.
+     *
+     * <p>Without an SsdpService the device runs in local mode: the HTTP host
+     * serves everything, but the device is not discoverable over the network
+     * (a warning is logged — discovery is an explicit capability, not a
+     * hidden default).
+     *
+     * @throws IllegalStateException if already running
+     * @throws UncheckedIOException  if the HTTP host cannot bind
+     * @since 0.1.0
+     */
+    public void start() {
+        if (running) {
+            throw new IllegalStateException("Media renderer already running");
+        }
+        try {
+            var host = new UpnpDeviceHttpServer(hostAddress, httpPort, hostAddress);
+            host.start();
+            httpServer = host;
+            httpPort = host.getPort(); // resolve the ephemeral port, if any
+
+            host.addResource("/description.xml", "text/xml; charset=\"utf-8\"",
+                    generateDeviceDescription().getBytes(StandardCharsets.UTF_8));
+            host.addResource("/avTransport/scpd.xml", "text/xml; charset=\"utf-8\"",
+                    avTransport.generateScpd().getBytes(StandardCharsets.UTF_8));
+            host.addResource("/renderingControl/scpd.xml", "text/xml; charset=\"utf-8\"",
+                    renderingControl.generateScpd().getBytes(StandardCharsets.UTF_8));
+            host.addResource("/connectionManager/scpd.xml", "text/xml; charset=\"utf-8\"",
+                    connectionManager.generateScpd().getBytes(StandardCharsets.UTF_8));
+            host.addControlEndpoint("/avTransport/control",
+                    (action, args) -> handleAction(AvTransport.SERVICE_ID, action, args));
+            host.addControlEndpoint("/renderingControl/control",
+                    (action, args) -> handleAction(RenderingControl.SERVICE_ID, action, args));
+            host.addControlEndpoint("/connectionManager/control",
+                    (action, args) -> handleAction(ConnectionManagerService.SERVICE_ID, action, args));
+            avTransportGena = new GenaEventServer();
+            renderingControlGena = new GenaEventServer();
+            connectionManagerGena = new GenaEventServer();
+            host.addEventEndpoint("/avTransport/event", avTransportGena);
+            host.addEventEndpoint("/renderingControl/event", renderingControlGena);
+            host.addEventEndpoint("/connectionManager/event", connectionManagerGena);
+
+            // Publish playback state changes to GENA subscribers
+            playbackPublisher = event -> publishPlaybackEvent(event);
+            avTransport.addPlaybackListener(playbackPublisher);
+
+            running = true;
+
+            if (ssdpService != null) {
+                var location = getDescriptionUrl();
+                advertised = List.of(
+                        new String[]{"upnp:rootdevice", udn},
+                        new String[]{DEVICE_TYPE, udn + "::" + DEVICE_TYPE},
+                        new String[]{AvTransport.SERVICE_TYPE,
+                                udn + "::" + AvTransport.SERVICE_ID},
+                        new String[]{RenderingControl.SERVICE_TYPE,
+                                udn + "::" + RenderingControl.SERVICE_ID},
+                        new String[]{ConnectionManagerService.SERVICE_TYPE,
+                                udn + "::" + ConnectionManagerService.SERVICE_ID});
+                for (var identity : advertised) {
+                    ssdpService.advertise(location, identity[0], identity[1],
+                            SSDP_SERVER_ID, SSDP_MAX_AGE);
+                }
+            } else {
+                LOG.warn("Media renderer '{}' started in local mode: no SsdpService "
+                        + "injected — the device will not be discoverable over SSDP",
+                        friendlyName);
+            }
+            LOG.info("Media renderer '{}' started at {}", friendlyName, getBaseUrl());
+        } catch (IOException e) {
+            running = false;
+            var host = httpServer;
+            httpServer = null;
+            if (host != null) {
+                host.stop();
+            }
+            var publisher = playbackPublisher;
+            if (publisher != null) {
+                avTransport.removePlaybackListener(publisher);
+                playbackPublisher = null;
+            }
+            closeGenaServers();
+            advertised = List.of();
+            throw new UncheckedIOException("Failed to start media renderer device", e);
+        }
+    }
+
+    /**
+     * Stops the media renderer: stops any active transport, sends SSDP
+     * BYE-BYEs for every advertised identity, and shuts down the device
+     * HTTP host.
      *
      * @since 0.1.0
      */
     public void stop() {
+        if (!running && httpServer == null) {
+            return; // idempotent
+        }
+        running = false;
         if (avTransport.getTransportState() == TransportState.PLAYING
                 || avTransport.getTransportState() == TransportState.PAUSED_PLAYBACK) {
             avTransport.stop(0);
         }
-        running = false;
+        var publisher = playbackPublisher;
+        if (publisher != null) {
+            avTransport.removePlaybackListener(publisher);
+            playbackPublisher = null;
+        }
+        if (ssdpService != null) {
+            for (var identity : advertised) {
+                try {
+                    ssdpService.sendByebye(identity[0], identity[1]);
+                } catch (IOException e) {
+                    LOG.debug("SSDP BYE-BYE failed for {}: {}", identity[1], e.getMessage());
+                }
+            }
+            advertised = List.of();
+        }
+        var host = httpServer;
+        httpServer = null;
+        if (host != null) {
+            host.stop();
+        }
+        closeGenaServers();
+        LOG.info("Media renderer '{}' stopped", friendlyName);
+    }
+
+    private void closeGenaServers() {
+        if (avTransportGena != null) {
+            avTransportGena.close();
+            avTransportGena = null;
+        }
+        if (renderingControlGena != null) {
+            renderingControlGena.close();
+            renderingControlGena = null;
+        }
+        if (connectionManagerGena != null) {
+            connectionManagerGena.close();
+            connectionManagerGena = null;
+        }
+    }
+
+    private void publishPlaybackEvent(PlaybackEvent event) {
+        var avGena = avTransportGena;
+        var rcGena = renderingControlGena;
+        if (!running || (avGena == null && rcGena == null)) {
+            return;
+        }
+        var state = avTransport.getTransportState().value();
+        switch (event) {
+            case PlaybackEvent.PlayStarted p ->
+                    avGena.publish(Map.of("TransportState", state, "CurrentURI", p.uri()));
+            case PlaybackEvent.PlayPaused p ->
+                    avGena.publish(Map.of("TransportState", state,
+                            "RelTime", ssg.legoflow.upnp.mediaserver.ContentItem
+                                    .formatDuration(p.position())));
+            case PlaybackEvent.PlayStopped s ->
+                    avGena.publish(Map.of("TransportState", state));
+            case PlaybackEvent.PlayCompleted s ->
+                    avGena.publish(Map.of("TransportState", state));
+            case PlaybackEvent.PositionChanged p ->
+                    avGena.publish(Map.of("TransportState", state,
+                            "RelTime", ssg.legoflow.upnp.mediaserver.ContentItem
+                                    .formatDuration(p.position())));
+            case PlaybackEvent.VolumeChanged v ->
+                    rcGena.publish(Map.of("CurrentVolume", String.valueOf(v.volume()),
+                            "CurrentMute", String.valueOf(v.muted())));
+        }
     }
 
     /**
@@ -200,6 +390,38 @@ public class MediaRendererDevice {
      */
     public String getDescriptionUrl() {
         return getBaseUrl() + "/description.xml";
+    }
+
+    /**
+     * Returns the device HTTP host (available after start).
+     *
+     * @return the HTTP host, or null before start
+     * @since 0.1.0
+     */
+    public UpnpDeviceHttpServer getHttpServer() {
+        return httpServer;
+    }
+
+    /**
+     * Returns the GENA event server for the AVTransport service
+     * (available after start).
+     *
+     * @return the GENA server, or null before start
+     * @since 0.1.0
+     */
+    public GenaEventServer getAvTransportGenaServer() {
+        return avTransportGena;
+    }
+
+    /**
+     * Returns the GENA event server for the RenderingControl service
+     * (available after start).
+     *
+     * @return the GENA server, or null before start
+     * @since 0.1.0
+     */
+    public GenaEventServer getRenderingControlGenaServer() {
+        return renderingControlGena;
     }
 
     /**

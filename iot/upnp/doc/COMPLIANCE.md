@@ -81,6 +81,10 @@
 | §4.4 | Event sequence number (SEQ header) | ✅ Implemented | `EventMessage` with seq number; `EventMessageTest` |
 | §4.4 | Event body XML parsing | ✅ Implemented | `EventMessage.parseXml`; `EventMessageTest` |
 | §4.1 | Subscription expiry tracking | ✅ Implemented | `EventSubscription.isExpired/shouldRenew`; `GenaSubscriberTest` |
+| §4.1 (server) | SUBSCRIBE handling (issue SID + TIMEOUT, CALLBACK required, 400 without) | ✅ Implemented | `GenaEventServer.handle`; `GenaEventServerTest`, `UpnpDeviceHttpServerTest` |
+| §4.2 (server) | Renewal (SUBSCRIBE with SID; 412 on unknown SID) | ✅ Implemented | `GenaEventServer.handle`; `GenaEventServerTest` |
+| §4.3 (server) | UNSUBSCRIBE handling (412 on unknown SID) | ✅ Implemented | `GenaEventServer.handle`; `GenaEventServerTest` |
+| §4.4 (server) | NOTIFY delivery (HTTP NOTIFY, per-subscription SEQ, NTS:upnp:propchange, EventMessage XML) | ✅ Implemented | `GenaEventServer.publish`; `GenaEventServerTest` (real callback), `MediaServerDeviceSsdpE2ETest` (full round trip) |
 
 ### UPnP AV — ContentDirectory:1
 
@@ -168,7 +172,7 @@
 - **DIDL-Lite generation uses simplified XML** — manually constructed rather than using a proper XML builder, which could produce invalid XML for edge-case metadata values
 
 ## Test Coverage Summary
-- Total module tests: 488 (43 files)
-- Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`
+- Total module tests: 519 (46 files)
+- Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`, `UpnpDeviceHttpServerTest`, `GenaEventServerTest`, `MediaServerDeviceSsdpE2ETest`
 - Key demo test classes (in the top-level `demos` module, `ssg.legoflow.upnp.demo`): `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
 - All compliance matrix items: ✅ Implemented

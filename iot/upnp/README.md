@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-488-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-519-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 UPnP/DLNA module for the Lego Flow framework, providing device discovery, media sharing, and playback control on local networks.
@@ -26,13 +26,14 @@ SSDP (UDP multicast discovery)
 - **SSDP multicast discovery** — M-SEARCH requests, NOTIFY advertisements, and the device-side M-SEARCH → 200 OK responder over UDP 239.255.255.250:1900; multi-interface support for Wi-Fi + Ethernet simultaneously with VPN-tolerant error handling
 - **Dual SSDP transport branches** — the unified `SsdpServiceService` (DP/DF/service: manager-driven `MulticastDataChannel`, the module default) and the direct-socket `SsdpService` (the measured high-rate alternative) over the same branch-agnostic core (the `SsdpDatagramSink` seam); two or more endpoints per host via the fixed-port SO_REUSEADDR+SO_REUSEPORT bind
 - **SOAP action invocation** — XML envelope construction, action dispatch, fault handling; remote device control via SoapClient with automatic control URL resolution from device description XML
-- **GENA event subscription** — SUBSCRIBE/UNSUBSCRIBE/NOTIFY for state variable change events
+- **GENA eventing, both directions** — client: SUBSCRIBE/UNSUBSCRIBE/renewal and a callback HTTP server for NOTIFY delivery (`GenaSubscriber`); server: per-endpoint event servers that answer SUBSCRIBE/UNSUBSCRIBE (SID issue/renew, 412 on unknown SID) and push HTTP NOTIFY with per-subscription monotonic SEQ (`GenaEventServer`)
 - **ContentDirectory** — Browse and Search actions with DIDL-Lite XML responses, container/item hierarchy
 - **AVTransport** — Play, Pause, Stop, Seek, SetAVTransportURI; full state machine (STOPPED, PLAYING, PAUSED_PLAYBACK, TRANSITIONING)
 - **RenderingControl** — GetVolume, SetVolume, GetMute, SetMute per channel (Master, LF, RF)
 - **DIDL-Lite XML** — parsing and generation of media metadata (title, artist, album, genre, resolution, protocolInfo)
 - **DLNA profiles** — media format profiles (DLNA.ORG_PN) and protocol info negotiation; 30+ profiles including MP3, FLAC, WAV, WMA, OGG, AAC, AVC HD, MPEG-TS, AVI, WMV
 - **Complex devices** — smart TV support with both MediaServer and MediaRenderer services in a single device; embedded device registration
+- **Device-side HTTP host** — the `MediaServerDevice`/`MediaRendererDevice` serve their own description, SCPD documents, content bytes, SOAP control endpoints (with UPnP fault mapping), and GENA event endpoints over a real HTTP host (`UpnpDeviceHttpServer`); with an injected `SsdpService` they advertise themselves over SSDP (rootdevice + device type + each service) and send BYE-BYE on stop — a device on this LAN is discoverable and fully controllable by any UPnP control point
 - **Streaming media proxy** — HTTP reverse proxy for DLNA content to browser; uses InputStream piping (no full-file buffering) with Range request forwarding (206 Partial Content) and DLNA transfer mode headers
 - **Browser playback** — HTML5 audio/video/img elements with expand/collapse overlay, volume control slider, and media support info in footer; Renderer/Browser mode toggle
 - **Audio codecs** — MP3 (mp3spi) and FLAC (jflac-codec) decoding via javax.sound.sampled SPI providers; explicit SPI registration for JDK 25 module system compatibility

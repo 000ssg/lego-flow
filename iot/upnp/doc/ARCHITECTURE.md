@@ -88,6 +88,8 @@ HTTP serves multiple roles:
 
 Uses the `http` module's server for hosting and the `web-services` module for XML content negotiation.
 
+On the device side, the module owns its host: `UpnpDeviceHttpServer` (in the `device` package) serves the description and SCPD documents as static resources, the media content bytes, the SOAP control endpoints (dispatched to the service action handlers with UPnP fault mapping — unknown action → 401, invalid args → 402, malformed envelope → 400, faults answered HTTP 500 as real devices do), and the GENA event endpoints (SUBSCRIBE/UNSUBSCRIBE are parsed raw — they are outside the `HttpMethod` enum — and routed to per-endpoint `GenaEventServer`s). `MediaServerDevice`/`MediaRendererDevice` bring this host up in `start()` and tear it down in `stop()`; `getBaseUrl()` is the host's real address, so the URLs in Browse results and the description are served.
+
 ### SOAP Layer (Action Invocation)
 
 SOAP 1.1 envelopes wrap UPnP action requests and responses. Each action has:
@@ -109,6 +111,8 @@ GENA extends HTTP with SUBSCRIBE, UNSUBSCRIBE, and NOTIFY methods:
 - NOTIFY delivers XML with changed state variable values to the callback URL
 - Subscriptions must be renewed before timeout expiry
 
+Both directions are implemented: the client side is `GenaSubscriber` (SUBSCRIBE/UNSUBSCRIBE/renewal + the callback HTTP server), the server side is `GenaEventServer` — one instance per service event endpoint, answering SUBSCRIBE (new: issues a `uuid:` SID, echoes the TIMEOUT, 400 without CALLBACK; with SID: renewal, 412 on unknown SID) and UNSUBSCRIBE, and pushing HTTP NOTIFY (JDK HttpClient custom verb, fire-and-forget on a virtual thread) with a per-subscription monotonic SEQ, `NTS: upnp:propchange`, and the `EventMessage.toXml()` body. The media devices publish on state changes — `MediaServerDevice` on library changes (SystemUpdateID), `MediaRendererDevice` on transport state, position, and volume changes.
+
 ## Device Model
 
 ### Device Types
@@ -122,6 +126,11 @@ GENA extends HTTP with SUBSCRIBE, UNSUBSCRIBE, and NOTIFY methods:
 - SCPD (Service Control Protocol Description) XML defines available actions and state variables
 
 ## Media Server Architecture
+
+### Device Host and Discovery Lifecycle
+- `start()` brings up the device HTTP host (description, SCPD documents, content bytes, control + event endpoints) and, with an injected `SsdpService`, advertises the rootdevice (USN=UDN), the device type, and each service over SSDP (1800 s max-age); without one it runs host-only in local mode (WARN log) so the in-process proxies and demos are unchanged
+- `stop()` sends BYE-BYE per advertised identity, stops the host, closes the event servers
+- Library changes (add/remove content) publish a `SystemUpdateID` GENA event to ContentDirectory subscribers
 
 ### ContentDirectory Service
 - Exposes content as a hierarchical tree of containers and items
@@ -155,6 +164,10 @@ GENA extends HTTP with SUBSCRIBE, UNSUBSCRIBE, and NOTIFY methods:
 - Example: `http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=01`
 
 ## Media Renderer Architecture
+
+### Device Host and Discovery Lifecycle
+- Same shape as the media server: host up in `start()`, three service control endpoints (AVTransport, RenderingControl, ConnectionManager) and three event endpoints, SSDP advertising per service, BYE-BYE in `stop()`
+- Playback events (the sealed `PlaybackEvent` hierarchy) and volume changes publish GENA events — transport state + current URI on start, relative time on pause/seek, state on stop/complete, `CurrentVolume`/`CurrentMute` on volume changes
 
 ### AVTransport State Machine
 

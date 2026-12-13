@@ -22,6 +22,8 @@ The `upnp` module implements UPnP Device Architecture (UDA) and DLNA guidelines 
 - `SsdpChannelHandler` — the shared `DatagramHandler` (both branches): decodes UTF-8, parses `SsdpMessage`, feeds `SsdpService.processMessage()`
 - `SoapClient` / `SoapEndpoint` — SOAP action invocation
 - `GenaSubscription` — event subscription lifecycle
+- `GenaEventServer` — server-side GENA: per-service-endpoint SUBSCRIBE/UNSUBSCRIBE handling (SID issue/renew, 412 on unknown SID) + HTTP NOTIFY delivery with per-subscription monotonic SEQ
+- `UpnpDeviceHttpServer` — the device-side HTTP host: static GET resources (description, SCPD, content bytes), SOAP control dispatch with UPnP fault mapping, raw GENA verb routing; the host behind `MediaServerDevice`/`MediaRendererDevice`
 
 ## Package Breakdown
 
@@ -29,12 +31,12 @@ The `upnp` module implements UPnP Device Architecture (UDA) and DLNA guidelines 
 |---------|---------|
 | `ssdp` | SSDP multicast discovery: M-SEARCH requests, NOTIFY advertisements, device cache with expiry, multi-interface support via `MultiInterfaceSsdpService` |
 | `ssdp.service` | Service-branch endpoint: `SsdpServiceService` (the module default) |
-| `device` | Device and service description model: UDN, device type URNs, service type URNs, SCPD parsing |
+| `device` | Device description model: UDN, device type URNs, service type URNs, SCPD parsing; the device-side HTTP host (`UpnpDeviceHttpServer`) |
 | `soap` | SOAP 1.1 envelope construction, action dispatch, fault parsing, XML namespaces |
-| `gena` | GENA event subscription: SUBSCRIBE/UNSUBSCRIBE HTTP methods, NOTIFY callback handling, SID management |
+| `gena` | GENA eventing both directions: client SUBSCRIBE/UNSUBSCRIBE + NOTIFY callback handling (`GenaSubscriber`), server-side event endpoint + NOTIFY delivery (`GenaEventServer`), SID management |
 | `dlna` | DLNA profiles (DLNA.ORG_PN), protocolInfo parsing, media format capabilities |
-| `mediaserver` | Media server implementation: ContentDirectory provider, ConnectionManager, DIDL-Lite generation |
-| `mediarenderer` | Media renderer implementation: AVTransport state machine, RenderingControl channel management |
+| `mediaserver` | Media server device: ContentDirectory provider, ConnectionManager, DIDL-Lite generation, content storage + byte serving, device host + SSDP advertising + GENA publish on library changes |
+| `mediarenderer` | Media renderer device: AVTransport state machine, RenderingControl channel management, device host + SSDP advertising + GENA publish on playback/volume changes |
 | `controlpoint` | Control point: device discovery flow, description cache, action invocation helpers, subscription lifecycle |
 
 Demo applications (`SimpleMediaServerDemo`, `SimpleMediaRendererDemo`, `MediaControllerDemo`, `DlnaPlayerDemo`, `MultiRoomDemo`, plus the `mcc`/`mccweb` Media Control Center apps) live in the top-level `demos` module (`ssg.legoflow.upnp.demo`), not in this module.
@@ -90,8 +92,10 @@ Demo applications (`SimpleMediaServerDemo`, `SimpleMediaRendererDemo`, `MediaCon
 - L3 E2E: `SsdpServiceBranchE2ETest` — two `SsdpServiceService` endpoints on the same host (fixed :1900) over REAL multicast on the manager datapath (NOTIFY alive/byebye, M-SEARCH request delivery, non-matching-ST silence, strict double-disconnect); unique-per-run NT/USN so the LAN's real UPnP stack cannot answer for us; skipped where the environment cannot run it (no multicast IPv4 interface, or a :1900 bind refusal)
 - L3 E2E (socket branch): `ControlPointSsdpE2ETest` — a device-side `SsdpService` (NOTIFY alive/byebye, M-SEARCH) and a `ControlPoint(iface)` on the same host over REAL multicast, with the description XML fetched over loopback HTTP: the whole discovery pipeline (USN→UDN, fetch+classify, the multi-service arms, embedded devices, the UDN-alias key, the failed-device record + refresh retry, the SearchReceived log arm, idempotent stop/close). Same environment gate + unique-per-run UUIDs. **Two deliberate gaps**: the M-SEARCH 200-OK response arm (the kernel delivers the unsolicited (hostIp,1900) unicast to ONE of the co-located :1900 sockets — a kernel property, not a branch property) and a UDN-less embedded child (`DeviceDescription.parseXml` rejects UDN-less nested devices before `registerEmbeddedDevices` sees them — that arm is defensive)
 - Controlpoint wire suites (D-41 heavy tier): `DeviceProxySoapTest` (remote `invokeAction` over a self-started loopback SOAP endpoint — success/fault/transport-error, service resolution, the four control-URL resolution arms, null/empty/malformed description XML) and `MediaRendererProxyRemoteTest` (every typed remote method as recorded SOAP actions; DIDL metadata generation; the fault-606 → -1/false fallbacks; `inferMimeType`). Note: the JDK `HttpClient` throws `ConnectException` WITHOUT a message for a refused connection — `ControlPoint`'s failed-device record falls back to the exception class name (`FailedDevice.errorMessage` must stay human-readable)
+- Device-side host suites: `UpnpDeviceHttpServerTest` (14 — static GET resources, content bytes, SOAP dispatch success/fault-401/fault-402/malformed-400, raw GENA SUBSCRIBE/UNSUBSCRIBE, 404, lifecycle guards; loopback JDK HttpClient) and `GenaEventServerTest` (11 — the `handle()` contract + real HTTP NOTIFY delivery to a `com.sun.net.httpserver` callback; assert the delivered SEQ set, never order — NOTIFYs fly on virtual threads). Device-host read contract: a request whose first TCP chunk already carries part of the body must be read from the accumulated buffer, not re-read for the full Content-Length (a full re-read stalls the connection for the 30 s read timeout).
+- L3 device E2E: `MediaServerDeviceSsdpE2ETest` — a `MediaServerDevice` (device host + real SSDP advertising) discovered by a real `ControlPoint` over real multicast, then Browse → content bytes, SCPD over the device host, GENA subscribe → publish → NOTIFY with the real `GenaSubscriber`, and BYE-BYE → ControlPoint forgets the device. The ControlPoint must join the multicast group BEFORE the device announces (the initial NOTIFY is fire-and-forget). D-38 scale: 30 s latches, 120 s class backstop. Same environment gate + unique-per-run UDN
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-32, asserts correctness/sanity only, never an A/B ordering. **Environment-gated** (D-34, same pattern as `SsdpServiceBranchE2ETest`): setup failures (no multicast IPv4 interface, `SO_REUSEPORT` unsupported — Java on Windows, a `:1900` bind/group-join refusal) abort as SKIPS, and a one-datum multicast-EGRESS probe in `evaluate()` catches the send-side case the setup gate cannot see (interface up, bind ok, no multicast route — `NoRouteToHostException`). Never let the eval fail a build for an environment property — measure or skip.
-- Test count: 488
+- Test count: 519
 
 ## Network Diagnostics
 
