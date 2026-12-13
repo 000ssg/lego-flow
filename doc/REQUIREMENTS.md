@@ -6468,3 +6468,34 @@ checked against `src/main` and the demo sources, demo list, references.
   `execute(query, operationName, variables, context)`; http-proxy demo class
   list checked against the demos module (`SimpleForwardProxyDemo`, not a
   nonexistent `ForwardProxyDemo`).
+
+## 2026-12-13: doc — USAGE.md tier, part 4 — network core modules
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the eight network core leaves
+(common, dns, ftp, ldap, modbus, snmp, ssh, syslog). Branch status per
+the enforce_dpdf decisions: both branches kept for dns (D-14), ftp
+(D-20), modbus (D-23), snmp (D-22), ssh (D-6), syslog (D-15); ldap
+unified on the service branch with the socket variant removed (D-21);
+common is a shared ASN.1/OID library with no transport of its own.
+Scenario snippets verified against `src/main`; demo lists against the
+demos module.
+
+### Verification
+
+- Doc-only; entry points verified against `src/main`: dns
+  `DnsLookup(server, timeout).resolve(hostname)` +
+  `DnsServer(bindAddress, handler).start()`; ftp
+  `new FtpServer(FtpServerConfig.builder().port(0).build())` +
+  `setFileSystem` + `getPort()`, `FtpClient.connect/list/put`; ldap
+  `LdapClient.fromStreams` + `bind`/`search` (+ `FilterParser.parse`),
+  `LdapService.builder(host, port).backend(backend).build()`,
+  `LdapAttribute.of(type, values…)`; modbus `ModbusServer(0, memory)` +
+  `localPort()`, `ModbusClient(host, port, unitId)` read/write; snmp
+  `SnmpAgent(mib, UsmEngine)` + `localPort()`, `MibTree.put(String,
+  SnmpValue)`, `SnmpManager(host, port, community).get(ObjectIdentifier…)`,
+  `ObjectIdentifier.parse`; ssh `SshServer.setHostKey/setAuthenticator/
+  bind(0)/startExternalAccept/port()`, `SshClient.connect(host, port)` +
+  `openSession().requestExec`; syslog `SyslogSender.udp(host, port)` +
+  `send(Facility, Severity, String)`, `UdpCollector(port).start(handler)`.
