@@ -108,7 +108,7 @@
 - **No OSCORE** — Object Security for Constrained RESTful Environments (RFC 8613) not implemented
 - **No CoAP over TCP/TLS** — only UDP transport (RFC 8323 not implemented)
 - **No cross-proxy (CoAP-to-HTTP)** — no protocol translation proxy
-- **No NSTART congestion control** — the client's reliability is retransmission + ACK timeout and the server's is deduplication; there is no NSTART-based rate model (the stub-era "simplified congestion control" claim was phantom)
+- **No NSTART congestion control** — the client's reliability is retransmission + ACK timeout and the server's is deduplication; there is no NSTART-based rate model
 - **No observation expiry** — observers are removed on deregistration (Observe=1 / RST) but not on Max-Age expiry
 - **No CoAP group communication** — RFC 7390 group requests not implemented
 - **Block transfer is tested in isolation** — concurrent block transfers and recovery from lost blocks are simplified

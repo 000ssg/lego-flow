@@ -21,10 +21,10 @@ Aggregator module for media and streaming protocol implementations in the Lego F
 | Module | Test Files |
 |--------|------------|
 | common | 20 |
-| rtsp | 20 |
-| rtp | 9 |
-| sip | 17 |
-| **Total** | **66** |
+| rtsp | 22 |
+| rtp | 10 |
+| sip | 20 |
+| **Total** | **72** |
 
 ## Build Commands
 
@@ -33,5 +33,5 @@ Aggregator module for media and streaming protocol implementations in the Lego F
 mvn test -pl media/common,media/rtsp,media/rtp,media/sip -am
 
 # Gradle
-./gradlew :media:common:test :media:rtsp:test
+./gradlew :lego-flow-media-common:test :lego-flow-rtsp:test
 ```

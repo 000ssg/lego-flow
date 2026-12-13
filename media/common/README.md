@@ -84,7 +84,7 @@ Optional<SessionDescription> answer = SdpNegotiator.negotiate(offer, answererCap
 
 ## Tests
 
-80+ tests covering parser, writer, round-trip, all model types, negotiation, builders, and edge cases.
+180 tests covering parser, writer, round-trip, all model types, negotiation, builders, and edge cases.
 
 ## Dependencies
 
@@ -93,4 +93,5 @@ Optional<SessionDescription> answer = SdpNegotiator.negotiate(offer, answererCap
 
 ## Documentation
 
-- [Requirements](doc/REQUIREMENTS.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

@@ -168,9 +168,9 @@ This module depends on:
 
 ---
 
-**Part of the [Lego Flow](../README.md) framework.**
+**Part of the [Lego Flow](../../README.md) framework.**
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

@@ -97,8 +97,8 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once
   closed — mirrors `SO_TIMEOUT` so stream-based protocol code treats both
   transport branches identically.
-- `SslByteFilter` — the shared TLS **data filter** (enforce_dpdf R-4,
-  closed in Phase 3.7): a stateful `SSLEngine` wrap/unwrap transform
+- `SslByteFilter` — the shared TLS **data filter** (enforce_dpdf R-4):
+  a stateful `SSLEngine` wrap/unwrap transform
   between a byte producer and a byte consumer — TLS as a DF, not a
   channel type. `encrypt`/`decrypt`/`drainWrap`; partial records
   accumulate across `decrypt` calls; the handshake is driven by the
@@ -125,7 +125,7 @@ Protocol cores plug into the service layer through `ByteTransport`:
   teardown. The old completion path added a 1 ms drain wait, which
   raced the selector's write-task pickup under full-graph CI load and
   failed healthy connects with "TLS handshake failed" (no engine
-  failure) — CI run 130773133753, WIP.md D-37. The handshake flip
+  failure) — WIP.md D-37. The handshake flip
   wakes readers parked in `receiveWithTimeout`.
 
 **Outbound write-ordering invariant** (WIP.md D-4): the manager dispatches
@@ -144,10 +144,10 @@ distinguish via `isOpen()` (documented on `ByteTransport`). It returns a
 requested buffer to fill. Line-based protocols on persistent connections
 (FTP replies, SMTP/IMAP) depend on this: a reader must loop on `read()`
 and treat a timeout-while-open as `SocketTimeoutException`, never EOF
-(enforce_dpdf Phase 4 — the fill-to-full loop parked an FTP reader 30 s
-holding a complete reply line; `PipelineByteTransportShortReadTest`
-pins the contract). Dual-channel pipelines (FTP, and later dual-channel
-protocols): control-side handlers are bound to their channel(s) — the
+(a fill-to-full read loop parks 30 s holding a complete reply line;
+`PipelineByteTransportShortReadTest` pins the contract). Dual-channel
+pipelines (FTP and other dual-channel protocols): control-side handlers
+are bound to their channel(s) — the
 pipeline fires every event at every handler.
 
 **Channel-package contract suites** (D-41 heavy tier, 61 tests):

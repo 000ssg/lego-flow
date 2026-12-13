@@ -16,7 +16,7 @@ The `sip` module implements SIP (RFC 3261) from scratch. It provides protocol co
 - `SipTransaction` / `ClientTransaction` / `ServerTransaction` — RFC 3261 transaction state machines
 - `SipRegistrar` / `SipRegistrationClient` — registration binding management
 - `SipDialog` — dialog lifecycle (EARLY/CONFIRMED/TERMINATED)
-- `SipTransport` / `UdpSipTransport` / `TcpSipTransport` — pluggable transport
+- `SipTransport` / `UdpSipTransport` / `TcpSipTransport` / `InMemorySipTransport` — pluggable transport (wire + in-memory pair)
 - `SipUserAgent` — high-level coordination
 
 ## Package Breakdown
@@ -28,7 +28,7 @@ The `sip` module implements SIP (RFC 3261) from scratch. It provides protocol co
 | `transaction` | Client/server transaction state machines per RFC 3261 |
 | `registration` | Registrar (server-side bindings), registration client |
 | `dialog` | Dialog state management, route set |
-| `transport` | UDP and TCP transport implementations |
+| `transport` | UDP, TCP, and in-memory pair transport implementations |
 | `agent` | SipUserAgent coordinating transport + transactions + dialogs |
 
 ## Stream-Oriented SipCodec

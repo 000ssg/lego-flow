@@ -254,7 +254,3 @@ sequenceDiagram
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)
-
----
-
-**Last Updated**: 2026-07-06

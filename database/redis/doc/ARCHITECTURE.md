@@ -379,7 +379,3 @@ graph TD
 - **CommandRegistry**: add new command categories by following the static `register()` pattern
 - **Database**: data type storage is extensible via the `DataType` enum and `ConcurrentHashMap<String, Object>` backing store
 - **RedisTransport**: add a new transport implementation to plug a different byte path into the shared core
-
----
-
-**Last Updated**: 2026-12-07

@@ -6194,3 +6194,25 @@ The D-48 3-way split proved effective — part a 5 m 54 s, part b 5 m 06 s (both
 
 - `rpc/graphql/doc/REQUIREMENTS.md` — D-49 entry (evidence gate, scale rationale, verification).
 - `doc/plans/enforce_dpdf/WIP.md` — D-49 decision row.
+
+## 2026-12-13: Docs — email + database + iot + media + root-level freshness & de-historizing sweep (final category batches)
+
+### Request
+
+Same standing request as the earlier category sweeps: ensure all documentation reflects the current code/CI state, no stale documents, minimal historical narrative in current-state docs. This commit closes the remaining category batches (email, database, iot, media) plus the root-level modules, completing the full 42-leaf coverage.
+
+### Changes by module (current-state docs corrected against code; historical narrative stripped — dates, "Last Updated", branch refs, CI-run/phase stories, "was N → M" accounts)
+
+- `email/smtp` — AGENTS/ARCHITECTURE: "in-phase"/"pre-phase" change accounts removed (live contracts kept: Design B seam, bounded-read bounds, BDAT line-reader sharing); "Last Updated" footers removed. `email/imap` — AGENTS/README/ARCHITECTURE/COMPLIANCE: change accounts removed; self-referencing "Root" link fixed (`../doc/` → `../../../doc/`). `email/common` — ARCHITECTURE footer removed.
+- `database/mysql`, `database/postgresql` — README/ARCHITECTURE: stale count lines + "Last Updated" removed. `database/redis` — AGENTS/ARCHITECTURE/COMPLIANCE: "lacked before the phase" account removed (the D-27 bounded-read contract kept); footer removed.
+- `iot/coap` — README/ARCHITECTURE/COMPLIANCE: stale bullets + footer removed; counts re-verified. `iot/upnp` — README quick-start snippets replaced with the real control-point API (`discoverMediaServers()/discoverMediaRenderers()`, `MediaServerProxy.browseRoot()`, `MediaRendererProxy.playItem/setVolume/setMute` — the old `controlPoint.service(device, X.class)` facade does not exist, verified against `ssg.legoflow.upnp.controlpoint` source); self-referencing root links fixed; AGENTS/ARCHITECTURE footers removed.
+- `media/` (parent) — README test table corrected (rtsp 20→22, rtp 9→10, sip 17→20, total 66→72; `find src/test` counts), Gradle command fixed (`:media:common` → `:lego-flow-media-common`, the flat project names in `settings.gradle.kts`); AGENTS rtsp 21→22.
+- `media/common` — README "80+ tests" → 180 (XML), missing Architecture/Compliance links added; ARCHITECTURE footer + self-referencing root links fixed.
+- `media/rtp` — ARCHITECTURE/COMPLIANCE footers removed; all README snippets verified against source (kept).
+- `media/rtsp` — README snippet type error fixed (`InterleavedFrameCodec.decode(ByteBuffer)` → `decode(byte[], int)`; the ByteBuffer overload returns `Optional`); missing `transport/` package added to README + AGENTS + ARCHITECTURE (the false `demo` package row in ARCHITECTURE replaced — demos live in the `demos` module); **COMPLIANCE corrected against source: SET_PARAMETER is implemented** (`RtspServer.handleSetParameter`, advertised in OPTIONS, covered in `RtspServerTest`) — the ❌ row and the matching Known-Limitations bullet were wrong; `RtspHeaders.getAll()` → `all()`; five nonexistent `TransportHeader` accessors (`isUnicast/isMulticast/clientPortRange/serverPortRange`/`profile`) replaced with the real API (`protocol()`, `castMode()`, `clientPortRtp()/clientPortRtcp()`, `serverPortRtp()/serverPortRtcp()`); file count 21→22.
+- `media/sip` — **README quick-starts rewritten: all three snippets called methods that do not exist** (`ua.invite()`, `ua.bye()`, `ua.accept()`, `new SipRegistrar()` no-arg ctor, `registrar.register(aor, contact, expires)`) — replaced with the verified API (`createInvite()`/`processResponse()`/`createBye()`, `handleRequest()`, `new SipRegistrar(domain)` + `SipRegistrationClient(...).register(expires)` + `handleRegister()` + `lookup()`); ARCHITECTURE: `feedRequestData/feedResponseData` → `decodeRequestStream/decodeResponseStream` (the `feed*` names belong to RtspCodec), mermaid nodes corrected; COMPLIANCE: 7 stale API references fixed, two nonexistent test classes (`TransactionStateTest`, `DialogStateTest`) removed from the key-class list; `InMemorySipTransport` added to README/AGENTS/ARCHITECTURE package maps. `SipUserAgent` source javadoc examples (same nonexistent API) fixed — javadoc-only, no behavior change.
+- `blocks` — ARCHITECTURE "Last Updated" removed. `service` — AGENTS: "closed in Phase 3.7", "CI run 130773133753", "enforce_dpdf Phase 4 —" and "and later dual-channel protocols" narratives removed (live contracts + WIP.md D-refs kept).
+
+Test counts re-derived from today's local test-results XML (media: common 180, rtp 108, rtsp 262, sip 227).
+
+No functional code changed. No submodule REQUIREMENTS.md updates needed (doc-accuracy sweep; no requirement or design decision changed — the single source change is the `SipUserAgent` javadoc, which documents the already-existing API).

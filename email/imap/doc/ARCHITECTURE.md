@@ -91,7 +91,7 @@ graph LR
 ```
 
 - **One core, two byte paths** — the `ImapTransport` SPI is the only difference between the branches. The socket branch feeds the core through a `Socket` wrapped in `SocketImapTransport` and viewed through `ImapTransportStreamAdapter`; the service branch feeds it manager-driven channel reads through `PipelineImapTransport` and the same adapter. The socket field is absent from `ImapConnection` (Design A — full transport unification; the module has no in-path TLS on either branch, R-4).
-- **Why both** — the single-message FETCH A/B measured the socket branch ≈1.93× (client) / ≈1.45× (server) better in every run of every metric (a FETCH is one round trip, so the per-exchange handoff cost of the service branch is the whole cost). Full evidence: [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-29).
+- **Why both** — the single-message FETCH A/B measured the socket branch ≈1.93× (client) / ≈1.45× (server) better in every run of every metric (a FETCH is one round trip, so the per-exchange handoff cost of the service branch is the whole cost). Full evidence: [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md) (D-29).
 - **Bounded reads, same bound on both branches** — client 30 s (`SocketImapTransport.CLIENT_SO_TIMEOUT_MS` / `ImapClientService.DEFAULT_READ_TIMEOUT_MS`), session 600 s (`ImapServer.SESSION_SO_TIMEOUT_MS` / `ImapServerService.DEFAULT_SESSION_READ_WAIT_MS`). A silent peer fails with `SocketTimeoutException` at the cap (it is not EOF); -1 only when the peer is closed and drained.
 - **IDLE accommodation (RFC 2177)** — the bound is re-armable at runtime (`ImapTransport.setReadWaitMs`, 0 = unbounded): the client `IdleManager` disables the bound for the IDLE wait (the 25-min re-issue timer dominates) and the server raises its bound to the 29-min force-termination cap while idling; a forced timeout ends the IDLE exchange gracefully (`tag OK IDLE terminated`, the client re-issues, the session survives) while a silent client outside IDLE still ends the session at 600 s.
 - **The serve seam spawns the session thread** — `ImapServer.handleConnection(ImapTransport, sessionReadWaitMs[, onSessionEnd])` builds the stream session, registers it in the session registry (keyed by its adapter), and spawns its virtual thread; both the socket accept loop and the service selector thread return immediately. A LOGOUT self-closes the channel (no `onDisconnect` dispatch), so teardown flows through the `onSessionEnd` callback — idempotent on `ClientState.active`.
@@ -208,8 +208,4 @@ sequenceDiagram
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-12-08
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

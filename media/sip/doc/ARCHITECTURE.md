@@ -24,7 +24,7 @@ graph TD
 ### SipCodec
 Dual-mode SIP message codec:
 - **Static methods** (`encode`, `decode`, `decodeRequest`, `decodeResponse`) — stateless, one-shot encode/decode for complete messages. Thread-safe. Auto-detects request vs. response.
-- **Instance methods** (`feedRequestData`, `feedResponseData`, `hasBufferedData`) — stateful stream-oriented decoding with internal ByteBuffer accumulation. An instance is *not* thread-safe and is intended to be owned by a single pipeline/connection.
+- **Instance methods** (`decodeRequestStream`, `decodeResponseStream`, `hasBufferedData`) — stateful stream-oriented decoding with internal ByteBuffer accumulation. An instance is *not* thread-safe and is intended to be owned by a single pipeline/connection.
 
 ### Stream-Oriented Codec Design
 
@@ -32,13 +32,13 @@ The stream-oriented API addresses TCP byte stream reassembly for SIP messages. S
 
 ```mermaid
 graph LR
-    TCP["TCP read()"] --> Feed["feedRequestData(ByteBuffer)"]
+    TCP["TCP read()"] --> Feed["decodeRequestStream(byte[])"]
     Feed --> Combine["combineWithAccumulator()"]
     Combine --> HeaderCheck{"\\r\\n\\r\\n found?"}
     HeaderCheck -- No --> Accumulate["Save to accumulator"]
     HeaderCheck -- Yes --> BodyCheck{"Content-Length bytes available?"}
     BodyCheck -- No --> Accumulate
-    BodyCheck -- Yes --> Parse["decodeRequest(complete bytes)"]
+    BodyCheck -- Yes --> Parse["parseRequestData(complete bytes)"]
     Parse --> Remainder["Save remainder to accumulator"]
     Remainder --> Return["Return parsed message"]
 ```
@@ -92,7 +92,7 @@ High-level coordination of transport, transactions, registration, and dialogs.
 | `transaction` | SipTransaction, ClientTransaction, ServerTransaction, TransactionState |
 | `registration` | SipRegistrar, SipRegistrationClient, RegistrationBinding |
 | `dialog` | SipDialog, DialogState |
-| `transport` | SipTransport, UdpSipTransport, TcpSipTransport |
+| `transport` | SipTransport, UdpSipTransport, TcpSipTransport, InMemorySipTransport |
 | `agent` | SipUserAgent |
 
 ## Thread Safety Model
@@ -110,4 +110,4 @@ High-level coordination of transport, transactions, registration, and dialogs.
 ## Related Documentation
 
 - [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

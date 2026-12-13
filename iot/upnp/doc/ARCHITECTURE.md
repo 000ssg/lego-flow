@@ -547,7 +547,7 @@ The `BrowserPlayerPanel` React component provides in-browser media playback with
 
 ## MCC Swing — Tree Drag-and-Drop
 
-The content tree (`JTree`) now supports drag-and-drop alongside the table:
+The content tree (`JTree`) supports drag-and-drop alongside the table:
 - `ContentTreeNode` stores the full `ContentItem` reference (4-arg constructor)
 - `TreeContentTransferHandler` creates `ContentItemTransferable` from selected non-container nodes
 - Only leaf nodes with a `resourceUrl` are draggable
@@ -730,8 +730,4 @@ The UPnP module provides built-in diagnostic tools:
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../README.md)
-
----
-
-**Last Updated**: 2026-07-05
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

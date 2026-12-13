@@ -16,7 +16,7 @@
 | §13.5 | PAUSE method | ✅ Implemented | `RtspMethod.PAUSE`; `RtspClient.pause()`; protocol tests |
 | §13.6 | TEARDOWN method | ✅ Implemented | `RtspMethod.TEARDOWN`; `RtspClient.teardown()`; protocol tests |
 | §13.7 | GET_PARAMETER method | ✅ Implemented | `RtspMethod.GET_PARAMETER`; protocol tests |
-| §13.8 | SET_PARAMETER method | ❌ Not implemented | — |
+| §13.8 | SET_PARAMETER method | ✅ Implemented | `RtspMethod.SET_PARAMETER`; server `handleSetParameter`; `RtspServerTest` |
 | §13.9 | REDIRECT method | ❌ Not implemented | — |
 
 ### RFC 7826 — Message Format
@@ -26,7 +26,7 @@
 | §7.1 | Request line (Method SP Request-URI SP RTSP-Version CRLF) | ✅ Implemented | `RtspRequest` record; `RtspCodecTest` |
 | §7.2 | Response status line (RTSP-Version SP Status-Code SP Reason-Phrase CRLF) | ✅ Implemented | `RtspResponse` record; `RtspCodecTest` |
 | §7.3 | Message headers (CRLF-terminated, case-insensitive) | ✅ Implemented | `RtspHeaders`; `RtspHeadersTest` |
-| §7.3 | Multi-value headers | ✅ Implemented | `RtspHeaders.getAll()`; header tests |
+| §7.3 | Multi-value headers | ✅ Implemented | `RtspHeaders.all()`; header tests |
 | §7.4 | Message body (Content-Length delimited) | ✅ Implemented | `RtspCodec` body parsing; codec tests |
 | §7 | CRLF message termination | ✅ Implemented | `RtspCodec` encode/decode; `RtspCodecTest` |
 
@@ -36,7 +36,7 @@
 |---------|------------|--------|-------------|
 | §18.17 | CSeq header (sequence numbering) | ✅ Implemented | `RtspClient` auto-increment; protocol tests |
 | §18.49 | Session header (session ID) | ✅ Implemented | `RtspSession`; server tests |
-| §18.52 | Transport header | ✅ Implemented | `TransportHeader` (protocol, profile, lower-transport, unicast/multicast, ports); `TransportHeaderTest` |
+| §18.52 | Transport header | ✅ Implemented | `TransportHeader` (protocol, cast mode, destination/source, client/server RTP+RTCP ports, interleaved channels, SSRC); `TransportHeaderTest` |
 | §18.36 | Range header (NPT) | ✅ Implemented | `RangeHeader` (NPT time ranges); `RangeHeaderTest` |
 | §18.16 | Content-Length header | ✅ Implemented | `RtspCodec` body framing; codec tests |
 | §18.15 | Content-Type header | ✅ Implemented | Used for SDP body (application/sdp); protocol tests |
@@ -61,11 +61,11 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §18.52 | RTP/AVP profile | ✅ Implemented | `TransportHeader` profile parsing; transport tests |
-| §18.52 | Unicast delivery | ✅ Implemented | `TransportHeader.isUnicast()`; transport tests |
-| §18.52 | Multicast delivery | ✅ Implemented | `TransportHeader.isMulticast()`; transport tests |
-| §18.52 | Client port range | ✅ Implemented | `TransportHeader.clientPortRange()`; transport tests |
-| §18.52 | Server port range | ✅ Implemented | `TransportHeader.serverPortRange()`; transport tests |
+| §18.52 | RTP/AVP profile | ✅ Implemented | `TransportHeader.protocol()` (RTP/AVP over UDP/TCP); `TransportHeaderTest` |
+| §18.52 | Unicast delivery | ✅ Implemented | `TransportHeader.castMode()` (CastMode.UNICAST); `TransportHeaderTest` |
+| §18.52 | Multicast delivery | ✅ Implemented | `TransportHeader.castMode()` (CastMode.MULTICAST); `TransportHeaderTest` |
+| §18.52 | Client port range | ✅ Implemented | `TransportHeader.clientPortRtp()/clientPortRtcp()`; `TransportHeaderTest` |
+| §18.52 | Server port range | ✅ Implemented | `TransportHeader.serverPortRtp()/serverPortRtcp()`; `TransportHeaderTest` |
 | §14 | Interleaved binary framing ($ prefix) | ✅ Implemented | `InterleavedFrame`, `InterleavedFrameCodec`; interleaved tests |
 | §14 | Channel ID multiplexing | ✅ Implemented | `InterleavedFrame.channel()`; interleaved tests |
 | §14 | RTP-over-TCP transport | ✅ Implemented | `InterleavedTransport`; interleaved tests |
@@ -107,7 +107,7 @@ stateDiagram-v2
 
 ## Known Limitations
 
-- **No SET_PARAMETER** — `SET_PARAMETER` method is not implemented
+- **No client-side SET_PARAMETER** — the server handles the method, but `RtspClient` has no `setParameter()` helper
 - **No REDIRECT** — `REDIRECT` method and 3xx status code handling are not implemented
 - **No RTSP over TLS** — no RTSPS (TLS-encrypted RTSP) support
 - **No authentication** — no HTTP Digest or other authentication mechanism
@@ -119,8 +119,8 @@ stateDiagram-v2
 - **SDP parsing delegated** — session descriptions are parsed by the `media-common` module, not by this module
 
 ## Test Coverage Summary
-- Total module tests: 262 (21 files)
+- Total module tests: 262 (22 files)
 - Key unit test classes: `RtspCodecTest`, `RtspHeadersTest`, `TransportHeaderTest`, `RangeHeaderTest`, `RtspMethodTest`, `RtspStatusTest`, `RtspServerTest`, `RtspSessionTest`, `StreamControllerTest`, `RtspClientTest`, `RtspClientSessionTest`, `InterleavedFrameCodecTest`, `InterleavedTransportTest`
 - Key demo test classes (in the top-level `demos` module, `ssg.legoflow.media.rtsp.demo`): `StreamingServerDemoTest`, `DemoRtspAllTest`
 - Sections fully covered: All core RTSP methods (OPTIONS through TEARDOWN), message codec, transport header, range header, interleaved binary framing, session management, stream state machine
-- Key areas needing improvement: SET_PARAMETER, REDIRECT, RTSPS/TLS, authentication, session timeout enforcement
+- Key areas needing improvement: REDIRECT, RTSPS/TLS, authentication, session timeout enforcement

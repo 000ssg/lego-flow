@@ -61,7 +61,7 @@ client.teardown();
 ```java
 var frame = new InterleavedFrame(channel, payload);
 byte[] encoded = InterleavedFrameCodec.encode(frame);
-InterleavedFrame decoded = InterleavedFrameCodec.decode(ByteBuffer.wrap(encoded));
+InterleavedFrame decoded = InterleavedFrameCodec.decode(encoded, 0);
 ```
 
 ## Package Structure
@@ -72,6 +72,7 @@ InterleavedFrame decoded = InterleavedFrameCodec.decode(ByteBuffer.wrap(encoded)
     - server/ — RTSP server, handler, session, stream controller, media source
     - client/ — RTSP client, session tracking, setup result
     - interleaved/ — RTP-over-TCP binary frame interleaving
+    - transport/ — RtspTransport SPI, in-memory transport for tests
 ```
 
 ## Demo Applications

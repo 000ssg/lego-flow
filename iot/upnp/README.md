@@ -95,26 +95,24 @@ ssdp.core().searchAll();   // or listen: ssdp.core().addListener(...)
 ### Browse a media server library
 
 ```java
-var contentDirectory = controlPoint.service(device, ContentDirectory.class);
-var result = contentDirectory.browse("0", BrowseFlag.DIRECT_CHILDREN, "*", 0, 50);
-result.items().forEach(item ->
-    System.out.println(item.title() + " — " + item.protocolInfo()));
+var server = controlPoint.discoverMediaServers().getFirst();
+server.browseRoot().forEach(item ->
+    System.out.println(item.getTitle() + " — " + item.getProtocolInfo()));
 ```
 
 ### Play content on a renderer
 
 ```java
-var avTransport = controlPoint.service(renderer, AVTransport.class);
-avTransport.setAVTransportURI(0, contentUri, metadata);
-avTransport.play(0, "1");
+var renderer = controlPoint.discoverMediaRenderers().getFirst();
+renderer.playItem(item);   // SetAVTransportURI + Play via SOAP
 ```
 
 ### Control playback volume
 
 ```java
-var renderingControl = controlPoint.service(renderer, RenderingControl.class);
-renderingControl.setVolume(0, "Master", 50);
-renderingControl.setMute(0, "Master", false);
+var renderer = controlPoint.discoverMediaRenderers().getFirst();
+renderer.setVolume(50);
+renderer.setMute(false);
 ```
 
 ## Package Structure
@@ -176,9 +174,9 @@ This module depends on:
 
 ---
 
-**Part of the [Lego Flow](README.md) framework.**
+**Part of the [Lego Flow](../../README.md) framework.**
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

@@ -93,7 +93,3 @@ STOPPED is terminal — no transitions out.
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md)
 - [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-06-16

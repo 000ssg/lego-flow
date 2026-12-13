@@ -184,7 +184,7 @@ graph LR
 - **`CoapServer.setResponseSink(...)`** redirects replies, observe notifications, and separate-response flushes. The service branch reuses the core UNSTARTED — no self-owned channel or receive vthread (`startDedupMaintenance()` in place of `start()`'s channel open), and `CoapServerService.server()` exposes the core from build time so resources register before `connect()`.
 - **`CoapClient(config, sink)`** + public **`CoapClient.onDatagram(ByteBuffer)`** are the client-side pair — response correlation, CON retransmit with exponential backoff, and observe dispatch are the same code both branches call.
 - **Bounded failure in both branches**: the client request path is `pending-future get(ackTimeout)` + CON retransmit — a silent server fails the request after the retransmit budget (≈ `ackTimeout × (1 + 2 + … + 2^maxRetransmit)`), it never hangs.
-- **The decision** (D-30): the client A/B was TIED (17462 vs 17533 GETs/s at the median, p50 tied, p99 0.08 vs 0.13 ms) and the server A/B ≈1.04× at the median with the socket branch's two hottest post-warmup runs 18–20% ahead while still ramping — the keep-both threshold (>10% sustained in every run of every metric) is NOT met, so the service branch PREVAILS as the module default and the socket branch is KEPT on the measured server-side lead for high-rate deployments. Evidence: [WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-30 + the coap measurement table); the harness stays in the suite as `TransportEvaluationTest` (tag `transport-eval`).
+- **The decision** (D-30): the client A/B was TIED (17462 vs 17533 GETs/s at the median, p50 tied, p99 0.08 vs 0.13 ms) and the server A/B ≈1.04× at the median with the socket branch's two hottest post-warmup runs 18–20% ahead while still ramping — the keep-both threshold (>10% sustained in every run of every metric) is NOT met, so the service branch PREVAILS as the module default and the socket branch is KEPT on the measured server-side lead for high-rate deployments. Evidence: [WIP.md](../../../doc/plans/enforce_dpdf/WIP.md) (D-30 + the coap measurement table); the harness stays in the suite as `TransportEvaluationTest` (tag `transport-eval`).
 
 ## Integration with Lego Flow
 
@@ -208,8 +208,4 @@ This approach is preferred over hardcoded ports (which conflict under `surefire-
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../README.md)
-
----
-
-**Last Updated**: 2026-12-08
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

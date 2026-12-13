@@ -25,6 +25,7 @@ The `rtsp` module implements RTSP 2.0 (RFC 7826) from scratch. It provides proto
 | `server` | RTSP server, handler, session, stream controller, media source |
 | `client` | RTSP client, session tracking, setup result |
 | `interleaved` | RTP-over-TCP binary frame interleaving |
+| `transport` | `RtspTransport` SPI, `InMemoryRtspTransport` for tests |
 
 Demo applications (`DemoRtspAll`, `StreamingServerDemo`, `ClientPlaybackDemo`) live in the top-level `demos` module (`ssg.legoflow.media.rtsp.demo`), not in this module.
 
@@ -47,7 +48,7 @@ This follows the same accumulator pattern as `Http2FrameCodec`, `SipCodec`, and 
 - Interleaved tests: frame encode/decode, transport operations
 - Demo functional tests (in the top-level `demos` module): `StreamingServerDemoTest`, `DemoRtspAllTest`
 - Stream-oriented codec feed: `RtspCodecStreamTest` — TCP reassembly (partial headers, partial bodies, pipelined messages in one feed, buffered-data detection) and the decode error branches (invalid request line, empty/invalid status line, declared-but-absent body)
-- Test count: 262 (21 files)
+- Test count: 262 (22 files)
 
 ## Dependencies
 - media-common (shared SDP parser)

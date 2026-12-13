@@ -190,8 +190,4 @@
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Requirements](REQUIREMENTS.md)
-- [Root README](../../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
-
----
-
-**Last Updated**: 2026-12-08
+- [Root README](../../../README.md) | [Root Architecture](../../../doc/ARCHITECTURE.md)

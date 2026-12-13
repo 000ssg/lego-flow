@@ -241,12 +241,12 @@ graph TD
   shared; the socket branch feeds them socket-stream bytes, the service
   branch feeds them manager-driven channel reads. Protocol logic is never
   duplicated per branch.
-- **Design B** — unlike the redis/pg/mysql modules (whose socket field was
-  cleanly removable because TLS was an out-of-band gap in both branches),
-  smtp's socket branch keeps REAL in-path TLS: the mid-stream STARTTLS
-  socket swap and IMPLICIT. The socket field therefore stays and the seam
-  is at the STREAM level — the service branch passes streams built on
-  `SmtpTransport`, the socket branch passes socket streams.
+- **Design B** — unlike the redis/pg/mysql modules (where TLS is an
+  out-of-band gap in both branches and the socket field is cleanly
+  removable), smtp's socket branch keeps REAL in-path TLS: the mid-stream
+  STARTTLS socket swap and IMPLICIT. The socket field therefore stays and
+  the seam is at the STREAM level — the service branch passes streams
+  built on `SmtpTransport`, the socket branch passes socket streams.
 - **TLS nuance (R-4)** — the service branch is plaintext-only: the
   mid-stream upgrade is the socket branch's in-path shape, not the
   whole-channel TLS data filter used elsewhere; the service-branch server
@@ -278,7 +278,3 @@ graph TD
 - **InMemoryMessageStore**: `CopyOnWriteArrayList` for thread-safe message storage.
 - **SmtpClient/Connection**: not thread-safe; designed for single-threaded use per connection.
 - **Protocol classes**: `SmtpCodec`, `DotStuffing`, `EnhancedStatusCode` are stateless utility classes (thread-safe).
-
----
-
-**Last Updated**: 2026-12-08
