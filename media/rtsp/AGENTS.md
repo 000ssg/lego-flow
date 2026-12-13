@@ -12,7 +12,7 @@ The `rtsp` module implements RTSP 2.0 (RFC 7826) from scratch. It provides proto
 ## Key Interfaces
 
 - `RtspCodec` — dual-mode codec: static methods for one-shot encode/decode, instance methods for stream-oriented ByteBuffer accumulation
-- `RtspServer` / `RtspHandler` — server with handler callback pattern
+- `RtspServer` / `RtspHandler` — server with handler callback pattern; the DESCRIBE body is serialized RFC 4566 SDP via media-common's `SdpWriter` (the raw `MediaDescription` constructor does not emit `a=rtpmap` from a typed `rtpMaps` entry, so the wire attribute must be present in the description's attribute list — the documented `SessionBuilder`/`MediaBuilder` path adds it automatically)
 - `RtspClient` / `RtspClientSession` — client with DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN
 - `InterleavedFrameCodec` — binary frame codec for RTP-over-TCP ($ prefix)
 - `StreamController` / `StreamState` — media stream lifecycle management

@@ -236,3 +236,52 @@ demo except the two mainframe emulators (the VT52 pattern: static
 ### Verification
 
 - `TN3270DemoTest` + `TN5250DemoTest` green; `:demos:test` 781/0.
+
+## 2026-12-13: Multi-protocol composition demos — MQTT↔CoAP bridge + RTSP control / RTP media
+
+### Summary
+
+Two cross-protocol composition demos (plus their tests) demonstrate the
+multi-protocol deployment shape the single-protocol demos leave uncovered,
+each with benefit/drawback notes in the README:
+
+- `ssg.legoflow.demos.bridge.MqttCoapBridgeDemo` — an MQTT ↔ CoAP bridge in
+  both directions: the sensor publishes `23.5` on `sensors/temp` through the
+  in-house `MqttBroker` (in-memory transport pairs), the bridge's
+  subscription feeds a CoAP resource, and a CoAP client reads it over real
+  loopback UDP (read direction); a CoAP PUT `24.1` to `/temperature` is
+  published by the bridge onto `sensors/command` and received by an actuator
+  client (write direction). Benefit: each protocol stays native on its side —
+  no protocol translation on the media path, MQTT QoS/retained semantics
+  preserved. Drawback: a second hop and a stateful topic ↔ resource mapping
+  that must be maintained.
+- `ssg.legoflow.demos.media.RtspRtpMediaDemo` — an RTSP control session
+  (real `RtspServer` + `RtspClient`: SDP over DESCRIBE, transport negotiation
+  over SETUP, the PLAY/PAUSE/TEARDOWN state machine) drives a real RTP media
+  flow (RFC 3550): the "server" side sends 25 RTP packets per PLAY phase on a
+  real loopback UDP port pair (even-port probe + re-roll, RTCP on +1) and the
+  client's `RtpReceiver` decodes them through the jitter buffer. The RTP
+  sequence counter continues across the paused interval — restarting it at 0
+  makes the jitter buffer flag every phase-2 packet as a duplicate of the
+  still-buffered phase-1 packets. Benefit: the control channel (TCP, session
+  state) and the media channel (UDP, no head-of-line blocking) stay separate
+  and each module remains reusable alone. Drawback: two transports and two
+  negotiated port pairs, plus the demo-side media pump that stands in for a
+  real encoder.
+
+The RTSP composite exposed a stub in the protocol module (committed with
+`media/rtsp`): `RtspServer.handleDescribe` returned the SDP **model's**
+`toString()` instead of serialized SDP on the wire; it now uses media-common's
+`SdpWriter`. The same rtpmap gap affected the SDPs served by the demos' RTSP
+fixture and the module's test fixture — the writer serializes media
+attributes from the attribute list, and the raw `MediaDescription`
+constructor does not emit one from the typed `rtpMaps` entry, so those
+attribute lists now carry an explicit `rtpmap` entry; the new composite's
+media source uses the documented `SessionBuilder`/`MediaBuilder` path
+(`MediaBuilder.rtpMap()` emits the attribute automatically).
+
+### Verification
+
+- `:demos:test` 783/0 across 185 test files (781 + `MqttCoapBridgeDemoTest`
+  + `RtspRtpMediaDemoTest`); the RTSP demo tests (`StreamingServerDemoTest`,
+  `DemoRtspAllTest`) stay green after the fixture SDP change.

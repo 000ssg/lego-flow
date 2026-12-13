@@ -47,6 +47,13 @@ class RtspServerTest {
         assertThat(response.headers().first(RtspHeaders.CONTENT_TYPE))
                 .hasValue("application/sdp");
         assertThat(response.hasBody()).isTrue();
+        // The body must be serialized SDP text (RFC 4566), not a model dump:
+        // version line, the RTP/AVP media line for the fixture's PT 96, and
+        // the matching rtpmap attribute.
+        assertThat(response.bodyAsString())
+                .startsWith("v=0")
+                .contains("RTP/AVP 96")
+                .contains("a=rtpmap:96");
     }
 
     @Test

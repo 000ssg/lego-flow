@@ -57,7 +57,11 @@ public final class StreamingServerDemo {
                     List.of(),
                     List.of(),
                     Optional.empty(),
-                    List.of(Attribute.of("control", "trackID=0"))
+                    // SdpWriter serializes media attributes from the attribute
+                    // list — the raw rtpMaps entry alone would not emit the
+                    // a=rtpmap line, so the attribute is explicit here.
+                    List.of(Attribute.of("rtpmap", "96 H264 90000"),
+                            Attribute.of("control", "trackID=0"))
             );
 
             return new SessionDescription(

@@ -6344,3 +6344,24 @@ CR/LF cursor motion + 5250 field attributes on the screen model. The
 
 - `demos/doc/REQUIREMENTS.md` — TN3270/TN5250 demo entry (scenarios, the
   missing-dependency fix, verification).
+
+## 2026-12-13: demos — multi-protocol composition demos (MQTT↔CoAP bridge, RTSP control + RTP media); rtsp — SDP stub fixed in DESCRIBE
+
+### Summary
+
+Two cross-protocol composition demos with benefit/drawback notes: `MqttCoapBridgeDemo`
+(both bridge directions — MQTT publish served as a CoAP resource read, CoAP PUT
+published as an MQTT command) and `RtspRtpMediaDemo` (a real RTSP control session —
+DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN — driving a real RTP media flow on each PLAY phase
+through the client's jitter-buffer receive path). Building the RTSP composite exposed
+a stub in the protocol module: `RtspServer`'s DESCRIBE body was the SDP model's
+`toString()` instead of serialized SDP; it now uses media-common's `SdpWriter`, the
+served-fixture SDPs gained the missing `a=rtpmap` attributes, and `RtspServerTest`
+pins the serialized body.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — multi-protocol composition demos (MqttCoapBridgeDemo,
+  RtspRtpMediaDemo) + the fixture rtpmap fix in the demos RTSP demo
+- `media/rtsp/doc/REQUIREMENTS.md` — SDP serialization in DESCRIBE (SdpWriter),
+  strengthened `testDescribe`, fixture rtpmap attribute

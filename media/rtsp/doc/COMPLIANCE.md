@@ -10,7 +10,7 @@
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
 | §13.1 | OPTIONS method | ✅ Implemented | `RtspMethod.OPTIONS`; `RtspClient.options()`; protocol tests |
-| §13.2 | DESCRIBE method (SDP body) | ✅ Implemented | `RtspMethod.DESCRIBE`; `RtspClient.describe()`; protocol tests |
+| §13.2 | DESCRIBE method (SDP body) | ✅ Implemented | `RtspMethod.DESCRIBE`; body is serialized RFC 4566 SDP via `SdpWriter` (media-common); `RtspClient.describe()`; `RtspServerTest.testDescribe` pins the wire body |
 | §13.3 | SETUP method (transport negotiation) | ✅ Implemented | `RtspMethod.SETUP`; `RtspClient.setup()`; `SetupResult`; protocol tests |
 | §13.4 | PLAY method | ✅ Implemented | `RtspMethod.PLAY`; `RtspClient.play()`; protocol tests |
 | §13.5 | PAUSE method | ✅ Implemented | `RtspMethod.PAUSE`; `RtspClient.pause()`; protocol tests |

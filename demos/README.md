@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-781-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-783-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 End-to-end integration demos exercising cross-module scenarios in the Lego Flow framework.
@@ -17,6 +17,13 @@ End-to-end integration demos exercising cross-module scenarios in the Lego Flow 
 | **Messaging** | Cross-protocol messaging (NATS, Kafka, AMQP, MQTT) |
 | **HTTP** | Server-client integration, load balancing, sticky sessions |
 | **Protocol** | Protocol-specific demos (SIP, RTP, DNS, Redis, etc.) |
+
+## Multi-Protocol Compositions
+
+| Demo | Composition | Benefit / drawback |
+|------|-------------|--------------------|
+| `ssg.legoflow.demos.bridge.MqttCoapBridgeDemo` | MQTT ↔ CoAP bridge in both directions: sensor MQTT publishes surface as CoAP resource reads; CoAP PUTs publish back onto the MQTT command topic | Each protocol stays native on its side — no translation on the media path, MQTT QoS/retained semantics preserved — at the cost of a second hop and a stateful topic ↔ resource mapping |
+| `ssg.legoflow.demos.media.RtspRtpMediaDemo` | An RTSP control session (DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN state machine) drives a real RTP media flow: 25 packets per PLAY phase on loopback UDP, continuous sequence across the paused interval, decoded through the client's jitter buffer | Control channel (TCP, session state) and media channel (UDP, no head-of-line blocking) stay separate and each module is reusable alone — at the cost of two transports, two negotiated port pairs, and a demo-side media pump standing in for an encoder |
 
 ## Running Demos
 
