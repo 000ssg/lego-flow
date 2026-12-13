@@ -58,6 +58,8 @@ dependencies {
     api(project(":lego-flow-vt500"))
     api(project(":lego-flow-ansi"))
     api(project(":lego-flow-xterm"))
+    api(project(":lego-flow-tn3270"))
+    api(project(":lego-flow-tn5250"))
 
     // Telnet modules
     api(project(":lego-flow-telnet-base"))

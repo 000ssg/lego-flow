@@ -210,3 +210,29 @@ transport, base roles) did not exercise:
 ### Verification
 
 - `WampAdvancedDemoTest` green.
+
+
+## 2026-12-13: TN3270/TN5250 terminal demos — the two mainframe leaves without demos
+
+### Summary
+
+New `TN3270Demo` (+ `TN3270DemoTest`, 3 tests) and `TN5250Demo` (+
+`TN5250DemoTest`, 2 tests) in the demos module — every terminals leaf had a
+demo except the two mainframe emulators (the VT52 pattern: static
+`demonstrate()` + `main()` + a test class asserting the demo behavior).
+
+- **TN3270** (RFC 1576): raw text mode, and the field-structured 3270 data
+  stream — a 32-byte keyboard area (PF1) + one field record (length byte +
+  2 attribute bytes + field data) parsed by `TN3270DataStreamParser` and
+  applied to the screen; the virtual key map (`keyCode`/`keyName`/
+  `isFunctionKey`) is demonstrated.
+- **TN5250**: text mode with CR/LF cursor motion, and the 5250 field
+  attributes (emphasis, blank/full) written onto the `TN5250Screen` model
+  with `attrAt` verification.
+- `demos/build.gradle.kts` + `demos/pom.xml`: the `lego-flow-tn3270` and
+  `lego-flow-tn5250` dependencies were missing (the other eight terminal
+  modules were declared) — added to both build files.
+
+### Verification
+
+- `TN3270DemoTest` + `TN5250DemoTest` green; `:demos:test` 781/0.

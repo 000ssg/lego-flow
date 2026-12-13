@@ -58,8 +58,9 @@ Add new module dependencies to `demos/build.gradle.kts` in the appropriate categ
 
 - **No COMPLIANCE.md required** — Demos validate integration, not spec compliance
 - **Test coverage** — Demo tests verify multi-module scenarios
-- **Test count** — 776 tests (181 files)
+- **Test count** — 781 tests (183 files)
 - **UPnP composite** — `ssg.legoflow.upnp.demo.DlnaDiscoveryDemo` runs the full UPnP handler set on the production wire path with the device-side SSDP driven by a `ServiceGroup` (service branch): both devices host their own HTTP endpoints (description/SCPD/content/SOAP/GENA), advertise over the group-hosted SSDP, and are driven by a real `ControlPoint` (browse, content bytes from the DIDL res URL, GENA subscribe → Play/SetVolume → NOTIFY, BYE-BYE departure). Legacy UPnP demos use EPHEMERAL device ports (`setHttpPort(0)`) — the devices bind a real host in `start()`, and fixed ports collide across demo classes in one JVM; content items use `addContent(item, payload)` so every res URL is served at `/media/<id>`
+- **Mainframe terminals** — `TN3270Demo` (raw mode + field-structured data stream: keyboard area + length/attribute field records + virtual key map) and `TN5250Demo` (text + CR/LF cursor motion + 5250 field attributes) — the two terminal leaves that had no demo
 - **WAMP advanced profile** — `ssg.legoflow.wamp.demo.base.WampAdvancedDemo` runs WAMP-CRA (challenge/sign/verify — correct secret verifies, wrong secret rejected) and round-trips the CHALLENGE/AUTHENTICATE wire messages through the CBOR + MessagePack binary serializers
 - **XMPP MUC** — `ssg.legoflow.xmpp.demo.MucRoomDemo` drives `MucRoomManager` (XEP-0045): join/leave, inbound occupant tracking, groupchat message listener delivery, nick change, moderator role + affiliation updates, generated join presence
 - **RTP/RTCP over UDP** — `ssg.legoflow.media.rtp.demo.RtpUdpDemo` runs two loopback peers over `RtpTransport`'s paired UDP channels (even RTP port + RTCP +1, free-port re-roll allocation): 50 RTP packets through the `RtpReceiver` decode → collision check → jitter-buffer path with session participant registration, then the SR/RR RTCP exchange over the RTCP channel

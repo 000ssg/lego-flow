@@ -6325,3 +6325,22 @@ and MessagePack binary serializers (type + fields verified). `:demos:test`
 
 - `demos/doc/REQUIREMENTS.md` — WAMP advanced-profile demo entry (scenarios,
   the package-private binary base note, verification).
+
+
+## 2026-12-13: demos — TN3270/TN5250 terminal demos (last two terminals leaves without demos)
+
+### Summary
+
+New `TN3270Demo` (+ test) and `TN5250Demo` (+ test) in the demos module —
+every terminals leaf had a demo except the two mainframe emulators.
+TN3270: raw mode + the field-structured data stream (32-byte keyboard area
++ length/attribute field records) + the virtual key map. TN5250: text +
+CR/LF cursor motion + 5250 field attributes on the screen model. The
+`lego-flow-tn3270`/`lego-flow-tn5250` dependencies were missing from
+`demos/build.gradle.kts` + `demos/pom.xml` and were added. `:demos:test`
+781/0.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — TN3270/TN5250 demo entry (scenarios, the
+  missing-dependency fix, verification).
