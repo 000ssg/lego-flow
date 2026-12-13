@@ -6524,3 +6524,27 @@ transport of its own).
   `MdnsResponder(DnsSdServiceRecord)`, `DnsSdBrowser(serviceType, domain,
   ifaceAddr)`; acl `AclDomainBuilder().name(…).role(…).withCerts()
   .build()`, `JsonAclLoader.load(Path)`.
+
+## 2026-12-14: doc — USAGE.md tier, part 6 — terminals (10 leaves)
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the ten terminal-emulation leaves
+(terminals-base, ansi, vt52, vt100, vt200, vt400, vt500, xterm,
+tn3270, tn5250) — all service-only emulation libraries driven through
+`Terminal.feed()`, with the per-class static `create(TerminalConfig)`
+factories and the `TerminalFactory` type registry
+("vt100", "ansi", "xterm", "tn3270", …). The base leaf's doc covers the
+shared `Terminal` interface, escape parser, display model, and the
+factory; each leaf doc covers its emulation class and (for 3270/5250)
+the screen/field/data-stream types.
+
+### Verification
+
+- Doc-only; entry points verified against `src/main`:
+  `Terminal.feed(byte[]/String)` / `render() → List<String>` /
+  `cursor()` / `currentAttr()`, `TerminalFactory.create(String)` /
+  `create(String, TerminalConfig)`, per-terminal static
+  `XxxTerminal.create(TerminalConfig)` + `TerminalFactory.register(…)`,
+  `TN3270DataStreamParser.parse(byte[]) → List<DataStreamRecord>`,
+  `TN5250Terminal`/`TN3270Terminal` screen/field types.
