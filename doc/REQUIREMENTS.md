@@ -6548,3 +6548,32 @@ the screen/field/data-stream types.
   `XxxTerminal.create(TerminalConfig)` + `TerminalFactory.register(…)`,
   `TN3270DataStreamParser.parse(byte[]) → List<DataStreamRecord>`,
   `TN5250Terminal`/`TN3270Terminal` screen/field types.
+
+## 2026-12-14: doc — USAGE.md tier, part 7 — email + database modules
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the email category (common, smtp,
+imap) and the database category (mysql, postgresql, redis). Branch
+status per the enforce_dpdf decisions: both branches kept for smtp
+(D-28), imap (D-29), mysql (D-25), postgresql (D-26), redis (D-27);
+email/common is the shared MIME model with no transport of its own.
+
+### Verification
+
+- Doc-only; entry points verified against `src/main`: smtp
+  `SmtpServer(hostname, port).start()`,
+  `SmtpClient(SmtpClientConfig.builder(host, port).build()).connect()`,
+  `send(sender, recipients, message)`, `MimeMessageBuilder.create()
+  .from(…).to(…).subject(…).build()`; imap `ImapServer(host, port,
+  MailStore)`, `ImapClient(ImapClientConfig).connect()`,
+  `select(mailbox) → FolderView`, `fetch(seqSet, items)`,
+  `list(reference, pattern)`; mysql `MysqlServer(host, port)`, static
+  `MysqlClient.connect(host, port, username, password, database)`,
+  `execute(sql)`, `prepare(sql) → MysqlPreparedStatement`; postgresql
+  `PgServer([authenticator]).start(port)`, static
+  `PgClient.connect(host, port, database, username, password)`,
+  `prepare(sql, int… types)`; redis `RedisServer([password]).start(host,
+  port)`, `RedisClient(host, port).connect()`, `set/get`,
+  `execute(String… args) → RespType`, `RedisClientService`/
+  `RedisServerService` exist as the service branch.
