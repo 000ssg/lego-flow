@@ -6444,3 +6444,27 @@ demo list, references.
   `poll(5000)`, stomp `subscribe(dest, ackMode, handler)`, wamp
   `Caller.call`/`Callee.register`, xmpp `MucMessage` record +
   `setRole(roomJid, nick, MucOccupant.Role)`).
+
+## 2026-12-13: doc — USAGE.md tier, part 3 — web + rpc modules
+
+### Summary
+
+Per-module `doc/USAGE.md` files for the web category (http, http2, http3,
+web-services, http-proxy) and the rpc category (grpc, graphql). Web leaves
+are service-only over the web/http server/client path (http3 over QUIC with
+the CMAQ transport); rpc leaves are service-only — grpc frames over the
+injected `ByteTransport`, graphql a self-contained engine (lexer → parser →
+validator/executor) whose transport is the web/http request path. Same file
+shape as parts 1–2: branch status, entry-point table, scenarios with code
+checked against `src/main` and the demo sources, demo list, references.
+
+### Verification
+
+- Doc-only; entry points and snippet APIs verified against `src/main`:
+  http `new HttpServer("pair-server", serverConfig)` +
+  `server.handleRequest(ctx, request)` + `HttpClientBuilder().standard().build()`;
+  graphql `GraphQLSchema.newSchema()` builder (`.query`/`.mutation`/
+  `.subscription`) + per-schema `new ExecutionEngine(schema)` +
+  `execute(query, operationName, variables, context)`; http-proxy demo class
+  list checked against the demos module (`SimpleForwardProxyDemo`, not a
+  nonexistent `ForwardProxyDemo`).
