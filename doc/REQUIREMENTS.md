@@ -6396,3 +6396,25 @@ against the regenerated test-results.
 
 - `./gradlew test` full local run — all modules green; the review's totals
   match the regenerated per-module test-results.
+
+## 2026-12-13: doc — USAGE.md tier, part 1 — root unifying guide + foundation modules
+
+### Summary
+
+New usage tier per the documentation plan: the root `doc/USAGE.md` defines
+the three usage tiers (DP/DF pipeline / protocol API with the service and
+socket transport branches / in-memory transport), the branch-status matrix
+from the enforce_dpdf A/B decisions (PLAN.md decision rule, WIP.md measured
+decisions), a tier-choice flow, the cross-cutting composition scenarios
+mapped to demos, and the per-module usage index. First per-module files:
+`blocks/doc/USAGE.md` (Tier 1 itself — DP/DF, Context, state, statistics)
+and `service/doc/USAGE.md` (Service/AsyncService dual API, the channel
+manager as the sole socket owner, ByteTransport injection, ServiceGroup
+composition). Remaining modules follow in category batches.
+
+### Verification
+
+- Doc-only; no build impact. Per-module entry points checked against
+  `src/main` (blocks: `DataProcessor`/`DataFilter`/`DefaultContext`;
+  service: `ServiceBuilder`, `SelectableChannelManager`,
+  `PipelineByteTransport`, `InMemoryByteTransport`, `ServiceGroup`).
