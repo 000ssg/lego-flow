@@ -6254,3 +6254,21 @@ The UPnP composite demo (`DlnaDiscoveryDemo`) now demonstrates the full handler 
 
 - `demos/doc/REQUIREMENTS.md` — composite demo rewrite + legacy demo port/URL fixes (details, verification).
 - `iot/upnp/doc/REQUIREMENTS.md` — the two device-completion entries this demo builds on (device-side completion, remote GENA).
+
+
+## 2026-12-13: demos — CoAP reliability demo (RFC 7252 §4.2 retransmission under injected loss)
+
+### Summary
+
+New `CoapReliabilityDemo` (+ test) in the demos module covers the CoAP reliable-delivery
+contract the earlier demos did not exercise: CON retransmission with exponential backoff
+under injected loss (recovery: 3 datagrams sent, 2 dropped, payload arrives) and the
+bounded-failure contract (all-loss fails with the "timed out after N retransmissions"
+`IOException` at ~1.4 s, never a hang). Runs the service-branch client shape — the loss
+injector wraps the `CoapDatagramSink` seam over a real loopback UDP channel. `:demos:test`
+773/0.
+
+### References
+
+- `demos/doc/REQUIREMENTS.md` — CoAP reliability demo entry (scenarios, JDK 25 `receive`
+  API note, verification).

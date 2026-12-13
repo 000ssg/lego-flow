@@ -58,7 +58,8 @@ Add new module dependencies to `demos/build.gradle.kts` in the appropriate categ
 
 - **No COMPLIANCE.md required** — Demos validate integration, not spec compliance
 - **Test coverage** — Demo tests verify multi-module scenarios
-- **Test count** — 772 tests (177 files)
+- **Test count** — 773 tests (178 files)
 - **UPnP composite** — `ssg.legoflow.upnp.demo.DlnaDiscoveryDemo` runs the full UPnP handler set on the production wire path with the device-side SSDP driven by a `ServiceGroup` (service branch): both devices host their own HTTP endpoints (description/SCPD/content/SOAP/GENA), advertise over the group-hosted SSDP, and are driven by a real `ControlPoint` (browse, content bytes from the DIDL res URL, GENA subscribe → Play/SetVolume → NOTIFY, BYE-BYE departure). Legacy UPnP demos use EPHEMERAL device ports (`setHttpPort(0)`) — the devices bind a real host in `start()`, and fixed ports collide across demo classes in one JVM; content items use `addContent(item, payload)` so every res URL is served at `/media/<id>`
+- **CoAP reliability** — `ssg.legoflow.coap.demo.CoapReliabilityDemo` runs the RFC 7252 §4.2 retransmit loop under injected loss at the `CoapDatagramSink` seam (service-branch client shape: `CoapClient(config, sink)` + `onDatagram` fed by a receive vthread) — recovery after 2 dropped datagrams, and bounded failure (the "timed out after N retransmissions" `IOException`, never a hang) when the budget is exhausted
 - **Flaky tests** — Some demos depend on timing (network, CoAP). CoAP demo tests build their client with a loopback-tuned retransmission profile (`CoapClientConfig` ackTimeout 500ms, maxRetransmit 3) instead of the RFC 7252 public-network defaults, and wrap requests in a small retry helper — a starved loopback receive thread under full-suite load must not hang a request for the full ~62s default budget
 - **No source code published** — Demos are development/test assets, not library code

@@ -92,3 +92,36 @@ behavior only.
 
 - `:demos:test` 772/0 (the 83 UPnP demo tests included: discovery, browse,
   content bytes, GENA both directions, byebye, and the in-process demos).
+
+
+## 2026-12-13: CoAP reliability demo — CON retransmission under injected loss
+
+### Summary
+
+New `ssg.legoflow.coap.demo.CoapReliabilityDemo` (+ `CoapReliabilityDemoTest`) covers the
+RFC 7252 §4.2 reliable-delivery contract the earlier CoAP demos did not exercise:
+client-side CON retransmission with exponential backoff under injected loss, and the
+bounded-failure contract (a silent server fails the request after the retransmit budget
+instead of hanging).
+
+- Both scenarios run the **service-branch client shape** — `CoapClient(config, sink)`
+  + `onDatagram(ByteBuffer)` fed from a receive vthread — so the loss injection wraps the
+  `CoapDatagramSink` seam (the same seam the DP/DF branch passes a manager-driven channel
+  into), with the datagrams going over a real loopback `DatagramChannel` to an in-house
+  `CoapServer` on an ephemeral UDP port (`withPort(0)` + `getPort()`).
+- **Scenario 1 (recovery)**: the sink drops the first two datagrams of a GET; the client's
+  retransmit loop (initial send + retransmit after each ACK timeout, doubling per attempt)
+  delivers the third datagram, the server's piggybacked ACK completes the request, and the
+  payload arrives — exactly 3 sent / 2 dropped.
+- **Scenario 2 (bounded failure)**: the sink drops every datagram; the request fails with
+  `IOException "Request timed out after N retransmissions"` at ~1.4 s (200 ms demo-scale
+  ACK timeout, budget 2) — bounded, never a hang.
+- Demo-scale budgets (200 ms / 2 retransmits) keep the demo fast; the module E2E pins the
+  same contract at the RFC budgets.
+- JDK 25 API: `DatagramChannel.receive(ByteBuffer)` returns the peer `SocketAddress`
+  (`null` = none), not the byte count — the receive vthread follows the module's own
+  `CoapClient.receiveLoop` idiom (`source == null` → continue).
+
+### Verification
+
+- `:demos:test` 773/0 (772 + the new `CoapReliabilityDemoTest`).
