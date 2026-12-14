@@ -186,6 +186,16 @@
             </dependency>
             <dependency>
                 <groupId>ssg</groupId>
+                <artifactId>lego-flow-tn3270</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ssg</groupId>
+                <artifactId>lego-flow-tn5250</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ssg</groupId>
                 <artifactId>lego-flow-telnet</artifactId>
                 <version>${project.version}</version>
             </dependency>

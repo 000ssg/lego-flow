@@ -6718,3 +6718,27 @@ immediately.
 
 REFERENCES: rpc/graphql/doc/REQUIREMENTS.md — D-50 (root-cause analysis,
 state-machine change, test-comment updates).
+
+## 2026-12-14: fix — Maven reactor load broken by 4ed45794: demos' version-less lego-flow-tn3270/tn5250 deps had no root dependencyManagement entries
+
+### Summary
+
+Commit 4ed45794 (tn3270/tn5250 terminal demos) added the two
+dependencies to `demos/pom.xml` version-less — the module's style, where
+every other lego dep resolves its `${project.version}` from the root
+`pom.xml` `dependencyManagement` — but never added the matching
+`dependencyManagement` entries. `demos` is in the root module list, so
+the entire Maven reactor failed to load (`'dependencies.dependency.version'
+for ssg:lego-flow-tn3270:jar is missing` / same for tn5250), breaking
+every root-level `mvn` invocation including the pre-approved
+`mvn install -DskipTests -pl '!benchmarks'`. The Gradle path was
+unaffected (the demos build file resolves versions itself), which is why
+the commit's `:demos:test` 781/0 verification passed. Added the two
+`dependencyManagement` entries (root pom, terminals block, after xterm).
+
+### Verification
+
+- `mvn -B compile -DskipTests -pl '!benchmarks'` — BUILD SUCCESS (full
+  reactor incl. demos, tn3270, tn5250, graphql).
+- (Pre-existing, untouched: `interop-tests/pom.xml` duplicate
+  redis/ftp/ldap declarations emit non-fatal warnings.)
