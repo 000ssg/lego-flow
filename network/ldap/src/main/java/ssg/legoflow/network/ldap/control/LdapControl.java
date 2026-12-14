@@ -37,6 +37,19 @@ public record LdapControl(String oid, boolean criticality, byte[] value) {
         }
     }
 
+    // Content-based equality (record default compares byte[] by reference)
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof LdapControl c
+                && oid.equals(c.oid) && criticality == c.criticality
+                && java.util.Arrays.equals(value, c.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(oid, criticality, java.util.Arrays.hashCode(value));
+    }
+
     /**
      * Returns a copy of the control value.
      *

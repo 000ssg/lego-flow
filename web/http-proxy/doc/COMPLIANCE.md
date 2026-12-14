@@ -74,5 +74,5 @@
 | §4.3.6 | Tunnel lifetime bounded by configurable idle timeout | ✅ Implemented | `ConnectTunnelTest` |
 
 ## Test Coverage Summary
-- Total compliance tests: 251
-- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ReverseProxyTest`, `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `ProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest`, `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyDemoTest`
+- Total module tests: 237
+- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ReverseProxyTest`, `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `InMemoryProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest`, `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyHandlerTest`

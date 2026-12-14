@@ -1,6 +1,6 @@
 # messaging / nats — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -11,7 +11,7 @@ The `nats` module implements the NATS protocol (core pub/sub + JetStream persist
 
 ## Key Interfaces
 
-- `NatsServer` — server with TCP accept loop, virtual threads, client registry, authentication, message routing, JetStream
+- `NatsServer` — headless server core (connections handed in via `handleConnection(ByteTransport)`), virtual threads, client registry, authentication, message routing, JetStream
 - `NatsClient` — client with connect, pub/sub, request/reply, headers, auto-inbox management
 - `NatsCodec` — text protocol parser/serializer for all 12 operations (INFO, CONNECT, PUB, HPUB, SUB, UNSUB, MSG, HMSG, PING, PONG, +OK, -ERR)
 - `SubjectMatcher` — subject matching with `*` (single-token) and `>` (multi-level) wildcards
@@ -26,11 +26,15 @@ The `nats` module implements the NATS protocol (core pub/sub + JetStream persist
 |---------|---------|
 | `protocol` | Protocol constants, text codec (encode/decode all 12 ops), ConnectOptions, ServerInfo, NatsHeaders, NatsStatus |
 | `client` | Client implementation: connect, publish, subscribe, request/reply, inbox management, auto-unsubscribe |
-| `server` | Server implementation: TCP accept, client connections, message routing, queue groups, authentication |
+| `server` | Server implementation: headless connection handling, client connections, message routing, queue groups, authentication |
 | `server.auth` | Authentication: Authenticator interface, TokenAuthenticator, UserPassAuthenticator |
 | `subject` | Subject engine: Subject model, SubjectMatcher (wildcards `*` and `>`), SubscriptionRegistry |
 | `jetstream` | JetStream: streams, consumers, pull subscriptions, ack policies, retention, StreamStore |
-| `demo` | Demo applications: pub/sub, request/reply, queue groups, JetStream |
+| `cluster` | Cluster bus over NATS: `NatsClusterBus`, `NatsDistributedPubSub`, `NatsClusterHealthBus`, `NatsClusterConfig` |
+| `service` | `NatsService` / `NatsServerService` + channel handlers — the only layer that owns (manager-managed) channels |
+| `transport` | `InMemoryNatsTransport` + `PipelineNatsTransport` (`ByteTransport` implementations), `TransportStreams` stream adapter |
+
+Demo applications (pub/sub, request/reply, queue groups, JetStream, cluster bus) live in the top-level `demos` module, not in this module.
 
 ## NATS-Specific Coding Conventions
 
@@ -87,5 +91,5 @@ Key: Value\r\n
 - Queue group tests: round-robin distribution, member add/remove
 - Demo functional tests: PubSub, RequestReply, QueueGroup, JetStream
 - All tests use loopback transport (no external NATS server required)
-- Test count: 271
+- Test count: 346
 

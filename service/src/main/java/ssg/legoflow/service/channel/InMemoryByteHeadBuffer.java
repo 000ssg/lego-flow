@@ -50,6 +50,11 @@ public class InMemoryByteHeadBuffer implements ByteTransport {
     @Override
     public void send(ByteBuffer data) {
         if (!open.get()) return;
+        // Zero-length send: enqueue nothing — an empty buffer on the wire
+        // is indistinguishable from the close poison marker (the reader
+        // would treat it as a premature EOF). Same contract as
+        // InMemoryByteTransport (D-41).
+        if (data.remaining() == 0) return;
         var copy = ByteBuffer.allocate(data.remaining());
         copy.put(data);
         copy.flip();

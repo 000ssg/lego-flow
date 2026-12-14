@@ -25,6 +25,13 @@ import static org.assertj.core.api.Assertions.*;
  * for protocol-layer tests. The AMQP protocol handshake is synchronous, so
  * in-memory transport avoids the race condition between async server handling
  * and synchronous client reads.
+ *
+ * <p>Retry policy: transient load-induced flake (virtual-thread scheduling
+ * latency under the full-repo parallel run) is retried with 3 attempts and a
+ * 0.5 s backoff; the per-attempt 30 s handshake budget is the load cover
+ * (a healthy attempt under that load measured ~22 s). Worst-case wall time
+ * per test is ~95 s. A test needing more than 3 attempts has a structural
+ * defect, not a transient flake — it must fail loudly.
  */
 class AmqpServiceIntegrationTest {
 
@@ -71,6 +78,26 @@ class AmqpServiceIntegrationTest {
 
     @Test
     void testClientConnectsToServer() throws Exception {
+        // Retry logic to handle flaky connection timing (same pattern as
+        // testFullMessagingPipeline / testMultipleClients). AssertionError is
+        // retried too — a flaky assertion must not fail the test on the
+        // first flaky attempt.
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                testClientConnectsToServerInternal();
+                return; // Success
+            } catch (Exception | AssertionError e) {
+                if (attempt == 2) {
+                    if (e instanceof AssertionError ae) throw ae;
+                    throw new RuntimeException(e);
+                }
+                System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
+                Thread.sleep(500);
+            }
+        }
+    }
+
+    private void testClientConnectsToServerInternal() throws Exception {
         var server = AmqpContainerService.builder()
                 .port(0)
                 .containerId("test-server-2")
@@ -78,44 +105,55 @@ class AmqpServiceIntegrationTest {
         server.connect(ctx);
         int port = server.port();
 
-        // Wait for server to be ready - poll until serverChannel is registered with selector
-        int retries = 50;
-        while (retries-- > 0) {
-            if (server.isReady()) break;
-            Thread.sleep(10);
+        AmqpClientService client = null;
+        try {
+            // Wait for server to be ready - poll until serverChannel is registered with selector
+            int retries = 50;
+            while (retries-- > 0) {
+                if (server.isReady()) break;
+                Thread.sleep(10);
+            }
+            assertThat(server.isReady()).isTrue();
+
+            // Wait for CONNECTION_OPENED event — signals handshake is complete
+            CountDownLatch openLatch = new CountDownLatch(1);
+            server.setListener(AmqpEventListener.latchOnFirst(openLatch, AmqpEventListener.EventType.CONNECTION_OPENED));
+
+            // 30 s handshake budget: CI runners under load delay virtual-thread
+            // scheduling past 10s — confirmed flake in CI run 127880780880.
+            client = AmqpClientService.builder("localhost", port)
+                    .timeout(Duration.ofSeconds(30))
+                    .build();
+            client.connect(ctx);
+
+            // Poll for client to fully connect before proceeding
+            int connRetries = 200;
+            while (connRetries-- > 0) {
+                if (client.isConnected()) break;
+                Thread.sleep(10);
+            }
+            assertThat(client.isConnected())
+                    .as("Client should be connected")
+                    .isTrue();
+
+            // Give client time to initialize before server sends protocol frames
+            Thread.sleep(100);
+
+            // Wait for the server to complete the AMQP handshake.
+            // 30s (not 10s): CI runners under load delay virtual-thread
+            // scheduling past 10s — confirmed flake in CI run 127880780880.
+            assertThat(openLatch.await(30, TimeUnit.SECONDS)).isTrue();
+
+            assertThat(client.isConnected()).isTrue();
+            assertThat(client.getClient()).isNotNull();
+        } finally {
+            // Cleanup on every path — a leaked server/client from a failed
+            // attempt would pollute the next retry
+            if (client != null) {
+                try { client.disconnect(ctx); } catch (Exception ignored) {}
+            }
+            try { server.disconnect(ctx); } catch (Exception ignored) {}
         }
-        assertThat(server.isReady()).isTrue();
-
-        // Wait for CONNECTION_OPENED event — signals handshake is complete
-        CountDownLatch openLatch = new CountDownLatch(1);
-        server.setListener(AmqpEventListener.latchOnFirst(openLatch, AmqpEventListener.EventType.CONNECTION_OPENED));
-
-        var client = AmqpClientService.builder("localhost", port)
-                .timeout(Duration.ofSeconds(10))
-                .build();
-        client.connect(ctx);
-
-        // Poll for client to fully connect before proceeding
-        int connRetries = 200;
-        while (connRetries-- > 0) {
-            if (client.isConnected()) break;
-            Thread.sleep(10);
-        }
-        assertThat(client.isConnected())
-                .as("Client should be connected")
-                .isTrue();
-
-        // Give client time to initialize before server sends protocol frames
-        Thread.sleep(100);
-
-        // Wait for the server to complete the AMQP handshake
-        assertThat(openLatch.await(10, TimeUnit.SECONDS)).isTrue();
-
-        assertThat(client.isConnected()).isTrue();
-        assertThat(client.getClient()).isNotNull();
-
-        client.disconnect(ctx);
-        server.disconnect(ctx);
     }
 
     @Test
@@ -152,15 +190,20 @@ class AmqpServiceIntegrationTest {
 
     @Test
     void testFullMessagingPipeline() throws Exception {
-        // Retry logic to handle flaky connection timing
-        for (int attempt = 0; attempt < 10; attempt++) {
+        // Retry logic to handle flaky connection timing. AssertionError is
+        // retried too — a flaky assertion must not fail the test on the
+        // first flaky attempt.
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 testFullMessagingPipelineInternal();
                 return; // Success
-            } catch (Exception e) {
-                if (attempt == 9) throw e;
+            } catch (Exception | AssertionError e) {
+                if (attempt == 2) {
+                    if (e instanceof AssertionError ae) throw ae;
+                    throw new RuntimeException(e);
+                }
                 System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
-                Thread.sleep(2000);
+                Thread.sleep(500);
             }
         }
     }
@@ -173,55 +216,58 @@ class AmqpServiceIntegrationTest {
         server.connect(ctx);
         int port = server.port();
 
-        // Wait for server to be ready - poll until serverChannel is registered with selector
-        int retries = 50;
-        while (retries-- > 0) {
-            if (server.isReady()) break;
-            Thread.sleep(10);
-        }
-        assertThat(server.isReady()).isTrue();
-
-        final String[] receivedBody = {null};
-        var receiveLatch = new CountDownLatch(1);
-
-        server.setMessageHandler((connCtx, incoming) -> {
-            receivedBody[0] = incoming.message().bodyAsString();
-            receiveLatch.countDown();
-            server.getContainer().accept(connCtx, incoming);
-        });
-
-        // Wait for CONNECTION_OPENED event — signals handshake is complete
-        CountDownLatch openLatch = new CountDownLatch(1);
-        server.setListener(AmqpEventListener.latchOnFirst(openLatch, AmqpEventListener.EventType.CONNECTION_OPENED));
-
-        // Wait for selector thread to fully initialize and start accepting connections.
-        server.waitForReady();
-
-        // Wait for server to stabilize after becoming ready
-        Thread.sleep(500);
-
-        var client = AmqpClientService.builder("localhost", port)
-                .timeout(Duration.ofSeconds(10))
-                .build();
-        client.connect(ctx);
-
-        // Poll for client to fully connect before proceeding
-        int connRetries = 200;
-        while (connRetries-- > 0) {
-            if (client.isConnected()) break;
-            Thread.sleep(10);
-        }
-        assertThat(client.isConnected())
-                .as("Client should be connected")
-                .isTrue();
-
-        // Give client time to initialize before server sends protocol frames
-        Thread.sleep(500);
-
-        // Wait for the server to complete the AMQP handshake
-        assertThat(openLatch.await(10, TimeUnit.SECONDS)).isTrue();
-
+        AmqpClientService client = null;
         try {
+            // Wait for server to be ready - poll until serverChannel is registered with selector
+            int retries = 50;
+            while (retries-- > 0) {
+                if (server.isReady()) break;
+                Thread.sleep(10);
+            }
+            assertThat(server.isReady()).isTrue();
+
+            final String[] receivedBody = {null};
+            var receiveLatch = new CountDownLatch(1);
+
+            server.setMessageHandler((connCtx, incoming) -> {
+                receivedBody[0] = incoming.message().bodyAsString();
+                receiveLatch.countDown();
+                server.getContainer().accept(connCtx, incoming);
+            });
+
+            // Wait for CONNECTION_OPENED event — signals handshake is complete
+            CountDownLatch openLatch = new CountDownLatch(1);
+            server.setListener(AmqpEventListener.latchOnFirst(openLatch, AmqpEventListener.EventType.CONNECTION_OPENED));
+
+            // Wait for selector thread to fully initialize and start accepting connections.
+            server.waitForReady();
+
+            // Wait for server to stabilize after becoming ready
+            Thread.sleep(500);
+
+            // 30 s handshake budget — load can delay virtual-thread scheduling
+            // well past 10 s (confirmed flake in CI run 127880780880).
+            client = AmqpClientService.builder("localhost", port)
+                    .timeout(Duration.ofSeconds(30))
+                    .build();
+            client.connect(ctx);
+
+            // Poll for client to fully connect before proceeding
+            int connRetries = 200;
+            while (connRetries-- > 0) {
+                if (client.isConnected()) break;
+                Thread.sleep(10);
+            }
+            assertThat(client.isConnected())
+                    .as("Client should be connected")
+                    .isTrue();
+
+            // Give client time to initialize before server sends protocol frames
+            Thread.sleep(500);
+
+            // Wait for the server to complete the AMQP handshake
+            assertThat(openLatch.await(30, TimeUnit.SECONDS)).isTrue();
+
             AmqpClient amqpClient = client.getClient();
             assertThat(amqpClient).isNotNull();
 
@@ -235,22 +281,32 @@ class AmqpServiceIntegrationTest {
                     .isTrue();
             assertThat(receivedBody[0]).isEqualTo("hello-service-layer");
         } finally {
-            client.disconnect(ctx);
-            server.disconnect(ctx);
+            // Cleanup on every path — a leaked server/client from a failed
+            // attempt would pollute the next retry
+            if (client != null) {
+                try { client.disconnect(ctx); } catch (Exception ignored) {}
+            }
+            try { server.disconnect(ctx); } catch (Exception ignored) {}
         }
     }
 
     @Test
     void testMultipleClients() throws Exception {
-        // Retry logic to handle flaky connection timing
-        for (int attempt = 0; attempt < 10; attempt++) {
+        // Retry logic to handle flaky connection timing. AssertionError is
+        // retried too — the 30 s handshake-latch assertion below used to
+        // fail the test on the first flaky attempt (a failed assertion is
+        // not an Exception, so the retry loop never saw it).
+        for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 testMultipleClientsInternal();
                 return; // Success
-            } catch (Exception e) {
-                if (attempt == 9) throw e;
+            } catch (Exception | AssertionError e) {
+                if (attempt == 2) {
+                    if (e instanceof AssertionError ae) throw ae;
+                    throw new RuntimeException(e);
+                }
                 System.out.println("Attempt " + (attempt + 1) + " failed: " + e.getMessage() + ", retrying...");
-                Thread.sleep(2000);
+                Thread.sleep(500);
             }
         }
     }
@@ -263,79 +319,90 @@ class AmqpServiceIntegrationTest {
         server.connect(ctx);
         int port = server.port();
 
-        // Wait for server to be ready - poll until serverChannel is registered with selector
-        int retries = 50;
-        while (retries-- > 0) {
-            if (server.isReady()) break;
-            Thread.sleep(10);
-        }
-        assertThat(server.isReady()).isTrue();
-
-        // Set up listener BEFORE waiting for ready to avoid race
-        CountDownLatch[] openLatches = new CountDownLatch[3];
-        for (int i = 0; i < 3; i++) {
-            openLatches[i] = new CountDownLatch(1);
-        }
-        server.setListener((event, connId, detail) -> {
-            if (event == AmqpEventListener.EventType.CONNECTION_OPENED) {
-                for (CountDownLatch latch : openLatches) {
-                    if (latch.getCount() > 0) {
-                        latch.countDown();
-                        break;
-                    }
-                }
-            }
-        });
-
-        // Wait for selector thread to fully initialize and start accepting connections.
-        server.waitForReady();
-
-        // Wait for server to stabilize after becoming ready
-        Thread.sleep(300);
-
         var clients = new AmqpClientService[3];
-        for (int i = 0; i < 3; i++) {
-            clients[i] = AmqpClientService.builder("localhost", port)
-                    .name("amqp-client-" + i)
-                    .timeout(Duration.ofSeconds(10))
-                    .containerId("client-" + i)
-                    .build();
-            clients[i].connect(ctx);
-
-            // Poll for this client to fully connect before proceeding
-            int connRetries = 200;
-            while (connRetries-- > 0) {
-                if (clients[i].isConnected()) break;
+        try {
+            // Wait for server to be ready - poll until serverChannel is registered with selector
+            int retries = 50;
+            while (retries-- > 0) {
+                if (server.isReady()) break;
                 Thread.sleep(10);
             }
-            assertThat(clients[i].isConnected())
-                    .as("Client " + i + " should connect")
-                    .isTrue();
+            assertThat(server.isReady()).isTrue();
 
-            // Longer delay between client connections to prevent selector overload
-            // Virtual thread scheduling is non-deterministic; longer delay helps
-            if (i < 2) {
-                Thread.sleep(1000);
+            // Set up listener BEFORE waiting for ready to avoid race
+            CountDownLatch[] openLatches = new CountDownLatch[3];
+            for (int i = 0; i < 3; i++) {
+                openLatches[i] = new CountDownLatch(1);
             }
-        }
+            server.setListener((event, connId, detail) -> {
+                if (event == AmqpEventListener.EventType.CONNECTION_OPENED) {
+                    for (CountDownLatch latch : openLatches) {
+                        if (latch.getCount() > 0) {
+                            latch.countDown();
+                            break;
+                        }
+                    }
+                }
+            });
 
-        // Wait for ALL server-side CONNECTION_OPENED events
-        for (CountDownLatch latch : openLatches) {
-            assertThat(latch.await(10, TimeUnit.SECONDS))
-                    .as("Server should complete all client handshakes")
-                    .isTrue();
-        }
+            // Wait for selector thread to fully initialize and start accepting connections.
+            server.waitForReady();
 
-        // Verify all clients can create sessions
-        for (int i = 0; i < 3; i++) {
-            var session = clients[i].getClient().createSession();
-            assertThat(session).as("Session for client " + i).isNotNull();
-        }
+            // Wait for server to stabilize after becoming ready
+            Thread.sleep(300);
 
-        // Cleanup
-        for (var c : clients) {
-            c.disconnect(ctx);
+            for (int i = 0; i < 3; i++) {
+                // 30 s handshake budget — must match the server-side latch
+                // below; under load a slow-but-alive handshake must not time
+                // out on the client while the server is still counting it.
+                clients[i] = AmqpClientService.builder("localhost", port)
+                        .name("amqp-client-" + i)
+                        .timeout(Duration.ofSeconds(30))
+                        .containerId("client-" + i)
+                        .build();
+                clients[i].connect(ctx);
+
+                // Poll for this client to fully connect before proceeding
+                int connRetries = 200;
+                while (connRetries-- > 0) {
+                    if (clients[i].isConnected()) break;
+                    Thread.sleep(10);
+                }
+                assertThat(clients[i].isConnected())
+                        .as("Client " + i + " should connect")
+                        .isTrue();
+
+                // Longer delay between client connections to prevent selector overload
+                // Virtual thread scheduling is non-deterministic; longer delay helps
+                if (i < 2) {
+                    Thread.sleep(1000);
+                }
+            }
+
+            // Wait for ALL server-side CONNECTION_OPENED events.
+            // 30s (not 10s): CI runners under load can delay virtual-thread
+            // scheduling well past 10s for 3 sequential handshakes — the 10s
+            // limit produced a confirmed flake in CI (run 127880780880).
+            for (CountDownLatch latch : openLatches) {
+                assertThat(latch.await(30, TimeUnit.SECONDS))
+                        .as("Server should complete all client handshakes")
+                        .isTrue();
+            }
+
+            // Verify all clients can create sessions
+            for (int i = 0; i < 3; i++) {
+                var session = clients[i].getClient().createSession();
+                assertThat(session).as("Session for client " + i).isNotNull();
+            }
+        } finally {
+            // Cleanup on every path — leaked servers/clients from a failed
+            // attempt would pollute the next retry
+            for (var c : clients) {
+                if (c != null) {
+                    try { c.disconnect(ctx); } catch (Exception ignored) {}
+                }
+            }
+            try { server.disconnect(ctx); } catch (Exception ignored) {}
         }
-        server.disconnect(ctx);
     }
 }

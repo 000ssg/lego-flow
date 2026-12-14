@@ -246,6 +246,3 @@ Modes like XTWINOP, debug mode, permitWindowOps, and multimedia keys are
 not implemented and thus not included in DECRQSS responses. This is consistent
 with the known limitations above.
 
----
-
-**Last Updated**: 2026-08-18

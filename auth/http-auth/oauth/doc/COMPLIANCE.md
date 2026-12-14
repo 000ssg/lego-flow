@@ -82,5 +82,5 @@
 | — | RSA public key extraction (kty=RSA, n, e, kid) | ✅ Implemented | `JwkSetTest` |
 
 ## Test Coverage Summary
-- Total compliance tests: 205
+- Total module tests: 205 (19 files)
 - Key test classes: `OAuth2ClientTest`, `OAuth2AuthorizationServerTest`, `TokenStoreTest`, `AuthorizationCodeStoreTest`, `OAuth2ClientRegistryTest`, `AuthorizationRequestTest`, `TokenRequestTest`, `OAuth2TokenResponseTest`, `OAuth2ErrorTest`, `PkceChallengTest`, `BearerAuthSchemeTest`, `OpenIdConnectClientTest`, `OidcDiscoveryTest`, `IdTokenTest`, `UserInfoTest`, `OAuthProviderTest`, `JwkSetTest`, `JwkSetFetcherTest`

@@ -58,9 +58,10 @@ public final class PubSubCommands {
         for (int i = 1; i < args.size(); i++) {
             channels[i - 1] = args.getString(i);
         }
+        // Capture the channel names BEFORE the manager removes them (bare unsubscribe)
+        String[] targets = channels.length > 0 ? channels : client.subscriptions().toArray(String[]::new);
         List<Long> counts = psm.unsubscribe(client, channels);
 
-        String[] targets = channels.length > 0 ? channels : client.subscriptions().toArray(String[]::new);
         for (int i = 0; i < counts.size(); i++) {
             String ch = i < targets.length ? targets[i] : "";
             List<RespType> msg = List.of(
@@ -96,9 +97,10 @@ public final class PubSubCommands {
         for (int i = 1; i < args.size(); i++) {
             patterns[i - 1] = args.getString(i);
         }
+        // Capture the pattern names BEFORE the manager removes them (bare punsubscribe)
+        String[] targets = patterns.length > 0 ? patterns : client.patternSubscriptions().toArray(String[]::new);
         List<Long> counts = psm.punsubscribe(client, patterns);
 
-        String[] targets = patterns.length > 0 ? patterns : client.patternSubscriptions().toArray(String[]::new);
         for (int i = 0; i < counts.size(); i++) {
             String pat = i < targets.length ? targets[i] : "";
             List<RespType> msg = List.of(

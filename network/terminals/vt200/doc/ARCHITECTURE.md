@@ -35,6 +35,3 @@ before delegating all other CSI sequences to VT100.
 | Function Keys | PF1–PF3, PL1–PL6 key translations |
 | Reset | Video reverse cleared on reset |
 
----
-
-**Last Updated**: 2026-08-17

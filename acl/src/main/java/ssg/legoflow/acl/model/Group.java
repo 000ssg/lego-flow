@@ -53,6 +53,17 @@ public final class Group {
         return Collections.unmodifiableCollection(members);
     }
 
+    /**
+     * Register a member. Called by {@link User#joinGroup} so the association stays
+     * bidirectional — previously nothing ever added to this list, so members()
+     * was always empty.
+     */
+    public Group addMember(User user) {
+        user = Objects.requireNonNull(user);
+        if (!members.contains(user)) members.add(user);
+        return this;
+    }
+
     public void removeMember(User user) {
         members.remove(user);
     }

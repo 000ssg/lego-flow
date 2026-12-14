@@ -27,3 +27,16 @@
 - 14 test classes, 134 tests total
 - Zero external dependencies beyond slf4j-api
 - Uses JDK 24 sealed interfaces and records
+
+## 2026-12-13: doc — AGENTS.md test count refreshed (132)
+
+### Summary
+
+Full local suite run (2026-12-13, all green) regenerated the module's
+test-results: 132 tests, vs the 134 recorded in AGENTS.md — the count
+drifted from a removed/renamed test. AGENTS.md refreshed to the
+run-verified number.
+
+### Verification
+
+- `auth/http-auth/core` suite green; per-class test-results sum to 132.

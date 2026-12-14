@@ -144,7 +144,7 @@ public class DeviceProxy {
         }
 
         // Resolve the control URL against the device base URL
-        URI controlUri = resolveControlUrl(service.controlUrl());
+        URI controlUri = resolveServiceUrl(service.controlUrl());
 
         LOG.debug("Invoking SOAP action {}.{} on {} (controlUrl={})",
                 serviceId, actionName, friendlyName, controlUri);
@@ -203,7 +203,7 @@ public class DeviceProxy {
      * @param serviceIdOrType the service ID or service type to search for
      * @return the matching service description, or null if not found
      */
-    private ServiceDescription findService(String serviceIdOrType) {
+    protected ServiceDescription findService(String serviceIdOrType) {
         return serviceCache.computeIfAbsent(serviceIdOrType, key -> {
             var services = getServiceDescriptions();
             for (var svc : services) {
@@ -247,29 +247,30 @@ public class DeviceProxy {
     }
 
     /**
-     * Resolves a relative control URL against the device's base URL.
+     * Resolves a relative service URL (control or event subscription)
+     * against the device's base URL.
      *
-     * @param controlUrl the relative control URL from the service description
-     * @return the absolute URI for SOAP invocation
+     * @param serviceUrl the relative URL from the service description
+     * @return the absolute URI
      */
-    private URI resolveControlUrl(String controlUrl) {
+    protected URI resolveServiceUrl(String serviceUrl) {
         try {
-            if (controlUrl.startsWith("http://") || controlUrl.startsWith("https://")) {
-                return URI.create(controlUrl);
+            if (serviceUrl.startsWith("http://") || serviceUrl.startsWith("https://")) {
+                return URI.create(serviceUrl);
             }
             String base = baseUrl.toString();
-            if (!base.endsWith("/") && !controlUrl.startsWith("/")) {
+            if (!base.endsWith("/") && !serviceUrl.startsWith("/")) {
                 base += "/";
             }
-            if (base.endsWith("/") && controlUrl.startsWith("/")) {
+            if (base.endsWith("/") && serviceUrl.startsWith("/")) {
                 // Use the scheme+host+port from baseUrl with the absolute path
                 return URI.create(baseUrl.getProtocol() + "://" + baseUrl.getHost()
                         + (baseUrl.getPort() > 0 ? ":" + baseUrl.getPort() : "")
-                        + controlUrl);
+                        + serviceUrl);
             }
-            return URI.create(base + controlUrl);
+            return URI.create(base + serviceUrl);
         } catch (Exception e) {
-            throw new RuntimeException("Failed to resolve control URL: " + controlUrl
+            throw new RuntimeException("Failed to resolve service URL: " + serviceUrl
                     + " against base " + baseUrl, e);
         }
     }

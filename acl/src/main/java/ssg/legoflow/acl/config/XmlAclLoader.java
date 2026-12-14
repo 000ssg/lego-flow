@@ -87,7 +87,12 @@ public final class XmlAclLoader {
                 .collect(java.util.stream.Collectors.toSet());
     }
 
-    // Minimal XML tag parser — no external deps
+    // Minimal XML tag parser — no external deps.
+    //
+    // attr() normalizes both lookups (quote-preceded and space-preceded) to land
+    // exactly on the key start, then skips 'key="' (key.length() + 2). The earlier
+    // space branch added key.length() + 3 and silently dropped the first character
+    // of every attribute value (name="Test" -> "est").
     static class SimpleXmlParser {
         private final String xml;
 
@@ -121,12 +126,11 @@ public final class XmlAclLoader {
         static String attr(String xml, int pos, String key, String def) {
             var tag = xml.substring(pos, Math.min(tagEnd(xml, pos), xml.length()));
             var idx = tag.indexOf('"' + key + "=\"");
-            if (idx < 0) {
-                idx = tag.indexOf(" " + key + "=\"");
-                if (idx >= 0) idx++;
-            }
+            if (idx >= 0) idx++; // step past the leading quote -> key start
+            else idx = tag.indexOf(" " + key + "=\"");
+            if (idx >= 0) idx++; // step past the leading space -> key start
             if (idx >= 0) {
-                idx += key.length() + 3; // skip 'key="'
+                idx += key.length() + 2; // skip 'key="'
                 var end = tag.indexOf('"', idx);
                 return end >= 0 ? tag.substring(idx, end) : def;
             }

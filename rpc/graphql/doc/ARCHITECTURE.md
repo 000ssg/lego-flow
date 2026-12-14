@@ -167,7 +167,7 @@ The introspection system adds `__schema` and `__type` query fields with data fet
 | `__EnumValue` | Describes an enum value: name, isDeprecated, deprecationReason |
 | `__Directive` | Describes a directive: name, locations, args |
 | `__TypeKind` | Enum: SCALAR, OBJECT, INTERFACE, UNION, ENUM, INPUT_OBJECT, LIST, NON_NULL |
-| `__DirectiveLocation` | Enum: all 19 directive locations (executable + type system) |
+| `__DirectiveLocation` | Enum: 18 directive locations (executable + type system) |
 
 ## Transport Architecture
 
@@ -221,7 +221,3 @@ The GraphQL module uses the HTTP module's request handler and WebSocket session 
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
 - [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)
-
----
-
-**Last Updated**: 2026-07-06

@@ -167,8 +167,4 @@ The MQTT module follows the framework's dual API convention: broker and client e
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-07-06
+- [Root Architecture](../doc/ARCHITECTURE.md) | [Root README](../../README.md)

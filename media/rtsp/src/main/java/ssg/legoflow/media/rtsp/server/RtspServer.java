@@ -2,6 +2,7 @@ package ssg.legoflow.media.rtsp.server;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ssg.legoflow.media.common.codec.SdpWriter;
 import ssg.legoflow.media.rtsp.protocol.*;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -129,7 +130,7 @@ public final class RtspServer implements AutoCloseable {
         }
 
         var sdp = source.get().describe();
-        String sdpBody = sdp.toString(); // Simplified; full SDP writer would be in media/common
+        String sdpBody = SdpWriter.write(sdp);
 
         return RtspResponse.builder(RtspStatus.OK)
                 .cseq(cseq)

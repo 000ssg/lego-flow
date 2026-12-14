@@ -165,6 +165,3 @@ The parser handles the full CSI parameter format:
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md)
 - [Root AGENTS.md](../../../../AGENTS.md)
 
----
-
-**Last Updated**: 2026-08-17

@@ -53,9 +53,16 @@ class PassiveDataConnectionTest {
     }
 
     @Test
-    void testConstructionServerSide() {
+    void testConstructionServerSideBindsListener() throws IOException {
+        // The listener binds at construction (enforce_dpdf 4.3): the data
+        // socket is not yet accepted, but the port is already advertiseable.
         var conn = new PassiveDataConnection(InetAddress.getLoopbackAddress(), 0, true);
-        assertThat(conn.isOpen()).isFalse();
+        try {
+            assertThat(conn.isOpen()).isFalse();
+            assertThat(conn.localPort()).isGreaterThan(0);
+        } finally {
+            conn.close();
+        }
     }
 
     @Test
@@ -63,27 +70,15 @@ class PassiveDataConnectionTest {
         var conn = new PassiveDataConnection(InetAddress.getLoopbackAddress(), 1234, false);
         assertThat(conn.isOpen()).isFalse();
         assertThat(conn.getAddress()).isEqualTo(InetAddress.getLoopbackAddress());
+        // Connect side: localPort() is the peer's port.
+        assertThat(conn.localPort()).isEqualTo(1234);
     }
 
     @Test
-    void testListenOnClientSideThrows() {
-        var conn = new PassiveDataConnection(InetAddress.getLoopbackAddress(), 0, false);
-        assertThatIOException().isThrownBy(conn::listen);
-    }
-
-    @Test
-    void testAcceptWithoutListenThrows() {
-        var conn = new PassiveDataConnection(InetAddress.getLoopbackAddress(), 0, true);
-        assertThatIOException().isThrownBy(conn::accept);
-    }
-
-    @Test
-    void testListenAndGetLocalPort() throws IOException {
+    void testLocalPortAvailableFromConstruction() throws IOException {
         var conn = new PassiveDataConnection(InetAddress.getLoopbackAddress(), 0, true);
         try {
-            int port = conn.listen();
-            assertThat(port).isGreaterThan(0);
-            assertThat(conn.getLocalPort()).isEqualTo(port);
+            assertThat(conn.localPort()).isGreaterThan(0);
         } finally {
             conn.close();
         }

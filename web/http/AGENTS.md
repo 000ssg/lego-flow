@@ -1,6 +1,6 @@
 # web / http — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -43,17 +43,18 @@ Server and client implementations built on the service framework with configurab
 | SECURITY       | SSL/TLS, HSTS (RFC 6797)                     |
 | WEBSOCKET      | WebSocket upgrade (RFC 6455)                  |
 | STATIC         | Static file serving, directory listings       |
+| CLUSTER        | Sticky sessions, cache coherence              |
 
 ## Standard Profiles
 
 | Profile            | Description                                    |
 |--------------------|------------------------------------------------|
-| SERVER_MINIMAL     | Core + Transfer — bare-bones HTTP server       |
-| SERVER_STANDARD    | + Content + Caching + Connection + Entity      |
-| SERVER_FULL        | + Metadata + Security + WebSocket + Static     |
+| SERVER_MINIMAL     | Core + Transfer + Connection — bare-bones HTTP server |
+| SERVER_STANDARD    | + Content + Caching + Entity + Metadata        |
+| SERVER_FULL        | + Security + WebSocket + Static                |
 | CLIENT_MINIMAL     | Core + Transfer — bare-bones HTTP client       |
-| CLIENT_STANDARD    | + Content + Connection + Entity                |
-| CLIENT_FULL        | + Caching + Metadata + Security + WebSocket    |
+| CLIENT_STANDARD    | + Content + Connection + Entity + Metadata     |
+| CLIENT_FULL        | + Security + WebSocket                         |
 
 ## Key Design Decisions
 
@@ -70,7 +71,7 @@ ByteBuffer-based codecs (`ChunkedCodec`, `WebSocketFrameCodec`, `HttpProtocolCod
 3. Save remainder back into the accumulator
 4. Return parsed units, or `null` if data is incomplete
 
-This matches the `Http2FrameCodec` pattern from the http2 module. Streaming entry points: `decodeChunks()` (ChunkedCodec), `decodeFrames(ByteBuffer...)` (WebSocketFrameCodec), `parseRequestStreaming(ByteBuffer)` / `parseResponseStreaming(ByteBuffer)` (HttpProtocolCodec). Original non-streaming methods are preserved for backward compatibility.
+This matches the `Http2FrameCodec` pattern from the http2 module. Streaming entry points: DP/DF `process()` (ChunkedCodec), `decodeFrames(ByteBuffer...)` (WebSocketFrameCodec), `parseRequestStreaming(ByteBuffer)` / `parseResponseStreaming(ByteBuffer)` (HttpProtocolCodec).
 
 ## Dependencies
 
@@ -93,19 +94,22 @@ ssg.legoflow.http/
   content/        — content negotiation, media types, charset
   caching/        — ETag, conditional requests, 304
   connection/     — keep-alive, connection management
-  websocket/      — WebSocket upgrade support
+  websocket/      — WebSocket frames, handshake, session
   security/       — SSL/TLS, HSTS, SecurityExtension
   staticcontent/  — static file serving, directory listings
   feature/        — HttpFeature, HttpFeatureCategory, HttpFeatureSet, HttpFeatureRegistry
-  config/         — server/client configuration
-  server/         — HTTP server implementation
-  client/         — HTTP client implementation
-  demo/           — demo servers and clients
+  config/         — ServerConfig, ClientConfig, HttpConfig, StandardProfiles, FeatureConfigurer
+  server/         — HTTP server implementation, HttpRouter
+  client/         — HTTP client implementation, HttpClientBuilder
+  cluster/        — sticky sessions, cache coherence features
+  transport/      — HttpTransport, InMemoryHttpTransport, PipelineHttpTransport
 ```
+
+Demo applications (servers, clients, multi-component, `DemoHttpAll`) live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
 
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
 - **No Mockito**: use `DefaultContext` from blocks for test contexts
-- **542 tests passing**
+- **606 tests passing**
 - Test demos progress from simplest to complex, covering common and specific usage variants

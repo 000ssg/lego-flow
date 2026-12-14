@@ -80,8 +80,11 @@ public final class DnsSdDiscovery implements ClusterMembership {
             browser.onEvent(event -> {
                 if (event.type() == DnsSdBrowser.DnsSdBrowserEvent.Type.ADDED) {
                     DnsSdServiceRecord rec = event.record();
-                    // Skip self
-                    if (!rec.instanceFqdn().equals(config.instanceFqdn())) {
+                    // Skip self. Case-INSENSITIVE: discovered FQDNs arrive
+                    // in canonical (lowercase) form, so a case-sensitive
+                    // equals let a looped-back self-announcement register
+                    // as a foreign node.
+                    if (!rec.instanceFqdn().equalsIgnoreCase(config.instanceFqdn())) {
                         ClusterNode node = toClusterNode(rec);
                         members.put(node.id(), node);
                         fireEvent(new ClusterEvent.NodeJoined(node, Instant.now()));

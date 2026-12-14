@@ -116,7 +116,12 @@ public class TelnetClient implements AutoCloseable {
                         if (bytesRead <= 0) break;
                         byte[] slice = new byte[bytesRead];
                         System.arraycopy(buffer, 0, slice, 0, bytesRead);
+                        // feed + flush: the parser accumulates data and
+                        // delivers it only on flush() or an IAC byte —
+                        // without the flush, pure-text data would never
+                        // reach the onData callbacks (enforce_dpdf Phase 8).
                         connection.feed(slice);
+                        connection.flush();
                     }
                 } catch (SocketTimeoutException e) {
                     // Timeout — not an error

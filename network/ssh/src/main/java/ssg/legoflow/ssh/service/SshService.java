@@ -10,6 +10,7 @@ import ssg.legoflow.service.channel.DataChannel;
 import ssg.legoflow.ssh.transport.SshTransport;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Service-based SSH adapter that wraps the existing SSH protocol implementation
  * as a {@link ssg.legoflow.service.Service} for composition within the service framework.
@@ -40,12 +41,26 @@ public final class SshService extends AbstractService<ByteBuffer, ByteBuffer> {
     private final byte[] password;
     
     private volatile SshTransport transport;
-    
+
+    /** Pipeline transport of the DP/DF/service branch (after connect). */
+    private volatile ssg.legoflow.service.channel.PipelineByteTransport pipeline;
+
     /** Handler for data received from SSH channels. */
     private volatile java.util.function.Consumer<ByteBuffer> channelDataHandler;
-    
+
     /** Callback for when an SSH session becomes ready. */
     private volatile java.util.function.Consumer<SshService> sessionReadyCallback;
+
+    /**
+     * Teardown claim — SshChannelHandler.onDisconnect (selector thread) and
+     * an explicit disconnect() can both reach doDisconnect while the
+     * service still reports connected (the explicit path closes the very
+     * channel whose death triggers the handler). One teardown wins; the
+     * loser is a no-op, not a StateTransitionException (STOPPED is
+     * terminal — no reconnect). Same fix as SshClientService (CI run
+     * 130048558049).
+     */
+    private final AtomicBoolean teardownClaimed = new AtomicBoolean(false);
 
     SshService(Builder builder) {
         super(ByteBuffer.class, ByteBuffer.class, 
@@ -59,16 +74,33 @@ public final class SshService extends AbstractService<ByteBuffer, ByteBuffer> {
     @Override
     protected void doConnect(ServiceContext ctx) {
         try {
-            // Create the SSH transport layer using a socket
-            var socket = new java.net.Socket();
-            socket.connect(new java.net.InetSocketAddress(host, port));
-            
-            this.transport = new SshTransport(socket, false);
-            
+            // DP/DF/service branch: the service owns a non-blocking channel,
+            // driven by the channel manager's selector; the protocol core
+            // runs over a stream view of the pipeline transport.
+            var socketChannel = java.nio.channels.SocketChannel.open();
+            socketChannel.configureBlocking(false);
+            var dataChannel = new ssg.legoflow.service.channel.TcpDataChannel(socketChannel);
+            var pipeline = new ssg.legoflow.service.channel.PipelineByteTransport(dataChannel);
+            this.pipeline = pipeline;
+
+            var handler = new SshChannelHandler(this);
+            var latch = new java.util.concurrent.CountDownLatch(1);
+            handler.setConnectLatch(latch);
+            ctx.registerChannel(this, dataChannel, handler);
+
+            socketChannel.connect(new java.net.InetSocketAddress(host, port));
+            if (!latch.await(5000, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                throw new IOException("SSH connection timeout: " + host + ":" + port);
+            }
+
+            var streams = new ssg.legoflow.service.channel.ByteTransportStreamAdapter(pipeline, 10_000);
+            this.transport = new SshTransport(
+                    streams.getInputStream(), streams.getOutputStream(), streams, false);
+
             // Perform key exchange and authentication
             doHandshake();
             authenticate();
-            
+
         } catch (Exception e) {
             throw new RuntimeException("SSH connection failed: " + host + ":" + port, e);
         }
@@ -76,15 +108,26 @@ public final class SshService extends AbstractService<ByteBuffer, ByteBuffer> {
 
     @Override
     protected void doDisconnect(ServiceContext ctx) {
+        if (!teardownClaimed.compareAndSet(false, true)) {
+            return; // a racing teardown (explicit vs channel-handler auto) already owns it
+        }
         try {
             if (transport != null) {
                 transport.close();
             }
         } catch (IOException e) {
             // Log but don't fail on disconnect cleanup
-        } finally {
-            transitionTo(ProcessorState.STOPPED);
         }
+        var p = pipeline;
+        if (p != null) {
+            try { p.close(); } catch (Exception ignored) {}
+        }
+        transitionTo(ProcessorState.STOPPED);
+    }
+
+    /** Returns the pipeline transport of the service branch (after connect). */
+    public ssg.legoflow.service.channel.PipelineByteTransport getPipeline() {
+        return pipeline;
     }
 
     /**

@@ -3,7 +3,7 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../../LICENSE)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-260-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
@@ -120,14 +120,14 @@ List<Mailbox> recipients = AddressParser.parseMailboxList(
 ## Package Structure
 
 ```
-ssg.legoflow.email.common/
-├── mime/              -- MimeMessage, MimePart, MimeMultipart, MimeHeaders, MimeParser,
+- ssg.legoflow.email.common/
+    - mime/ — MimeMessage, MimePart, MimeMultipart, MimeHeaders, MimeParser,
 |                         MimeWriter, ContentType, ContentDisposition,
 |                         ContentTransferEncoding, MultipartType
-├── encoding/          -- Base64Codec, QuotedPrintableCodec, EncodedWordCodec, CharsetUtils
-├── address/           -- EmailAddress, Mailbox, AddressGroup, AddressParser
-├── header/            -- HeaderField, DateTimeParser, MessageId, ParameterParser
-└── builder/           -- MimeMessageBuilder, MimePartBuilder, MultipartBuilder
+    - encoding/ — Base64Codec, QuotedPrintableCodec, EncodedWordCodec, CharsetUtils
+    - address/ — EmailAddress, Mailbox, AddressGroup, AddressParser
+    - header/ — HeaderField, DateTimeParser, MessageId, ParameterParser
+    - builder/ — MimeMessageBuilder, MimePartBuilder, MultipartBuilder
 ```
 
 ## Dependencies

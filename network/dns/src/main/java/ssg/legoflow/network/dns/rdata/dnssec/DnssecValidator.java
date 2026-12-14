@@ -157,15 +157,11 @@ public final class DnssecValidator {
     }
 
     private static byte[] canonicalRData(DnsRecord record) {
-        ByteArrayOutputStream rdOut = new ByteArrayOutputStream();
-        DnsCodec.encodeName(rdOut, record.name(), new HashMap<>());
-        // For simplicity, re-encode the full RDATA
-        // In a full implementation we would use the codec properly
-        return DnsCodec.encode(
-                ssg.legoflow.network.dns.protocol.DnsMessage.builder()
-                        .addAnswer(record)
-                        .build()
-        );
+        // Canonical RDATA per RFC 4034 section 6.2: uncompressed, embedded
+        // names lowercased. (The previous implementation re-encoded the FULL
+        // DNS message — header and all — as the RDATA, so no signature from
+        // real DNSSEC tooling could ever verify.)
+        return DnsCodec.encodeRDataCanonical(record.rdata());
     }
 
     private static void writeCanonicalName(ByteArrayOutputStream out, DnsName name) {

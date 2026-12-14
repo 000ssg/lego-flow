@@ -100,3 +100,45 @@
 | Tests added | 21 integration tests |
 
 ---
+
+## 2026-12-04: Interop scope refined — 4 SSH CI cells, opt-in build policy, local-only SSH matrix
+
+### Requirements
+- CI SSH interop must cover lego-flow as client AND server against both
+  OpenSSH and MINA (4 cells); other SSH combinations become documented
+  local-only periodic verification
+- The module must be excluded from the normal build (opt-in only); on CI
+  it runs only in dedicated jobs
+- Document the SSH cycling history and guardrails (new doc/CYCLING_PREVENTION.md)
+- Refresh module docs to the current scope (previous README/CLAUDE.md still
+  claimed "Maven-only" and pre-matrix state)
+
+### Design Decisions
+- New `interop-ssh` group: SshOpenSshCliLegoServerTest (OpenSSH CLI → lego,
+  4 tests), SshLegoClientMinaServerTest (lego → MINA, 4 tests),
+  SshMinaClientLegoServerTest (MINA → lego, 5 tests) — all in-process
+  servers on port 0, no Docker
+- Cell 1 (lego client → OpenSSH) stays the 30-test SshOpenSshClientInteropTest
+  in network/ssh, run by the ssh-interop job via `--tests`
+- SshOpenSShInteropTest / SshAesGcmInteropTest: assumption-gated local-only
+  (new availability checks; re-tagged scope documented)
+- Root build.gradle.kts interoptests configuration: opt-in gate
+  (-PskipInteropTests=false), completed dependency mirror of pom.xml
+  (sshd-core/mina 2.14.0, amqp-client, proton-j, bcprov 1.80, plus the
+  missing lego modules), failIfNoTests wiring
+- ci.yml: ssh-interop job restructured for the 4 cells; interoptests
+  failIfNoTests flag passed through
+
+### Files Changed
+- `src/test/java/ssg/legoflow/interop/ssh/SshOpenSshCliLegoServerTest.java` (new)
+- `src/test/java/ssg/legoflow/interop/ssh/SshLegoClientMinaServerTest.java` (new)
+- `src/test/java/ssg/legoflow/interop/ssh/SshMinaClientLegoServerTest.java` (new)
+- `src/test/java/ssg/legoflow/interop/ssh/SshOpenSShInteropTest.java` (assumption guard)
+- `src/test/java/ssg/legoflow/interop/ssh/SshAesGcmInteropTest.java` (assumption guard)
+- `pom.xml` (bcprov mirror, group comment)
+- `README.md`, `doc/ci-groups.md`, `AGENTS.md` (rewritten), `doc/CYCLING_PREVENTION.md` (new)
+
+### Verification
+- `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh` — 13/13 PASS
+- `SshOpenSShInteropTest` 21/21 + `SshAesGcmInteropTest` 1/1 against live docker OpenSSH 8.9p1
+- `./gradlew :interop-tests:compileTestJava -PskipInteropTests=false` — compiles; unflagged build skips the module

@@ -7,33 +7,28 @@ The web-services module provides web service components that plug into the HTTP 
 ## Package Structure
 
 ```
-ssg.legoflow.ws/
-├── WebService                    — top-level web service abstraction
-├── WebServiceRegistry            — service discovery and lookup
-├── AsyncWebService               — async wrapper returning CompletableFuture (virtual threads)
-├── AsyncWebServiceRegistry       — async wrapper for service registry
-├── WebServiceFilter              — chainable request/response filter
-├── WebServiceDescriptor          — service metadata
-├── WebServiceContext             — web-aware context (method, path, headers, params)
-├── request/
-│   ├── RequestMapper             — HTTP request → domain object
-│   └── ResponseMapper            — domain object → HTTP response
-├── content/
-│   ├── ContentNegotiator         — selects best codec from Accept/Content-Type headers
-│   │                               (q-factor parsing, specificity tiebreaking, wildcard handling)
-│   ├── JsonCodec                 — JSON serialization/deserialization
-│   └── XmlCodec                  — XML serialization/deserialization
-├── endpoint/
-│   ├── Endpoint                  — HTTP method + path pattern route
-│   ├── EndpointInvoker           — endpoint execution logic
-│   └── AsyncEndpointInvoker      — async wrapper for endpoint invocation
-└── demo/
-    ├── HelloWorldService         — minimal web service demo
-    ├── TodoApiService            — CRUD API demo with multiple endpoints
-    ├── UserApiService            — realistic CRUD API with JSON + XML codecs
-    ├── MultiFormatService        — serves JSON, XML, and plain-text based on Accept header
-    ├── CompositeApiServer        — multiple services behind a single WebServiceRegistry
-    └── DemoWebServicesAll        — comprehensive demo of all web services features
+- ssg.legoflow.ws/
+    - WebService — top-level web service abstraction
+    - WebServiceRegistry — service discovery and lookup
+    - AsyncWebService — async wrapper returning CompletableFuture (virtual threads)
+    - AsyncWebServiceRegistry — async wrapper for service registry
+    - WebServiceFilter — chainable request/response filter
+    - WebServiceDescriptor — service metadata
+    - WebServiceContext — web-aware context (method, path, headers, params)
+    - request/
+    - RequestMapper — HTTP request → domain object
+    - ResponseMapper — domain object → HTTP response
+    - content/
+    - ContentNegotiator — selects best media type from Accept headers
+        (q-factor parsing, specificity tiebreaking, wildcard handling)
+    - JsonCodec — JSON serialization/deserialization
+    - XmlCodec — XML serialization/deserialization
+    - endpoint/
+    - Endpoint — HTTP method + path pattern route
+    - EndpointInvoker — endpoint execution logic
+    - AsyncEndpointInvoker — async wrapper for endpoint invocation
+
+Demo applications live in the top-level `demos` module (`ssg.legoflow.ws.demo`): HelloWorldService (minimal), TodoApiService (CRUD), UserApiService (JSON + XML codecs), MultiFormatService (Accept-based negotiation), CompositeApiServer (multiple services, one registry), DemoWebServicesAll (full tour). Three of them (`HelloWorldService`, `TodoApiService`, `EchoWebService`) also exist as test-scope copies in this module's `src/test` tree.
 ```
 
 ## Data Flow
@@ -80,7 +75,7 @@ Codecs are registered per web service and are independent, pluggable components:
 
 - **Sync procedural** — `webService.handle(ctx, request)`, `registry.getService(path)`
 - **Async wrapper** — `AsyncWebService`, `AsyncWebServiceRegistry`, `AsyncEndpointInvoker` return `CompletableFuture<T>`, delegating to sync on virtual threads via `Executors.newVirtualThreadPerTaskExecutor()`
-- **Functional style** — lambda-friendly endpoint builders, composable filter chains, codec registration via fluent API
+- **Functional style** — functional-interface handlers (`HttpRequestHandler`, `WebServiceFilter` predicates), composable filter chains
 
 ### Wrapper Pattern (Async)
 
@@ -105,9 +100,5 @@ Each async wrapper:
 
 ## Related Documentation
 
-- [Module README](../README.md) | [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-07-07
+- [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

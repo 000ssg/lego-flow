@@ -2,10 +2,12 @@ package ssg.legoflow.email.imap.server;
 
 import ssg.legoflow.email.imap.protocol.*;
 import ssg.legoflow.email.imap.protocol.ImapCommand.ImapState;
+import ssg.legoflow.email.imap.transport.ImapTransport;
+import ssg.legoflow.email.imap.transport.ImapTransportStreamAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.*;
-import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
@@ -20,6 +22,20 @@ import java.util.function.Consumer;
  * management commands. Transitions between connection states
  * (Not Authenticated, Authenticated, Selected, Logout) as commands execute.
  *
+ * <p>Transport-agnostic (enforce_dpdf Phase 13): the session reads and
+ * writes through an {@link ImapTransportStreamAdapter} over an
+ * {@link ImapTransport} — no socket. The direct-socket branch reaches this
+ * seam via {@code ImapServer.handleConnection(new SocketImapTransport(…),
+ * …)}; the DP/DF service branch passes its channel transport.
+ *
+ * <p>IDLE accommodation (RFC 2177 §3): the IDLE wait is legitimately long,
+ * but the server MAY terminate IDLE at any time and SHOULD after 29 min —
+ * so while idling the silence bound is raised from the session cap to the
+ * 29-min force-termination cap, and a timeout ends the IDLE exchange
+ * GRACEFULLY ({@code tag OK IDLE terminated}; the client re-issues IDLE and
+ * the session survives) — unlike a timeout outside IDLE, which ends the
+ * session as a silent client.
+ *
  * @since 0.1.0
  */
 public final class ImapSession implements Runnable, AutoCloseable {
@@ -31,10 +47,20 @@ public final class ImapSession implements Runnable, AutoCloseable {
             "SORT", "THREAD=ORDEREDSUBJECT", "THREAD=REFERENCES",
             "MOVE", "LIST-EXTENDED", "LITERAL+", "UNSELECT");
 
-    private final Socket socket;
+    /**
+     * IDLE force-termination cap (RFC 2177 §3: the server SHOULD terminate
+     * a client that idles beyond 29 min). While idling, this replaces the
+     * session silence bound on the read path; a timeout at the cap ends
+     * the IDLE exchange gracefully (the session itself survives).
+     */
+    public static final long IDLE_FORCE_TERMINATION_MS = 29L * 60 * 1000;
+
+    private final ImapTransportStreamAdapter adapter;
     private final MailStore store;
     private final IdleNotifier idleNotifier;
     private final NamespaceConfig namespaceConfig;
+    private final long sessionReadWaitMs;
+    private final Runnable sessionEnded; // nullable: fired (idempotently) when the session exits
 
     private volatile ImapState state = ImapState.NOT_AUTHENTICATED;
     private volatile String authenticatedUser;
@@ -46,26 +72,54 @@ public final class ImapSession implements Runnable, AutoCloseable {
     private PrintWriter writer;
 
     /**
-     * Creates a new IMAP session.
+     * Creates a session over the bounded stream view (the serve seam —
+     * both transport branches reach it via
+     * {@code ImapServer.handleConnection}).
      *
-     * @param socket          the client socket
-     * @param store           the mail store
-     * @param idleNotifier    the idle notifier
-     * @param namespaceConfig the namespace configuration
+     * @param adapter           the bounded stream view over the client transport
+     * @param store             the mail store
+     * @param idleNotifier      the idle notifier
+     * @param namespaceConfig   the namespace configuration
+     * @param sessionReadWaitMs the session silence bound (restored after IDLE)
+     * @param onSessionEnd      callback fired when the session exits (may be null;
+     *                          must be idempotent — the session-end path and
+     *                          server shutdown both reach it)
      */
-    public ImapSession(Socket socket, MailStore store, IdleNotifier idleNotifier,
-                       NamespaceConfig namespaceConfig) {
-        this.socket = Objects.requireNonNull(socket);
+    public ImapSession(ImapTransportStreamAdapter adapter, MailStore store, IdleNotifier idleNotifier,
+                       NamespaceConfig namespaceConfig, long sessionReadWaitMs,
+                       Runnable onSessionEnd) {
+        this.adapter = Objects.requireNonNull(adapter);
         this.store = Objects.requireNonNull(store);
         this.idleNotifier = Objects.requireNonNull(idleNotifier);
         this.namespaceConfig = Objects.requireNonNull(namespaceConfig);
+        this.sessionReadWaitMs = sessionReadWaitMs;
+        this.sessionEnded = onSessionEnd;
+    }
+
+    /**
+     * Creates a session without a session-end callback.
+     *
+     * @param adapter           the bounded stream view over the client transport
+     * @param store             the mail store
+     * @param idleNotifier      the idle notifier
+     * @param namespaceConfig   the namespace configuration
+     * @param sessionReadWaitMs the session silence bound (restored after IDLE)
+     */
+    public ImapSession(ImapTransportStreamAdapter adapter, MailStore store, IdleNotifier idleNotifier,
+                       NamespaceConfig namespaceConfig, long sessionReadWaitMs) {
+        this(adapter, store, idleNotifier, namespaceConfig, sessionReadWaitMs, null);
     }
 
     @Override
     public void run() {
         try {
-            reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-            writer = new PrintWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+            // Both branches read/write through the same bounded stream view:
+            // a silent client fails at the session cap (true session end), a
+            // clean close is EOF, and APPEND literals are read on the SAME
+            // reader (single-reader architecture — no parallel raw-stream
+            // over-read hazard).
+            reader = new BufferedReader(new InputStreamReader(adapter.getInputStream(), StandardCharsets.UTF_8));
+            writer = new PrintWriter(new OutputStreamWriter(adapter.getOutputStream(), StandardCharsets.UTF_8), true);
 
             // Send greeting
             sendLine("* OK [CAPABILITY " + String.join(" ", CAPABILITIES) + "] IMAP4rev2 server ready");
@@ -80,6 +134,13 @@ public final class ImapSession implements Runnable, AutoCloseable {
                 LOG.debug("Session I/O error: {}", e.getMessage());
             }
         } finally {
+            if (sessionEnded != null) {
+                try {
+                    sessionEnded.run();
+                } catch (RuntimeException e) {
+                    LOG.debug("Session-end callback failed", e);
+                }
+            }
             close();
         }
     }
@@ -439,14 +500,26 @@ public final class ImapSession implements Runnable, AutoCloseable {
         idleNotifier.register(mailboxName, listener);
 
         try {
+            // IDLE accommodation (RFC 2177 §3): the push wait is legitimately
+            // long, so raise the silence bound from the session cap to the
+            // 29-min force-termination cap instead of letting the session
+            // bound kill a legitimate wait.
+            adapter.setReadWaitMs(IDLE_FORCE_TERMINATION_MS);
             // Wait for DONE
             while (running.get()) {
                 String line = reader.readLine();
                 if (line == null) break;
                 if (line.trim().equalsIgnoreCase("DONE")) break;
             }
+        } catch (SocketTimeoutException e) {
+            // 29-min force-termination: GRACEFUL — the IDLE exchange ends
+            // with OK (the client re-issues IDLE) and the session SURVIVES,
+            // unlike a silent-client timeout outside IDLE, which ends it.
+            LOG.debug("IDLE force-terminated after {} ms client silence", IDLE_FORCE_TERMINATION_MS);
         } finally {
             idleNotifier.unregister(mailboxName, listener);
+            // Restore the session silence bound for the next command.
+            adapter.setReadWaitMs(sessionReadWaitMs);
         }
 
         sendLine(tag + " OK IDLE terminated");
@@ -967,6 +1040,9 @@ public final class ImapSession implements Runnable, AutoCloseable {
     /** Returns the selected mailbox, or null. */
     public Mailbox selectedMailbox() { return selectedMailbox; }
 
+    /** Returns the client transport (test inspection; never for I/O). */
+    public ImapTransport transport() { return adapter.getTransport(); }
+
     /** Returns true if the session is running. */
     public boolean isRunning() { return running.get(); }
 
@@ -974,9 +1050,9 @@ public final class ImapSession implements Runnable, AutoCloseable {
     public void close() {
         running.set(false);
         try {
-            if (!socket.isClosed()) socket.close();
-        } catch (IOException e) {
-            LOG.debug("Error closing session socket", e);
+            adapter.getTransport().close();
+        } catch (Exception e) {
+            LOG.debug("Error closing session transport", e);
         }
     }
 }

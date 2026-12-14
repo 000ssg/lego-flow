@@ -1,5 +1,11 @@
 # ACL — Access Control & Certificate Management
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-129-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+
 Generic ACL engine for Lego Flow. Domain-scoped users, groups, roles, named access rules, certificates, and authentication utilities.
 
 **Foundation module** — zero protocol dependencies (only `slf4j-api`). Designed to be depended on by all protocol modules for testing authentication, authorization, TLS, and cryptographic operations.

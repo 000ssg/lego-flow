@@ -40,29 +40,32 @@ The compliance pattern requires:
 | Module | Server Service | Server Handler | Client Service | Client Handler | Notes |
 |--------|--------------|----------------|----------------|----------------|-------|
 | DNS | ✅ DnsService | ✅ DnsChannelHandler | ✅ DnsClientService | ✅ DnsClientChannelHandler | UDP+TCP server, client resolver |
-| LDAP | ✅ LdapService | ✅ LdapChannelHandler | ✅ LdapClientService | ✅ LdapClientChannelHandler | Full directory protocol |
+| LDAP | ✅ LdapService | ✅ LdapServerServiceHandler | ✅ LdapClientService | ✅ LdapClientServiceHandler | Full directory protocol; service-branch only (D-21, socket branch removed) |
 | SSH | ✅ SshService | ✅ SshChannelHandler | ✅ SshClientService | ✅ SshClientChannelHandler | Full authentication, session channels |
-| SMTP | ✅ SmtpService | ✅ SmtpChannelHandler | ✅ SmtpClientService | ✅ SmtpClientChannelHandler | Mail server + client |
-| IMAP | ✅ ImapService | ✅ ImapChannelHandler | ✅ ImapClientService | — | Mail server + client |
+| SMTP | ✅ SmtpServerService | ✅ SmtpServerChannelHandler | ✅ SmtpClientService | ✅ SmtpClientChannelHandler | Mail transfer protocol; keep-both (D-28) — direct-socket `SmtpClient`/`SmtpServer` retained as the measured high-rate alternative over the shared `SmtpClient`/`SmtpSession` core (the socket branch keeps in-path TLS — the service branch is plaintext-only, R-4) |
+| IMAP | ✅ ImapServerService | ✅ ImapServerChannelHandler | ✅ ImapClientService | ✅ ImapClientChannelHandler | Mailbox access protocol; keep-both (D-29) — direct-socket `ImapClient`/`ImapServer` retained as the measured high-rate alternative over the shared `ImapClient`/`ImapSession` core (TLS is a gap in BOTH branches — R-4, the socket client's `useTls` flag is a no-op; the service-module `SslByteFilter` DF is the adoption path) |
 | NATS | ✅ NatsServerService | ✅ NatsServerChannelHandler | ✅ NatsService | ✅ NatsClientChannelHandler | Messaging broker + client |
 | STOMP | ✅ StompServerService | ✅ StompServerChannelHandler | ✅ StompClientService | ✅ StompClientChannelHandler | Broker + client over TCP |
-| CoAP | ✅ CoapServerService | ✅ CoapServerChannelHandler | ✅ CoapClientService | ✅ CoapClientChannelHandler | UDP-based IoT protocol |
+| CoAP | ✅ CoapServerService | ✅ CoapServerChannelHandler | ✅ CoapClientService | ✅ CoapClientChannelHandler | UDP-based IoT protocol; D-30 — the service branch PREVAILS as the module default (client A/B tied, server delta below the keep-both threshold) with the direct-socket `CoapClient`/`CoapServer` KEPT as the measured high-rate alternative over the shared message-level core (the `CoapDatagramSink` seam) |
 | RTSP | ✅ RtspServerService | ✅ RtspServerChannelHandler | ✅ RtspClientService | ✅ RtspClientChannelHandler | Streaming control, standalone client added |
 | SIP | ✅ SipServerService | ✅ SipServerChannelHandler | ✅ SipClientService | ✅ SipClientChannelHandler | VoIP signaling, server listener added |
 | XMPP | ✅ XmppServerService | ✅ XmppServerChannelHandler | ✅ XmppClientService | ✅ XmppClientChannelHandler | Chat protocol, server added |
 | AMQP | ✅ AmqpContainerService | ✅ AmqpContainerChannelHandler | ✅ AmqpClientService | ✅ AmqpClientChannelHandler | Message broker + client |
-| Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol |
-| PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ (client via DB) | — | Database server wrapper |
+| Modbus | ✅ ModbusServerService | ✅ ModbusServerChannelHandler | ✅ ModbusClientService | ✅ ModbusClientChannelHandler | Industrial TCP protocol; keep-both (D-23) — direct-socket `ModbusClient`/`ModbusServer` retained as the measured high-rate alternative over the shared `ModbusClient`/`RequestHandler` core |
+| Telnet | ✅ TelnetServerService | ✅ TelnetServerChannelHandler | ✅ TelnetClientService | ✅ TelnetClientChannelHandler | Terminal bridge (gateway over `TerminalFactory`); keep-both (D-24) — direct-socket `TelnetClient`/`TelnetServer` retained as the measured high-rate alternative over the shared `TelnetConnection`/`TelnetGateway` core |
+| MySQL | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | ✅ MysqlClientService | ✅ MysqlClientChannelHandler | Database wire protocol; keep-both (D-25) — direct-socket `MysqlClient`/`MysqlServer` retained as the measured high-rate alternative over the shared `MysqlConnection`/`ClientSession` core |
+| PostgreSQL | ✅ PgServerService | ✅ PgServerChannelHandler | ✅ PgClientService | ✅ PgClientChannelHandler | Database wire protocol; keep-both (D-26) — direct-socket `PgClient`/`PgServer` retained as the measured high-rate alternative over the shared `PgConnection`/`ClientSession` core |
+| Redis | ✅ RedisServerService | ✅ RedisServerChannelHandler | ✅ RedisClientService | ✅ RedisClientChannelHandler | Database wire protocol (RESP2/RESP3); keep-both (D-27) — direct-socket `RedisClient`/`RedisServer` retained as the measured high-rate alternative over the shared `RedisClient`/command-registry core |
 
 ### Server-Only Compliant
 
 | Module | Server Service | Server Handler | Notes |
 |--------|--------------|----------------|-------|
 | MQTT Broker | ✅ MqttBrokerService | ✅ MqttBrokerChannelHandler | Also has MqttClientService + handler |
-| Syslog Collector | ✅ SyslogService | ✅ SyslogChannelHandler | Also has SyslogSenderService + handler |
-| SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | UDP agent wrapper |
-| FTP Server | ✅ FtpServerService | ✅ FtpServerChannelHandler | Also has FtpClientService + handler |
-| MySQL Server | ✅ MysqlServerService | ✅ MysqlServerChannelHandler | Database server wrapper |
+| Syslog Collector | ✅ SyslogCollectorService | ✅ SyslogCollectorChannelHandler | Also has SyslogSenderService + SyslogSenderChannelHandler |
+| SNMP Agent | ✅ SnmpAgentService | ✅ SnmpAgentChannelHandler | Also has SnmpManagerService + SnmpManagerServiceHandler (trap listener on the auxiliary channel slot); keep-both (D-22) — direct-socket `SnmpAgent`/`SnmpManager` retained as the measured high-rate alternative over the shared `SnmpRequestProcessor`/`SnmpMessageExchange` core |
+| FTP Server | ✅ FtpServerService | ✅ FtpServerServiceHandler | Also has FtpClientService + FtpClientChannelHandler; dual-channel (per-transfer data channels on auxiliary slots, D-20 keep-both) |
+| UPnP SSDP | ✅ SsdpServiceService | ✅ SsdpChannelHandler | IoT discovery on the FIXED 239.255.255.250:1900 multicast group (no client/server split — the endpoint is the group); keep-both (D-32) — the service branch PREVAILS as the module default with the direct-socket `SsdpService` retained as the measured high-rate alternative over the shared core (the `SsdpDatagramSink` seam); the M-SEARCH → 200 OK responder (UDA §1.5.2) and the `SearchReceived` event are in the shared core; `ControlPoint` stays on the socket branch (public-API scope) |
 
 ### Framework-Native (Already Compliant)
 
@@ -71,7 +74,6 @@ The compliance pattern requires:
 | HTTP/HTTP2 | Uses HttpService framework natively | Already DP/DF compliant by design |
 | WebSocket/WebServices | WebService class extends AbstractService | Already uses the pattern |
 | WAMP | WebSocketWampService adapter | Compliant via WebSocket transport |
-| Redis Client | RedisClientService + handler | Only client-side (no server impl) |
 
 ---
 
@@ -88,8 +90,8 @@ services.register(DnsService.builder("0.0.0.0", 53).mode(DnsService.Mode.SERVER)
 services.register(MqttBrokerService.builder("0.0.0.0", 1883).build());
 services.register(StompServerService.builder(61613).build());
 services.register(PgServerService.builder(5432).build());
-services.register(MysqlServerService.builder(3306).build());
-services.register(CoapServerService.builder().build());
+services.register(MysqlServerService.builder("0.0.0.0", 3306).build());
+services.register(CoapServerService.builder(5683).build());
 services.register(RtspServerService.builder(8554).build());
 services.register(SipServerService.builder(5060).build());
 services.register(XmppServerService.builder(5222).build());
@@ -126,39 +128,31 @@ services.startAll();
 
 ## Architecture Diagram
 
-```
-┌─────────────────────────────────────────────────────┐
-│                  ServicesManager                     │
-│                                                      │
-│  ┌──────────────────┐   ┌──────────────────────┐    │
-│  │ Server Side      │   │ Client Side          │    │
-│  │ (19 protocols)   │   │ (15 protocols, 100%) │    │
-│  │                  │   │                      │    │
-│  │ DnsService       │   │ NatsService          │    │
-│  │ SmtpService      │   │ RedisClientService   │    │
-│  │ ImapService      │   │ SmtpClientService    │    │
-│  │ LdapService      │   │ ImapClientService    │    │
-│  │ MqttBroker       │   │ LdapClientService    │    │
-│  │ SyslogService    │   │ DnsClientService     │    │
-│  │ SshService       │   │ SshClientService     │    │
-│  │ FtpServer        │   │ StompClientService   │    │
-│  │ NatsServer       │   │ CoapClientService    │    │
-│  │ SnmpAgent        │   │ XmppClientService    │    │
-│  │ ModbusServer     │   │ AmqpClientService    │    │
-│  │ StompServer      │   │ MqttClientService    │    │
-│  │ PgServer         │   │ ModbusClientService  │    │
-│  │ MysqlServer      │   │ RtspClientService    │    │
-│  │ CoapServer       │   │ SipClientService     │    │
-│  │ RtspServer       │   │ FtpClientService     │    │
-│  │ SipServer        │   └──────────────────────┘    │
-│  │ XmppServer       │                               │
-│  │ AmqpContainer    │   ┌──────────────────────┐    │
-│  └──────────────────┘   │ Shared Pattern       │    │
-│                         │ DP/DF + ByteBuffer   │    │
-│                         │ Service Framework    │    │
-│                         └──────────────────────┘    │
-└─────────────────────────────────────────────────────┘
-```
+**ServicesManager** — server side (19 protocols) and client side (15 protocols, 100%):
+
+| Server Side | Client Side |
+|-------------|-------------|
+| DnsService | NatsService |
+| SmtpServerService | RedisClientService |
+| ImapServerService | SmtpClientService |
+| LdapService | ImapClientService |
+| MqttBroker | LdapClientService |
+| SyslogService | DnsClientService |
+| SshService | SshClientService |
+| FtpServer | StompClientService |
+| NatsServer | CoapClientService |
+| SnmpAgent | XmppClientService |
+| ModbusServer | AmqpClientService |
+| StompServer | MqttClientService |
+| PgServer | ModbusClientService |
+| MysqlServer | RtspClientService |
+| CoapServer | SipClientService |
+| RtspServer | FtpClientService |
+| SipServer | — |
+| XmppServer | — |
+| AmqpContainer | — |
+
+**Shared pattern (both sides):** DP/DF + ByteBuffer Service Framework.
 
 ---
 
@@ -179,6 +173,7 @@ The remaining server-side gaps (7 of 25 protocol modules) are due to architectur
 
 | Date | Changes | Cumulative Impact |
 |------|---------|------------------|
+| 2026-12-08 | enforce_dpdf Phase 14: the CoAP service classes rebuilt on the real channel datapath (`CoapDatagramSink` message-level seam; the self-owned server acceptor removed; the orphaned `CoapTransport`/`InMemoryCoapTransport` SPI deleted) — D-30: service branch prevails as the module default, socket branch kept | 43 services, 36 handlers (100% client-side, 82% server-side) |
 | 2026-08-06 | Added FtpClientService, SyslogSenderService, AmqpContainerService — final compliance batch | 43 services, 36 handlers (100% client-side, 82% server-side) |
 | 2026-08-06 | Added XmppServer with listener, SipServer with TCP listener, RtspClient standalone constructors | 37 services, 31 handlers |
 | 2026-08-06 | Added RTSP server (start() to RtspServer), Modbus client, MQTT client; fixed SSH flakiness | 34 services, 27 handlers |

@@ -76,7 +76,12 @@ final class KafkaDemoClient implements AutoCloseable {
             var m = new SelectableChannelManager(c);
             c.setAttribute("channelManager", m);
             m.startEventLoop();
-            var service = KafkaClientService.builder(host, port).build();
+            // D-38 30 s policy scale: the 10 s builder default connect
+            // detector is below scale — demo tests run in the platform
+            // job under full-graph --parallel CI load.
+            var service = KafkaClientService.builder(host, port)
+                    .timeoutMs(30_000)
+                    .build();
             service.connect(c);
             return new KafkaDemoClient(service.getTransport(), service, m, c);
         };

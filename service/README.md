@@ -1,9 +1,10 @@
 # Lego Flow Service Module
 
-![Java 25+](https://img.shields.io/badge/Java-25%2B-blue)
-![Maven 3.9+](https://img.shields.io/badge/Maven-3.9%2B-orange)
-![Tests 230](https://img.shields.io/badge/tests-230-brightgreen)
-![Version 0.1.0-SNAPSHOT](https://img.shields.io/badge/version-0.1.0-SNAPSHOT-yellow)
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-457-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 Service-oriented framework building on the blocks module. Provides service lifecycle management, scoped contexts, user/role-based access control, dual APIs (sync/async + procedural/functional), NIO channel management with a virtual-thread event loop, UDP transport with multicast support, and context propagation across service boundaries.
 
@@ -195,5 +196,5 @@ mvn test -pl service -am
 
 ## Documentation
 
-- [Code Overview](doc/CODE_OVERVIEW.md) | [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)
-- [Root README](../README.md) | [Root Code Overview](../doc/CODE_OVERVIEW.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)
+- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)

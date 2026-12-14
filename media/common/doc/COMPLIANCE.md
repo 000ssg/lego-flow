@@ -98,7 +98,7 @@
 - No SCTP transport protocol support
 
 ## Test Coverage Summary
-- Total tests: 180
+- Total module tests: 180 (20 files)
 - Key unit test classes: `OriginTest`, `ConnectionInfoTest`, `TimingTest`, `BandwidthTest`, `RepeatTimeTest`, `AttributeTest`, `RtpMapTest`, `FormatParametersTest`, `DirectionTest`, `MediaTypeTest`, `TransportProtocolTest`, `IceCandidateTest`, `FingerprintTest`, `SdpParserTest`, `SdpWriterTest`, `SdpNegotiatorTest`, `PayloadTypeTest`, `PayloadRegistryTest`, `SessionBuilderTest`, `MediaBuilderTest`
 - All RFC 4566 session-level and media-level line types are covered
 - RFC 3264 offer/answer negotiation covered with compatible, incompatible, and mixed scenarios

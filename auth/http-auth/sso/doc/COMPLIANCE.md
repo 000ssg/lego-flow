@@ -81,13 +81,6 @@
 | Algorithm extraction | Parse key and data encryption algorithm URIs from XML | ✅ Implemented | `SamlEncryptedAssertionTest` |
 | Namespace support | `xenc:` prefixed and unprefixed element support | ✅ Implemented | `SamlEncryptedAssertionTest` |
 
-## Known Limitations
-
-| Feature | Reason |
-|---------|--------|
-| Artifact binding | Complex SOAP backchannel implementation; out of scope for current lightweight approach |
-| Full Single Logout (SLO) protocol | Requires front-channel + back-channel coordination with multiple SPs; LogoutRequest/Response generation and parsing are implemented for basic SLO |
-
 ### SSO Session Federation
 
 | Section | Requirement | Status | Verification |
@@ -105,5 +98,5 @@
 - SAML parser uses string-based XML extraction rather than a full XML parser; sufficient for assertion parsing in typical SSO integrations
 
 ## Test Coverage Summary
-- Total compliance tests: 151
+- Total module tests: 151 (13 files)
 - Key test classes: `SsoManagerTest`, `SsoSessionTest`, `ReverseProxySsoTest`, `AuthHeaderInjectorTest`, `ReverseProxySsoConfigTest`, `SamlAssertionParserTest`, `SamlConfigTest`, `SamlAuthnRequestTest`, `SamlPostBindingTest`, `SamlSignatureValidatorTest`, `SamlLogoutTest`, `SamlEncryptedAssertionTest`

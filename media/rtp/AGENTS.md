@@ -1,6 +1,6 @@
 # media / rtp — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -83,4 +83,4 @@ The `rtp` module implements RTP (Real-time Transport Protocol) and RTCP (RTP Con
 - RTCP interval calculator tests: deterministic and randomized interval computation, EWMA update
 - Participant tests: send/receive statistics tracking, jitter update
 - Transport tests: bind, send/receive, close lifecycle
-- Test count: 102
+- Test count: 108

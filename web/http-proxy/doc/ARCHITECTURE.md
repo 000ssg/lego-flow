@@ -29,6 +29,10 @@ Provides pluggable HTTP forward and reverse proxy functionality that integrates 
 - `ProxyHeaders` utility for standard proxy header manipulation (XFF, Via, X-Real-IP)
 - `ProxyErrorHandler` produces 502/504/503 responses
 
+### Cluster Layer
+- `ClusterHealthMonitor` runs periodic backend health checks on a daemon scheduler and emits `HealthEvent`s (UNHEALTHY, RECOVERED, ADDED, REMOVED) to a listener
+- `ProxyClusterConfig` carries the monitored backends and check interval
+
 ## Design Patterns
 
 | Pattern | Usage |
@@ -108,4 +112,4 @@ graph TD
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

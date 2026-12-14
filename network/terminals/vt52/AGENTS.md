@@ -1,6 +1,6 @@
 # network / terminals / vt52 — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -28,9 +28,8 @@ VT52 terminal emulator. Unlike other terminal types, VT52 does NOT extend Abstra
 
 ## Testing
 
-- Tests: 15
 - Test cursor addressing with boundary values
 - Test clear and erase operations
 - Test scroll on line feed at bottom
 
-Total tests: 15
+Total tests: 33

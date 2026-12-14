@@ -174,10 +174,17 @@ public class StompBroker implements AutoCloseable {
                 }
             }
         } catch (Exception e) {
-            LOG.debug("Connection error for session {}: {}", sessionId, e.getMessage());
+            LOG.warn("STOMP connection error for session {}", sessionId, e);
         } finally {
             if (sessionId != null) {
                 cleanupSession(sessionId, !gracefulDisconnect);
+            }
+            // Close the transport on every exit path — including handler death
+            // before the session was established — so the peer observes EOF
+            // promptly instead of waiting on a dead connection.
+            try {
+                codec.getTransport().close();
+            } catch (Exception ignored) {
             }
         }
     }
@@ -770,12 +777,9 @@ public class StompBroker implements AutoCloseable {
         }
 
         // Do not call cleanupSession here — the finally block in handleConnection
-        // will do it after this method returns and the transport is properly flushed.
+        // will do it (and fire SESSION_DISCONNECTED) after this method returns
+        // and the transport is properly flushed.
         LOG.debug("Session {} disconnected", sessionId);
-        StompEventListener ev = listener;
-        if (ev != null) {
-            ev.onEvent(StompEventListener.EventType.SESSION_DISCONNECTED, sessionId, null);
-        }
     }
 
     /**
@@ -852,10 +856,21 @@ public class StompBroker implements AutoCloseable {
      *                       to let the client read the final RECEIPT before the socket closes)
      */
     private void cleanupSession(String sessionId, boolean closeTransport) {
-        sessions.remove(sessionId);
+        var removed = sessions.remove(sessionId);
         var codec = codecs.remove(sessionId);
         var hb = heartbeats.remove(sessionId);
         if (hb != null) hb.stop();
+        if (removed != null) {
+            // Fires exactly once per session, on every cleanup path — graceful
+            // DISCONNECT, abrupt EOF, broker shutdown — matching the event
+            // contract ("session disconnected — cleanup in progress"). The
+            // remove() guard keeps a double cleanup (connection thread vs
+            // broker shutdown race) from firing twice.
+            StompEventListener ev = listener;
+            if (ev != null) {
+                ev.onEvent(StompEventListener.EventType.SESSION_DISCONNECTED, sessionId, null);
+            }
+        }
 
         // Remove subscriptions
         subscriptionIndex.entrySet().removeIf(e -> e.getKey().startsWith(sessionId + ":"));

@@ -4,6 +4,7 @@ import ssg.legoflow.service.Service;
 import ssg.legoflow.service.ServiceContext;
 import ssg.legoflow.service.channel.ChannelHandler;
 import ssg.legoflow.service.channel.ChannelPipeline;
+import ssg.legoflow.service.channel.DataChannel;
 import ssg.legoflow.service.channel.DatagramHandler;
 import ssg.legoflow.service.channel.DatagramPacketInfo;
 import ssg.legoflow.service.channel.UdpDataChannel;
@@ -12,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.SocketAddress;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.SelectionKey;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -20,12 +22,11 @@ import java.util.concurrent.Executors;
  * datagram-specific registration, binding, and event dispatching.
  *
  * <p>When the NIO selector signals an {@code OP_READ} event on a registered
- * {@link UdpDataChannel}, this manager receives the datagram (including sender
- * address) and dispatches it to all {@link DatagramHandler} instances in the
- * associated pipeline via {@link DatagramHandler#onDatagram}. Non-datagram handlers
- * receive the standard {@code onRead} callback instead.
- *
- * <p>Datagram processing is dispatched to virtual threads for non-blocking operation.
+ * {@link UdpDataChannel}, {@link SelectableChannelManager#processUdpRead} drains
+ * every queued datagram (including sender address) and dispatches each to the
+ * {@link DatagramHandler} instances in the associated pipeline via
+ * {@link DatagramHandler#onDatagram}. This subclass routes that dispatch
+ * through its own {@code datagramPool} of virtual threads.
  *
  * @since 0.1.0
  */
@@ -120,7 +121,10 @@ public class UdpChannelManager extends SelectableChannelManager {
      * callback. Other {@link ChannelHandler} instances receive
      * {@link ChannelHandler#onRead} with the datagram data.
      *
-     * <p>Dispatching is performed on a virtual thread.
+     * <p>Dispatching is performed on a virtual thread. This is the manual
+     * (non-event-loop) dispatch entry point; the selector event loop
+     * delivers datagrams inline through {@link #processUdpRead} to keep the
+     * per-channel stream FIFO.
      *
      * @param channel  the UDP channel that received the datagram
      * @param pipeline the pipeline to dispatch through
@@ -146,10 +150,52 @@ public class UdpChannelManager extends SelectableChannelManager {
     }
 
     /**
-     * Processes a readable UDP channel by receiving a datagram and dispatching it.
+     * Event-loop datagram dispatch: drains every queued datagram on the
+     * channel on the {@link #datagramPool} (instead of the parent's
+     * processing pool), keeping pool ownership aligned with this manager's
+     * {@link #close()}. Same FIFO discipline as the parent: the drain runs
+     * under the channel monitor and delivery is inline within one task
+     * (re-queueing a dispatch task per packet would let deliveries
+     * interleave and reorder the stream).
      *
-     * <p>This method is called from the selector event loop when an {@code OP_READ}
-     * event is detected on a UDP channel.
+     * @param key      the selection key that fired
+     * @param channel  the datagram channel
+     * @param pipeline the channel's handler pipeline
+     * @since 0.1.0
+     */
+    @Override
+    protected void processUdpRead(SelectionKey key, DataChannel channel, ChannelPipeline pipeline) {
+        if (!(channel instanceof UdpDataChannel udp)) return;
+        datagramPool.submit(() -> {
+            synchronized (channel) {
+                try {
+                    while (key.isValid()) {
+                        var packet = udp.receiveDatagram();
+                        if (packet == null) return;
+                        for (var handler : pipeline.getHandlers()) {
+                            if (handler instanceof DatagramHandler dh) {
+                                dh.onDatagram(udp, packet);
+                            } else {
+                                handler.onRead(udp, packet.data());
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    LOG.error("Error receiving datagram", e);
+                    pipeline.fireError(udp, e);
+                }
+            }
+        });
+    }
+
+    /**
+     * Processes a readable UDP channel by receiving ONE datagram and
+     * dispatching it on a virtual thread.
+     *
+     * <p>For direct (non-event-loop) use — e.g. tests that drive dispatch
+     * manually. In the selector event loop, datagrams are dispatched
+     * automatically via {@link #processUdpRead} (which drains the whole
+     * queue, preserving order).
      *
      * @param channel  the UDP channel to process
      * @param pipeline the associated pipeline

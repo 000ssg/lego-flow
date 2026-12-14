@@ -1,6 +1,6 @@
 # network / terminals / vt100 — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md).
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md).
 
 ## Module Purpose
 
@@ -41,11 +41,10 @@ VT100 terminal emulator. Extends AbstractTerminal with VT100-specific CSI sequen
 
 ## Testing
 
-- Tests: 30
 - Test all cursor motion sequences
 - Test SGR attribute combinations
 - Test DECSET/DECRST mode toggling
 - Test scroll region changes
 - Test cursor save/restore
 
-Total tests: 30
+Total tests: 71

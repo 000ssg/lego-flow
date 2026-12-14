@@ -1,7 +1,7 @@
 
 # network / cluster / core — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -75,8 +75,7 @@ ssg.legoflow.network.cluster.core/
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ + Mockito
-- **125 tests passing**
-- Contract test (`ClusterMembershipContractTest`) validates SPI behavior
+- **116 tests passing** (plus the 9-test `ClusterMembershipContractTest` SPI contract base — abstract, not extended by any concrete test yet)
 - Tests use `InMemoryClusterTransport` for transport-agnostic verification
 
 ## Dependencies

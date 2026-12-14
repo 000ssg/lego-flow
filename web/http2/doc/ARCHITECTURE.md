@@ -9,10 +9,10 @@ The http2 module provides a complete HTTP/2 implementation (RFC 7540 / RFC 9113)
 ```mermaid
 graph TD
     L1["Http2Server / Http2Client<br/>(entry points, connection accept)"]
-    L2["Http2Connection<br/>(frame I/O loop, settings negotiation, GOAWAY)"]
+    L2["Http2Connection<br/>(frame processing, settings negotiation, GOAWAY)"]
     L3a["Http2StreamManager<br/>(stream lifecycle, state machine)"]
     L3b["Http2FlowControl<br/>(connection + stream windows,<br/>WINDOW_UPDATE emission)"]
-    L4["Http2ServerHandler<br/>(per-stream virtual thread dispatch)"]
+    L4["Http2ServerHandler<br/>(functional callback: stream + request → response)"]
     L5["Http2RequestAdapter<br/>(pseudo-header → HttpRequest → HttpRouter<br/>→ response → HEADERS + DATA frames)"]
     L6["HpackEncoder / HpackDecoder<br/>(static table, dynamic table, Huffman codec)"]
     L7["Http2FrameCodec / Http2Frame<br/>(binary framing, all 10 frame types)"]
@@ -41,7 +41,7 @@ Implements RFC 7541 header compression. Shared singleton `HpackStaticTable` (61 
 
 ### Http2Stream / Http2StreamState / Http2StreamManager
 
-`Http2Stream` holds stream state, flow control windows, and a reference to its processing virtual thread. `Http2StreamState` is a sealed interface with implementations for each RFC 7540 §5.1 state. Transitions are validated; illegal transitions throw `Http2StreamException` (maps to RST_STREAM with PROTOCOL_ERROR).
+`Http2Stream` holds stream state, flow control windows, headers, and priority-tree fields (RFC 7540 §5.3). `Http2StreamState` is an enum covering the RFC 7540 §5.1 states. Transitions are validated by `canTransitionTo()`; illegal transitions throw `IllegalStateException`.
 
 `Http2StreamManager` owns all streams for a connection. It enforces:
 - SETTINGS_MAX_CONCURRENT_STREAMS (default 100)
@@ -50,11 +50,11 @@ Implements RFC 7541 header compression. Shared singleton `HpackStaticTable` (61 
 
 ### Http2FlowControl
 
-Tracks two windows per connection: connection-level (shared across all streams) and per-stream. Both start at SETTINGS_INITIAL_WINDOW_SIZE (default 65535). When a DATA frame is consumed, the corresponding window decrements; when bytes cross 50% consumed, a WINDOW_UPDATE frame is scheduled. SETTINGS frames may update initial window size, which adjusts all open streams.
+Tracks two windows: connection-level (shared across all streams) and per-stream. Both start at SETTINGS_INITIAL_WINDOW_SIZE (default 65535). When a DATA frame is consumed, the corresponding windows decrement and WINDOW_UPDATE frames are emitted for the connection and the stream. SETTINGS frames may update the initial window size, which adjusts all open streams.
 
 ### Http2Connection
 
-Owns the read loop for a single TCP connection. On each iteration it reads one frame, routes it by type:
+Processes frames for a single HTTP/2 connection. `processFrame(frame)` routes each frame by type:
 
 - SETTINGS → update local settings, send SETTINGS ACK
 - HEADERS / CONTINUATION → accumulate header block, decode via HPACK, dispatch stream
@@ -64,21 +64,20 @@ Owns the read loop for a single TCP connection. On each iteration it reads one f
 - GOAWAY → initiate graceful shutdown
 - RST_STREAM → terminate named stream
 
-All frame sends are serialized through a single lock to prevent interleaving.
+Frames produced by processing are aggregated into the `outFrames` list returned by `processFrame`, so a single call returns every frame the caller must write.
 
 ### Http2ServerHandler / Http2RequestAdapter
 
-`Http2ServerHandler` receives a decoded header list from the connection, spawns a virtual thread, and delegates to `Http2RequestAdapter`. The adapter:
+`Http2ServerHandler` is a functional interface (`(Http2Stream, HttpRequest) -> HttpResponse`) for custom request handling. In `Http2Server.handleRequest(connection, stream)`, `Http2RequestAdapter` bridges the HTTP/2 stream to the HTTP message world:
 
-1. Extracts pseudo-headers (`:method`, `:path`, `:authority`, `:scheme`)
-2. Constructs a standard `HttpRequest`
-3. Calls `HttpRouter.dispatch(ctx, request)`
-4. Encodes the `HttpResponse` status as a HEADERS frame (`:status` pseudo-header)
-5. Streams the response body as DATA frames with END_STREAM on the last one
+1. `adapt(stream)` extracts pseudo-headers (`:method`, `:path`, `:authority`, `:scheme`) and constructs a standard `HttpRequest`
+2. `HttpRouter.dispatch(ctx, request)` produces the `HttpResponse`
+3. `adaptResponseHeaders(response)` encodes the `:status` pseudo-header and response headers
+4. The body is emitted as DATA frames (sized to SETTINGS_MAX_FRAME_SIZE) with END_STREAM on the last one
 
 ### Http2Feature / Http2UpgradeHandler
 
-`Http2Feature` implements `HttpFeature` with category `HttpFeatureCategory.HTTP2`. When present in a feature set it installs `Http2UpgradeHandler` into the HTTP/1.1 pipeline. The upgrade handler inspects incoming requests for `Connection: Upgrade`, `Upgrade: h2c`, and `HTTP2-Settings` headers. On match it performs the RFC 7540 §3.2 upgrade sequence, then transfers the connection to a new `Http2Connection`.
+`Http2Feature` implements `HttpFeature` with category `HttpFeatureCategory.HTTP2` and registers itself with the feature registry (composed into feature sets via `Http2Profiles`). `Http2UpgradeHandler` inspects incoming requests for `Upgrade: h2c`, `Connection: Upgrade`, and `HTTP2-Settings` headers. On match it performs the RFC 7540 §3.2 upgrade sequence (`upgradeToH2c(request)`) and returns the new `Http2Connection`.
 
 ## Data Flow — HTTP/2 Request Lifecycle
 
@@ -87,16 +86,15 @@ All frame sends are serialized through a single lock to prevent interleaving.
 ```mermaid
 graph TD
     TCP1["TCP bytes"] --> SSL1["DF&lt;ByteBuffer&gt; — SslFilter<br/>(optional, for h2 over TLS)"]
-    SSL1 --> ReadLoop["Http2Connection.readLoop()"]
+    SSL1 --> ReadLoop["transport adapter (PipelineHttp2Transport)"]
     ReadLoop --> Decode["Http2FrameCodec.decode(bytes) → Http2Frame"]
-    Decode --> Route["Route by frame type"]
+    Decode --> Route["Http2Connection.processFrame(frame) — route by frame type"]
     Route --> HPACK["HEADERS frame:<br/>HpackDecoder.decode(headerBlock) → header list"]
-    HPACK --> Dispatch["Http2ServerHandler.dispatch(streamId, headers)"]
-    Dispatch --> VT["[virtual thread]<br/>Http2RequestAdapter.handle(headers, dataFrames)"]
-    VT --> Req["HttpRequest (from pseudo-headers)"]
+    HPACK --> Dispatch["Http2Server.handleRequest(connection, stream)"]
+    Dispatch --> Req["Http2RequestAdapter.adapt(stream) → HttpRequest (from pseudo-headers)"]
     Req --> Router["HttpRouter.dispatch(ctx, request) → HttpResponse"]
-    Router --> EncH["Http2FrameCodec.encode(HEADERS frame, status)"]
-    EncH --> EncD["Http2FrameCodec.encode(DATA frame, body, END_STREAM)"]
+    Router --> EncH["HEADERS frame with :status pseudo-header"]
+    EncH --> EncD["DATA frames (body, END_STREAM on last)"]
     EncD --> FC["Flow control check"]
     FC --> SSL2["DF&lt;ByteBuffer&gt; — SslFilter (optional)"]
     SSL2 --> TCP2["TCP bytes"]
@@ -110,27 +108,25 @@ graph TD
     B --> C["Sends 101 Switching Protocols"]
     C --> D["Decodes HTTP2-Settings from Base64url"]
     D --> E["Sends server connection preface (SETTINGS frame)"]
-    E --> F["Hands socket to Http2Connection"]
+    E --> F["Creates a new Http2Connection (server mode)"]
     F --> G["Http2Connection validates client preface (24-byte magic)"]
     G --> H["Normal HTTP/2 frame processing begins"]
 ```
 
 ## Thread Safety Model
 
-- **Frame read loop**: single thread per connection (the connection's virtual thread)
-- **Frame write path**: all frame writes go through a per-connection `ReentrantLock`; streams enqueue frames and the lock serializes them
-- **Stream processing**: each stream runs on its own virtual thread from a virtual-thread executor
-- **Dynamic table**: `HpackDynamicTable` is not shared between connections; per-connection, all access is from the single read-loop thread
-- **Flow control counters**: `Http2FlowControl` uses `AtomicLong` for window values, allowing lock-free updates from stream threads while the read loop processes WINDOW_UPDATE frames
+- **Frame processing**: `Http2Connection.processFrame` is driven by the transport thread (NIO selector via the transport adapter); one call processes one frame and returns the frames to write
+- **Dynamic table**: `HpackDynamicTable` is per-connection and accessed from the single processing thread
+- **Flow control counters**: `Http2FlowControl` uses `AtomicInteger` for window values, allowing lock-free updates from the processing thread
 
 ## Extension Points
 
-- **Custom push policy**: implement `Http2PushPolicy` and supply it to `Http2Server.builder()`
-- **Custom frame handler**: `Http2Connection` supports registering extension frame handlers for frame types outside the standard 10
-- **Profile customization**: `Http2Config` wraps `Http2Settings`; any settings parameter can be overridden without touching profiles
-- **Feature composition**: add `HttpFeatureCategory.HTTP2` to any `HttpFeatureSet` to enable HTTP/2 upgrade on an existing HTTP/1.1 server
+- **Push**: enable via `Http2Config.enablePush(true)`; PUSH_PROMISE frames are produced by `Http2Server.handlePushPromise`
+- **Frame listeners**: `Http2Connection.addFrameListener(Consumer<Http2Frame>)` observes every processed frame
+- **Settings customization**: `Http2Config` fluent setters override any default (initial window size, max concurrent streams, max frame size, header list size, header table size, push, port, host)
+- **Feature composition**: add `new Http2Feature()` to any `HttpFeatureSet` (or use `Http2Profiles`) to enable HTTP/2 on an existing HTTP/1.1 server
 
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

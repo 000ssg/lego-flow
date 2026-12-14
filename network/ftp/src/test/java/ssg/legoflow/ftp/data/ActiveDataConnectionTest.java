@@ -111,9 +111,17 @@ class ActiveDataConnectionTest {
     }
 
     @Test
-    void testConstructionClientSide() {
+    void testConstructionClientSideBindsListener() throws IOException {
+        // The listener binds at construction (enforce_dpdf 4.3): the data
+        // socket is not yet accepted, but the port is already advertiseable
+        // — and the same listener is reused for the transfer (no rebind).
         var conn = new ActiveDataConnection(InetAddress.getLoopbackAddress(), 0, false);
-        assertThat(conn.isOpen()).isFalse();
+        try {
+            assertThat(conn.isOpen()).isFalse();
+            assertThat(conn.localPort()).isGreaterThan(0);
+        } finally {
+            conn.close();
+        }
     }
 
     @Test

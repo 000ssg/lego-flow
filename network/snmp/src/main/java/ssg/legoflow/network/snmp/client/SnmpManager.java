@@ -270,18 +270,13 @@ public final class SnmpManager implements AutoCloseable {
     // ── Request handling ──
 
     private SnmpPdu.Response sendRequest(SnmpPdu pdu) throws IOException {
-        byte[] engineId = remoteEngineId != null ? remoteEngineId : new byte[0];
-        ScopedPdu scopedPdu = new ScopedPdu(engineId, "", pdu);
-
+        // The request envelope is built by the transport-agnostic core
+        // (shared with the service branch); only the datagram I/O below is
+        // socket-branch (enforce_dpdf Phase 6).
         int msgId = msgIdCounter.getAndIncrement();
-        SnmpMessage msg = SnmpMessage.builder()
-                .msgId(msgId)
-                .msgMaxSize(DEFAULT_MAX_SIZE)
-                .securityLevel(securityLevel)
-                .reportable(true)
-                .scopedPdu(scopedPdu)
-                .securityParams(buildSecurityParams())
-                .build();
+        SnmpMessage msg = SnmpMessageExchange.buildRequest(msgId, securityLevel,
+                remoteEngineId, remoteEngineBoots, remoteEngineTime,
+                currentUser, pdu);
 
         byte[] encoded = SnmpCodec.encodeMessage(msg);
 
@@ -301,14 +296,7 @@ public final class SnmpManager implements AutoCloseable {
                 System.arraycopy(response.getData(), response.getOffset(),
                         responseData, 0, response.getLength());
 
-                SnmpMessage responseMsg = SnmpCodec.decodeMessage(responseData);
-                SnmpPdu responsePdu = responseMsg.scopedPdu().pdu();
-
-                if (responsePdu instanceof SnmpPdu.Response resp) {
-                    return resp;
-                }
-                throw new IOException("Expected Response PDU, got: " +
-                        responsePdu.getClass().getSimpleName());
+                return SnmpMessageExchange.decodeResponse(responseData);
             } catch (SocketTimeoutException e) {
                 if (attempt >= retries) {
                     throw new IOException("Request timed out after %d attempts".formatted(retries + 1), e);
@@ -317,21 +305,6 @@ public final class SnmpManager implements AutoCloseable {
             }
         }
         throw new IOException("Request failed after retransmission");
-    }
-
-    private byte[] buildSecurityParams() {
-        if (currentUser == null) {
-            return SnmpCodec.encodeUsmSecurityParams(UsmSecurityParameters.empty());
-        }
-        UsmSecurityParameters params = new UsmSecurityParameters(
-                remoteEngineId != null ? remoteEngineId : new byte[0],
-                remoteEngineBoots,
-                remoteEngineTime,
-                currentUser.userName(),
-                new byte[12], // placeholder for auth
-                new byte[0]
-        );
-        return SnmpCodec.encodeUsmSecurityParams(params);
     }
 
     @Override

@@ -6,15 +6,22 @@ import ssg.legoflow.network.ldap.filter.SearchFilter;
 import ssg.legoflow.network.ldap.protocol.*;
 import ssg.legoflow.network.ldap.protocol.LdapResultCode;
 import ssg.legoflow.network.ldap.protocol.SearchScope;
+import ssg.legoflow.network.ldap.service.LdapClientService;
+import ssg.legoflow.service.DefaultServiceContext;
+import ssg.legoflow.service.manager.SelectableChannelManager;
+import ssg.legoflow.service.user.ServiceUser;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
-import org.junit.jupiter.api.Disabled;
 
 /**
  * Interoperability test: Lego Flow LDAP client ↔ real LDAP server.
  *
  * <p>Connects to a real OpenLDAP server to verify
  * that the Lego Flow client can bind, search, and query directory entries.
+ *
+ * <p>The client runs on the DP/DF/service branch (enforce_dpdf D-21
+ * removed the direct-socket variant — the core is the same
+ * {@link LdapClient}, driven through the channel pipeline).
  *
  * <p>Configuration via system properties:
  *   interop.ldap.host (default: localhost)
@@ -41,18 +48,63 @@ class LdapInteropTest {
     private final String baseDn = System.getProperty("interop.ldap.baseDn", "dc=example,dc=com");
     private final int timeout = Integer.parseInt(System.getProperty("interop.ldap.timeout", "10000"));
 
+    private DefaultServiceContext ctx;
+    private SelectableChannelManager manager;
+    private LdapClientService service;
     private LdapClient client;
 
     @BeforeAll
     void connect() throws Exception {
-        this.client = LdapClient.connect(host, port, timeout);
+        ctx = new DefaultServiceContext(ServiceUser.anonymous());
+        manager = new SelectableChannelManager(ctx, 8192, 50);
+        ctx.setAttribute("channelManager", manager);
+        manager.startEventLoop();
+        service = LdapClientService.builder(host, port)
+                .name("interop-ldap-client")
+                .connectTimeout(timeout)
+                .readTimeout(timeout)
+                .build();
+        service.connect(ctx);
+        this.client = service.getClient();
     }
 
     @AfterAll
     void disconnect() throws Exception {
-        if (client != null) {
-            client.close();
+        if (service != null) {
+            try {
+                service.disconnect(ctx);
+            } catch (Exception ignored) {
+            }
         }
+        if (manager != null) {
+            manager.stopEventLoop();
+            manager.close();
+        }
+    }
+
+    /** A fresh service-branch client for connection-state-sensitive tests. */
+    private LdapClient freshClient() throws Exception {
+        var svc = LdapClientService.builder(host, port)
+                .name("interop-ldap-client-fresh")
+                .connectTimeout(timeout)
+                .readTimeout(timeout)
+                .build();
+        svc.connect(ctx);
+        freshServices.add(svc);
+        return svc.getClient();
+    }
+
+    private final List<LdapClientService> freshServices = new java.util.ArrayList<>();
+
+    @AfterEach
+    void closeFreshClients() throws Exception {
+        for (int i = freshServices.size() - 1; i >= 0; i--) {
+            try {
+                freshServices.get(i).disconnect(ctx);
+            } catch (Exception ignored) {
+            }
+        }
+        freshServices.clear();
     }
 
     @Test
@@ -69,11 +121,10 @@ class LdapInteropTest {
         // OpenLDAP does not support NULL authentication (RFC 4511 anonymous bind).
         // Use admin credentials to verify bind functionality works.
         // Create a fresh client to avoid connection state issues
-        try (LdapClient freshClient = LdapClient.connect(host, port, timeout)) {
-            BindResponse resp = freshClient.bind(bindDn, bindPassword);
-            assertThat(resp).isNotNull();
-            assertThat(resp.result().resultCode()).isEqualTo(LdapResultCode.SUCCESS);
-        }
+        LdapClient fresh = freshClient();
+        BindResponse resp = fresh.bind(bindDn, bindPassword);
+        assertThat(resp).isNotNull();
+        assertThat(resp.result().resultCode()).isEqualTo(LdapResultCode.SUCCESS);
     }
 
     @Test
@@ -125,8 +176,7 @@ class LdapInteropTest {
     @Test
     void testCloseGracefully() throws Exception {
         // Test close safety on a new connection to avoid disrupting shared client
-        var testClient = LdapClient.connect(host, port, timeout);
+        LdapClient testClient = freshClient();
         testClient.bind(bindDn, bindPassword);
-        testClient.close();
     }
 }

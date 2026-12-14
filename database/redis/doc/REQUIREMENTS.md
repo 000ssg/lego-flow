@@ -3,8 +3,9 @@
 ## Timeline Overview
 
 - **Module Added**: June 2026
-- **Tests**: 146
-- **Dependencies**: blocks (DP/DF), service (TCP transport)
+- **Tests**: 343
+- **Transport branches**: direct socket (high-rate) + DP/DF/service (unified default) over one shared core (D-27, keep both)
+- **Dependencies**: blocks (DP/DF), service (TCP transport, `DataChannel`/`ByteTransport`)
 - **Standards**: Redis RESP2, Redis RESP3 (Redis 6.0+)
 
 ---
@@ -230,4 +231,91 @@
 
 ---
 
-**Last Updated**: 2026-07-06
+## 2026-12-07: enforce_dpdf Phase 11 — core seam, service branch built, in-phase adapter fix, A/B evaluation, decision D-27 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). Redis
+arrived as the heaviest core of the effort: the protocol core was
+socket-coupled in BOTH branches (`RedisClient` built a blocking
+`new Socket` directly with an UNBOUNDED read; `RedisServer.handleClient`
+ran the command loop over the socket's InputStream), the `transport/`
+package was ORPHANED (SPI + in-memory pair with no core consumer), and
+the "service branch" was a STUB (`RedisClientService` drove the socket
+client behind a fake `Consumer<Object>` callback; `processOutboundData`
+discarded the input data) — with no `RedisServerService` at all.
+
+### Change
+- **Core seam**: `RedisClient` is now transport-agnostic (all I/O through
+  a `RedisTransport` via the bounded stream view; the socket branch's
+  `connect()` wraps a new `SocketRedisTransport`; new
+  `RedisClient(transport[, maxReadWaitMs])` for the shared core);
+  `ClientConnection` is stream-based (OutputStream + Closeable);
+  `RedisServer.handleConnection(RedisTransport[, sessionReadWaitMs])` is
+  the branch-neutral serve seam — builds the `ClientConnection`, tracks
+  it, runs the command loop on a virtual thread the seam spawns (the
+  loop gate is `transport.isOpen()`; the socket accept loop and the
+  service selector thread both return immediately).
+- **In-phase adapter fix**: `RedisTransportStreamAdapter` previously
+  mapped ANY `n <= 0` to -1 (a silent peer looked like a closed peer);
+  now the pg/mysql bounded-read contract: bounded retry while
+  `transport.isOpen()` → `SocketTimeoutException` at the cap
+  (`DEFAULT_MAX_READ_WAIT_MS = 60_000`), -1 only closed-and-drained,
+  zero-length sentinel returns 0.
+- **Read bounds added to the socket branch** (it had none): client 60 s
+  SO_TIMEOUT (was unbounded — a silent peer pinned the calling thread);
+  server session 600 s SO_TIMEOUT.
+- **Service branch**: `RedisClientService` rebuilt from the stub (public
+  API change, PLAN §9 rule 4 — the fake callback surface is gone):
+  non-blocking `SocketChannel` → `TcpDataChannel` → `PipelineRedisTransport`
+  → the channel manager's selector; the shared core attaches in
+  `doConnect`, an optional AUTH runs over the parked ring reader; bounded
+  connect (5 s) / read (60 s = socket-branch parity). `RedisClientChannelHandler`
+  rebuilt (connect latch, `markEof` on disconnect). New `RedisServerService`
+  + `RedisServerChannelHandler`: `ServerDataChannel` on the manager (no
+  self-owned acceptor), per-client state created idempotently from BOTH
+  `onConnect` and the first `onRead` (D-16), `stopAll` on disconnect.
+- **Tests**: `RedisTransportStreamAdapterTest` (5), `RedisClientServiceTest`
+  rewritten to the real API (7), new `RedisServerServiceTest` (8), L3
+  `RedisServiceBranchE2ETest` (8 — PING, SET/GET/DEL + bulk-nil, typed
+  list commands, AUTH round trip + bounded AUTH failure, concurrent
+  sessions, session teardown, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 320 → 343
+  tests in 26 files.
+- **Decision D-27: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 value-verified point GETs + 100
+  SETs), identical peer per direction): client A/B socket 27704.35 vs
+  service 17010.06 exchanges/s (≈1.63×; p50 0.03 vs 0.06 ms; p99 0.07 vs
+  0.09 ms); server A/B socket 29900.06 vs service 18757.42 (≈1.59×;
+  p50 0.03 vs 0.05 ms; p99 0.05 vs 0.08 ms); resource deltas ≈ 0
+  (vthreads/os-threads Δ 0 steady; heap +1.6–2.6 MB socket vs +6.8–8.4 MB
+  service — ring/state, no growth trend). Why: synchronous request/response
+  on one persistent connection — zero thread hops on the socket branch vs
+  selector → ring → parked-reader wake per exchange. Same shape as D-25
+  (mysql), D-26 (postgresql). Capability nuance: the socket branch lacked
+  read bounds before the phase (the client read was unbounded); both
+  branches now bound a silent peer identically. TLS is a transport
+  concern wrapped out of band in either branch — documented gap (R-4).
+  The eval harness is KEPT in the suite per the keep-both precedent —
+  rerunnable evidence.
+
+### Verification
+- `database/redis` 343/343 green (26 test files; was 320 / 22 pre-phase)
+- `RedisServiceBranchE2ETest` 8/8 over loopback TCP (bounded connect
+  failure, no hang)
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 11, D-27, and the redis measurement table.
+
+---
+
+## Related Documentation
+
+- [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
+- [Root README](../../README.md) | [Root Architecture](../../../doc/ARCHITECTURE.md)
+
+---
+
+**Last Updated**: 2026-12-07

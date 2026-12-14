@@ -1,6 +1,6 @@
 # auth — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -40,18 +40,18 @@ lego-flow (root)
 
 | Module | Tests |
 |--------|-------|
-| gssapi | 105 |
+| gssapi | 154 |
 | http-auth/core | 134 |
 | http-auth/basic-digest | 87 |
 | http-auth/oauth | 205 |
 | http-auth/sso | 151 |
-| http-auth/spnego | 29 |
+| http-auth/spnego | 70 |
 
 ## Build Commands
 
 ```bash
 # Build all auth modules
-mvn test -pl auth/gssapi,auth/http-auth/core,auth/http-auth/basic-digest,auth/http-auth/oauth,auth/http-auth/sso -am
+mvn test -pl auth/gssapi,auth/http-auth/core,auth/http-auth/basic-digest,auth/http-auth/oauth,auth/http-auth/sso,auth/http-auth/spnego -am
 
 # Build single module
 mvn test -pl auth/gssapi -am

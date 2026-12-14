@@ -86,3 +86,34 @@
 | Files created/modified | 1 |
 | Lines added/removed | +165 / -0 |
 | Tests added | 0 (total: 241) |
+
+## Commit: SDP Serialization in DESCRIBE — SdpWriter Replaces the Model toString (2026-12-13)
+
+### Summary
+
+`RtspServer.handleDescribe` built the DESCRIBE response body from the SDP
+model's `toString()` (source comment: "Simplified; full SDP writer would be
+in media/common") — a pseudo-implementation: the on-the-wire body was a model
+dump (`SessionDescription[session=..., media=1]`), not RFC 4566 SDP text.
+media-common already ships `SdpWriter` (RFC 4566 serializer with CRLF
+endings, writer-tested in that module); the handler now calls
+`SdpWriter.write(sdp)`.
+
+- The response body is now spec-shaped SDP: `v=0`, `o=`, `s=`, `c=`, `t=`,
+  `m=video 0 RTP/AVP 96`, `a=rtpmap:96 ...`, `a=control:trackID=0`.
+- `RtspServerTest.testDescribe` pins the wire shape (it previously asserted
+  only status/content-type/hasBody): the body starts with `v=0` and contains
+  the RTP/AVP media line and the rtpmap attribute.
+- The module's test fixture (`fixture/StreamingServerDemo`) served an SDP
+  with a typed `rtpMaps` entry but an attribute list without the matching
+  `a=rtpmap` — `SdpWriter` serializes media attributes from the attribute
+  list, so the rtpmap line was silently absent on the wire. The fixture now
+  carries an explicit `Attribute.of("rtpmap", "96 H264 90000")`.
+
+### Verification
+
+- `:lego-flow-rtsp:test` 262/0 (21 test files) — same test count; the
+  strengthened `testDescribe` asserts the serialized SDP body.
+- Found by the new `RtspRtpMediaDemo` composite in the demos module, which
+  asserts DESCRIBE returns SDP text with the RTP/AVP media line and rtpmap
+  (the model dump failed that assertion, exposing the stub).

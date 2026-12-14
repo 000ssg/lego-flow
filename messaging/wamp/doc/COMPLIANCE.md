@@ -108,9 +108,9 @@
 | Default allow-all authorizer | Permits all operations by default | ✅ Implemented | `WampAuthorizer.ALLOW_ALL`; `WampAuthorizerTest` |
 
 ## Test Coverage Summary
-- Total tests: 294 passing
+- Total module tests: 279 passing
 - Key unit test classes: `WampMessageTest`, `WampSerializerTest`, `WampSessionTest`, `WampRouterTest`, `CallerCalleeTest`, `PublisherSubscriberTest`, `RealmTest`, `WebSocketWampTransportTest`, `WampWebSocketHandlerTest`, `NewMessageTypesTest`
 - Serialization tests: `MessagePackEncoderTest`, `MessagePackDecoderTest`, `MessagePackRoundTripTest`, `CborEncoderTest`, `CborRoundTripTest`, `WampMessagePackSerializerTest`, `WampCborSerializerTest`, `WampSerializerFactoryTest`
 - Advanced Profile tests: `AdvancedBrokerTest`, `AdvancedDealerTest`, `SessionMetaTest`
 - Auth tests: `WampCraAuthTest`, `TicketAuthTest`, `CryptosignAuthTest`, `WampAuthorizerTest`
-- Key demo test classes: `SimplePubSubDemoTest`, `SimpleRpcDemoTest`, `CalculatorDemoTest`, `ChatRoomDemoTest`, `MultiRealmDemoTest`, `RpcErrorHandlingDemoTest`, `SessionLifecycleDemoTest`, `WsRpcDemoTest`, `WsPubSubDemoTest`, `FullWampServerDemoTest`, `WsConnectionDemoTest`
+- Key demo test classes (in the `demos` module): `DemoWampAllTest`, `SimplePubSubDemoTest`, `SimpleRpcDemoTest`, `CalculatorDemoTest`, `ChatRoomDemoTest`, `MultiRealmDemoTest`, `RpcErrorHandlingDemoTest`, `SessionLifecycleDemoTest`, `WsRpcDemoTest`, `WsPubSubDemoTest`, `FullWampServerDemoTest`, `WsConnectionDemoTest`

@@ -1,6 +1,6 @@
 # messaging / wamp — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -43,8 +43,9 @@ Realms provide isolated routing domains. RealmManager handles realm creation and
 ### Core — `ssg.legoflow.wamp.core`
 Pure WAMP logic with no transport dependency:
 - Messages, sessions, roles, router, realms
-- WampTransport SPI definition
-- InMemoryTransport for testing
+- `transport/` — WampTransport SPI definition
+
+Demo applications (in-process and WebSocket) live in the top-level `demos` module (`ssg.legoflow.wamp.demo`), not in this module. The in-process `InMemoryTransport` is test-scope (`src/test`), with a copy in the `demos` module.
 
 ### Adapter — `ssg.legoflow.wamp.adapter.websocket`
 Bridges WAMP core to HTTP WebSocket:
@@ -62,7 +63,7 @@ The `WampTransport` interface defines the contract for send/receive operations. 
 
 Current implementations:
 - `WebSocketWampTransport` — production WebSocket adapter (bidirectional wiring, onFrame, injectFrame, tryReceive)
-- `InMemoryTransport` — in-process transport for testing (no HTTP needed)
+- `InMemoryTransport` — in-process transport for testing (test-scope; a copy lives in the `demos` module)
 
 ## Dependencies
 - blocks (core DP/DF framework)
@@ -79,33 +80,7 @@ Current implementations:
 ## Testing
 
 - **Framework**: JUnit 5, AssertJ
-- **Core tests**: use `InMemoryTransport` — no HTTP/WebSocket server needed
+- **Core tests**: use `InMemoryTransport` (test-scope) — no HTTP/WebSocket server needed
 - **Adapter tests**: use `injectFrame` / `tryReceive` on `WebSocketWampTransport` for deterministic unit tests without a live server
-- **Demo tests**: `WsRpcDemoTest`, `WsPubSubDemoTest`, `FullWampServerDemoTest`, `RpcErrorHandlingDemoTest` exercise end-to-end WebSocket flows
-- **Total tests**: 295 passing
-  - `core/CallerCalleeTest` — 6 tests
-  - `core/PublisherSubscriberTest` — 7 tests
-  - `core/WampRouterTest` — 10 tests
-  - `core/NewMessageTypesTest` — 14 tests
-  - `core/AdvancedBrokerTest` — 14 tests
-  - `core/AdvancedDealerTest` — 13 tests
-  - `core/SessionMetaTest` — 7 tests
-  - `core/serialization/MessagePackEncoderTest` — 23 tests
-  - `core/serialization/MessagePackDecoderTest` — 20 tests
-  - `core/serialization/MessagePackRoundTripTest` — 11 tests
-  - `core/serialization/CborEncoderTest` — 16 tests
-  - `core/serialization/CborRoundTripTest` — 12 tests
-  - `core/serialization/WampMessagePackSerializerTest` — 21 tests
-  - `core/serialization/WampCborSerializerTest` — 9 tests
-  - `core/serialization/WampSerializerFactoryTest` — 4 tests
-  - `core/auth/WampCraAuthTest` — 7 tests
-  - `core/auth/TicketAuthTest` — 5 tests
-  - `core/auth/CryptosignAuthTest` — 5 tests
-  - `core/auth/WampAuthorizerTest` — 3 tests
-  - `adapter/websocket/WebSocketWampTransportTest` — 9 tests
-  - `adapter/websocket/WampWebSocketHandlerTest` — 9 tests
-  - `demo/websocket/WsRpcDemoTest` — 2 tests
-  - `demo/websocket/WsPubSubDemoTest` — 2 tests
-  - `demo/websocket/FullWampServerDemoTest` — 6 tests
-  - `demo/base/RpcErrorHandlingDemoTest` — 4 tests
-  - (previous tests) — 55 tests
+- **Demo tests**: live in the `demos` module and exercise end-to-end flows (in-process and WebSocket)
+- **Test count**: 279

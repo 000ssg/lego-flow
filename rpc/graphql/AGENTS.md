@@ -1,6 +1,6 @@
 # rpc / graphql — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -38,7 +38,8 @@ The `graphql` module implements a GraphQL query language engine for the Lego Flo
 | `transport` | Transport SPI: `GraphQLTransport` (interface), `JsonCodec` (encode/decode) |
 | `transport.http` | HTTP transport: `GraphQLHttpHandler` (server-side, POST JSON + POST graphql + GET), `GraphQLHttpClient` (client-side, POST with java.net.http) |
 | `transport.websocket` | WebSocket transport: `GraphQLWebSocketHandler` (graphql-transport-ws protocol: connection_init/ack, subscribe/next/error/complete, ping/pong), `GraphQLWebSocketClient` (client with connection handshake, subscribe, unsubscribe) |
-| `demo` | Demo schemas: `StarWarsSchema` (interfaces, unions, enums), `TodoSchema` (CRUD mutations, input objects), `ChatSchema` (subscriptions, SubscriptionPublisher) |
+
+Demo applications and demo schemas (`StarWarsSchema`, `TodoSchema`, `ChatSchema`, `DemoGraphqlAll`) live in the top-level `demos` module (`ssg.legoflow.rpc.graphql.demo`), not in this module.
 
 ## GraphQL-Specific Coding Conventions
 
@@ -81,11 +82,12 @@ The `graphql` module implements a GraphQL query language engine for the Lego Flo
 - Parser tests: operations, fragments, variables, directives, inline fragments, anonymous queries, all value types, syntax errors
 - Schema tests: builder, type map, directives, possible types, type collection, interface implementations
 - Type tests: all 8 type kinds, wrapping/unwrapping, input/output classification, sealed interface properties
-- Execution tests: simple queries, nested fields, arguments, aliases, variables, default values, null propagation, error handling, partial results, introspection (`__schema`, `__type`, `__typename`), Star Wars demo
+- Execution tests: simple queries, nested fields, arguments, aliases, variables, default values, null propagation, error handling, partial results, introspection (`__schema`, `__type`, `__typename`)
 - Directive execution tests: `@skip`, `@include` with literal and variable arguments
 - Interface/union execution tests: abstract type resolution, `__typename`, inline fragments on unions
 - Mutation execution tests: serial execution, input objects, CRUD operations
 - Validation tests: all 5 rules, valid and invalid queries, edge cases
-- DemoGraphqlAll test: comprehensive 13-section demo covering all major GraphQL features with `Results` record for programmatic verification
-- All tests use in-memory schemas (no external services required)
-- Test count: 135
+- DemoGraphqlAll (demos module): comprehensive 13-section demo covering all major GraphQL features with `Results` record for programmatic verification
+- Transport client E2E: `GraphQLHttpClientE2ETest` (JDK HttpServer on loopback answering canned GraphQL-over-HTTP responses: data / server-errors / non-object JSON / connection failure / optional parts) and `GraphQLWebSocketClientE2ETest` (a minimal scripted RFC 6455 server in the test performs the 101 handshake + unmasked text frames while the client speaks graphql-transport-ws: handshake, next/complete, error, subscription + unsubscribe, close both directions). A bare TCP close does not reliably fire the JDK client's `onClose` on Linux — send a proper close frame first.
+- All tests use in-memory schemas; transport E2E self-starts loopback servers (no external services)
+- Test count: 320 (22 files)

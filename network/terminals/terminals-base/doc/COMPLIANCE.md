@@ -99,6 +99,3 @@ The actual response generation is done by terminal variants (VT100, XTERM,
 etc.) which know their device identity. The base module cannot generate correct
 responses without knowing which terminal it emulates.
 
----
-
-**Last Updated**: 2026-08-18

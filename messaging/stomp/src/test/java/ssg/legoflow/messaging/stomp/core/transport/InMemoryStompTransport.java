@@ -44,7 +44,12 @@ public class InMemoryStompTransport implements ByteTransport {
         try {
             ByteBuffer data = receiveQueue.poll(timeout, unit);
             if (data == null || !open.get()) return -1;
-            if (!data.hasRemaining()) return -1;
+            if (!data.hasRemaining()) {
+                // Peer-close marker: mark this side closed so callers can
+                // distinguish EOF from timeout via isOpen() (SPI contract).
+                open.set(false);
+                return -1;
+            }
             int count = Math.min(buffer.remaining(), data.remaining());
             buffer.put(data);
             return count;

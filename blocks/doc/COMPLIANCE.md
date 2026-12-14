@@ -91,7 +91,7 @@
 - StateListener mechanism exists only on AbstractDataProcessor, not on AbstractDataFilter
 
 ## Test Coverage Summary
-- Total compliance tests: 66 (per CLAUDE.md)
+- Total module tests: 85 (8 files)
 - Key unit test classes: `AbstractDataProcessorTest`, `DataFilterTest`, `ProcessorStateTest`, `ProcessorStatisticsTest`, `ContextTest`
 - Key demo test classes: `SimplePassthroughDemoTest`, `FilterChainDemoTest`, `StringToIntConverterDemoTest`, `BidirectionalPipeDemoTest`, `StatefulProcessorDemoTest`, `StatisticsAggregationDemoTest`
 - All DP/DF data flow paths verified (consume, submit, produce, accept)

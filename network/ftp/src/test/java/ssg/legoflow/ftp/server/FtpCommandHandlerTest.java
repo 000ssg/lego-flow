@@ -1,5 +1,6 @@
 package ssg.legoflow.ftp.server;
 
+import ssg.legoflow.ftp.data.SocketDataConnectionSource;
 import ssg.legoflow.ftp.protocol.*;
 import org.junit.jupiter.api.*;
 import java.io.IOException;
@@ -20,7 +21,8 @@ class FtpCommandHandlerTest {
         fs.createDirectory("/home");
         fs.putFile("/home/test.txt", "Hello".getBytes());
         var config = FtpServerConfig.builder().build();
-        handler = new FtpCommandHandler(session, fs, FtpAuthenticator.singleUser("user", "pass"), config);
+        handler = new FtpCommandHandler(session, fs, FtpAuthenticator.singleUser("user", "pass"), config,
+                new SocketDataConnectionSource());
     }
 
     @Test

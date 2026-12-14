@@ -72,7 +72,7 @@ Client issues DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN sequences. Sessions tracked via
 | `server` | RtspServer, RtspHandler, RtspSession, StreamController, StreamState, MediaSource |
 | `client` | RtspClient, RtspClientSession, SetupResult |
 | `interleaved` | InterleavedFrame, InterleavedFrameCodec, InterleavedTransport |
-| `demo` | StreamingServerDemo, ClientPlaybackDemo |
+| `transport` | RtspTransport, InMemoryRtspTransport |
 
 ## Thread Safety Model
 
@@ -89,4 +89,4 @@ Client issues DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN sequences. Sessions tracked via
 ## Related Documentation
 
 - [Requirements](REQUIREMENTS.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

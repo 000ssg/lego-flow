@@ -25,6 +25,6 @@ graph TD
 
 ## See Also
 
-- [core/doc/ARCHITECTURE.md](core/doc/ARCHITECTURE.md)
-- [discovery/doc/ARCHITECTURE.md](discovery/doc/ARCHITECTURE.md)
-- [service/cluster-coordination/doc/ARCHITECTURE.md](../../service/cluster-coordination/doc/ARCHITECTURE.md) — etcd/Raft coordination (separate module)
+- [core/doc/ARCHITECTURE.md](../core/doc/ARCHITECTURE.md)
+- [discovery/doc/ARCHITECTURE.md](../discovery/doc/ARCHITECTURE.md)
+- [service/cluster-coordination/doc/ARCHITECTURE.md](../../../service/cluster-coordination/doc/ARCHITECTURE.md) — etcd/Raft coordination (separate module)

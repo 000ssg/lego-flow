@@ -224,6 +224,14 @@
             <groupId>ssg</groupId>
             <artifactId>lego-flow-xterm</artifactId>
         </dependency>
+        <dependency>
+            <groupId>ssg</groupId>
+            <artifactId>lego-flow-tn3270</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>ssg</groupId>
+            <artifactId>lego-flow-tn5250</artifactId>
+        </dependency>
 
         <!-- Telnet modules -->
         <dependency>

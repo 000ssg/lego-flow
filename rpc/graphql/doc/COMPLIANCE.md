@@ -199,7 +199,11 @@
 
 ## Test Coverage Summary
 
-- Total tests: 134
-- Key unit test classes: `GraphQLLexerTest` (17), `GraphQLParserTest` (30), `GraphQLSchemaTest` (10), `GraphQLTypeTest` (28), `ExecutionEngineTest` (18), `DirectiveExecutionTest` (6), `InterfaceUnionExecutionTest` (3), `MutationExecutionTest` (4), `QueryValidatorTest` (18)
-- Sections fully covered: All 8 type kinds, built-in scalars with coercion, schema building with type collection, full lexer grammar, full parser grammar, all 5 validation rules, execution with resolvers and null propagation, directive execution, interface/union resolution, mutation serial execution, introspection queries
-- Key areas needing improvement: SDL parser tests, transport layer integration tests, subscription end-to-end tests, schema extension support
+- Total module tests: 320 (22 test classes)
+- Language: `GraphQLLanguageTest` (17), `GraphQLLexerTest` (17), `GraphQLParserTest` (30)
+- Schema/SDL: `GraphQLSchemaTest` (10), `GraphQLTypeTest` (28), `SchemaTypesTest` (16), `SchemaPrinterTest` (8), `SchemaParserTest` (15), `SchemaParserExtendedTest` (30)
+- Execution: `ExecutionEngineTest` (18), `DirectiveExecutionTest` (6), `InterfaceUnionExecutionTest` (3), `MutationExecutionTest` (4), `QueryValidatorTest` (18)
+- Introspection: `IntrospectionResolverTest` (10), `IntrospectionTypesTest` (7)
+- Transport: `JsonCodecTest` (44), `GraphQLHttpHandlerTest` (6), `GraphQLHttpClientE2ETest` (5), `GraphQLWebSocketHandlerTest` (3), `GraphQLWebSocketHandlerExtendedTest` (19), `GraphQLWebSocketClientE2ETest` (6)
+- Sections fully covered: All 8 type kinds, built-in scalars with coercion, schema building with type collection, full lexer grammar, full parser grammar, all 5 validation rules, execution with resolvers and null propagation, directive execution, interface/union resolution, mutation serial execution, introspection queries, SDL schema parsing, HTTP/WebSocket transports (incl. loopback E2E)
+- Key areas needing improvement: subscription end-to-end tests, schema extension support

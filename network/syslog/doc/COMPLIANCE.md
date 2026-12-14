@@ -116,7 +116,11 @@
 
 ## Test Coverage Summary
 
-- **Total tests**: 75
-- **Test classes**: `SyslogCodecTest` (23), `SyslogMessageTest` (12), `StructuredDataTest` (11), `SyslogSenderTest` (5), `SyslogCollectorTest` (5), `TcpTransportTest` (5), `UdpTransportTest` (4), `FacilityTest` (3), `SeverityTest` (3), `SyslogParseExceptionTest` (2), `FramingModeTest` (2)
-- **Sections fully covered**: PRI computation, all header fields with NILVALUE, facility codes (0-23), severity levels (0-7), structured data encoding/decoding/escaping, UDP transport, TCP framing (both modes + auto-detection), TLS transport (octet counting), high-level sender/collector APIs
+- **Total module tests**: 154 (18 test classes; one `@Disabled` in `SenderDeadlineTest` carries the D-13c platform evidence)
+- **Protocol**: `SyslogCodecTest`, `SyslogMessageTest`, `StructuredDataTest`, `FacilityTest`, `SeverityTest`, `SyslogParseExceptionTest`
+- **Transport (socket branch)**: `UdpTransportTest`, `TcpTransportTest`, `FramingModeTest`, `SyslogFrameDecoderTest`, `InMemorySyslogTransportTest`, `SenderDeadlineTest`
+- **Service branch**: `SyslogSenderServiceTest`, `SyslogCollectorServiceTest`, `SyslogTlsServiceTest` (TLS cross-branch E2E)
+- **High-level API**: `SyslogSenderTest`, `SyslogCollectorTest`
+- **A/B evaluation**: `TransportEvaluationTest` (tag `transport-eval`, excluded from CI by D-36, `-PrunTransportEval` to include)
+- **Sections fully covered**: PRI computation, all header fields with NILVALUE, facility codes (0-23), severity levels (0-7), structured data encoding/decoding/escaping, UDP transport, TCP framing (both modes + auto-detection), TLS transport (octet counting), high-level sender/collector APIs, service-branch loopback + cross-branch interop
 - **Key areas needing improvement**: BOM prefix support, message signing (RFC 5848), BSD syslog compatibility (RFC 3164), rate limiting, message queuing

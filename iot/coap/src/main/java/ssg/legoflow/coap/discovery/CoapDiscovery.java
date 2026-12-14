@@ -12,10 +12,13 @@ import java.net.StandardProtocolFamily;
 import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 /**
  * CoAP resource discovery using the {@code /.well-known/core} endpoint (RFC 6690)
  * and CoAP multicast (RFC 7252, Section 8).
@@ -100,35 +103,44 @@ public final class CoapDiscovery {
         var buffer = CODEC.encode(message);
         var target = new InetSocketAddress(COAP_MULTICAST_IPV4, DEFAULT_PORT);
 
-        try (var channel = DatagramChannel.open(StandardProtocolFamily.INET)) {
+        // Non-blocking + selector with the deadline (WIP.md D-13a): a
+        // blocking-mode UDP receive ignores SO_TIMEOUT on JDK 25 /
+        // Darwin 25.6, so the old deadline loop could park in the first
+        // receive() past the deadline.
+        try (var channel = DatagramChannel.open(StandardProtocolFamily.INET);
+             var selector = Selector.open()) {
             channel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
-            channel.configureBlocking(true);
-            channel.socket().setSoTimeout(timeoutMs);
+            channel.configureBlocking(false);
+            channel.register(selector, SelectionKey.OP_READ);
 
             channel.send(buffer, target);
             LOG.debug("Sent multicast discovery to {}", target);
 
             var entries = new ArrayList<LinkFormatEntry>();
             var recvBuf = ByteBuffer.allocate(2048);
-            long deadline = System.currentTimeMillis() + timeoutMs;
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
 
-            while (System.currentTimeMillis() < deadline) {
-                try {
-                    recvBuf.clear();
-                    channel.socket().setSoTimeout((int) Math.max(1, deadline - System.currentTimeMillis()));
-                    var source = channel.receive(recvBuf);
-                    if (source == null) continue;
+            while (System.nanoTime() < deadline) {
+                long remainingNs = deadline - System.nanoTime();
+                int selectMs = (int) Math.max(1, Math.min(100, TimeUnit.NANOSECONDS.toMillis(remainingNs)));
+                selector.select(selectMs);
+                if (selector.selectedKeys().isEmpty()) {
+                    continue;
+                }
+                selector.selectedKeys().clear();
 
+                // Non-blocking receive: drain every queued datagram.
+                while (channel.receive(recvBuf) != null) {
                     recvBuf.flip();
-                    var response = CODEC.decode(recvBuf);
-
-                    if (response.code().isSuccess() && response.hasPayload()) {
-                        var parsed = LinkFormatParser.parse(response.getPayloadString());
-                        entries.addAll(parsed);
+                    try {
+                        var response = CODEC.decode(recvBuf);
+                        if (response.code().isSuccess() && response.hasPayload()) {
+                            entries.addAll(LinkFormatParser.parse(response.getPayloadString()));
+                        }
+                    } catch (RuntimeException e) {
+                        // Malformed datagram — ignore, keep collecting.
                     }
-                } catch (IOException e) {
-                    // Timeout or other error, stop collecting
-                    break;
+                    recvBuf.clear();
                 }
             }
 
@@ -152,24 +164,39 @@ public final class CoapDiscovery {
         var buffer = CODEC.encode(message);
         var target = new InetSocketAddress(host, port);
 
-        try (var channel = DatagramChannel.open()) {
-            channel.configureBlocking(true);
-            channel.socket().setSoTimeout(DISCOVERY_TIMEOUT_MS);
+        // Non-blocking + selector with the deadline (WIP.md D-13a — see
+        // multicastDiscover for the rationale).
+        try (var channel = DatagramChannel.open();
+             var selector = Selector.open()) {
+            channel.configureBlocking(false);
+            channel.register(selector, SelectionKey.OP_READ);
 
             channel.send(buffer, target);
             LOG.debug("Sent discovery request to {}", target);
 
             var recvBuf = ByteBuffer.allocate(2048);
-            var source = channel.receive(recvBuf);
-            if (source == null) {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DISCOVERY_TIMEOUT_MS);
+
+            while (System.nanoTime() < deadline) {
+                long remainingNs = deadline - System.nanoTime();
+                int selectMs = (int) Math.max(1, Math.min(100, TimeUnit.NANOSECONDS.toMillis(remainingNs)));
+                selector.select(selectMs);
+                if (selector.selectedKeys().isEmpty()) {
+                    continue;
+                }
+                selector.selectedKeys().clear();
+
+                if (channel.receive(recvBuf) == null) {
+                    continue;
+                }
+                recvBuf.flip();
+                var response = CODEC.decode(recvBuf);
+
+                if (response.code().isSuccess() && response.hasPayload()) {
+                    return LinkFormatParser.parse(response.getPayloadString());
+                }
+
                 return Collections.emptyList();
-            }
-
-            recvBuf.flip();
-            var response = CODEC.decode(recvBuf);
-
-            if (response.code().isSuccess() && response.hasPayload()) {
-                return LinkFormatParser.parse(response.getPayloadString());
             }
 
             return Collections.emptyList();

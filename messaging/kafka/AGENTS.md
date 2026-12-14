@@ -1,6 +1,6 @@
 # messaging / kafka — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -15,7 +15,7 @@ The `kafka` module implements the Apache Kafka wire protocol (binary protocol ov
 - `KafkaProducer` — producer with configurable partitioner, acks, retries, idempotent mode, transactional mode
 - `KafkaConsumer` — consumer with group membership (join/sync/heartbeat/leave), partition assignment (range/sticky/cooperative), offset management, rebalance listener
 - `KafkaAdminClient` — admin operations: topic CRUD, metadata, API versions, group inspection, offset listing, config describe/alter, partition creation, record deletion
-- `KafkaConnection` — low-level TCP connection with frame-level send/receive and correlation ID tracking
+- `KafkaConnection` — low-level connection with frame-level send/receive and correlation ID tracking over an injected `ByteTransport` (never touches sockets)
 - `KafkaCodec` — binary codec for all 37 Kafka API request/response types
 - `RecordBatch` — Kafka v2 record batch format (magic=2) with CRC32C, varint encoding, GZIP compression
 - `ConsumerGroupCoordinator` — consumer group state machine (EMPTY, PREPARING_REBALANCE, COMPLETING_REBALANCE, STABLE, DEAD), pluggable partition assignment
@@ -45,7 +45,10 @@ The `kafka` module implements the Apache Kafka wire protocol (binary protocol ov
 | `common` | Shared types: `ApiKey` (37 API key enums with version ranges), `KafkaErrors` (50+ error codes), `TopicPartition`, `Node`, `Partitioner` (functional interface), `KeyHashPartitioner`, `RoundRobinPartitioner` |
 | `protocol` | Request/response records for each API: 74 record classes (37 request + 37 response), `RequestHeader`, `ResponseHeader` |
 | `record` | Record batch format: `RecordBatch` (v2/magic=2, CRC32C, varint, compression), `Record`, `Header`, `Compression` enum |
-| `demo` | Demo applications: `SimpleProducerConsumerDemo`, `AdminClientDemo`, `TransactionalProducerDemo` |
+| `service` | TCP I/O layer: `KafkaBrokerService`, `KafkaClientService` (service builders) + `KafkaBrokerChannelHandler`, `KafkaClientChannelHandler` |
+| `transport` | `ByteTransport` implementations: `InMemoryKafkaTransport` (in-memory pairs for tests), `PipelineKafkaTransport` (DataChannel-backed) |
+
+Demo applications (`SimpleProducerConsumerDemo`, `AdminClientDemo`, `TransactionalProducerDemo`) live in the top-level `demos` module, not in this module.
 
 ## Kafka-Specific Coding Conventions
 
@@ -151,7 +154,7 @@ The `kafka` module implements the Apache Kafka wire protocol (binary protocol ov
 
 ## Testing Practices
 
-- Unit tests per package: auth (3 test classes), broker (7 test classes), client (4), codec (1), common (5), record (1), demo (3)
+- Unit tests per package (test files): auth 3, broker 8, broker/storage 3, client 5, codec 41, common 5, record 1, service 1, transport 1
 - Codec tests: encode -> decode round-trip for all 37 API types
 - Broker tests: topic CRUD, produce/fetch, consumer group lifecycle, config management, replica management, multi-broker cluster
 - Auth tests: credential store, PLAIN mechanism, SCRAM-SHA-256 multi-step exchange
@@ -159,9 +162,9 @@ The `kafka` module implements the Apache Kafka wire protocol (binary protocol ov
 - Transaction tests: init producer ID, idempotent dedup, duplicate detection, transaction commit/abort, consumer-in-transaction offsets
 - Partition log tests: append, fetch, high watermark, offset-for-timestamp, truncation, compaction
 - Admin client tests: topic CRUD, group management, config describe/alter, partition creation, record deletion
-- Demo tests: end-to-end scenarios (produce/consume, admin, transactional)
+- Demo tests for the demo applications live in the `demos` module (produce/consume, admin, transactional scenarios)
 - All tests use ephemeral ports (port=0) and loopback transport (no external broker required)
-- Test count: 399
+- Test count: 1321 across 162 test classes (includes the codec wire-format coverage suites)
 
 ## Dependencies
 

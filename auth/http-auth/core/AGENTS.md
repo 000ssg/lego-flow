@@ -1,6 +1,6 @@
 # auth / http-auth / core — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -26,6 +26,6 @@ Core authentication framework providing pluggable scheme registration, session m
 - `JwtClaims` — Claims with JSON parser from scratch
 - `JwtHeader` — Record(alg, typ)
 
-## Tests: 134
+## Tests: 132
 
 Run: `mvn test -pl http-auth/core -am`

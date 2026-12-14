@@ -9,9 +9,9 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §13 | INVITE (session initiation) | ✅ Implemented | `SipMethod.INVITE`; `SipUserAgent.invite()`; transaction tests |
-| §13.2.2.4 | ACK (INVITE confirmation) | ✅ Implemented | `SipMethod.ACK`; `SipUserAgent` auto-ACK; dialog tests |
-| §15 | BYE (session termination) | ✅ Implemented | `SipMethod.BYE`; `SipUserAgent.bye()`; dialog tests |
+| §13 | INVITE (session initiation) | ✅ Implemented | `SipMethod.INVITE`; `SipUserAgent.createInvite()`; transaction tests |
+| §13.2.2.4 | ACK (INVITE confirmation) | ✅ Implemented | `SipMethod.ACK`; `SipUserAgent.createAck()`; dialog tests |
+| §15 | BYE (session termination) | ✅ Implemented | `SipMethod.BYE`; `SipUserAgent.createBye()`; dialog tests |
 | §15.1 | CANCEL (pending request cancellation) | ✅ Implemented | `SipMethod.CANCEL`; protocol tests |
 | §10 | REGISTER (location binding) | ✅ Implemented | `SipMethod.REGISTER`; `SipRegistrar`, `SipRegistrationClient`; registration tests |
 | §11 | OPTIONS (capability query) | ✅ Implemented | `SipMethod.OPTIONS`; protocol tests |
@@ -98,7 +98,7 @@ stateDiagram-v2
 |---------|------------|--------|-------------|
 | §10.2 | Registrar (binding table management) | ✅ Implemented | `SipRegistrar`; registration tests |
 | §10.2.1 | Binding creation (address-of-record to contact-URI) | ✅ Implemented | `RegistrationBinding`; registration tests |
-| §10.2.2 | Binding refresh (update expiry) | ✅ Implemented | `SipRegistrar.register()`; registration tests |
+| §10.2.2 | Binding refresh (update expiry) | ✅ Implemented | `SipRegistrar.handleRegister()`; registration tests |
 | §10.2.3 | Binding removal (Expires: 0) | ✅ Implemented | `SipRegistrar`; registration tests |
 | §10.2 | Binding expiry enforcement | ✅ Implemented | `RegistrationBinding` expiry; registration tests |
 | §10.2 | Concurrent binding storage | ✅ Implemented | ConcurrentHashMap; thread safety tests |
@@ -118,7 +118,7 @@ stateDiagram-v2
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
 | §7 | Static encode/decode (one-shot, thread-safe) | ✅ Implemented | `SipCodec.encode/decode/decodeRequest/decodeResponse`; codec tests |
-| §7 | Stream-oriented decoding (ByteBuffer accumulation) | ✅ Implemented | `SipCodec.feedRequestData/feedResponseData`; CLAUDE.md |
+| §7 | Stream-oriented decoding (ByteBuffer accumulation) | ✅ Implemented | `SipCodec.decodeRequestStream/decodeResponseStream`; CLAUDE.md |
 | §7 | Header/body framing (CRLFCRLF + Content-Length) | ✅ Implemented | `SipCodec` header end detection; codec tests |
 | §7.3.3 | Compact Content-Length (`l`) for stream framing | ✅ Implemented | `SipCodec.parseContentLengthFromRaw()`; codec tests |
 
@@ -126,12 +126,12 @@ stateDiagram-v2
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §8 | UAC (User Agent Client) role | ✅ Implemented | `SipUserAgent.invite()`, `bye()`; agent tests |
+| §8 | UAC (User Agent Client) role | ✅ Implemented | `SipUserAgent.createInvite()`, `createBye()`; agent tests |
 | §8 | UAS (User Agent Server) role | ✅ Implemented | `SipUserAgent.setInviteHandler()`; agent tests |
 | §8 | Combined UAC + UAS | ✅ Implemented | `SipUserAgent`; agent tests |
 | §8 | SDP offer/answer integration | ✅ Implemented | `SipUserAgent` with `media-common` SDP; agent tests |
 | §8 | Call setup (INVITE/200 OK/ACK) | ✅ Implemented | `SipUserAgent`; agent tests |
-| §8 | Call teardown (BYE) | ✅ Implemented | `SipUserAgent.bye()`; agent tests |
+| §8 | Call teardown (BYE) | ✅ Implemented | `SipUserAgent.createBye()`; agent tests |
 
 ## Known Limitations
 
@@ -149,7 +149,7 @@ stateDiagram-v2
 - **SDP negotiation delegated** — offer/answer handled by `media-common` module SDP parser/negotiator
 
 ## Test Coverage Summary
-- Total compliance tests: 163
-- Key unit test classes: `SipCodecTest`, `SipHeadersTest`, `ViaHeaderTest`, `CSeqHeaderTest`, `AddressHeaderTest`, `ClientTransactionTest`, `ServerTransactionTest`, `TransactionStateTest`, `SipRegistrarTest`, `SipRegistrationClientTest`, `SipDialogTest`, `DialogStateTest`, `UdpSipTransportTest`, `TcpSipTransportTest`, `SipUserAgentTest`
+- Total module tests: 227 (20 files)
+- Key unit test classes: `SipCodecTest`, `SipHeadersTest`, `ViaHeaderTest`, `CSeqHeaderTest`, `AddressHeaderTest`, `ClientTransactionTest`, `ServerTransactionTest`, `SipRegistrarTest`, `SipRegistrationClientTest`, `SipDialogTest`, `UdpSipTransportTest`, `TcpSipTransportTest`, `SipUserAgentTest`
 - Sections fully covered: All core SIP methods (INVITE through OPTIONS), message codec with auto-detection, transaction state machines, dialog lifecycle, registration bindings, dual transport, user agent
 - Key areas needing improvement: Extension methods, authentication, TLS, DNS SRV, proxy/forking, reliable provisional responses

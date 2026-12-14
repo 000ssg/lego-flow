@@ -4,12 +4,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ssg.legoflow.network.syslog.protocol.SyslogCodec;
 import ssg.legoflow.network.syslog.protocol.SyslogMessage;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 /**
@@ -18,6 +18,10 @@ import java.util.function.Consumer;
  * <p>Supports both octet counting and non-transparent framing. The framing
  * mode is auto-detected per connection: if the first byte is a digit, octet
  * counting is assumed; otherwise non-transparent framing with LF delimiter.
+ * Framing is parsed by the shared {@link SyslogFrameDecoder} — the same
+ * incremental state machine the DP/DF/service branch
+ * ({@code SyslogCollectorService}) feeds; only the byte source differs
+ * (enforce_dpdf Phase 3.4).
  *
  * @since 0.1.0
  */
@@ -79,24 +83,23 @@ public final class TcpCollector implements AutoCloseable {
     }
 
     private void handleConnection(Socket client, Consumer<SyslogMessage> handler) {
+        var decoder = new SyslogFrameDecoder();
         try (client; InputStream in = client.getInputStream()) {
-            while (running && !client.isClosed()) {
-                int first = in.read();
-                if (first < 0) break;
+            var chunk = new byte[8192];
+            while (running) {
+                int n = in.read(chunk);
+                if (n < 0) break; // peer closed
 
-                String messageText;
-                if (first >= '0' && first <= '9') {
-                    messageText = readOctetCounted(in, first);
-                } else {
-                    messageText = readNonTransparent(in, first);
-                }
-
-                if (messageText != null && !messageText.isEmpty()) {
-                    try {
-                        SyslogMessage msg = SyslogCodec.decode(messageText);
-                        handler.accept(msg);
-                    } catch (Exception e) {
-                        LOG.warn("Error parsing syslog message: {}", messageText, e);
+                for (var payload : decoder.append(ByteBuffer.wrap(chunk, 0, n))) {
+                    String messageText = new String(payload, StandardCharsets.UTF_8);
+                    if (!messageText.isEmpty()) {
+                        try {
+                            handler.accept(SyslogCodec.decode(messageText));
+                        } catch (Exception e) {
+                            // Bad message, good connection: drop and continue
+                            // (a framing error below kills the connection).
+                            LOG.warn("Error parsing syslog message: {}", messageText, e);
+                        }
                     }
                 }
             }
@@ -104,31 +107,11 @@ public final class TcpCollector implements AutoCloseable {
             if (running) {
                 LOG.debug("Connection error", e);
             }
+        } catch (IllegalArgumentException e) {
+            // Malformed framing (bad octet-count header): the connection is
+            // unrecoverable — close it; other connections are unaffected.
+            LOG.debug("Connection framing error", e);
         }
-    }
-
-    private String readOctetCounted(InputStream in, int firstByte) throws IOException {
-        var lenBuf = new StringBuilder();
-        lenBuf.append((char) firstByte);
-        int b;
-        while ((b = in.read()) >= 0) {
-            if (b == ' ') break;
-            lenBuf.append((char) b);
-        }
-        int length = Integer.parseInt(lenBuf.toString());
-        byte[] data = in.readNBytes(length);
-        return new String(data, StandardCharsets.UTF_8);
-    }
-
-    private String readNonTransparent(InputStream in, int firstByte) throws IOException {
-        var buf = new ByteArrayOutputStream();
-        buf.write(firstByte);
-        int b;
-        while ((b = in.read()) >= 0) {
-            if (b == '\n') break;
-            buf.write(b);
-        }
-        return buf.toString(StandardCharsets.UTF_8);
     }
 
     @Override

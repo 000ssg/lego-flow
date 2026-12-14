@@ -6,8 +6,11 @@ import ssg.legoflow.database.postgresql.auth.*;
 import ssg.legoflow.database.postgresql.common.PgSeverity;
 import ssg.legoflow.database.postgresql.common.SqlState;
 import ssg.legoflow.database.postgresql.protocol.*;
+import ssg.legoflow.database.postgresql.transport.PgTransport;
+import ssg.legoflow.database.postgresql.transport.PgTransportStreamAdapter;
 import java.io.*;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,7 +29,9 @@ public final class ClientSession implements Runnable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientSession.class);
 
-    private final Socket socket;
+    private final PgTransport transport;
+    private final InputStream in;
+    private final OutputStream out;
     private final QueryExecutor executor;
     private final NotificationManager notifications;
     private final CopyHandler copyHandler;
@@ -45,7 +50,50 @@ public final class ClientSession implements Runnable {
     private ScramSha256.ServerSession scramSession;
 
     /**
-     * Creates a new client session.
+     * Creates a new client session using a transport.
+     *
+     * @param transport       the transport to use
+     * @param executor      the query executor
+     * @param notifications the notification manager
+     * @param authenticator the authenticator (or null for trust auth)
+     * @param processId     the backend process ID
+     * @param secretKey     the secret key for cancel requests
+     */
+    public ClientSession(PgTransport transport, QueryExecutor executor, NotificationManager notifications,
+                         PgAuthenticator authenticator, int processId, int secretKey) {
+        this(transport, executor, notifications, authenticator, processId, secretKey,
+                PgTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Creates a new client session using a transport with a custom per-read
+     * wait cap on the session's stream view (the service branch passes its
+     * configurable {@code sessionReadWait}).
+     *
+     * @param transport        the transport to use
+     * @param executor         the query executor
+     * @param notifications    the notification manager
+     * @param authenticator    the authenticator (or null for trust auth)
+     * @param processId        the backend process ID
+     * @param secretKey        the secret key for cancel requests
+     * @param sessionReadWaitMs cap on a single stream read's wait for the next byte
+     */
+    public ClientSession(PgTransport transport, QueryExecutor executor, NotificationManager notifications,
+                         PgAuthenticator authenticator, int processId, int secretKey, long sessionReadWaitMs) {
+        this.transport = transport;
+        var adapter = new PgTransportStreamAdapter(transport, sessionReadWaitMs);
+        this.in = new BufferedInputStream(adapter.getInputStream());
+        this.out = new BufferedOutputStream(adapter.getOutputStream());
+        this.executor = executor;
+        this.notifications = notifications;
+        this.copyHandler = new CopyHandler(executor.database());
+        this.authenticator = authenticator;
+        this.processId = processId;
+        this.secretKey = secretKey;
+    }
+
+    /**
+     * Creates a new client session using a socket (legacy).
      *
      * @param socket        the client socket
      * @param executor      the query executor
@@ -56,21 +104,12 @@ public final class ClientSession implements Runnable {
      */
     public ClientSession(Socket socket, QueryExecutor executor, NotificationManager notifications,
                          PgAuthenticator authenticator, int processId, int secretKey) {
-        this.socket = socket;
-        this.executor = executor;
-        this.notifications = notifications;
-        this.copyHandler = new CopyHandler(executor.database());
-        this.authenticator = authenticator;
-        this.processId = processId;
-        this.secretKey = secretKey;
+        this(new SocketPgTransportWrapper(socket), executor, notifications, authenticator, processId, secretKey);
     }
 
     @Override
     public void run() {
-        try (socket) {
-            var in = new BufferedInputStream(socket.getInputStream());
-            var out = new BufferedOutputStream(socket.getOutputStream());
-
+        try {
             // Startup phase
             if (!handleStartup(in, out)) return;
 
@@ -89,6 +128,9 @@ public final class ClientSession implements Runnable {
             LOG.debug("Client session error: {}", e.getMessage());
         } finally {
             notifications.unlistenAll(notificationListener);
+            if (transport != null) {
+                transport.close();
+            }
         }
     }
 
@@ -97,11 +139,6 @@ public final class ClientSession implements Runnable {
      */
     public void stop() {
         running = false;
-        try {
-            socket.close();
-        } catch (IOException e) {
-            // ignore
-        }
     }
 
     // ======== Startup ========
@@ -467,7 +504,7 @@ public final class ClientSession implements Runnable {
                 new BackendMessage.CopyInResponse((byte) 0, new short[0])));
 
         // Read CopyData until CopyDone or CopyFail
-        var in = new BufferedInputStream(socket.getInputStream());
+        var in = new BufferedInputStream(this.in);
         List<byte[]> dataChunks = new ArrayList<>();
         boolean success = false;
 
@@ -570,5 +607,80 @@ public final class ClientSession implements Runnable {
     private void send(OutputStream out, byte[] data) throws IOException {
         out.write(data);
         out.flush();
+    }
+
+    /**
+     * A simple PgTransport wrapper around a Socket for TCP connections.
+     *
+     * <p>Reads park in the kernel and are bounded by the socket's SO_TIMEOUT
+     * (600 s, mysql D-25 session parity): an idle client session survives an
+     * hour, a dead one is reclaimed, bounded — a timeout keeps the transport
+     * OPEN (the stream adapter retries up to its own cap), a clean peer close
+     * surfaces immediately as EOF (enforce_dpdf Phase 10: a closed peer
+     * previously left {@code open} true).
+     */
+    private static class SocketPgTransportWrapper implements PgTransport {
+        private static final long SO_TIMEOUT_MS = 600_000;
+
+        private final Socket socket;
+        private volatile boolean open = true;
+
+        SocketPgTransportWrapper(Socket socket) {
+            this.socket = socket;
+            try {
+                socket.setSoTimeout((int) SO_TIMEOUT_MS);
+            } catch (IOException ignored) {
+                // best effort — the read path below handles errors per call
+            }
+        }
+
+        @Override
+        public void send(ByteBuffer data) {
+            try {
+                var out = socket.getOutputStream();
+                byte[] bytes = new byte[data.remaining()];
+                data.get(bytes);
+                out.write(bytes);
+                out.flush();
+            } catch (IOException e) {
+                open = false;
+            }
+        }
+
+        @Override
+        public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
+            try {
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
+                var in = socket.getInputStream();
+                int n = in.read(buffer.array(), buffer.position(), buffer.remaining());
+                if (n > 0) {
+                    buffer.position(buffer.position() + n);
+                    return n;
+                }
+                // n < 0: clean peer close — true EOF, transport no longer open.
+                open = false;
+                return -1;
+            } catch (java.net.SocketTimeoutException e) {
+                // Timeout is NOT EOF: the transport stays open; the stream
+                // adapter retries up to its own cap.
+                return -1;
+            } catch (IOException e) {
+                open = false;
+                return -1;
+            }
+        }
+
+        @Override
+        public void close() {
+            open = false;
+            try {
+                socket.close();
+            } catch (IOException ignored) {}
+        }
+
+        @Override
+        public boolean isOpen() {
+            return open && !socket.isClosed();
+        }
     }
 }

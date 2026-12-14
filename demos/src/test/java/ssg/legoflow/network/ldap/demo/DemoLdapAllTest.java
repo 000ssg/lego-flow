@@ -5,9 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Runs the comprehensive LDAP demo and verifies all feature sections.
  *
- * <p>By default, uses the in-house {@code LdapServer}. To test against
- * an external OpenLDAP/Active Directory/389DS, set {@code DemoLdapAll.USE_EXTERNAL = true}
- * and configure host/port before running.</p>
+ * <p>By default, uses the in-house service-branch {@code LdapService}.
+ * To test against an external OpenLDAP/Active Directory/389DS, set
+ * {@code DemoLdapAll.USE_EXTERNAL = true} and configure host/port
+ * before running.</p>
  */
 class DemoLdapAllTest {
 

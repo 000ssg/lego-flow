@@ -14,8 +14,10 @@ package ssg.legoflow.ssh.cipher;
  *       the full packet ([pktLen][padLen][payload][padding]). Used by AES-CTR and
  *       AES-GCM ciphers.</li>
  *   <li><b>OpenSSH AEAD mode</b> (ChaCha20-Poly1305): {@code encryptPayload}/{@code
- *       decryptPayload} receive only the payload portion ([padLen][payload][padding]).
- *       The codec extracts the packet length for wire format handling.</li>
+ *       decryptPayload} receive the payload portion ([padLen][payload][padding])
+ *       and produce/consume the complete wire frame ([encPktLen(4)][encBody][tag])
+ *       — the length field is CIPHERTEXT, and {@code decryptHeaderLength}
+ *       recovers it for wire framing.</li>
  * </ul>
  *
  * @since 0.1.0
@@ -104,14 +106,30 @@ public interface SshCipher {
     }
 
     /**
-     * Encrypts ONLY the payload portion ([padLen][payload][padding]).
-     * Used by OpenSSH AEAD ciphers (ChaCha20-Poly1305) where the packet
-     * length is handled separately at the codec layer.
+     * Recovers the plaintext packet_length of an encrypted length field
+     * without consuming cipher state. Used by the transport to frame
+     * chacha20-poly1305 packets on the wire (OpenSSH 8.9
+     * {@code chachapoly_get_length}).
      *
-     * <p>Return format: [encryptedPayload][authTag]
+     * @param encLen4 the 4 wire bytes of the encrypted length field
+     * @param seq the packet sequence number of this packet
+     * @return the plaintext packet_length (body size: padLen + payload + padding)
+     */
+    default int decryptHeaderLength(byte[] encLen4, long seq) {
+        throw new UnsupportedOperationException(
+            name() + " does not encrypt its length field");
+    }
+
+    /**
+     * Encrypts the payload portion ([padLen][payload][padding]).
+     * Used by OpenSSH AEAD ciphers (ChaCha20-Poly1305) where the cipher
+     * also encrypts the 4-byte length field.
+     *
+     * <p>Return format: [encPktLen(4)][encryptedPayload][authTag] — the
+     * complete wire frame; the length field is ciphertext.
      *
      * @param payloadWithPadding the payload portion (padLen byte + payload + padding)
-     * @return encrypted payload followed by auth tag
+     * @return encrypted packet frame including encPktLen and auth tag
      */
     default byte[] encryptPayload(byte[] payloadWithPadding) {
         throw new UnsupportedOperationException(
@@ -119,16 +137,17 @@ public interface SshCipher {
     }
 
     /**
-     * Decrypts ONLY the payload portion.
-     * Used by OpenSSH AEAD ciphers (ChaCha20-Poly1305) where the packet
-     * length is handled separately at the codec layer.
+     * Decrypts the payload portion from a complete wire frame.
+     * Used by OpenSSH AEAD ciphers (ChaCha20-Poly1305).
      *
-     * <p>Input format: [encryptedPayload][authTag]
+     * <p>Input format: [encPktLen(4)][encryptedPayload][authTag] — the
+     * length field is ciphertext; it is decrypted and verified against the
+     * payload size as part of the authentication checks.
      *
-     * @param encryptedWithTag the encrypted payload and tag
+     * @param frame the complete wire frame
      * @return decrypted payload with padding ([padLen][payload][padding])
      */
-    default byte[] decryptPayload(byte[] encryptedWithTag) {
+    default byte[] decryptPayload(byte[] frame) {
         throw new UnsupportedOperationException(
             name() + " does not support payload-level decryption");
     }

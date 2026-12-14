@@ -1,6 +1,7 @@
 package ssg.legoflow.database.redis.server;
 
 import ssg.legoflow.database.redis.protocol.RespVersion;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Socket;
@@ -13,6 +14,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Tracks per-client state: selected database, RESP protocol version,
  * transaction state, pub/sub subscriptions, and client metadata.
  *
+ * <p>Transport-agnostic (enforce_dpdf Phase 11): writes go to a plain
+ * {@link OutputStream} and close goes to a {@link Closeable} — the
+ * direct-socket branch passes the socket, the DP/DF/service branch passes
+ * its transport.
+ *
  * @since 0.1.0
  */
 public final class ClientConnection {
@@ -20,8 +26,9 @@ public final class ClientConnection {
     private static final AtomicLong ID_GENERATOR = new AtomicLong(1);
 
     private final long id;
-    private final Socket socket;
     private final OutputStream output;
+    private final Closeable connection;
+    private final String address;
     private final RedisServer server;
     private volatile int selectedDb = 0;
     private volatile RespVersion respVersion = RespVersion.RESP2;
@@ -32,16 +39,36 @@ public final class ClientConnection {
     private final Set<String> patternSubscriptions = ConcurrentHashMap.newKeySet();
 
     /**
-     * Creates a new client connection.
+     * Creates a new client connection over an already-connected socket
+     * (direct-socket branch).
      *
      * @param socket the connected socket
      * @param server the owning server
      * @throws IOException if output stream cannot be obtained
      */
     public ClientConnection(Socket socket, RedisServer server) throws IOException {
+        this(socket.getOutputStream(), socket,
+                socket.getRemoteSocketAddress() != null
+                        ? socket.getRemoteSocketAddress().toString()
+                        : "unknown",
+                server);
+    }
+
+    /**
+     * Creates a new client connection over a transport's stream view
+     * (shared serve seam — the DP/DF/service branch passes its
+     * {@code PipelineRedisTransport}).
+     *
+     * @param out        the transport's output stream
+     * @param connection the closeable the connection ends in (socket or transport)
+     * @param address    the peer address (logging)
+     * @param server     the owning server
+     */
+    public ClientConnection(OutputStream out, Closeable connection, String address, RedisServer server) {
         this.id = ID_GENERATOR.getAndIncrement();
-        this.socket = socket;
-        this.output = socket.getOutputStream();
+        this.output = out;
+        this.connection = connection;
+        this.address = address;
         this.server = server;
     }
 
@@ -197,22 +224,20 @@ public final class ClientConnection {
     }
 
     /**
-     * Returns the socket address as a string.
+     * Returns the peer address as a string.
      *
      * @return address string
      */
     public String address() {
-        return socket.getRemoteSocketAddress() != null
-                ? socket.getRemoteSocketAddress().toString()
-                : "unknown";
+        return address;
     }
 
     /**
-     * Closes the client connection.
+     * Closes the client connection (socket or transport — idempotent).
      */
     public void close() {
         try {
-            socket.close();
+            connection.close();
         } catch (IOException e) {
             // ignore
         }

@@ -79,7 +79,25 @@ public sealed interface AmqpType
     record Uuid(UUID value) implements AmqpType {}
 
     /** AMQP binary data. */
-    record Binary(byte[] value) implements AmqpType {}
+    /**
+     * AMQP raw binary data.
+     *
+     * <p>Content-based equality (not the record default — that compares the
+     * array by reference): a value decoded from the wire must equal an
+     * equivalent locally-built value, and Binary keys in AmqpMap must
+     * resolve by content.
+     */
+    record Binary(byte[] value) implements AmqpType {
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Binary b && java.util.Arrays.equals(value, b.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Arrays.hashCode(value);
+        }
+    }
 
     /** AMQP UTF-8 string. */
     record AmqpString(String value) implements AmqpType {}

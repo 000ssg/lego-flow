@@ -1,6 +1,6 @@
 # web / http-proxy — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -40,6 +40,10 @@ The **http-proxy** module provides HTTP forward and reverse proxy functionality,
 - **ProxyFilter** -- request/response modification interface
 - **ProxyErrorHandler** -- 502/504/503 error responses
 
+### Cluster
+- **ClusterHealthMonitor** -- periodic backend health checks emitting `HealthEvent`s to a listener (AutoCloseable)
+- **ProxyClusterConfig** -- cluster configuration (backends, check interval) for the health monitor
+
 ## Package Structure
 
 ```
@@ -48,8 +52,10 @@ ssg.legoflow.http.proxy/
   reverse/       -- reverse proxy, load balancers, health checker, routes
   cache/         -- caching proxy, cache store, in-memory LRU
   auth/          -- proxy authentication (Basic, handler)
-  demo/          -- demo forward/reverse/caching/load-balanced proxies
+  cluster/       -- ClusterHealthMonitor, ProxyClusterConfig
 ```
+
+Demo applications (`DemoHttpProxyAll`, `SimpleForwardProxyDemo`, `ReverseProxyDemo`, `CachingProxyDemo`, `LoadBalancedProxyDemo`) live in the top-level `demos` module (`ssg.legoflow.http.proxy.demo`), not in this module.
 
 ## Dependencies
 
@@ -60,5 +66,5 @@ ssg.legoflow.http.proxy/
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **252 tests passing**
+- **237 tests passing**
 - Test classes cover: forward proxy (real HttpClient forwarding), CONNECT tunnel, access control, reverse proxy, load balancers, health checker, routes, caching, cache store, auth, demos (including DemoHttpProxyAll), headers, filters, error handling

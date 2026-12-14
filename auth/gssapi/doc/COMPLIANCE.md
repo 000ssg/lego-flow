@@ -46,5 +46,5 @@
 - Context establishment delegates to JDK `GSSContext`; not a from-scratch Kerberos implementation
 
 ## Test Coverage Summary
-- Total compliance tests: 105
+- Total module tests: 154 (8 files)
 - Key test classes: `GssOidsTest`, `GssConfigTest`, `GssContextFactoryTest`, `GssContextWrapperTest`, `SpnegoTokenHandlerTest`, `KerberosCredentialManagerTest`

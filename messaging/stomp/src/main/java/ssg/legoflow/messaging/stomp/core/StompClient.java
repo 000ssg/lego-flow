@@ -26,6 +26,9 @@ public class StompClient implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(StompClient.class);
 
+    /** Default overall budget for the CONNECT handshake. */
+    public static final long DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+
     private final StompFrameCodec codec;
     private final StompSession session;
     private final HeartbeatMonitor heartbeatMonitor = new HeartbeatMonitor();
@@ -62,6 +65,23 @@ public class StompClient implements AutoCloseable {
      */
     public StompFrame connect(String host, String login, String passcode,
                               int heartbeatSend, int heartbeatRecv) {
+        return connect(host, login, passcode, heartbeatSend, heartbeatRecv,
+                DEFAULT_CONNECT_TIMEOUT_MS);
+    }
+
+    /**
+     * Connects to the STOMP broker with an overall handshake budget.
+     *
+     * <p>The wait for the CONNECTED (or ERROR) frame is bounded: a broker that
+     * never responds within {@code connectTimeoutMs} fails the connect with
+     * {@link StompProtocolException} instead of blocking the caller forever.
+     *
+     * @param connectTimeoutMs overall budget for the handshake response
+     * @return the CONNECTED frame from the broker
+     * @throws StompProtocolException if the handshake fails or times out
+     */
+    public StompFrame connect(String host, String login, String passcode,
+                              int heartbeatSend, int heartbeatRecv, long connectTimeoutMs) {
         var headers = new StompHeaders();
         headers.put(StompHeaders.ACCEPT_VERSION, "1.0,1.1,1.2");
         headers.put(StompHeaders.HOST, host != null ? host : "/");
@@ -75,8 +95,22 @@ public class StompClient implements AutoCloseable {
         codec.send(new StompFrame(StompCommand.STOMP, headers));
         session.setState(StompSession.State.CONNECTING);
 
-        // Wait for CONNECTED
-        StompFrame response = codec.receive();
+        // Wait for CONNECTED — bounded, so a silent or dead broker cannot
+        // pin the caller (an unbounded wait hung a full-repo test run).
+        StompFrame response;
+        try {
+            response = codec.receiveBy(System.currentTimeMillis() + connectTimeoutMs);
+        } catch (StompProtocolException e) {
+            session.setState(StompSession.State.DISCONNECTED);
+            codec.getTransport().close();
+            throw e;
+        }
+        if (response == null) {
+            // Transport closed during the handshake — the broker ended the
+            // connection before replying.
+            session.setState(StompSession.State.DISCONNECTED);
+            throw new StompProtocolException("Connection closed by broker during handshake");
+        }
         if (response.command() == StompCommand.ERROR) {
             session.setState(StompSession.State.DISCONNECTED);
             throw new StompProtocolException("Connection refused: " + response.bodyAsText());

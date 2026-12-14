@@ -20,18 +20,18 @@ Reusable terminal emulation framework for Java. Provides implementations for VT5
 ## Architecture
 
 ```
-Terminal (interface)
-├── AbstractTerminal — escape parser, control chars, CSI routing, events
-│   ├── VT100Terminal — full VT100 + DEC private modes + SGR
-│   │   ├── VT200Terminal — video reverse
-│   │   │   └── VT400Terminal — 2-window, extended SGR
-│   │   │       └── VT500Terminal — DEC charsets
-│   │   └── ANSITerminal — ANSI X3.64 (no DEC private)
-│   │       └── XTERMTerminal — 256/true color, mouse, sync
-│   └── VT52Terminal — independent, ESC+letter commands
-├── TN3270Terminal — IBM 3270 field-structured screen, 3270 data stream
-├── TN5250Terminal — IBM 5250 field-structured screen, 5250 field attrs
-└── TerminalFactory — registry-based creation by type string
+- Terminal (interface)
+    - AbstractTerminal — escape parser, control chars, CSI routing, events
+    - VT100Terminal — full VT100 + DEC private modes + SGR
+        - VT200Terminal — video reverse
+            - VT400Terminal — 2-window, extended SGR
+                - VT500Terminal — DEC charsets
+        - ANSITerminal — ANSI X3.64 (no DEC private)
+            - XTERMTerminal — 256/true color, mouse, sync
+    - VT52Terminal — independent, ESC+letter commands
+    - TN3270Terminal — IBM 3270 field-structured screen, 3270 data stream
+    - TN5250Terminal — IBM 5250 field-structured screen, 5250 field attrs
+    - TerminalFactory — registry-based creation by type string
 ```
 
 ## Inheritance Hierarchy

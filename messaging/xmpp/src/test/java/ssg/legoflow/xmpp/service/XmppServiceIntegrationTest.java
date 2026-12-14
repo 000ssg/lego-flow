@@ -3,6 +3,7 @@ package ssg.legoflow.xmpp.service;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import ssg.legoflow.service.DefaultServiceContext;
 import ssg.legoflow.service.manager.SelectableChannelManager;
 import ssg.legoflow.service.user.ServiceUser;
@@ -31,7 +32,13 @@ import static org.assertj.core.api.Assertions.*;
  * sends a chat message that the server core decodes through the pipeline; the client
  * transport then receives a reply stanza (injected via {@code onRead}, exactly as the
  * selector thread would deliver server bytes) and dispatches it to the message listener.
+ *
+ * <p>Load-tolerance scale (D-31/D-38): the E2E connect detector and the
+ * positive-path receive latches run the 30 s scale (whole-JVM stall
+ * regime under full-graph --parallel CI load); the class backstop
+ * outlasts a single stall regime.
  */
+@Timeout(90)
 class XmppServiceIntegrationTest {
 
     private SelectableChannelManager manager;
@@ -65,7 +72,11 @@ class XmppServiceIntegrationTest {
             Thread.sleep(100);
         }
 
-        var client = XmppClientService.builder("localhost", port).build();
+        // D-38 30 s policy scale: the 10 s builder default connect
+        // detector is below scale under full-graph --parallel CI load.
+        var client = XmppClientService.builder("localhost", port)
+                .timeoutMs(30_000)
+                .build();
         client.connect(ctx);
         assertThat(client.getClient()).as("client should be connected").isNotNull();
         assertThat(client.getClient().isConnected()).isTrue();
@@ -93,7 +104,8 @@ class XmppServiceIntegrationTest {
         client.getClient().login("user", "pass").join();
         client.getClient().sendMessage(new JID("bob", "test.example", null), "hello-tcp");
 
-        assertThat(serverLatch.await(5, TimeUnit.SECONDS))
+        // D-38: positive-path receive latch on the 30 s policy scale.
+        assertThat(serverLatch.await(30, TimeUnit.SECONDS))
                 .as("server should receive the stanza over TCP").isTrue();
         assertThat(((MessageStanza) serverMsg.get()).body()).isEqualTo("hello-tcp");
 
@@ -104,7 +116,8 @@ class XmppServiceIntegrationTest {
         var replyXml = new XmppCodec().encodeStanza(reply);
         client.getTransport().onRead(client.getDataChannel(), replyXml);
 
-        assertThat(clientLatch.await(5, TimeUnit.SECONDS))
+        // D-38: positive-path receive latch on the 30 s policy scale.
+        assertThat(clientLatch.await(30, TimeUnit.SECONDS))
                 .as("client should dispatch the reply stanza").isTrue();
         assertThat(clientMsg.get().body()).isEqualTo("pong-tcp");
 
@@ -140,7 +153,10 @@ class XmppServiceIntegrationTest {
         // Create multiple clients and connect them with small delays to avoid race conditions
         var clients = new XmppClientService[3];
         for (int i = 0; i < 3; i++) {
-            clients[i] = XmppClientService.builder("localhost", port).build();
+            // D-38 30 s policy scale (connect detector).
+            clients[i] = XmppClientService.builder("localhost", port)
+                    .timeoutMs(30_000)
+                    .build();
             try {
                 clients[i].connect(ctx);
             } catch (RuntimeException e) {

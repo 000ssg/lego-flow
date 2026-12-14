@@ -51,6 +51,3 @@ sequenceDiagram
 - **Parser is not thread-safe** — single-threaded usage assumed
 - **No buffering on send** — `send()` writes immediately via the writer callback
 
----
-
-**Last Updated**: 2026-08-17

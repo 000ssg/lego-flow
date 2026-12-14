@@ -5,10 +5,16 @@ import org.slf4j.LoggerFactory;
 import ssg.legoflow.database.postgresql.auth.Md5Auth;
 import ssg.legoflow.database.postgresql.auth.ScramSha256;
 import ssg.legoflow.database.postgresql.protocol.*;
+import ssg.legoflow.database.postgresql.transport.PgTransport;
+import ssg.legoflow.database.postgresql.transport.PgTransportStreamAdapter;
 import java.io.*;
+import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+
 /**
  * Manages the connection lifecycle and authentication negotiation with a PostgreSQL server.
  *
@@ -18,24 +24,47 @@ public final class PgConnection implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(PgConnection.class);
 
-    private final Socket socket;
-    private final BufferedInputStream in;
-    private final BufferedOutputStream out;
+    private final PgTransport transport;
+    private final InputStream in;
+    private final OutputStream out;
     private final Map<String, String> serverParameters = new LinkedHashMap<>();
     private int processId;
     private int secretKey;
     private TransactionStatus transactionStatus;
 
     /**
-     * Creates a new connection (already connected socket).
+     * Creates a new connection using a transport (default 60 s read-wait cap).
+     *
+     * @param transport the transport to use
+     * @throws IOException if an I/O error occurs
+     */
+    public PgConnection(PgTransport transport) throws IOException {
+        this(transport, PgTransportStreamAdapter.DEFAULT_MAX_READ_WAIT_MS);
+    }
+
+    /**
+     * Creates a new connection using a transport with a custom read-wait cap
+     * (the service branch passes its configurable per-read budget).
+     *
+     * @param transport     the transport to use
+     * @param maxReadWaitMs cap on a single stream read's wait for the next byte
+     * @throws IOException if an I/O error occurs
+     */
+    public PgConnection(PgTransport transport, long maxReadWaitMs) throws IOException {
+        this.transport = transport;
+        var adapter = new PgTransportStreamAdapter(transport, maxReadWaitMs);
+        this.in = new BufferedInputStream(adapter.getInputStream());
+        this.out = new BufferedOutputStream(adapter.getOutputStream());
+    }
+
+    /**
+     * Creates a new connection using a socket (legacy).
      *
      * @param socket the connected socket
      * @throws IOException if an I/O error occurs
      */
     PgConnection(Socket socket) throws IOException {
-        this.socket = socket;
-        this.in = new BufferedInputStream(socket.getInputStream());
-        this.out = new BufferedOutputStream(socket.getOutputStream());
+        this(new SocketChannelPgTransportWrapper(socket));
     }
 
     /**
@@ -64,7 +93,7 @@ public final class PgConnection implements AutoCloseable {
      * @param password the password (may be null for trust auth)
      * @throws IOException if the connection or authentication fails
      */
-    void startup(String username, String database, String password) throws IOException {
+    public void startup(String username, String database, String password) throws IOException {
         // Send StartupMessage
         Map<String, String> params = new LinkedHashMap<>();
         params.put("user", username);
@@ -203,7 +232,7 @@ public final class PgConnection implements AutoCloseable {
      * @return true if connected
      */
     public boolean isConnected() {
-        return !socket.isClosed();
+        return transport != null && transport.isOpen();
     }
 
     @Override
@@ -213,6 +242,83 @@ public final class PgConnection implements AutoCloseable {
         } catch (IOException e) {
             // ignore
         }
-        socket.close();
+        if (transport != null) {
+            transport.close();
+        }
+    }
+
+    /**
+     * A simple PgTransport wrapper around a Socket for TCP connections.
+     *
+     * <p>Reads park in the kernel and are bounded by the socket's SO_TIMEOUT
+     * (60 s, mysql D-25 parity): a silent peer surfaces as a timeout — the
+     * transport stays OPEN and the stream adapter retries up to its own cap
+     * — while a clean peer close surfaces immediately as EOF (enforce_dpdf
+     * Phase 10: a closed peer previously left {@code open} true, which the
+     * fixed adapter would have surfaced as a timeout instead of EOF).
+     */
+    private static class SocketChannelPgTransportWrapper implements PgTransport {
+        private static final long SO_TIMEOUT_MS = 60_000;
+
+        private final Socket socket;
+        private volatile boolean open = true;
+
+        SocketChannelPgTransportWrapper(Socket socket) {
+            this.socket = socket;
+            try {
+                socket.setSoTimeout((int) SO_TIMEOUT_MS);
+            } catch (IOException ignored) {
+                // best effort — the read path below handles errors per call
+            }
+        }
+
+        @Override
+        public void send(ByteBuffer data) {
+            try {
+                var out = socket.getOutputStream();
+                byte[] bytes = new byte[data.remaining()];
+                data.get(bytes);
+                out.write(bytes);
+                out.flush();
+            } catch (IOException e) {
+                open = false;
+            }
+        }
+
+        @Override
+        public int receiveWithTimeout(ByteBuffer buffer, long timeout, java.util.concurrent.TimeUnit unit) {
+            try {
+                // Parks in the kernel until data, EOF, or SO_TIMEOUT_MS.
+                var in = socket.getInputStream();
+                int n = in.read(buffer.array(), buffer.position(), buffer.remaining());
+                if (n > 0) {
+                    buffer.position(buffer.position() + n);
+                    return n;
+                }
+                // n < 0: clean peer close — true EOF, transport no longer open.
+                open = false;
+                return -1;
+            } catch (java.net.SocketTimeoutException e) {
+                // Timeout is NOT EOF: the transport stays open; the stream
+                // adapter retries up to its own cap.
+                return -1;
+            } catch (IOException e) {
+                open = false;
+                return -1;
+            }
+        }
+
+        @Override
+        public void close() {
+            open = false;
+            try {
+                socket.close();
+            } catch (IOException ignored) {}
+        }
+
+        @Override
+        public boolean isOpen() {
+            return open && !socket.isClosed();
+        }
     }
 }

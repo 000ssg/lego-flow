@@ -6,12 +6,13 @@ HTTP authentication, authorization, OAuth 2.0, OpenID Connect, and SSO module fo
 
 | Module | Description | Tests |
 |--------|-------------|-------|
-| `core` | Authentication framework, sessions, JWT | 132 |
+| `core` | Authentication framework, sessions, JWT | 134 |
 | `basic-digest` | HTTP Basic (RFC 7617) and Digest (RFC 7616) | 87 |
 | `oauth` | OAuth 2.0, Bearer tokens, PKCE, OIDC, JWK Set, providers | 205 |
 | `sso` | SSO federation, reverse proxy SSO, SAML 2.0 | 151 |
+| `spnego` | HTTP Negotiate (SPNEGO, RFC 4559) | 70 |
 
-**Total: 575 tests**
+**Total: 647 tests**
 
 ## Features
 
@@ -44,7 +45,7 @@ var basicScheme = new BasicAuthScheme();
 
 // JWT
 var jwt = JwtTokenProvider.hmac256("your-32-byte-secret-key-here!!!", "issuer", Duration.ofHours(1));
-String token = jwt.generateToken("alice");
+String token = jwt.generateToken("alice", Map.of());
 
 // OAuth 2.0 Client
 var config = OAuth2Config.builder()
@@ -63,13 +64,13 @@ var googleConfig = GoogleOAuth.INSTANCE.buildConfig("client-id", "secret", "http
 ## Build
 
 ```bash
-mvn compile -pl http-auth/core,http-auth/basic-digest,http-auth/oauth,http-auth/sso -am
-mvn test -pl http-auth/core,http-auth/basic-digest,http-auth/oauth,http-auth/sso -am
+mvn compile -pl http-auth/core,http-auth/basic-digest,http-auth/oauth,http-auth/sso,http-auth/spnego -am
+mvn test -pl http-auth/core,http-auth/basic-digest,http-auth/oauth,http-auth/sso,http-auth/spnego -am
 ```
 
 ## Version
 
-- JDK: 24
+- JDK: 25
 - Version: 0.1.0-SNAPSHOT
 
 ## Documentation

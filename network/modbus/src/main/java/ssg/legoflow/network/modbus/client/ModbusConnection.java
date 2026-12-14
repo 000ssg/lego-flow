@@ -10,16 +10,27 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Low-level Modbus TCP connection for sending/receiving frames.
  *
+ * <p>Stream-based by construction (enforce_dpdf Phase 7): the frame
+ * codec reads and writes {@code java.io} streams, and this class only
+ * owns the byte source. The socket branch passes a {@link Socket}
+ * (bounded connect); the DP/DF/service branch passes the service
+ * module's {@code ByteTransportStreamAdapter} streams over a
+ * manager-driven channel — the same seam the socket branch uses,
+ * only the byte source differs.
+ *
  * @since 0.1.0
  */
 public final class ModbusConnection implements AutoCloseable {
 
-    private static final int CONNECT_TIMEOUT_MS = 5_000;
+    /** Bounded connect budget for the socket entry point. */
+    public static final int CONNECT_TIMEOUT_MS = 5_000;
 
     private final Socket socket;
+    private final AutoCloseable closeable;
     private final InputStream in;
     private final OutputStream out;
     private final AtomicInteger transactionCounter = new AtomicInteger(0);
+    private volatile boolean closed;
 
     /**
      * Creates a connection to the given host and port.
@@ -29,10 +40,28 @@ public final class ModbusConnection implements AutoCloseable {
      * @throws IOException if connection fails
      */
     public ModbusConnection(String host, int port) throws IOException {
-        this.socket = new Socket();
-        this.socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+        var socket = new Socket();
+        socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+        this.socket = socket;
+        this.closeable = socket;
         this.in = socket.getInputStream();
         this.out = socket.getOutputStream();
+    }
+
+    /**
+     * Creates a connection over existing streams (the shared seam both
+     * transport branches use).
+     *
+     * @param in        the inbound stream (server responses)
+     * @param out       the outbound stream (client requests)
+     * @param closeable the resource to release on {@link #close()}
+     *                  (the socket, or the stream-adapter view)
+     */
+    public ModbusConnection(InputStream in, OutputStream out, AutoCloseable closeable) {
+        this.socket = null;
+        this.in = in;
+        this.out = out;
+        this.closeable = closeable;
     }
 
     /**
@@ -69,11 +98,21 @@ public final class ModbusConnection implements AutoCloseable {
      * @return true if connected
      */
     public boolean isConnected() {
-        return !socket.isClosed() && socket.isConnected();
+        if (closed) {
+            return false;
+        }
+        return socket == null || (!socket.isClosed() && socket.isConnected());
     }
 
     @Override
     public void close() throws IOException {
-        socket.close();
+        closed = true;
+        try {
+            closeable.close();
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Error closing Modbus connection", e);
+        }
     }
 }

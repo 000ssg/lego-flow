@@ -36,6 +36,3 @@ window (1 or 2). Reset defaults to window 1.
 | 82–89 | Extended foreground colors |
 | 92–99 | Extended background colors |
 
----
-
-**Last Updated**: 2026-08-17

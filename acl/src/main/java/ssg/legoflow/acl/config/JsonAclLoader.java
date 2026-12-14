@@ -38,77 +38,71 @@ public final class JsonAclLoader {
         return load(path.toFile());
     }
 
-    /** Parse a JSON object into an AclDomain. Uses a simple manual parser to avoid external deps. */
+    /**
+     * Parse a JSON object into an AclDomain. Uses a simple manual parser to avoid
+     * external deps; the object shape is the one documented above — a nested object
+     * for the domain section and arrays of objects for roles/groups/acls/users.
+     * Only the domain section is required; the other sections are optional.
+     */
     static AclDomain parseJson(String json) {
         var obj = parseObject(json.trim());
-        var domainObj = (List) obj.get("domain");
+        if (obj.get("domain") == null) throw new IllegalArgumentException("Missing required section: domain");
+        var domainObj = (Map<?, ?>) obj.get("domain");
         var builder = new AclDomainBuilder();
-        builder.name((String) domainObj.get(0));
-        var ds = (List) domainObj.get(1);
-        for (var d : ds) {
-            var kv = (List) d;
-            String k = (String) kv.get(0);
-            Object v = kv.get(1);
-            if ("keySize".equals(k)) builder.keySize((int) v);
-            else if ("validityYears".equals(k)) builder.validityYears((long) v);
-            else if ("withCerts".equals(k) && (boolean) v) builder.withCerts();
+        builder.name((String) domainObj.get("name"));
+        for (var e : domainObj.entrySet()) {
+            String k = (String) e.getKey();
+            Object v = e.getValue();
+            if ("keySize".equals(k)) builder.keySize(((Number) v).intValue());
+            else if ("validityYears".equals(k)) builder.validityYears(((Number) v).longValue());
+            else if ("withCerts".equals(k) && Boolean.TRUE.equals(v)) builder.withCerts();
         }
 
         // Roles
-        for (var r : (List) obj.get("roles")) {
-            var rn = (List) r;
-            String name = (String) rn.get(0);
-            var permsList = (List) rn.get(1);
-            var perms = listToSet(permsList);
-            builder.role(name, perms.isEmpty() ? null : perms);
+        var roles = (List<?>) obj.get("roles");
+        if (roles != null) {
+            for (var r : roles) {
+                var rn = (Map<?, ?>) r;
+                var perms = listToSet((List<?>) rn.get("permissions"));
+                builder.role((String) rn.get("name"), perms.isEmpty() ? null : perms);
+            }
         }
 
         // Groups
-        for (var g : (List) obj.get("groups")) {
-            var gn = (List) g;
-            String name = (String) gn.get(0);
-            var roles = listToSet((List) gn.get(1));
-            var members = listToSet((List) gn.get(2));
-            builder.group(name, roles, members, null);
+        var groups = (List<?>) obj.get("groups");
+        if (groups != null) {
+            for (var g : groups) {
+                var gn = (Map<?, ?>) g;
+                builder.group((String) gn.get("name"), listToSet((List<?>) gn.get("roles")),
+                        listToSet((List<?>) gn.get("members")), null);
+            }
         }
 
         // ACLs
-        for (var a : (List) obj.get("acls")) {
-            var an = (List) a;
-            String name = (String) an.get(0);
-            var props = (List) an.get(1);
-            String uri = null, desc = null, control = "ALLOW", level = "READ";
-            var aRoles = new ArrayList<String>();
-            for (var p : props) {
-                var kv = (List) p;
-                switch ((String) kv.get(0)) {
-                    case "uri" -> uri = (String) kv.get(1);
-                    case "description" -> desc = (String) kv.get(1);
-                    case "control" -> control = (String) kv.get(1);
-                    case "accessLevel" -> level = (String) kv.get(1);
-                    case "roles" -> aRoles.addAll((List) kv.get(1));
-                }
+        var acls = (List<?>) obj.get("acls");
+        if (acls != null) {
+            for (var a : acls) {
+                var an = (Map<?, ?>) a;
+                var controlVal = (String) an.get("control");
+                var levelVal = (String) an.get("accessLevel");
+                var control = AclRule.Control.valueOf(controlVal != null ? controlVal : "ALLOW");
+                var level = AclRule.AccessLevel.valueOf(levelVal != null ? levelVal : "READ");
+                var aRoles = listToSet((List<?>) an.get("roles"));
+                if (aRoles.isEmpty())
+                    builder.acl((String) an.get("name"), (String) an.get("uri"), (String) an.get("description"), control, level);
+                else
+                    builder.acl((String) an.get("name"), (String) an.get("uri"), (String) an.get("description"), control, level, aRoles);
             }
-            builder.acl(name, uri, desc, AclRule.Control.valueOf(control), AclRule.AccessLevel.valueOf(level), Set.copyOf(aRoles));
         }
 
         // Users
-        for (var u : (List) obj.get("users")) {
-            var un = (List) u;
-            String username = (String) un.get(0);
-            var props = (List) un.get(1);
-            String password = null;
-            var roles = new ArrayList<String>();
-            var groups = new ArrayList<String>();
-            for (var p : props) {
-                var kv = (List) p;
-                switch ((String) kv.get(0)) {
-                    case "password" -> password = (String) kv.get(1);
-                    case "roles" -> roles.addAll((List) kv.get(1));
-                    case "groups" -> groups.addAll((List) kv.get(1));
-                }
+        var users = (List<?>) obj.get("users");
+        if (users != null) {
+            for (var u : users) {
+                var un = (Map<?, ?>) u;
+                builder.user((String) un.get("username"), (String) un.get("password"),
+                        listToSet((List<?>) un.get("roles")), listToSet((List<?>) un.get("groups")), null);
             }
-            builder.user(username, password, Set.copyOf(roles), Set.copyOf(groups), null);
         }
 
         return builder.build();
@@ -163,13 +157,28 @@ public final class JsonAclLoader {
         }
     }
 
+    /**
+     * Split on top-level commas. String contents are tracked so a comma, bracket or
+     * brace inside a "quoted" value never splits the token or moves the depth.
+     */
     private static List<String> tokenize(String s) {
         var tokens = new ArrayList<String>();
         int depth = 0;
+        boolean inString = false;
         var current = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '[' || c == '{') { depth++; current.append(c); }
+            if (inString) {
+                current.append(c);
+                if (c == '\\' && i + 1 < s.length()) {
+                    current.append(s.charAt(++i));
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else if (c == '"') {
+                inString = true;
+                current.append(c);
+            } else if (c == '[' || c == '{') { depth++; current.append(c); }
             else if (c == ']' || c == '}') { depth--; current.append(c); }
             else if (c == ',' && depth == 0) {
                 tokens.add(current.toString());
@@ -181,6 +190,7 @@ public final class JsonAclLoader {
     }
 
     private static Set<String> listToSet(List<?> list) {
+        if (list == null) return Set.of();
         return list.stream().map(Object::toString).collect(java.util.stream.Collectors.toSet());
     }
 }

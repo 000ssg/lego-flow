@@ -135,7 +135,7 @@ The NIO layer (`SelectableChannelManager`) is inherently async — the selector 
 - No flow control between services in a composed chain
 
 ## Test Coverage Summary
-- Total compliance tests: 194 (per CLAUDE.md)
+- Total module tests: 457 (53 files)
 - Key unit test classes: `ServiceTest`, `AsyncServiceTest`, `ServiceContextTest`, `ScopeTest`, `AccessControlTest`, `ServicesManagerTest`, `SelectableChannelManagerTest`, `ServicePipelineTest`, `ServiceBuilderTest`, `ServiceComposerTest`, `UdpDataChannelTest`, `MulticastDataChannelTest`, `UdpChannelManagerTest`, `PassThroughConnectionTest`, `BufferUtilsTest`
 - Key demo test classes: `EchoServiceDemoTest`, `CounterServiceDemoTest`, `AsyncEchoDemoTest`, `AccessControlDemoTest`, `PipelineDemoTest`, `AsyncPipelineDemoTest`, `LambdaServiceDemoTest`, `ComposerDemoTest`, `ServiceLifecycleDemoTest`, `MultiServiceManagerDemoTest`, `ScopePropagationDemoTest`, `ChannelManagerDemoTest`, `UdpEchoDemoTest`, `UdpMulticastDemoTest`
 - All service lifecycle transitions verified (connect, disconnect, state changes)

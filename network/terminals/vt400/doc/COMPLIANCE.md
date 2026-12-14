@@ -114,6 +114,3 @@ do not because:
 3. Adding per-window cursor state would add complexity without protocol
    support for per-window save/restore sequences
 
----
-
-**Last Updated**: 2026-08-18

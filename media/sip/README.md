@@ -3,8 +3,8 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-163-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-227-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 SIP protocol module for the Lego Flow framework, providing VoIP signaling with transaction layer, registration, dialog management, and dual transport (UDP + TCP).
@@ -48,9 +48,11 @@ graph TD
 ```java
 var ua = new SipUserAgent("sip:alice@example.com", "sip:alice@192.168.1.1:5060");
 ua.setLocalSdp(myCapabilities);
-SipResponse response = ua.invite("sip:bob@example.com");
+SipRequest invite = ua.createInvite("sip:bob@example.com");
+// send via transport; on 200 OK:
+ua.processResponse(response);   // confirms the dialog, parses the SDP answer
 // ... call in progress ...
-ua.bye(dialog);
+SipRequest bye = ua.createBye(dialog);
 ```
 
 ### Receive a call (UAS)
@@ -58,16 +60,19 @@ ua.bye(dialog);
 ```java
 var ua = new SipUserAgent("sip:bob@example.com", "sip:bob@192.168.1.2:5060");
 ua.setLocalSdp(myCapabilities);
-ua.setInviteHandler(request -> {
-    return ua.accept(request); // 200 OK with SDP answer
-});
+// on incoming INVITE:
+SipResponse ok = ua.handleRequest(request); // 100/180, then 200 OK with SDP answer
 ```
 
 ### Register with a registrar
 
 ```java
-var registrar = new SipRegistrar();
-registrar.register("sip:alice@example.com", "sip:alice@192.168.1.1:5060", 3600);
+var registrar = new SipRegistrar("example.com");
+var regClient = new SipRegistrationClient(
+    "sip:registrar.example.com:5060", "sip:alice@example.com", "sip:alice@192.168.1.1:5060");
+SipRequest register = regClient.register(3600);
+// send via transport; registrar side:
+SipResponse response = registrar.handleRegister(register);
 var bindings = registrar.lookup("sip:alice@example.com");
 ```
 
@@ -88,14 +93,14 @@ switch (message) {
 ## Package Structure
 
 ```
-ssg.legoflow.media.sip/
-├── protocol/          — Codec, request/response, method/status enums, SIP URI parser
-├── header/            — Typed header records: Via, CSeq, Address, generic SipHeaders
-├── transaction/       — Client/server transaction state machines per RFC 3261
-├── registration/      — Registrar (server-side bindings), registration client
-├── dialog/            — Dialog state management, route set
-├── transport/         — UDP and TCP transport implementations
-└── agent/             — SipUserAgent coordinating transport + transactions + dialogs
+- ssg.legoflow.media.sip/
+    - protocol/ — Codec, request/response, method/status enums, SIP URI parser
+    - header/ — Typed header records: Via, CSeq, Address, generic SipHeaders
+    - transaction/ — Client/server transaction state machines per RFC 3261
+    - registration/ — Registrar (server-side bindings), registration client
+    - dialog/ — Dialog state management, route set
+    - transport/ — UDP, TCP, and in-memory transport implementations
+    - agent/ — SipUserAgent coordinating transport + transactions + dialogs
 ```
 
 ## Dependencies

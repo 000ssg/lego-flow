@@ -22,6 +22,19 @@ public record BindResponse(
     /** APPLICATION tag number for BindResponse. */
     public static final int TAG = 1;
 
+    // Content-based equality (record default compares byte[] by reference)
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof BindResponse e
+                && java.util.Objects.equals(result, e.result)
+                && java.util.Arrays.equals(serverSaslCreds, e.serverSaslCreds);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(result, java.util.Arrays.hashCode(serverSaslCreds));
+    }
+
     @Override
     public int tagNumber() {
         return TAG;

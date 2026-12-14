@@ -6,6 +6,9 @@ import ssg.legoflow.database.redis.protocol.RespCodec;
 import ssg.legoflow.database.redis.protocol.RespParser;
 import ssg.legoflow.database.redis.protocol.RespType;
 import ssg.legoflow.database.redis.server.impl.*;
+import ssg.legoflow.database.redis.transport.RedisTransport;
+import ssg.legoflow.database.redis.transport.RedisTransportStreamAdapter;
+import ssg.legoflow.database.redis.transport.SocketRedisTransport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.IOException;
@@ -127,7 +130,7 @@ public final class RedisServer implements AutoCloseable {
             while (running.get()) {
                 try {
                     Socket clientSocket = serverSocket.accept();
-                    executor.submit(() -> handleClient(clientSocket));
+                    handleClient(clientSocket); // the seam spawns the session thread
                 } catch (IOException e) {
                     if (running.get()) {
                         LOG.error("Error accepting connection", e);
@@ -138,15 +141,62 @@ public final class RedisServer implements AutoCloseable {
     }
 
     private void handleClient(Socket socket) {
+        // Direct-socket branch: wrap the accepted socket in the bounded
+        // session transport (600 s read bound — before Phase 11 the session
+        // read was unbounded) and run the shared serve seam (which spawns
+        // the session's own virtual thread).
+        handleConnection(new SocketRedisTransport(socket, SocketRedisTransport.SESSION_SO_TIMEOUT_MS));
+    }
+
+    /**
+     * Shared serve seam (enforce_dpdf Phase 11): runs one client session on a
+     * transport — builds the {@link ClientConnection}, tracks it in the
+     * server's client set, and runs the command loop over the transport's
+     * bounded stream view (600 s read cap = socket-branch session parity).
+     *
+     * <p>Branch-neutral threading (the pg/mysql seam shape): the session runs
+     * on a virtual thread the seam itself spawns, so the direct-socket branch
+     * (accept loop) and the DP/DF/service branch (channel manager's selector
+     * thread) both return immediately. A closed transport ends the loop (the
+     * loop gate is the transport, not the server's started state — the
+     * service branch's shared core is never "started").
+     *
+     * @param transport the open client transport (socket or pipeline)
+     */
+    public void handleConnection(RedisTransport transport) {
+        handleConnection(transport, SocketRedisTransport.SESSION_SO_TIMEOUT_MS);
+    }
+
+    /**
+     * Shared serve seam with a configurable stream-view read-wait cap (the
+     * service branch's {@code sessionReadWait} — defaults to the socket
+     * branch's 600 s session parity).
+     *
+     * @param transport         the open client transport (socket or pipeline)
+     * @param sessionReadWaitMs cap on a single read's wait for the next byte
+     */
+    public void handleConnection(RedisTransport transport, long sessionReadWaitMs) {
+        // Fire-and-forget named virtual thread (the pg seam shape): the
+        // session ends when the transport closes — server.close() closes
+        // every tracked ClientConnection (→ transport close → EOF), the
+        // service handler's stopAll() closes the rings.
+        Thread.ofVirtual().name("redis-client-" + System.identityHashCode(transport)).start(
+                () -> runSession(transport, sessionReadWaitMs));
+    }
+
+    /** The session loop (runs on its own virtual thread). */
+    private void runSession(RedisTransport transport, long sessionReadWaitMs) {
+        var adapter = new RedisTransportStreamAdapter(transport, sessionReadWaitMs);
         ClientConnection client = null;
         try {
-            client = new ClientConnection(socket, this);
+            client = new ClientConnection(adapter.getOutputStream(), transport::close,
+                    Integer.toHexString(System.identityHashCode(transport)), this);
             clients.add(client);
             LOG.debug("Client connected: {}", client.address());
 
-            RespParser parser = new RespParser(socket.getInputStream());
+            RespParser parser = new RespParser(adapter.getInputStream());
 
-            while (running.get() && !socket.isClosed()) {
+            while (transport.isOpen()) {
                 RespType message = parser.parse();
                 if (message == null) break; // EOF
 

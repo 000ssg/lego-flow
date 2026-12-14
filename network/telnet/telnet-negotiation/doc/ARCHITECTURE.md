@@ -36,6 +36,3 @@ Each option handler (TTYPE, NAWS, Speed) follows a builder pattern:
 - **Per-handler isolation** — each handler type (TTYPE, NAWS, Speed) is independent
 - **Builder callbacks** — handlers use builders with callback setters for extensibility
 
----
-
-**Last Updated**: 2026-08-17

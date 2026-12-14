@@ -1,7 +1,7 @@
 
 # network / cluster / discovery — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -82,9 +82,26 @@ ssg.legoflow.network.cluster.dns/
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **102 tests passing**
+- **130 tests** (12 files)
 - Integration test (`DnsSdDiscoveryIntegrationTest`) validates end-to-end discovery flow
 - Packet codec tests validate RFC 1035 compliance
+- **Unicast wire-path suite** (`MdnsUnicastWireCoverageTest`, Linux-gated
+  via `@EnabledOnOs(OS.LINUX)`): drives the live UDP receive paths of
+  querier/responder/browser/discovery by sending UNICAST datagrams to
+  127.0.0.1:5353 — production sockets bind 0.0.0.0:5353, which receives
+  unicast on any local IP, while true multicast loopback is unreliable on
+  the loopback interface (why the old two-node tests are `@Disabled`).
+  Kernel probes (JDK 25, container): a single wildcard-bound socket
+  receives 20/20 unicast datagrams; with two sockets the LATEST-bound
+  receives all (the discovery test relies on that order: the browser's
+  querier binds after the responder). The macOS dev machine has Chrome +
+  mDNSResponder holding sockets on *:5353, so the suite is Linux-gated —
+  the CI platform, where the coverage gate runs.
+- Value-object + socket-failure-branch suite
+  (`DnsSdValueObjectsCoverageTest`, platform-agnostic): validation
+  branches, object contracts, and the socket-creation failure paths via
+  a non-local bind address (192.0.2.1 — `setInterface + joinGroup`
+  throws deterministically on both platforms)
 
 ## Dependencies
 

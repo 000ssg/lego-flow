@@ -34,18 +34,18 @@ import java.util.function.Consumer;
  * <pre>{@code
  * var ua = new SipUserAgent("sip:alice@example.com", "sip:alice@192.168.1.1:5060");
  * ua.setLocalSdp(myCapabilities);
- * SipResponse response = ua.invite("sip:bob@example.com");
+ * SipRequest invite = ua.createInvite("sip:bob@example.com");
+ * // send the INVITE via the transport, then feed the peer's response back:
+ * ua.processResponse(response); // 200 OK completes the client transaction
  * // ... call in progress ...
- * ua.bye(dialog);
+ * SipRequest bye = ua.createBye(dialog);
  * }</pre>
  *
  * <p>Usage (UAS - receiving a call):
  * <pre>{@code
  * var ua = new SipUserAgent("sip:bob@example.com", "sip:bob@192.168.1.2:5060");
  * ua.setLocalSdp(myCapabilities);
- * ua.setInviteHandler(request -> {
- *     return ua.accept(request); // 200 OK with SDP answer
- * });
+ * SipResponse response = ua.handleRequest(request); // 100/180/200 OK with SDP answer
  * }</pre>
  *
  * @since 0.1.0

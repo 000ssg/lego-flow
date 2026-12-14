@@ -3,6 +3,7 @@ package ssg.legoflow.upnp.controlpoint;
 import ssg.legoflow.upnp.dlna.DlnaMediaFormat;
 import ssg.legoflow.upnp.dlna.DlnaProtocolInfo;
 import ssg.legoflow.upnp.mediaserver.*;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.net.URI;
@@ -22,10 +23,15 @@ class MediaServerProxyTest {
     @BeforeEach
     void setUp() {
         device = new MediaServerDevice("Test Server");
-        device.setHttpPort(8200);
+        device.setHttpPort(0); // ephemeral: the proxy is in-process, no fixed port needed
         buildLibrary();
         device.start();
         proxy = new MediaServerProxy(device);
+    }
+
+    @AfterEach
+    void tearDown() {
+        device.stop();
     }
 
     @Test

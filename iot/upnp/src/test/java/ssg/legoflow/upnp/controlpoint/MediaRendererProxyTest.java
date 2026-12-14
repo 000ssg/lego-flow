@@ -4,6 +4,7 @@ import ssg.legoflow.upnp.dlna.DlnaMediaFormat;
 import ssg.legoflow.upnp.mediarenderer.*;
 import ssg.legoflow.upnp.mediaserver.ContentItem;
 import ssg.legoflow.upnp.mediaserver.ContentItemType;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.net.URI;
@@ -24,9 +25,14 @@ class MediaRendererProxyTest {
     @BeforeEach
     void setUp() {
         device = new MediaRendererDevice("Test Renderer");
-        device.setHttpPort(8300);
+        device.setHttpPort(0); // ephemeral: the proxy is in-process, no fixed port needed
         device.start();
         proxy = new MediaRendererProxy(device);
+    }
+
+    @AfterEach
+    void tearDown() {
+        device.stop();
     }
 
     @Test

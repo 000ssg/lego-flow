@@ -1,7 +1,7 @@
 
 # database — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -14,7 +14,7 @@ The `database` module is a parent POM (packaging=pom) that groups all database p
 
 ```
 database/                        <- parent POM (lego-flow-database)
-  redis/                         <- Redis protocol client and codec
+  redis/                         <- Redis protocol client and server (RESP2/RESP3)
   postgresql/                    <- PostgreSQL v3 wire protocol
   mysql/                         <- MySQL client/server wire protocol
 ```
@@ -33,9 +33,9 @@ lego-flow (root)
 
 | Module | Test Files |
 |--------|------------|
-| redis | 21 |
-| postgresql | 20 |
-| mysql | 27 |
+| redis | 32 |
+| postgresql | 25 |
+| mysql | 32 |
 
 ## Build Commands
 

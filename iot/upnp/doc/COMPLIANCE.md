@@ -21,7 +21,8 @@
 | §1.2.2 | M-SEARCH with ST header (ssdp:all, upnp:rootdevice, device/service type) | ✅ Implemented | `SsdpService.searchAll/searchRootDevices/searchByType`; `SsdpServiceTest` |
 | §1.2.2 | MX header (max wait time) | ✅ Implemented | `SsdpMessage.search` includes MX; `SsdpMessageTest` |
 | §1.2.2 | MAN header ("ssdp:discover") | ✅ Implemented | `SsdpMessage.search` sets MAN; `SsdpMessageTest` |
-| §1.2.3 | M-SEARCH response (HTTP 200 OK) | ✅ Implemented | `SsdpMessage.searchResponse`; `SsdpMessageTest` |
+| §1.2.3 | M-SEARCH response (HTTP 200 OK) | ✅ Implemented | `SsdpMessage.searchResponse`; the core responder (`SsdpService.respondToSearch` — registered identities, unicast back to the request source); `SsdpMessageTest`, `SsdpServiceTest.ManagedCore`, `SsdpServiceBranchE2ETest` |
+| §1.5.2 | A device MUST answer a matching M-SEARCH with 200 OK | ✅ Implemented | `SsdpService.registerDevice` + `respondToSearch` (matches `ssdp:all`/NT/USN; a core with no registered identities answers nothing); `SsdpServiceTest.ManagedCore` (recording sink — match, construction, unicast target), `SsdpServiceBranchE2ETest` (request leg over real multicast) |
 | §1.2.3 | LOCATION header in response | ✅ Implemented | `SsdpMessage.location()`; `SsdpMessageTest` |
 | §1.2.3 | USN header (Unique Service Name) | ✅ Implemented | `SsdpMessage.usn()`; `SsdpMessageTest` |
 | §1.3.1 | NOTIFY ssdp:alive (device advertisement) | ✅ Implemented | `SsdpMessage.alive`, `SsdpService.advertise`; `SsdpMessageTest`, `SsdpServiceTest` |
@@ -80,6 +81,10 @@
 | §4.4 | Event sequence number (SEQ header) | ✅ Implemented | `EventMessage` with seq number; `EventMessageTest` |
 | §4.4 | Event body XML parsing | ✅ Implemented | `EventMessage.parseXml`; `EventMessageTest` |
 | §4.1 | Subscription expiry tracking | ✅ Implemented | `EventSubscription.isExpired/shouldRenew`; `GenaSubscriberTest` |
+| §4.1 (server) | SUBSCRIBE handling (issue SID + TIMEOUT, CALLBACK required, 400 without) | ✅ Implemented | `GenaEventServer.handle`; `GenaEventServerTest`, `UpnpDeviceHttpServerTest` |
+| §4.2 (server) | Renewal (SUBSCRIBE with SID; 412 on unknown SID) | ✅ Implemented | `GenaEventServer.handle`; `GenaEventServerTest` |
+| §4.3 (server) | UNSUBSCRIBE handling (412 on unknown SID) | ✅ Implemented | `GenaEventServer.handle`; `GenaEventServerTest` |
+| §4.4 (server) | NOTIFY delivery (HTTP NOTIFY, per-subscription SEQ, NTS:upnp:propchange, EventMessage XML) | ✅ Implemented | `GenaEventServer.publish`; `GenaEventServerTest` (real callback), `MediaServerDeviceSsdpE2ETest` (full round trip) |
 
 ### UPnP AV — ContentDirectory:1
 
@@ -159,7 +164,7 @@
 | Device description caching | Cache fetched device descriptions | ✅ Implemented | `ControlPoint.deviceCache` with ConcurrentHashMap; deduplication via `pendingFetches`; `ControlPointTest` |
 | Media server proxy | Browse content directory via SOAP | ✅ Implemented | `MediaServerProxy`; `MediaServerProxyTest` |
 | Media renderer proxy | Control playback via SOAP | ✅ Implemented | `MediaRendererProxy`; `MediaRendererProxyTest` |
-| Event subscription management | Subscribe to service events | ✅ Implemented | `ControlPoint` with GENA; `ControlPointTest` |
+| Event subscription management | Subscribe to service events (in-process + remote wire GENA) | ✅ Implemented | `MediaRendererProxy.subscribeTransportEvents` — remote: SUBSCRIBE to the AVTransport + RenderingControl event endpoints, NOTIFYs mapped to `PlaybackEvent`; `MediaRendererProxyGenaTest` |
 
 ## Known Limitations
 - **No UPnP device security** (DeviceProtection:1) — no authentication or access control for device operations
@@ -167,7 +172,7 @@
 - **DIDL-Lite generation uses simplified XML** — manually constructed rather than using a proper XML builder, which could produce invalid XML for edge-case metadata values
 
 ## Test Coverage Summary
-- Total compliance tests: 412
-- Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`
-- Key demo test classes: `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
+- Total module tests: 523 (47 files)
+- Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`, `UpnpDeviceHttpServerTest`, `GenaEventServerTest`, `MediaServerDeviceSsdpE2ETest`, `MediaRendererProxyGenaTest`
+- Key demo test classes (in the top-level `demos` module, `ssg.legoflow.upnp.demo`): `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
 - All compliance matrix items: ✅ Implemented

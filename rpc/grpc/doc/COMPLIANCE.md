@@ -173,6 +173,7 @@
 | Advanced | .proto file compilation | ❌ Not implemented | Runtime descriptors only |
 | Advanced | gRPC-web protocol | ❌ Not implemented | -- |
 | Advanced | gRPC over HTTP/3 | ❌ Not implemented | -- |
+| Advanced | Client-side load balancing (round-robin, least-request, consistent-hash) | ✅ Implemented | `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`; `GrpcLoadBalancerTest`, `GrpcClusterIntegrationTest` |
 | Advanced | xDS load balancing | ❌ Not implemented | -- |
 | Advanced | Health checking (grpc.health.v1) | ❌ Not implemented | -- |
 | Advanced | Server reflection (grpc.reflection.v1) | ❌ Not implemented | -- |
@@ -189,7 +190,7 @@
 
 - No `.proto` file compilation (runtime descriptors only)
 - No gRPC-web, no gRPC over HTTP/3
-- No xDS load balancing
+- No xDS load balancing (client-side static/consistent-hash load balancing IS implemented in the `cluster` package)
 - No health checking protocol (grpc.health.v1)
 - No reflection service (grpc.reflection.v1)
 - No channelz
@@ -203,6 +204,6 @@
 
 - Total compliance tests: 295
 - Key unit test classes: `ProtobufCodecTest`, `WireTypeTest`, `FieldTagTest`, `FieldDescriptorTest`, `MessageDescriptorTest`, `ServiceDescriptorTest`, `GrpcFrameCodecTest`, `GrpcHeadersTest`, `GrpcStatusTest`, `GrpcTimeoutTest`, `GrpcEncodingTest`, `MetadataTest`, `MetadataKeyTest`, `MethodDescriptorTest`, `MethodTypeTest`, `StatusExceptionTest`, `GrpcServerTest`, `GrpcServiceRegistryTest`, `ServerCallTest`, `GrpcChannelTest`, `GrpcStubTest`, `ClientCallTest`, `CallOptionsTest`
-- Key demo test classes: `CalculatorServiceTest`, `FileDownloadServiceTest`, `UploadServiceTest`, `ChatServiceTest`
+- Key demo test classes (in the `demos` module): `DemoGrpcAllTest`, `CalculatorServiceTest`, `FileDownloadServiceTest`, `UploadServiceTest`, `ChatServiceTest`
 - Sections fully covered: All protobuf wire types, all 18 field types, all 17 status codes, all 4 call types, all 6 timeout units, gRPC framing with compression, metadata (string + binary), server interceptors, client interceptors, runtime descriptors
 - Key areas needing improvement: Remote HTTP/2 transport, gRPC-web, health checking, reflection, retry policies, TLS

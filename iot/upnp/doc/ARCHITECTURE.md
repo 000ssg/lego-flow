@@ -30,7 +30,54 @@ graph TD
 
 ### SSDP Layer (UDP Multicast)
 
-SSDP operates over raw UDP multicast on 239.255.255.250:1900. Uses the `service` module's `MulticastDataChannel` for group join/leave and datagram send/receive. Discovery is asynchronous: M-SEARCH sends a multicast query, devices respond with unicast replies containing their LOCATION URL. NOTIFY messages announce device arrival (ssdp:alive), departure (ssdp:byebye), and updates (ssdp:update). A device cache tracks known devices with TTL based on CACHE-CONTROL max-age.
+SSDP operates over raw UDP multicast on the FIXED 239.255.255.250:1900 (the protocol pins the port — there is no port-0 option). Uses the `service` module's `MulticastDataChannel` for group join/leave and datagram send/receive. Discovery is asynchronous: M-SEARCH sends a multicast query, a device that has registered matching identities answers with a unicast 200 OK reply containing its LOCATION URL (UDA §1.5.2), and received M-SEARCHes are surfaced as `SsdpEvent.SearchReceived`. NOTIFY messages announce device arrival (ssdp:alive), departure (ssdp:byebye), and updates (ssdp:update). A device cache tracks known devices with TTL based on CACHE-CONTROL max-age.
+
+### SSDP Transport Branches (enforce_dpdf D-32)
+
+The SSDP core (`SsdpService`) is branch-agnostic at the MESSAGE level —
+the seam is `SsdpDatagramSink` (`send(ByteBuffer, SocketAddress)`):
+
+```mermaid
+graph LR
+    core["SsdpService<br/>(shared core: device cache, identities,<br/>M-SEARCH responder, expiry maintenance)"]
+    sink["SsdpDatagramSink<br/>(the branch seam)"]
+    core -->|outgoing datagrams| sink
+    s1["Socket branch<br/>self-owned DatagramChannel<br/>+ blocking receive vthread"]
+    s2["Service branch<br/>SsdpServiceService<br/>MulticastDataChannel on the<br/>SelectableChannelManager"]
+    sink -.->|default| s1
+    sink -.->|mdc::sendTo| s2
+    s1 -->|own receive loop| core
+    s2 -->|SsdpChannelHandler.onDatagram| core
+```
+
+- **Service branch (the module default)** — `SsdpServiceService`:
+  a channel-manager-driven `MulticastDataChannel` bound to fixed
+  wildcard:1900 (SO_REUSEADDR + SO_REUSEPORT — two or more services per
+  host), group join on the configured interface (TTL from the builder,
+  loopback enabled — local discovery depends on it). The core runs
+  unstarted (`SsdpService.forManagedChannel` + `startMaintenance()`);
+  datagrams arrive through the shared `SsdpChannelHandler` and leave
+  through `UdpDataChannel::sendTo`.
+- **Socket branch (kept as the high-rate alternative)** — the
+  self-owned `DatagramChannel` with a blocking receive virtual thread.
+  The firehose A/B (500 unique-USN NOTIFY × 5 runs × 3 passes) measured
+  a consistent 6–13 % saturation-throughput lead (a dedicated vthread
+  blocking-receives straight into the core — zero thread hops — vs
+  selector → drain task → `onDatagram`) with latency metrics tied; SSDP
+  steady state is low-rate, so the unified branch is the default.
+- **Kernel constraint** (probed, macOS/Darwin 25.6): a local unicast to
+  (hostIp, 1900) is delivered to ONE of the co-located :1900 sockets;
+  group delivery reaches EVERY joined :1900 socket. A same-host
+  M-SEARCH *response* round trip is therefore a kernel-delivery
+  property, not a branch property — the L3 E2E asserts the
+  deterministic request leg and the two-services-per-host bind
+  contract; the 200 OK response logic is covered at L1 (recording
+  sink).
+- **Multi-interface** — socket branch: `MultiInterfaceSsdpService`
+  aggregates per-interface cores; service branch: N single-interface
+  `SsdpServiceService` instances on the same manager.
+- `ControlPoint` stays on the socket branch (its public API spawns its
+  own services).
 
 ### HTTP Layer (Descriptions, SOAP, GENA)
 
@@ -40,6 +87,8 @@ HTTP serves multiple roles:
 - **GENA callbacks** — the control point hosts a callback HTTP server to receive event notifications
 
 Uses the `http` module's server for hosting and the `web-services` module for XML content negotiation.
+
+On the device side, the module owns its host: `UpnpDeviceHttpServer` (in the `device` package) serves the description and SCPD documents as static resources, the media content bytes, the SOAP control endpoints (dispatched to the service action handlers with UPnP fault mapping — unknown action → 401, invalid args → 402, malformed envelope → 400, faults answered HTTP 500 as real devices do), and the GENA event endpoints (SUBSCRIBE/UNSUBSCRIBE are parsed raw — they are outside the `HttpMethod` enum — and routed to per-endpoint `GenaEventServer`s). `MediaServerDevice`/`MediaRendererDevice` bring this host up in `start()` and tear it down in `stop()`; `getBaseUrl()` is the host's real address, so the URLs in Browse results and the description are served.
 
 ### SOAP Layer (Action Invocation)
 
@@ -62,6 +111,8 @@ GENA extends HTTP with SUBSCRIBE, UNSUBSCRIBE, and NOTIFY methods:
 - NOTIFY delivers XML with changed state variable values to the callback URL
 - Subscriptions must be renewed before timeout expiry
 
+Both directions are implemented: the client side is `GenaSubscriber` (SUBSCRIBE/UNSUBSCRIBE/renewal + the callback HTTP server), the server side is `GenaEventServer` — one instance per service event endpoint, answering SUBSCRIBE (new: issues a `uuid:` SID, echoes the TIMEOUT, 400 without CALLBACK; with SID: renewal, 412 on unknown SID) and UNSUBSCRIBE, and pushing HTTP NOTIFY (JDK HttpClient custom verb, fire-and-forget on a virtual thread) with a per-subscription monotonic SEQ, `NTS: upnp:propchange`, and the `EventMessage.toXml()` body. The media devices publish on state changes — `MediaServerDevice` on library changes (SystemUpdateID), `MediaRendererDevice` on transport state, position, and volume changes. The full remote round trip is wired end to end in `MediaRendererProxy.subscribeTransportEvents`: it SUBSCRIBEs to the renderer's AVTransport and RenderingControl event endpoints (transport state and volume live on different endpoints — the publisher listens on both services) and maps the NOTIFYs to the `PlaybackEvent` hierarchy.
+
 ## Device Model
 
 ### Device Types
@@ -75,6 +126,11 @@ GENA extends HTTP with SUBSCRIBE, UNSUBSCRIBE, and NOTIFY methods:
 - SCPD (Service Control Protocol Description) XML defines available actions and state variables
 
 ## Media Server Architecture
+
+### Device Host and Discovery Lifecycle
+- `start()` brings up the device HTTP host (description, SCPD documents, content bytes, control + event endpoints) and, with an injected `SsdpService`, advertises the rootdevice (USN=UDN), the device type, and each service over SSDP (1800 s max-age); without one it runs host-only in local mode (WARN log) so the in-process proxies and demos are unchanged
+- `stop()` sends BYE-BYE per advertised identity, stops the host, closes the event servers
+- Library changes (add/remove content) publish a `SystemUpdateID` GENA event to ContentDirectory subscribers
 
 ### ContentDirectory Service
 - Exposes content as a hierarchical tree of containers and items
@@ -108,6 +164,10 @@ GENA extends HTTP with SUBSCRIBE, UNSUBSCRIBE, and NOTIFY methods:
 - Example: `http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=01`
 
 ## Media Renderer Architecture
+
+### Device Host and Discovery Lifecycle
+- Same shape as the media server: host up in `start()`, three service control endpoints (AVTransport, RenderingControl, ConnectionManager) and three event endpoints, SSDP advertising per service, BYE-BYE in `stop()`
+- Playback events (the sealed `PlaybackEvent` hierarchy) and volume changes publish GENA events — transport state + current URI on start, relative time on pause/seek, state on stop/complete, `CurrentVolume`/`CurrentMute` on volume changes
 
 ### AVTransport State Machine
 
@@ -500,7 +560,7 @@ The `BrowserPlayerPanel` React component provides in-browser media playback with
 
 ## MCC Swing — Tree Drag-and-Drop
 
-The content tree (`JTree`) now supports drag-and-drop alongside the table:
+The content tree (`JTree`) supports drag-and-drop alongside the table:
 - `ContentTreeNode` stores the full `ContentItem` reference (4-arg constructor)
 - `TreeContentTransferHandler` creates `ContentItemTransferable` from selected non-container nodes
 - Only leaf nodes with a `resourceUrl` are draggable
@@ -683,8 +743,4 @@ The UPnP module provides built-in diagnostic tools:
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-07-05
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

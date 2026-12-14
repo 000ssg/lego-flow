@@ -1,6 +1,6 @@
 # rpc / grpc — Module-Specific Notes
 
-> **Project-wide conventions**: See [root AGENTS.md](../../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
+> **Project-wide conventions**: See [root AGENTS.md](../../AGENTS.md) for requirements documentation, architecture practices, git commit rules, coding conventions, testing practices, JDK 25 features, and dual API design.
 >
 > This file only covers module-specific details not covered by the root guide.
 
@@ -18,6 +18,7 @@ The `grpc` module implements the gRPC protocol (HTTP/2 + protobuf wire format) w
 - `GrpcStub` -- dynamic stub wrapping a channel and service descriptor for convenient RPC calls
 - `Metadata` -- typed key-value metadata for headers and trailers (string and binary `-bin` keys)
 - `ServerInterceptor` / `ClientInterceptor` -- functional interceptor chains for server and client sides
+- `GrpcLoadBalancer` -- client-side load balancing across subchannels (round-robin, least-request, consistent-hash strategies)
 
 ## Package Breakdown
 
@@ -29,7 +30,9 @@ The `grpc` module implements the gRPC protocol (HTTP/2 + protobuf wire format) w
 | `common` | Shared types: `MethodDescriptor` (full path, call type, request/response descriptors), `MethodType` (UNARY, SERVER_STREAMING, CLIENT_STREAMING, BIDI_STREAMING), `StatusException` (status + message + trailing metadata) |
 | `server` | Server-side: `GrpcServer` (registry, interceptors, dispatch, encode/decode), `GrpcServiceRegistry` (concurrent maps for services and handlers), `ServerCall` (call state, response collection), `UnaryHandler` / `StreamHandler` (functional handler interfaces), `ServerInterceptor` |
 | `client` | Client-side: `GrpcChannel` (loopback or authority-based), `GrpcStub` (dynamic stub per service), `ClientCall` (request encoding, response parsing, trailer processing), `CallOptions` (timeout, encoding, metadata, authority, max size), `ClientInterceptor` |
-| `demo` | Demo services: `CalculatorService` (unary: add/multiply/divide), `FileDownloadService` (server streaming: chunked download), `UploadService` (client streaming: upload with CRC32 checksum), `ChatService` (bidi streaming: echo + system notifications) |
+| `cluster` | Client-side load balancing: `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`, `ClusterSubchannel`, `AddressSource`, `GrpcHealthChecker` (`HealthStatus`) |
+
+Demo applications and demo services (`CalculatorService` (unary: add/multiply/divide), `FileDownloadService` (server streaming: chunked download), `UploadService` (client streaming: upload with CRC32 checksum), `ChatService` (bidi streaming: echo + system notifications), `DemoGrpcAll`) live in the top-level `demos` module (`ssg.legoflow.rpc.grpc.demo`), not in this module.
 
 ## gRPC-Specific Coding Conventions
 
@@ -79,4 +82,4 @@ All 17 gRPC status codes are in `GrpcStatus`: OK (0), CANCELLED (1), UNKNOWN (2)
 - Client tests: channel, stub, call options, request/response encoding, trailer processing
 - Demo tests: end-to-end for Calculator (unary), FileDownload (server streaming), Upload (client streaming), Chat (bidi streaming)
 - All tests use loopback transport (no external server required)
-- Test count: 298
+- Test count: 380

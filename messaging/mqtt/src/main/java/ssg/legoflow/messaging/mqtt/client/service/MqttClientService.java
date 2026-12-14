@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 /** Service-based MQTT client adapter for DP/DF composition. */
 public final class MqttClientService extends AbstractService<ByteBuffer, ByteBuffer> {
@@ -21,6 +22,17 @@ public final class MqttClientService extends AbstractService<ByteBuffer, ByteBuf
     private final String name;
     private volatile ssg.legoflow.messaging.mqtt.client.MqttClient client;
     private volatile Consumer<MqttResult> messageCallback;
+
+    /**
+     * Teardown claim — the channel handler's onDisconnect (selector thread)
+     * and an explicit disconnect() (caller thread) can both reach
+     * doDisconnect while the service still reports connected: the explicit
+     * path closes the very channel whose death triggers the handler.
+     * Exactly one teardown may run; the loser is a no-op, not a
+     * StateTransitionException (STOPPED is terminal — no reconnect).
+     * Same fix as SshClientService (CI run 130048558049).
+     */
+    private final AtomicBoolean teardownClaimed = new AtomicBoolean(false);
 
     public record MqttResult(boolean success, String topic, ByteBuffer payload) {
         public static MqttResult ok(String topic, ByteBuffer data) { return new MqttResult(true, topic, data); }
@@ -78,6 +90,9 @@ public final class MqttClientService extends AbstractService<ByteBuffer, ByteBuf
 
     @Override
     protected void doDisconnect(ServiceContext ctx) {
+        if (!teardownClaimed.compareAndSet(false, true)) {
+            return; // a racing teardown (explicit vs channel-handler auto) already owns it
+        }
         if (client != null) {
             try { client.disconnect(); } catch (Exception ignored) {}
             try { client.close(); } catch (Exception ignored) {}

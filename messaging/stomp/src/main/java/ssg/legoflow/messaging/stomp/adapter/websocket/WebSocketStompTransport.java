@@ -30,6 +30,8 @@ public class WebSocketStompTransport implements ByteTransport {
     private final BlockingQueue<ByteBuffer> incomingQueue = new LinkedBlockingQueue<>();
     private final AtomicBoolean open = new AtomicBoolean(true);
     private volatile Consumer<WebSocketFrame> frameSink;
+    /** Tail of a chunk that did not fit the caller's buffer (short read). */
+    private volatile ByteBuffer pending;
 
     /**
      * Creates a new STOMP transport adapter for the given WebSocket session.
@@ -45,7 +47,12 @@ public class WebSocketStompTransport implements ByteTransport {
                 incomingQueue.offer(buf);
             }
         });
-        session.onClose(frame -> open.set(false));
+        session.onClose(frame -> {
+            if (open.compareAndSet(true, false)) {
+                // Remote close: wake a parked reader with the close sentinel.
+                incomingQueue.offer(ByteBuffer.allocate(0));
+            }
+        });
     }
 
     /**
@@ -90,14 +97,40 @@ public class WebSocketStompTransport implements ByteTransport {
 
     @Override
     public int receiveWithTimeout(ByteBuffer buffer, long timeout, TimeUnit unit) {
-        if (!open.get()) return -1;
         try {
-            ByteBuffer data = incomingQueue.poll(timeout, unit);
-            if (data == null || !open.get()) return -1;
-            if (!data.hasRemaining()) return -1;
-            data.flip();
+            // A pending tail (short read) is served before the queue, so it
+            // does not wait out the timeout. A stashed tail is positioned at
+            // its head, so re-slice it to a buffer at position 0; a fresh
+            // queue chunk is already wrapped at position 0 / limit N.
+            ByteBuffer data = pending;
+            pending = null;
+            if (data != null) {
+                data = data.slice();
+            } else {
+                data = incomingQueue.poll(timeout, unit);
+            }
+            if (data == null) return -1; // timed out (a close would have woken us)
+            if (!data.hasRemaining()) {
+                // Close sentinel: buffered data is drained first (it was
+                // ahead in the queue), then EOF — mirrors the in-memory
+                // pair's data-then-EOF contract.
+                open.set(false);
+                return -1;
+            }
             int count = Math.min(buffer.remaining(), data.remaining());
-            buffer.put(data);
+            if (count == data.remaining()) {
+                buffer.put(data);
+            } else {
+                // Short read: keep the tail for the next read so the
+                // chunk's bytes are delivered in order (short reads are
+                // the norm per the ByteTransport contract). data is at
+                // position 0, so the slice spans the whole chunk.
+                var tail = data.slice(); // the whole chunk, at position 0
+                data.limit(count);       // the part delivered this read
+                buffer.put(data);
+                tail.position(count);    // skip the delivered prefix
+                pending = tail;
+            }
             return count;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -107,8 +140,12 @@ public class WebSocketStompTransport implements ByteTransport {
 
     @Override
     public void close() {
-        open.set(false);
-        session.close();
+        if (open.compareAndSet(true, false)) {
+            // Wake a reader parked in poll() so it observes EOF (-1)
+            // instead of blocking forever on a closed transport.
+            incomingQueue.offer(ByteBuffer.allocate(0));
+            session.close();
+        }
     }
 
     @Override

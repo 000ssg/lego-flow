@@ -86,6 +86,27 @@
 
 ---
 
+## 2026-12-08: enforce_dpdf CI fix (WIP.md D-31) — load-tolerant TLS E2E latch
+
+### Context
+CI run 129734488109: `SyslogTlsServiceTest.testServiceSenderAgainstSocketTlsCollector`
+failed on windows — the 5 s receive latch was exhausted by a
+whole-JVM stall of >5 s under the full-graph parallel CI load (the
+loopback TLS handshake + framed message is sub-second when healthy).
+
+### Change
+- `SyslogTlsServiceTest` — the receive latches 5 s → 30 s: a budget
+  is a hang detector, not a rate limiter; the class-level
+  `@Timeout(60)` still bounds a genuinely stuck test.
+
+### Verification
+- syslog module suite 154/154 green; `SyslogTlsServiceTest` rerun in
+  the D-31 forced-rerun shake-out (0 failures)
+
+See WIP.md D-31.
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

@@ -1,39 +1,78 @@
 package ssg.legoflow.network.modbus.client.service;
 
-import org.junit.jupiter.api.*;
-import static org.assertj.core.api.Assertions.*;
-
-/** Tests for Modbus client service DP/DF compliance. */
+import org.junit.jupiter.api.Test;
+import ssg.legoflow.service.DefaultServiceContext;
+import ssg.legoflow.service.ServiceDescriptor;
+import ssg.legoflow.service.channel.ChannelHandler;
+import ssg.legoflow.service.user.ServiceUser;
+import java.nio.ByteBuffer;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+/**
+ * Unit tests for the service-branch Modbus client (enforce_dpdf Phase 7):
+ * builder, lifecycle state, and the capability surface (unit ID, connect/
+ * read budgets) without a network round trip.
+ */
 class ModbusClientServiceTest {
 
-    @Test void testBuilderCreatesService() {
-        var service = ModbusClientService.builder("localhost", 502).build();
-        assertThat(service).isNotNull();
+    private static DefaultServiceContext ctx() {
+        return new DefaultServiceContext(ServiceUser.anonymous());
     }
 
-    @Test void testInitialStateIsDisconnected() {
-        var service = ModbusClientService.builder("localhost", 502).build();
-        assertThat(service.isConnected()).isFalse();
+    @Test
+    void testBuilderBasic() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502)
+                .name("my-manager").priority(75)
+                .unitId(7).connectTimeout(1234).readTimeout(4321)
+                .build();
+        ServiceDescriptor desc = svc.getDescriptor();
+        assertThat(desc.name()).isEqualTo("my-manager");
+        assertThat(desc.priority()).isEqualTo(75);
     }
 
-    @Test void testDisconnectBeforeConnectDoesNotThrow() {
-        var service = ModbusClientService.builder("localhost", 502).build();
-        try { service.disconnect(service.getServiceContext()); } catch (Exception e) { fail("should not throw"); }
+    @Test
+    void testBuilderDefaults() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502).build();
+        assertThat(svc.getDescriptor().dependencies()).isEmpty();
+        assertThat(ModbusClientService.DEFAULT_CONNECT_TIMEOUT_MS).isEqualTo(5000);
+        assertThat(ModbusClientService.DEFAULT_READ_TIMEOUT_MS).isEqualTo(30_000);
     }
 
-    @Test void testBuilderWithPriority() {
-        var service = ModbusClientService.builder("modbus.local", 502).priority(90).build();
-        assertThat(service.getPriority()).isEqualTo(90);
+    @Test
+    void testInitialState() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502).build();
+        assertThat(svc.isConnected()).isFalse();
+        assertThat(svc.getClient()).isNull();
+        assertThat(svc.getTransport()).isNull();
     }
 
-    @Test void testChannelHandlerCanBeCreated() {
-        var service = ModbusClientService.builder("localhost", 502).build();
-        var handler = service.createChannelHandler();
-        assertThat(handler).isNotNull();
+    @Test
+    void testCreateChannelHandlerBeforeConnect() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502).build();
+        ChannelHandler handler = svc.createChannelHandler();
+        assertThat(handler).isInstanceOf(ModbusClientChannelHandler.class);
+        // Idempotent — the same instance backs the pipeline.
+        assertThat(svc.createChannelHandler()).isSameAs(handler);
     }
 
-    @Test void testGetClientIsNullBeforeConnect() {
-        var service = ModbusClientService.builder("localhost", 502).build();
-        assertThat(service.getClient()).isNull();
+    @Test
+    void testDisconnectBeforeConnect() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502).build();
+        assertThatCode(() -> svc.disconnect(ctx())).doesNotThrowAnyException();
     }
+
+    @Test
+    void testStatisticsBeforeProcessing() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502).build();
+        assertThat(svc.getStatistics().getInCount(ByteBuffer.class)).isEqualTo(0);
+    }
+
+    @Test
+    void testDescriptorDescription() {
+        var svc = ModbusClientService.builder("127.0.0.1", 502).build();
+        assertThat(svc.getDescriptor().description()).isEqualTo("Modbus Client Service");
+    }
+
+    // Bounded connect failure is covered by ModbusServiceBranchE2ETest
+    // (it needs a channel-manager rig; this suite stays rig-free).
 }

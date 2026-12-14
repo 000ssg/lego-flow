@@ -28,23 +28,23 @@ The same separation pattern was used for http2 (separate from http) for similar 
 ```mermaid
 graph TD
     L1["Http3Server / Http3Client<br/>(entry points, connection accept)"]
-    L2["Http3Connection<br/>(stream dispatch, settings, GOAWAY, Alt-Svc)"]
-    L3a["Http3StreamManager<br/>(stream lifecycle, request/push/ctrl)"]
-    L3b["Http3Feature<br/>(HttpFeatureCategory.HTTP3, Alt-Svc discovery)"]
+    L2["Http3Connection<br/>(stream dispatch, settings, GOAWAY)"]
+    L3a["QuicStreamManager<br/>(stream lifecycle, request/push/ctrl)"]
+    L3b["Http3Feature / Http3UpgradeHandler<br/>(HttpFeatureCategory.HTTP3, Alt-Svc)"]
     L4["Http3RequestAdapter<br/>(pseudo-header → HttpRequest → HttpRouter → response)"]
     L5["QpackEncoder / QpackDecoder<br/>(static table 99 entries, dynamic table,<br/>encoder/decoder streams)"]
     L6["HTTP/3 Framing<br/>(DATA, HEADERS, CANCEL_PUSH, SETTINGS,<br/>PUSH_PROMISE, GOAWAY, MAX_PUSH_ID)"]
 
     subgraph QUIC["QUIC Transport Layer"]
-        Q1["QuicPacket<br/>(codec, protection)"]
+        Q1["QuicPacket / QuicPacketCodec<br/>(long/short headers, pkt numbers)"]
         Q2["QuicStream<br/>(bidir, unidir)"]
         Q3["QuicConnection<br/>(handshake, close, migrate)"]
-        Q4["QuicTls<br/>(TLS 1.3, 0-RTT keys)"]
-        Q5["LossRecovery<br/>(ACK, PTO, pkt spaces)"]
-        Q6["CongestionControl<br/>(Reno, slow start, recovery)"]
+        Q4["QuicTlsEngine<br/>(TLS 1.3 via SSLEngine)"]
+        Q5["QuicLossDetection<br/>(ACK, PTO, RTT)"]
+        Q6["QuicCongestionController<br/>(Reno, slow start, recovery)"]
     end
 
-    L8["UdpDataChannel (service module)<br/>(UDP datagram I/O)"]
+    L8["transport adapters<br/>(Http3Transport, InMemoryHttp3Transport)"]
 
     L1 --> L2
     L2 --> L3a
@@ -69,19 +69,18 @@ QUIC defines multiple packet types for different handshake phases:
 - **0-RTT** — early data on resumption, uses 0-RTT keys
 - **1-RTT** — application data after handshake, uses Application keys (short header)
 - **Retry** — server-issued token for address validation
-- **Version Negotiation** — server offers supported QUIC versions
 
-`QuicPacketCodec` handles variable-length connection IDs, packet number encoding (1-4 bytes), and dispatches to `QuicPacketProtection` for encryption/decryption.
+`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is not applied (see COMPLIANCE known limitations).
 
 #### QuicConnection
 
 Owns the lifecycle of a single QUIC connection:
-- TLS 1.3 handshake via `SSLEngine` with `HandshakePhase` tracking (INITIAL, HANDSHAKE, ESTABLISHED, CLOSED)
-- ALPN negotiation ("h3"), cipher suite, protocol version, and peer certificate storage
-- Stream creation and management
-- Packet send/receive via `UdpDataChannel`
-- GOAWAY for graceful shutdown
-- Connection close with error codes (also closes TLS engine and transitions to CLOSED phase)
+- TLS 1.3 handshake via `QuicTlsEngine` (JDK SSLEngine) with `HandshakePhase` tracking (INITIAL, HANDSHAKE, ESTABLISHED, CLOSED)
+- ALPN negotiation ("h3"), cipher suite, and protocol version storage
+- Stream creation and management via `QuicStreamManager`
+- Packet send/receive via `sendFrame`/`receivePacket`, driven by the transport adapters
+- Address migration via `migrate(SocketAddress)`
+- Connection close with error codes (transitions to CLOSED phase)
 
 The `HandshakePhase` enum maps directly to QUIC encryption levels:
 - **INITIAL** — connection created, no handshake started
@@ -95,27 +94,29 @@ In simulated mode (no real UDP peer), the handshake completes via `completeSimul
 
 Individual QUIC stream (bidirectional or unidirectional). Provides ordered, reliable byte delivery within the stream. Streams are independent at the transport level — loss on one stream does not block others.
 
-#### QuicTls / QuicPacketProtection
+#### QuicTlsEngine
 
-TLS 1.3 integration specific to QUIC: Initial keys derived from connection ID, handshake keys from TLS key schedule, application keys from TLS exporter. `QuicPacketProtection` applies header protection (XOR mask on packet number bytes) and AEAD encryption (AES-128-GCM or ChaCha20-Poly1305) to payload.
+TLS 1.3 integration specific to QUIC: wraps the JDK `SSLEngine` and drives the handshake at the TLS-message level (producing/consuming CRYPTO frame data), with ALPN ("h3") and cipher suite negotiation. Per-packet key derivation is not performed (see COMPLIANCE known limitations).
 
-#### QuicLossRecovery
+#### QuicLossDetection
 
 Tracks sent packets per packet number space (Initial, Handshake, Application). Loss detection uses:
 - ACK ranges — packets not acknowledged within a threshold are declared lost
+- Time threshold (9/8 of smoothed RTT)
 - Probe Timeout (PTO) — if no ACK received within estimated RTT + margin, send probe packets
-- `QuicRttEstimator` maintains smoothed RTT, RTT variance, and minimum RTT
+- Built-in RTT estimation (smoothed RTT, RTT variance, minimum RTT, latest RTT)
 
-#### QuicCongestionControl
+#### QuicCongestionController
 
 Reno-like congestion control:
 - **Slow start** — exponential window growth until first loss
 - **Congestion avoidance** — linear window growth after loss
 - **Recovery** — window halved on loss, fast recovery on ACK
+- Persistent congestion detection and a minimum window floor
 
-#### QuicConnectionMigration / QuicPathValidation
+#### Connection Migration
 
-Connection migration detects when the peer's IP:port changes (e.g., WiFi to cellular). The endpoint sends PATH_CHALLENGE on the new path; the peer responds with PATH_RESPONSE. Once validated, the connection migrates to the new path. Connection IDs ensure the connection identity survives address changes.
+`QuicConnection.migrate(newAddress)` moves the connection to a new network path (e.g., WiFi to cellular). PATH_CHALLENGE / PATH_RESPONSE QUIC frames validate new paths. Connection IDs ensure the connection identity survives address changes.
 
 ### QPACK Header Compression (RFC 9204)
 
@@ -170,7 +171,7 @@ HTTP/3 frames are simpler than HTTP/2 frames (no flags byte, variable-length typ
 
 #### Http3Feature
 
-Implements `HttpFeature` with category `HttpFeatureCategory.HTTP3`. When present in a feature set, it registers `AltSvcHandler` which injects `Alt-Svc: h3=":port"` headers into HTTP/1.1 and HTTP/2 responses to advertise HTTP/3 availability.
+Implements `HttpFeature` with category `HttpFeatureCategory.HTTP3` and registers itself with the feature registry. `Http3UpgradeHandler` generates and parses `Alt-Svc` header values so HTTP/1.1 and HTTP/2 responses can advertise HTTP/3 availability.
 
 #### Http3RequestAdapter
 
@@ -186,28 +187,25 @@ Same bridge pattern as http2:
 
 ```mermaid
 graph TD
-    UDP1["UDP datagram (via UdpDataChannel)"] --> Decode["QuicPacketCodec.decode(datagram) → QuicPacket"]
-    Decode --> Unprotect["QuicPacketProtection.unprotect(packet)"]
-    Unprotect --> Process["QuicConnection.processPacket(packet)"]
+    UDP1["transport bytes (Http3Transport)"] --> Decode["QuicPacketCodec.decode → QuicPacket"]
+    Decode --> Process["QuicConnection.receivePacket(packet)"]
     Process --> Stream["Extract QUIC STREAM frames → deliver to QuicStream"]
     Stream --> H3Decode["Http3FrameCodec.decode(streamBytes) → Http3Frame"]
     H3Decode --> QPACK["HEADERS: QpackDecoder.decode(headerBlock) → header list"]
-    QPACK --> Dispatch["Http3ServerHandler.dispatch(stream, headers)"]
-    Dispatch --> VT["[virtual thread] Http3RequestAdapter.handle"]
-    VT --> Req["HttpRequest (from pseudo-headers)"]
+    QPACK --> Dispatch["Http3Server.handleRequest(connection, stream, headers, body)"]
+    Dispatch --> Req["Http3RequestAdapter.adaptRequest → HttpRequest (from pseudo-headers)"]
     Req --> Router["HttpRouter.dispatch(ctx, request) → HttpResponse"]
-    Router --> EncH["Http3FrameCodec.encode(HEADERS frame, status)"]
-    EncH --> EncD["Http3FrameCodec.encode(DATA frame, body)"]
-    EncD --> Write["QuicStream.write(frameBytes)"]
-    Write --> Protect["QuicPacketProtection.protect(packet)"]
-    Protect --> Send["UdpDataChannel.send(datagram)"]
+    Router --> EncH["HEADERS frame with :status pseudo-header"]
+    EncH --> EncD["DATA frames (body)"]
+    EncD --> Write["Write to QuicStream"]
+    Write --> Send["transport send"]
 ```
 
 ### 0-RTT Flow
 
 ```mermaid
 graph TD
-    A["Client with cached session ticket"] --> B["QuicConnection.connect(resumptionToken)"]
+    A["Client with 0-RTT enabled (Http3Config.enable0Rtt)"] --> B["QuicConnection.connect(address)"]
     B --> C["Send Initial packet with TLS ClientHello<br/>+ early data indication"]
     C --> D["Send 0-RTT packet with application data<br/>(HTTP/3 request)"]
     D --> E["Server validates session ticket,<br/>accepts early data"]
@@ -220,19 +218,19 @@ graph TD
 
 ```mermaid
 graph TD
-    A["Peer address changes (e.g., WiFi → cellular)"] --> B["QuicConnection detects new source IP:port"]
-    B --> C["QuicPathValidation.sendChallenge(newPath)<br/>→ PATH_CHALLENGE frame"]
+    A["Peer address changes (e.g., WiFi → cellular)"] --> B["New source IP:port observed"]
+    B --> C["PATH_CHALLENGE frame sent on the new path"]
     C --> D["Peer responds with PATH_RESPONSE"]
-    D --> E["QuicConnectionMigration.migrate(newPath)"]
+    D --> E["QuicConnection.migrate(newAddress)"]
     E --> F["Connection continues on new path<br/>with same connection ID"]
-    F --> G["Congestion control resets for new path"]
+    F --> G["Congestion state tracked per path"]
 ```
 
 ## Comparison with HTTP/2 Module
 
 | Aspect | http2 | http3 |
 |---|---|---|
-| Transport | TCP (via NIO SelectableChannel) | QUIC over UDP (via UdpDataChannel) |
+| Transport | TCP (via NIO SelectableChannel) | QUIC over UDP (via transport adapters) |
 | Header compression | HPACK (RFC 7541, 61 static entries) | QPACK (RFC 9204, 99 static entries) |
 | Multiplexing | HTTP/2 streams over single TCP | QUIC streams (transport-level independence) |
 | Head-of-line blocking | TCP loss blocks all streams | Only affected QUIC stream blocked |
@@ -244,24 +242,19 @@ graph TD
 
 ## Thread Safety Model
 
-- **QUIC receive loop**: single virtual thread per connection reads datagrams from `UdpDataChannel`
-- **Packet processing**: decode, decrypt, and route to streams happens on the receive loop thread
-- **Stream processing**: each request stream runs on its own virtual thread from a virtual-thread executor
-- **QPACK dynamic table**: protected by a read-write lock; encoder stream writes (single writer), header block reads (multiple reader streams)
-- **Loss recovery timers**: `QuicLossRecovery` uses a scheduled executor for PTO timers; timer callbacks synchronize with the connection's send path
-- **Congestion control**: `QuicCongestionControl` uses `AtomicLong` for window values, allowing lock-free updates from stream threads while the receive loop processes ACKs
-- **Connection migration**: path validation is serialized through the connection; migration completes atomically before new packets are processed on the new path
+- **Packet processing**: `QuicConnection.receivePacket` is driven by the transport thread; decode and route to streams happens on that thread
+- **QPACK dynamic table**: per-connection, accessed from the processing thread
+- **Congestion control**: `QuicCongestionController` window values are updated as ACKs are processed
+- **Connection migration**: `migrate` is serialized through the connection; the new address takes effect before subsequent packets are sent
 
 ## Extension Points
 
-- **Custom congestion control**: implement `QuicCongestionControl` interface (e.g., BBR, CUBIC)
-- **Custom 0-RTT policy**: implement `ZeroRttPolicy` to control which requests are eligible for early data
-- **Custom push policy**: implement `Http3PushPolicy` and supply to `Http3Server.builder()`
-- **Custom migration policy**: implement `MigrationPolicy` to control when connection migration is allowed
-- **Profile customization**: `Http3Config` wraps `Http3Settings`; any parameter can be overridden without touching profiles
-- **Feature composition**: add `HttpFeatureCategory.HTTP3` to any `HttpFeatureSet` to enable Alt-Svc advertisement on an existing HTTP/1.1 or HTTP/2 server
+- **Settings customization**: `Http3Config` fluent setters override any default (max concurrent streams, QPACK table capacity, blocked streams, idle timeout, initial max data, push, 0-RTT, port, host)
+- **Push**: enable via `Http3Config.enablePush(true)`; PUSH_PROMISE frames are produced by `Http3Server.handlePushPromise`
+- **Frame listeners**: `QuicConnection.addFrameListener(Consumer<QuicFrame>)` observes every processed frame
+- **Feature composition**: add `new Http3Feature()` to any `HttpFeatureSet` (or use `Http3Profiles`) to enable HTTP/3 on an existing HTTP/1.1 or HTTP/2 server; use `Http3UpgradeHandler` to generate the `Alt-Svc` advertisement
 
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

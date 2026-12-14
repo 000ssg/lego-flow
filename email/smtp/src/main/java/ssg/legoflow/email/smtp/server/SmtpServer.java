@@ -1,5 +1,7 @@
 package ssg.legoflow.email.smtp.server;
 
+import ssg.legoflow.email.smtp.transport.SmtpTransport;
+import ssg.legoflow.email.smtp.transport.SmtpTransportStreamAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import javax.net.ssl.SSLContext;
@@ -10,8 +12,6 @@ import java.net.Socket;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 /**
@@ -49,6 +49,14 @@ public final class SmtpServer implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(SmtpServer.class);
 
+    /**
+     * Server-session read bound for the direct-socket branch (enforce_dpdf
+     * Phase 12: before the phase the session read was UNBOUNDED — a silent
+     * client pinned the session thread). Parity with the service branch's
+     * default {@code sessionReadWait}.
+     */
+    public static final long SESSION_SO_TIMEOUT_MS = 600_000;
+
     private final String hostname;
     private final int port;
     private volatile MessageStore messageStore;
@@ -56,7 +64,6 @@ public final class SmtpServer implements AutoCloseable {
     private volatile RelayConfig relayConfig = RelayConfig.openRelay();
     private volatile SSLContext sslContext;
 
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicInteger connectionCount = new AtomicInteger(0);
     private final Map<String, SmtpSession> sessions = new ConcurrentHashMap<>();
@@ -125,7 +132,7 @@ public final class SmtpServer implements AutoCloseable {
         boundPort = serverSocket.getLocalPort();
         running.set(true);
         LOG.info("SMTP server started on {}:{}", hostname, boundPort);
-        executor.submit(this::acceptLoop);
+        Thread.ofVirtual().name("smtp-accept").start(this::acceptLoop);
     }
 
     /**
@@ -142,7 +149,6 @@ public final class SmtpServer implements AutoCloseable {
         }
         sessions.values().forEach(SmtpSession::close);
         sessions.clear();
-        executor.shutdownNow();
         LOG.info("SMTP server stopped");
     }
 
@@ -174,6 +180,15 @@ public final class SmtpServer implements AutoCloseable {
     }
 
     /**
+     * Returns the number of tracked sessions (both transport branches).
+     *
+     * @return the session count
+     */
+    public int sessionCount() {
+        return sessions.size();
+    }
+
+    /**
      * Returns the hostname.
      *
      * @return the server hostname
@@ -193,8 +208,7 @@ public final class SmtpServer implements AutoCloseable {
         while (running.get()) {
             try {
                 Socket clientSocket = serverSocket.accept();
-                connectionCount.incrementAndGet();
-                executor.submit(() -> handleClient(clientSocket));
+                handleClient(clientSocket);
             } catch (IOException e) {
                 if (running.get()) {
                     LOG.error("Error accepting connection", e);
@@ -203,15 +217,73 @@ public final class SmtpServer implements AutoCloseable {
         }
     }
 
+    /**
+     * Serves a direct-socket client (the socket branch). The session keeps
+     * the socket for the in-path STARTTLS upgrade; the session read is
+     * bounded by {@link #SESSION_SO_TIMEOUT_MS} (before enforce_dpdf Phase
+     * 12 it was unbounded).
+     */
     private void handleClient(Socket clientSocket) {
+        try {
+            clientSocket.setSoTimeout((int) SESSION_SO_TIMEOUT_MS);
+        } catch (IOException ignored) {
+            // best effort — the read path surfaces the error per call
+        }
         var session = new SmtpSession(clientSocket, hostname, handler,
                 messageStore, relayConfig, sslContext);
-        sessions.put(session.sessionId(), session);
-        try {
-            session.run();
-        } finally {
-            sessions.remove(session.sessionId());
-            connectionCount.decrementAndGet();
+        serve(session);
+    }
+
+    /**
+     * Serves a client over a shared {@link SmtpTransport} — the branch-neutral
+     * serve seam for the DP/DF service branch (enforce_dpdf Phase 12). Builds
+     * the session over the transport's bounded stream view (no TLS — the
+     * mid-stream STARTTLS upgrade is socket-branch only) and runs the command
+     * loop on a virtual thread the seam spawns: the caller (the channel
+     * manager's selector thread) returns immediately. The loop gate is the
+     * session's own EOF/timeout handling, not the server's started state —
+     * the service branch's shared core is never "started".
+     *
+     * @param transport         the accepted client transport
+     * @param sessionReadWaitMs cap on a single read's wait for the next byte
+     */
+    public void handleConnection(SmtpTransport transport, long sessionReadWaitMs) {
+        handleConnection(transport, sessionReadWaitMs, null);
+    }
+
+    /**
+     * Serve-seam overload with a session-end callback: invoked (from the
+     * session's own virtual thread) when the session terminates — the
+     * service handler needs it because a QUIT makes the session close the
+     * channel IT is responsible for, and the channel manager never
+     * dispatches {@code onDisconnect} for a self-closed channel (enforce_dpdf
+     * Phase 12). Null-tolerant.
+     *
+     * @param transport       the accepted client transport
+     * @param sessionReadWaitMs cap on a single read's wait for the next byte
+     * @param onSessionEnd    cleanup callback (may be {@code null})
+     */
+    public void handleConnection(SmtpTransport transport, long sessionReadWaitMs,
+                                 Runnable onSessionEnd) {
+        if (messageStore == null) {
+            throw new IllegalStateException("MessageStore must be set before serving connections");
         }
+        var adapter = new SmtpTransportStreamAdapter(transport, sessionReadWaitMs);
+        var session = new SmtpSession(adapter.getInputStream(), adapter.getOutputStream(),
+                transport, hostname, handler, messageStore, relayConfig, onSessionEnd);
+        serve(session);
+    }
+
+    private void serve(SmtpSession session) {
+        sessions.put(session.sessionId(), session);
+        connectionCount.incrementAndGet();
+        Thread.ofVirtual().name("smtp-session-" + session.sessionId()).start(() -> {
+            try {
+                session.run();
+            } finally {
+                sessions.remove(session.sessionId());
+                connectionCount.decrementAndGet();
+            }
+        });
     }
 }

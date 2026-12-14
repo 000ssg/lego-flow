@@ -131,7 +131,10 @@ public final class ZoneFile {
 
                 switch (typeStr) {
                     case "SOA" -> {
-                        if (idx + 6 < parts.length) continue;
+                        // SOA RDATA is exactly 7 fields (mname rname serial refresh retry expire minimum)
+                        if (idx + 6 >= parts.length) {
+                            throw new DnsFormatException("Malformed SOA record (expected 7 fields): " + line);
+                        }
                         String mname = qualify(parts[idx++], origin);
                         String rname = qualify(parts[idx++], origin);
                         long serial = Long.parseLong(parts[idx++]);

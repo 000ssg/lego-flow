@@ -2,8 +2,8 @@
 
 ![Version](https://img.shields.io/badge/version-0.1.0-SNAPSHOT-blue)
 ![JDK](https://img.shields.io/badge/JDK-25-orange)
-![Tests](https://img.shields.io/badge/tests-252%20passing-brightgreen)
-![License](https://img.shields.io/badge/license-proprietary-lightgrey)
+![Tests](https://img.shields.io/badge/Tests-237-brightgreen)
+![License](https://img.shields.io/badge/License-MIT-green)
 
 HTTP forward and reverse proxy module for the Lego Flow framework. Plugs into the existing HTTP server/client infrastructure via `HttpRequestHandler` and `HttpRouter`.
 
@@ -82,9 +82,9 @@ router.route("/api", HttpMethod.GET, handler);
 
 ## Test Coverage
 
-252 tests across 18 test classes covering forward proxy (with real `java.net.http.HttpClient` forwarding), reverse proxy, load balancing, health checking, caching, authentication, headers, filters, error handling, CONNECT tunneling, and integration demos including comprehensive `DemoHttpProxyAll`.
+237 tests across 17 test classes covering forward proxy (with real `java.net.http.HttpClient` forwarding), reverse proxy, load balancing, health checking, caching, authentication, headers, filters, error handling, CONNECT tunneling, and integration demos including comprehensive `DemoHttpProxyAll`.
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Web Module README](../README.md) | [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

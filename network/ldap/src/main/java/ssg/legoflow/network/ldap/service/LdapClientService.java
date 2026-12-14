@@ -1,95 +1,189 @@
 package ssg.legoflow.network.ldap.service;
 
+import ssg.legoflow.network.ldap.client.LdapClient;
+import ssg.legoflow.network.ldap.transport.PipelineLdapTransport;
 import ssg.legoflow.blocks.Context;
 import ssg.legoflow.blocks.ProcessorState;
-import ssg.legoflow.network.ldap.client.LdapClient;
 import ssg.legoflow.service.AbstractService;
 import ssg.legoflow.service.ServiceContext;
 import ssg.legoflow.service.ServiceDescriptor;
-import java.io.IOException;
+import ssg.legoflow.service.channel.ByteTransportStreamAdapter;
+import ssg.legoflow.service.channel.ChannelHandler;
+import ssg.legoflow.service.channel.TcpDataChannel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
-/** Service-based LDAP client adapter for composition within the service framework. */
+import java.nio.channels.SocketChannel;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Service-based LDAP client (DP/DF/service branch, enforce_dpdf Phase 5).
+ *
+ * <p>The service owns the channel, driven by the channel manager's
+ * selector: non-blocking {@code SocketChannel} → {@link TcpDataChannel} →
+ * {@link PipelineLdapTransport} (enqueue-only writes — the selector
+ * drains, re-queueing on backpressure, so a stalled server cannot pin the
+ * caller). The protocol core is the shared {@link LdapClient}:
+ * {@code doConnect} wires it onto the transport's stream view through the
+ * service module's {@link ByteTransportStreamAdapter} — the same seam the
+ * socket branch uses (a {@code java.io} stream over the connection), only
+ * the byte source differs. The adapter's timeout/EOF contract mirrors
+ * {@code SO_TIMEOUT}: a read that times out while the connection is open
+ * raises {@code SocketTimeoutException} and returns {@code -1} only on
+ * true EOF, so the core treats both branches identically.
+ *
+ * <p>Pre-Phase-5 this class was a stub that opened a blocking socket
+ * {@code LdapClient} inside {@code doConnect}; the rewrite is a public
+ * API change (the fake {@code LdapResult} callback is gone — operations
+ * run on {@link #getClient()}).
+ *
+ * @since 0.1.0
+ */
 public final class LdapClientService extends AbstractService<ByteBuffer, ByteBuffer> {
+
+    private static final Logger LOG = LoggerFactory.getLogger(LdapClientService.class);
+
+    /** Default connect budget: a refused/unreachable server fails the connect instead of hanging it. */
+    public static final long DEFAULT_CONNECT_TIMEOUT_MS = 5000;
+
+    /** Default per-read budget — mirrors the historical socket {@code SO_TIMEOUT} (30 s). */
+    public static final long DEFAULT_READ_TIMEOUT_MS = 30_000;
 
     private final String host;
     private final int port;
-    
-    private volatile LdapClient client;
-    private volatile java.util.function.Consumer<LdapResult> searchCallback;
+    private final long connectTimeoutMs;
+    private final long readTimeoutMs;
 
-    /** Result of an LDAP search operation. */
-    public record LdapResult(boolean success, int entryCount) {
-        public static LdapResult ok(int count) { return new LdapResult(true, count); }
-        public static LdapResult error(String msg) { return new LdapResult(false, -1); }
-    }
+    private volatile LdapClient client;
+    private volatile TcpDataChannel channel;
+    private volatile PipelineLdapTransport transport;
+    private volatile LdapClientServiceHandler handler;
 
     LdapClientService(Builder builder) {
         super(ByteBuffer.class, ByteBuffer.class,
             new ServiceDescriptor(builder.name, "LDAP Client Service", builder.priority, builder.dependencies));
         this.host = builder.host;
         this.port = builder.port;
+        this.connectTimeoutMs = builder.connectTimeoutMs;
+        this.readTimeoutMs = builder.readTimeoutMs;
     }
 
     @Override
     protected void doConnect(ServiceContext ctx) {
+        // NOTE: the base AbstractService.connect() has already transitioned
+        // the processor to CONNECTING — do not transition again here.
         try {
-            // LdapClient uses static connect() method instead of constructor + connect()
-            client = LdapClient.connect(host, port);
-        } catch (IOException e) {
-            throw new RuntimeException("LDAP connection failed: " + host + ":" + port, e);
+            var socketChannel = SocketChannel.open();
+            socketChannel.configureBlocking(false);
+            var ch = new TcpDataChannel(socketChannel);
+            var transport = new PipelineLdapTransport(ch);
+            this.channel = ch;
+            this.transport = transport;
+
+            var handler = new LdapClientServiceHandler(this);
+            this.handler = handler;
+            var latch = new CountDownLatch(1);
+            handler.setConnectLatch(latch);
+
+            ctx.registerChannel(this, ch, handler);
+
+            // Async TCP connect, bounded wait.
+            socketChannel.connect(new InetSocketAddress(host, port));
+            if (!latch.await(connectTimeoutMs, TimeUnit.MILLISECONDS)) {
+                if (transport.isOpen()) transport.close();
+                throw new RuntimeException(
+                        "LDAP connect timeout after " + connectTimeoutMs + " ms: " + host + ":" + port);
+            }
+            var error = handler.takeConnectError();
+            if (error != null) {
+                if (transport.isOpen()) transport.close();
+                throw new RuntimeException("LDAP connect failed: " + host + ":" + port, error);
+            }
+
+            // The shared protocol core attaches to the transport's stream
+            // view; the selector thread feeds the ring, the caller thread
+            // reads it (sync-primary design).
+            var streams = new ByteTransportStreamAdapter(transport, readTimeoutMs);
+            this.client = LdapClient.fromStreams(streams.getInputStream(), streams.getOutputStream());
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(
+                    "LDAP client failed to connect: " + host + ":" + port, e);
         }
     }
 
     @Override
     protected void doDisconnect(ServiceContext ctx) {
-        try { if (client != null) client.close(); } catch (Exception ignored) {}
-        finally { transitionTo(ProcessorState.STOPPED); }
+        var c = client;
+        if (c != null) {
+            try {
+                c.close(); // closes the stream view → the channel transport
+            } catch (Exception e) {
+                LOG.debug("LDAP client disconnect: {}", e.getMessage());
+            }
+            this.client = null;
+        }
+        try {
+            var mgr = ctx.getChannelManager();
+            if (mgr != null) {
+                mgr.unregisterChannel(this);
+            }
+        } catch (Exception e) {
+            LOG.debug("Error unregistering LDAP client channel", e);
+        }
+        transport = null;
+        channel = null;
+        handler = null;
+        transitionTo(ProcessorState.STOPPED);
     }
 
+    /** The attached protocol core (after connect); the full LDAP operation surface. */
     public LdapClient getClient() { return client; }
-    public void setSearchCallback(java.util.function.Consumer<LdapResult> cb) { this.searchCallback = cb; }
+
+    /** The channel transport (after connect), for advanced use. */
+    public PipelineLdapTransport getTransport() { return transport; }
 
     @Override
     protected ByteBuffer[] convertToOutput(Context ctx, ByteBuffer... input) {
-        for (ByteBuffer buf : input) {
-            try { if (buf != null && buf.hasRemaining()) processInboundData(buf); }
-            catch (Exception e) { ctx.handleError(e); }
-        }
+        // The protocol flows through the channel handlers, not consume();
+        // an input buffer is a DP/DF composition hook (raw data received).
         return new ByteBuffer[0];
     }
 
     @Override
-    protected ByteBuffer[] convertToInput(Context ctx, ByteBuffer... output) {
-        for (ByteBuffer buf : output) {
-            try { if (buf != null && buf.hasRemaining()) processOutboundData(buf); }
-            catch (Exception e) { ctx.handleError(e); }
-        }
-        return new ByteBuffer[0];
-    }
+    protected ByteBuffer[] convertToInput(Context ctx, ByteBuffer... output) { return new ByteBuffer[0]; }
 
-    private void processInboundData(ByteBuffer data) {
-        try {
-            if (searchCallback != null) searchCallback.accept(LdapResult.ok(0));
-        } catch (Exception e) {
-            if (searchCallback != null) searchCallback.accept(LdapResult.error(e.getMessage()));
+    public ChannelHandler createChannelHandler() {
+        if (handler == null) {
+            handler = new LdapClientServiceHandler(this);
         }
+        return handler;
     }
-
-    private void processOutboundData(ByteBuffer data) {}
 
     public static class Builder {
         private final String host; private final int port;
         private String name = "ldap-client";
-        private java.util.List<String> dependencies = new java.util.ArrayList<>();
+        private List<String> dependencies = new ArrayList<>();
         private int priority = 100;
+        private long connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS;
+        private long readTimeoutMs = DEFAULT_READ_TIMEOUT_MS;
 
         public Builder(String h, int p) { this.host = h; this.port = p; }
         public Builder name(String n) { this.name = n; return this; }
         public Builder dependencies(String... d) {
-            java.util.List<String> list = new java.util.ArrayList<>(this.dependencies);
+            List<String> list = new ArrayList<>(this.dependencies);
             java.util.Collections.addAll(list, d); this.dependencies = list; return this;
         }
         public Builder priority(int p) { this.priority = p; return this; }
+        /** Bounded connect budget (a refused/unreachable server must fail, not hang). */
+        public Builder connectTimeout(long ms) { this.connectTimeoutMs = ms; return this; }
+        /** Per-read budget on the transport's stream view (mirrors {@code SO_TIMEOUT}). */
+        public Builder readTimeout(long ms) { this.readTimeoutMs = ms; return this; }
         public LdapClientService build() { return new LdapClientService(this); }
     }
 

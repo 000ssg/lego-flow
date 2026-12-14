@@ -65,11 +65,22 @@ class SessionExpiryTest {
             client.disconnect().get(5, TimeUnit.SECONDS);
         }
 
-        TestAssertions.waitForCondition(
+        // client.disconnect().get() completes when DISCONNECT has been sent,
+        // not when the broker finished tearing the connection down — poll
+        // for the settled state instead of asserting the instant after.
+        TestAssertions.assertThatCondition(
+                "clean-1 removed from connected clients",
                 () -> !broker.getConnectedClients().contains("clean-1"),
-                Duration.ofSeconds(3), 50);
-
-        assertThat(broker.getSessions()).doesNotContainKey("clean-1");
+                Duration.ofSeconds(5));
+        // The broker drops the clean session before the connection leaves
+        // the registry, so by the time the client is gone the session store
+        // is settled; poll it anyway — a hard assert right after the
+        // registry poll raced the broker thread under CI load
+        // (CI 128551267005: Coverage Gate failed the mqtt suite on this).
+        TestAssertions.assertThatCondition(
+                "clean-1 session removed after disconnect",
+                () -> !broker.getSessions().containsKey("clean-1"),
+                Duration.ofSeconds(5));
     }
 
     @Test

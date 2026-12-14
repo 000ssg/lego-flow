@@ -76,8 +76,12 @@ public final class SshClientConfig {
         private List<String> preferredKexAlgorithms = List.of(
                 "curve25519-sha256", "ecdh-sha2-nistp256", "diffie-hellman-group16-sha512",
                 "diffie-hellman-group14-sha256");
+        // Only host key algorithms the client can actually VERIFY
+        // (HostKeyAlgorithm.create): ed25519 and RSA SHA-2. Do not advertise
+        // ECDSA here — the client would negotiate a key type it cannot verify
+        // and fail the KEX ("Unsupported host key algorithm").
         private List<String> preferredHostKeyAlgorithms = List.of(
-                "ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512", "rsa-sha2-256");
+                "ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256");
         private List<String> preferredCiphers = List.of(
                 "chacha20-poly1305@openssh.com", "aes256-gcm@openssh.com",
                 "aes128-gcm@openssh.com", "aes256-ctr", "aes128-ctr");

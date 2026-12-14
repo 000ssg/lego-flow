@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-542_passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-606-brightgreen.svg)]()
 
 Full RFC 2616 HTTP/1.1 implementation with a pluggable feature system, SSL/TLS support, WebSocket upgrade, static content serving, and standard profiles for server and client configurations.
 
@@ -20,70 +20,67 @@ Full RFC 2616 HTTP/1.1 implementation with a pluggable feature system, SSL/TLS s
 - **SECURITY** — SSL/TLS as DataFilter, HSTS (RFC 6797)
 - **WEBSOCKET** — WebSocket upgrade handshake (RFC 6455)
 - **STATIC** — Static file serving, directory listings
+- **CLUSTER** — Sticky sessions, cache coherence features
 
 ## Quick Start
 
 ### Minimal Server
 
 ```java
-var server = HttpServer.builder()
-    .port(8080)
-    .featureSet(HttpFeatureSet.SERVER_MINIMAL)
-    .route("/hello", (ctx, req) -> HttpResponse.ok("Hello, World!"))
-    .build();
+var config = new ServerConfig(StandardProfiles.serverMinimal());
+config.setPort(8080);
+var server = new HttpServer("my-server", config);
 
-server.start(new DefaultContext());
+server.getRouter().get("/hello", (ctx, req) ->
+    HttpResponse.of(HttpStatus.OK, "Hello, World!"));
 ```
 
 ### Minimal Client
 
 ```java
-var client = HttpClient.builder()
-    .featureSet(HttpFeatureSet.CLIENT_MINIMAL)
-    .build();
+var client = new HttpClient(new ClientConfig(StandardProfiles.clientMinimal()));
 
-var response = client.send(new DefaultContext(),
-    HttpRequest.get("http://localhost:8080/hello"));
+var request = HttpRequest.of(HttpMethod.GET, "http://localhost:8080/hello");
+var response = client.send(request);
 ```
 
 ### Feature Configuration
 
 ```java
-var featureSet = HttpFeatureSet.builder()
-    .profile(HttpFeatureSet.SERVER_STANDARD)
-    .add(HttpFeatureCategory.SECURITY)
-    .add(HttpFeatureCategory.WEBSOCKET)
-    .build();
+var config = new ServerConfig(StandardProfiles.serverStandard());
+config.setPort(8443);
 
-var server = HttpServer.builder()
-    .port(8443)
-    .featureSet(featureSet)
-    .sslFilter(new SslDataFilter(keyStore, trustStore))
-    .build();
+var ssl = new SslConfig();
+ssl.setKeystorePath("/etc/ssl/keystore.jks");
+ssl.setKeystorePassword("changeit");
+config.setSslConfig(ssl);
+
+var server = new HttpServer("secure-server", config);
 ```
 
 ## Standard Profiles
 
 | Profile            | Categories Included                                              |
 |--------------------|------------------------------------------------------------------|
-| SERVER_MINIMAL     | CORE, TRANSFER                                                   |
-| SERVER_STANDARD    | CORE, TRANSFER, CONTENT, CACHING, CONNECTION, ENTITY             |
+| SERVER_MINIMAL     | CORE, TRANSFER, CONNECTION                                       |
+| SERVER_STANDARD    | CORE, TRANSFER, CONTENT, CACHING, CONNECTION, ENTITY, METADATA   |
 | SERVER_FULL        | All categories                                                   |
 | CLIENT_MINIMAL     | CORE, TRANSFER                                                   |
-| CLIENT_STANDARD    | CORE, TRANSFER, CONTENT, CONNECTION, ENTITY                      |
-| CLIENT_FULL        | All categories                                                   |
+| CLIENT_STANDARD    | CORE, TRANSFER, CONTENT, CONNECTION, ENTITY, METADATA            |
+| CLIENT_FULL        | CORE, TRANSFER, CONTENT, CONNECTION, ENTITY, METADATA, SECURITY, WEBSOCKET |
 
 ## Demo Programs
 
-Runnable demos are organized under `demo/` by complexity tier:
+Runnable demos live in the top-level `demos` module (`ssg.legoflow.http.demo`), organized by complexity tier:
 
 | Category | Demos |
 |----------|-------|
-| **Server** | SecureServer (SSL+HSTS), WebSocketServer, CachingServer, FullFeaturedServer |
-| **Client** | AdaptiveClient (runtime profile switching), RangeClient, SecureClient, WebSocketClient |
+| **All** | DemoHttpAll (full feature tour) |
+| **Server** | MinimalServer, StaticFileServer, UserManagementServer, SecureServer (SSL+HSTS), WebSocketServer, CachingServer, FullFeaturedServer |
+| **Client** | MinimalClient, AdaptiveClient (content negotiation headers), RangeClient, SecureClient, WebSocketClient |
 | **Multi** | MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo |
 
-Each demo has a corresponding test class exercising it end-to-end.
+Each demo has a corresponding test class in the `demos` module exercising it end-to-end.
 
 ## Protocol Codec Design
 
@@ -99,4 +96,4 @@ mvn test -pl http
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Web Module README](../README.md) | [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

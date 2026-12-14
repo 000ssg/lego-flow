@@ -145,6 +145,3 @@ mechanism for charset switching (no ESC ( or ESC ) sequences). DEC Special
 and other character sets were introduced with the VT100. Applications
 requiring non-ASCII characters should use VT100 or later.
 
----
-
-**Last Updated**: 2026-08-18

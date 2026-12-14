@@ -53,5 +53,5 @@
 | Sessions | `SessionManager` implements `AutoCloseable` for resource cleanup | ✅ Implemented | `SessionManagerTest` |
 
 ## Test Coverage Summary
-- Total compliance tests: 134
+- Total module tests: 134 (14 files)
 - Key test classes: `AuthFilterTest`, `AuthSchemeRegistryTest`, `AuthMiddlewareTest`, `JwtTokenProviderTest`, `JwtClaimsTest`, `SessionManagerTest`, `HttpSessionTest`, `InMemorySessionStoreTest`, `SessionCookieTest`

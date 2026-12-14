@@ -8,6 +8,12 @@ import ssg.legoflow.service.user.UserType;
 import java.nio.ByteBuffer;
 import java.util.Set;
 import static org.assertj.core.api.Assertions.*;
+
+/**
+ * Unit tests for the service-branch {@link LdapClientService}
+ * (enforce_dpdf Phase 5): builder/lifecycle surface. The connected
+ * behaviour is covered by {@link LdapServiceBranchE2ETest}.
+ */
 class LdapClientServiceTest {
 
     @Test void testBuilderBasic() {
@@ -16,6 +22,7 @@ class LdapClientServiceTest {
         ServiceDescriptor desc = svc.getDescriptor();
         assertThat(desc.name()).isEqualTo("my-ldap");
         assertThat(desc.priority()).isEqualTo(50);
+        assertThat(desc.dependencies()).contains("network");
     }
 
     @Test void testInitialState() {
@@ -26,6 +33,11 @@ class LdapClientServiceTest {
     @Test void testGetClientBeforeConnect() {
         var svc = LdapClientService.builder("localhost", 389).build();
         assertThat(svc.getClient()).isNull();
+    }
+
+    @Test void testGetTransportBeforeConnect() {
+        var svc = LdapClientService.builder("localhost", 389).build();
+        assertThat(svc.getTransport()).isNull();
     }
 
     @Test void testDisconnectBeforeConnect() {

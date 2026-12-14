@@ -29,8 +29,7 @@ public final class ModbusClient implements AutoCloseable {
      * @throws IOException if connection fails
      */
     public ModbusClient(String host, int port, int unitId) throws IOException {
-        this.connection = new ModbusConnection(host, port);
-        this.unitId = unitId;
+        this(new ModbusConnection(host, port), unitId);
         LOG.debug("Modbus client connected to {}:{}", host, port);
     }
 
@@ -43,6 +42,19 @@ public final class ModbusClient implements AutoCloseable {
      */
     public ModbusClient(String host, int port) throws IOException {
         this(host, port, 1);
+    }
+
+    /**
+     * Creates a client on an existing connection (the shared seam both
+     * transport branches use — the DP/DF/service branch attaches this to
+     * the service module's stream adapter over a manager-driven channel).
+     *
+     * @param connection the low-level connection
+     * @param unitId     the default unit ID
+     */
+    public ModbusClient(ModbusConnection connection, int unitId) {
+        this.connection = connection;
+        this.unitId = unitId;
     }
 
     /**

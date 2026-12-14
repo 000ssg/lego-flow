@@ -17,7 +17,9 @@ public final class User {
     private final String passwordHash;
     private final Map<String, Object> attributes = new LinkedHashMap<>();
     private final CopyOnWriteArraySet<Role> explicitRoles = new CopyOnWriteArraySet<>();
-    private final CopyOnWriteArrayList<Group> memberOfGroups = new CopyOnWriteArrayList<>();
+    // A Set, not a List: membership is idempotent, and the domain builder wires
+    // the same user<->group pair from both the user-side and group-side specs.
+    private final CopyOnWriteArraySet<Group> memberOfGroups = new CopyOnWriteArraySet<>();
     private final List<CertificateEntry> certificates = new CopyOnWriteArrayList<>();
 
     User(AclDomain domain, String username, String password) {
@@ -65,12 +67,15 @@ public final class User {
     }
 
     public User joinGroup(Group group) {
-        memberOfGroups.add(Objects.requireNonNull(group));
+        group = Objects.requireNonNull(group);
+        memberOfGroups.add(group);
+        group.addMember(this);
         return this;
     }
 
     public User leaveGroup(Group group) {
         memberOfGroups.remove(group);
+        group.removeMember(this);
         return this;
     }
 

@@ -3,8 +3,9 @@
 ## Timeline Overview
 
 - **Module Added**: June 2026
-- **Tests**: 300
-- **Dependencies**: None (standalone wire protocol implementation)
+- **Tests**: 337
+- **Transport branches**: direct socket + DP/DF/service (D-26 keep both)
+- **Dependencies**: blocks (DP/DF), service (TCP transport)
 - **Standards**: PostgreSQL v3 Frontend/Backend Protocol
 
 ---
@@ -193,13 +194,114 @@
 | Lines added/removed | +900 / -30 |
 | Tests added | 38 (total: 300) |
 
+## 2026-12-07: enforce_dpdf Phase 10 — service branch built, in-phase transport fixes, A/B evaluation, decision D-26 (keep both)
+
+### Context
+Standing task: enforce the DP/DF/service paradigm for all protocol
+implementations, keeping a direct-socket variant only where the measured
+performance/resource advantage is non-negligible (PLAN.md §2). PostgreSQL
+arrived with a transport-agnostic core (`PgTransport` SPI,
+`PipelinePgTransport` + `InMemoryPgTransport` in `transport/`, the
+self-contained shared serve seam `PgServer.handleConnection(PgTransport)`,
+`PgConnection(PgTransport)` over the bounded stream adapter) and a socket
+branch (client `PgClient.connect` on a blocking `SocketChannel`; server
+`PgServer` binding 127.0.0.1 with own acceptor + per-session virtual
+threads). The "service branch" as-is was a STUB (the modbus/mysql shape):
+`PgServerService.doConnect` started the socket `PgServer` behind a fake
+`PgResult` query callback, no channel datapath; no service client class
+existed.
+
+### Change
+- **In-phase bug fixes (contract violations, verified)**: (a)
+  `PgTransportStreamAdapter` mapped ANY non-positive `receiveWithTimeout`
+  result to -1 — a silent peer was indistinguishable from a closed peer
+  (violates the `ByteTransport` contract; affected every socket-branch
+  read path). Fixed: `DEFAULT_MAX_READ_WAIT_MS = 60_000`, 2-arg ctor with
+  configurable cap, bounded retry while `transport.isOpen()` →
+  `SocketTimeoutException` at the cap; -1 only when closed-and-drained;
+  zero-length read returns 0 (the `readNBytes` loop-termination sentinel).
+  (b) The three private socket wrappers conflated EOF with timeout — a
+  clean peer close left `open` true or spun until the deadline; now EOF
+  sets `open = false` (immediate -1 = true EOF), read bounds at mysql
+  D-25 parity (client wrapper 60 s, session wrapper 600 s).
+- **Service branch (built)**: `PgClientService` = non-blocking
+  `SocketChannel` → `TcpDataChannel` → `PipelinePgTransport` → shared
+  `PgConnection(transport, readTimeout)`; async connect via
+  `ctx.registerChannel` + connect latch + `takeConnectError()`; the
+  startup handshake runs in `doConnect` over the parked ring reader.
+  `PgServerService` REBUILT (stub fakes removed — public API change,
+  PLAN §9 rule 4): bound non-blocking `ServerSocketChannel` →
+  `ServerDataChannel` → `ctx.registerServerChannel` + pipeline handler;
+  per-client `ClientState` (`PipelinePgTransport` + the `ClientSession`
+  vthread via the shared `handleConnection(transport)` seam) created from
+  BOTH `onConnect` and first `onRead` (D-16); `onRead` feeds the ring the
+  session parks in; responses drained in `onWrite`; `onDisconnect` closes
+  the ring; `onSession` / `onDisconnected` callbacks; shared core = the
+  (unstarted) `PgServer` instance from `server()`.
+- **Cross-module service-transport fixes (service module, found by the
+  pg E2E — affect EVERY protocol on the service branch)**: (1)
+  **copy-on-send in `PipelineByteTransport.send`** — the old code queued
+  `data.duplicate()`, a VIEW of the caller's array; the drain runs later
+  on the selector's write event in another thread and wrote the array's
+  CURRENT contents. Stream cores write through a `BufferedOutputStream`
+  whose 8 KB working buffer is re-filled every flush, so a back-to-back
+  send batch all aliased one array (proof: the pg startup batch R/S×7/K/Z
+  = 10 sends drained as Z-duplicates — the AuthenticationOk view's 'R'
+  type byte was 'S' by drain time; `InMemoryByteTransport.send` already
+  copies with the same rationale). (2) **`registerOps()` atomicity** —
+  the queue-empty check and the `interestOps()` write were split across
+  the lock, letting a drain land `interestOps(OP_READ)` AFTER the
+  protocol thread re-armed OP_WRITE for bytes queued in between
+  (stranded bytes: a stranded ReadyForQuery stalled a pg exchange for the
+  full read budget, then desynced the stream); now check + write under
+  `writeLock`, with the edge-wakeup when OP_WRITE is newly armed
+  (without it each round trip sits out the 50 ms select timeout).
+- **Layered tests**: `PgTransportStreamAdapterTest` (5),
+  `PgClientServiceTest` (7), `PgServerServiceTest` (8 — rewritten from
+  the stub level), L3 `PgServiceBranchE2ETest` (8: query round trip,
+  execute + command tag, prepared statements, aggregate query, parameter
+  statuses, two concurrent sessions, session teardown via
+  `onDisconnected`, bounded connect failure), A/B
+  `TransportEvaluationTest` (4, tag `transport-eval`). Module: 311 → 337
+  tests in 25 files.
+- **Decision D-26: keep both** — the socket branch sustained >10% better
+  in BOTH directions, in every run of every metric (2026-12-07, loopback
+  TCP, 5 runs of 500 OLTP exchanges (400 point queries + 100 inserts),
+  identical peer per direction, clean instrumentation-stripped build):
+  client A/B socket 15206.91 vs service 11448.51 exchanges/s (≈1.33×;
+  p50 0.06 vs 0.08 ms; p99 0.12 vs 0.22 ms); server A/B socket 20207.94
+  vs service 12063.68 (≈1.67×); resource deltas ≈ 0 (steady-state, no
+  leak signal). Why: synchronous request/response on one persistent
+  connection — zero thread hops on the socket branch (kernel blocking
+  read; per-connection virtual thread) vs selector → ring → parked-reader
+  wake per exchange; the service branch plateaus at ~12 k exchanges/s in
+  both directions. Same shape as D-14 (dns), D-15 (syslog), D-20 (ftp),
+  D-22 (snmp), D-23 (modbus), D-24 (telnet), D-25 (mysql). Capability
+  nuance documented: bounded reads on both branches at the same bound
+  (client 60 s, session 600 s); TLS: the protocol speaks the SSLRequest
+  message and the server rejects it with 'N' — no handshake in EITHER
+  branch (R-4, xLib record-probe follow-up). The eval harness is KEPT in
+  the suite as `TransportEvaluationTest` per the keep-both precedent —
+  rerunnable evidence.
+
+### Verification
+- `database/postgresql` 337/337 green (25 test files; was 311 / 21 pre-phase)
+- `PgServiceBranchE2ETest` 8/8 over loopback TCP (bounded connect
+  failure, no hang); raw-socket E2E repros (both directions) green 3/3
+  on the clean build
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 10, D-26, and the postgresql measurement table.
+
+---
+
 ---
 
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
-- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)
+- [Root README](../../README.md) | [Root Architecture](../../../doc/ARCHITECTURE.md)
 
 ---
 
-**Last Updated**: 2026-07-06
+**Last Updated**: 2026-12-07

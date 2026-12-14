@@ -152,19 +152,42 @@ public abstract class SshChannel implements AutoCloseable {
         if (!isOpen()) throw new IOException("Channel not open");
         if (eofSent.get()) throw new IOException("EOF already sent");
 
-        // Wait for window space
-        while (!windowManager.consumeRemoteWindow(data.length)) {
-            Thread.onSpinWait();
+        // Fragment into the peer's maximum packet size:
+        // payload = byte(94) + uint32(recipient) + [uint32 len][data]
+        int overhead = 1 + 4 + 4;
+        long maxPacket = Math.max(1, windowManager.maxPacketSize());
+        int maxChunk = (int) Math.min(maxPacket - overhead, data.length);
+        if (maxChunk <= 0) {
+            throw new IOException("Channel max packet size too small: " + maxPacket);
         }
 
-        ByteBuffer buf = ByteBuffer.allocate(9 + data.length);
-        buf.put((byte) 94); // SSH_MSG_CHANNEL_DATA
-        buf.putInt(remoteId);
-        SshTransportCodec.writeBinary(buf, data);
-        buf.flip();
-        byte[] payload = new byte[buf.remaining()];
-        buf.get(payload);
-        transport.sendPacket(payload);
+        for (int offset = 0; offset < data.length; offset += maxChunk) {
+            int chunk = Math.min(maxChunk, data.length - offset);
+
+            // Wait for window space (signaled by WINDOW_ADJUST / open confirmation)
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!windowManager.consumeRemoteWindow(chunk)) {
+                if (System.nanoTime() >= deadline) {
+                    throw new IOException("Timed out waiting for channel window space");
+                }
+                try {
+                    windowManager.waitForRemoteWindow(chunk, 100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Interrupted while waiting for channel window", e);
+                }
+            }
+
+            ByteBuffer buf = ByteBuffer.allocate(9 + chunk);
+            buf.put((byte) 94); // SSH_MSG_CHANNEL_DATA
+            buf.putInt(remoteId);
+            buf.putInt(chunk);
+            buf.put(data, offset, chunk);
+            buf.flip();
+            byte[] payload = new byte[buf.remaining()];
+            buf.get(payload);
+            transport.sendPacket(payload);
+        }
     }
 
     /**

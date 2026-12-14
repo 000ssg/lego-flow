@@ -111,6 +111,97 @@
 7. Trap/inform listener on virtual thread with Consumer callback
 8. AutoCloseable with socket and listener cleanup
 
+## 2026-12-07: enforce_dpdf Phase 6 — service branch built, A/B evaluation, decision D-22 (keep both)
+
+### Context
+The pre-phase "service branch" was one agent-side stub:
+`SnmpAgentService.doConnect` started the socket `SnmpAgent` on port 0 with a
+fake trap callback, and no client service existed (manager socket-only).
+The service-module UDP infrastructure was already in place
+(`UdpDataChannel`, `DatagramHandler` D-9 dispatch, DNS service branch as
+the working template, D-14), so the phase extracted the protocol core,
+built both service classes, and measured the branches against each other.
+
+### Change
+- **Extraction** — `SnmpRequestProcessor` (transport-agnostic agent core:
+  `processRequest` switch over the sealed `SnmpPdu`, two-phase SET,
+  GetBulk walk, envelope-echoing `buildResponse`, `buildTrapV2`/
+  `buildInform`, LongAdder stats) and `SnmpMessageExchange` (static
+  `buildRequest` + `decodeResponse` validation) are the shared cores; the
+  socket `SnmpAgent`/`SnmpManager` now delegate to them — public API
+  unchanged.
+- **Service branch (real, not stubs)** — `SnmpAgentService` (owner-bound
+  `UdpDataChannel`; `SnmpAgentChannelHandler` answers each datagram on the
+  processing pool with per-datagram error isolation, parity with the socket
+  branch) and `SnmpManagerService` (family-matched wildcard-ephemeral
+  `UdpDataChannel` — D-13b; in-flight map msgId → future; stray datagrams
+  never accepted; `timeoutMs`/`retries` budget; trap listener on the
+  auxiliary channel slot with channel-identity routing and auxiliary-before
+  primary teardown; `community` kept as a documented no-op parity option —
+  vestigial in the socket factory too). Capability parity: USM
+  user/security-level/remote-engine state, bounded failure
+  (`IOException` after the retry budget, no unbounded wait).
+- **L2 layer** — `SnmpRequestProcessorTest` (14 tests) covers the
+  transport-agnostic core including the byte-level loop both branches run
+  (request bytes → decode → process → wrap → encode → decode). A D-5
+  four-queue in-memory pair was deliberately skipped: the service-branch
+  datapath is the manager-driven `UdpDataChannel` (covered by the L3 E2E
+  rig), and a queue pair nothing consumes would repeat the pre-Phase-5
+  `InMemoryLdapTransport` mistake.
+- **Decision D-22: keep both** — the socket branch sustained >10% better in
+  BOTH directions, in every run of every metric (2026-12-07, loopback, 5
+  runs of 400 exchanges, identical peer per direction): manager A/B socket
+  15138.61 vs service 6843.18 exchanges/s (≈2.2×, run ranges
+  non-overlapping; p50 0.06–0.07 vs 0.11–0.27 ms; p99 0.12–0.16 vs
+  0.19–0.73 ms); agent A/B socket 20529.10 vs service 14046.32 (≈1.5×;
+  p50 0.04–0.05 vs 0.06–0.08 ms; p99 0.07–0.12 vs 0.11–0.18 ms); resource
+  deltas ≈ 0. Cross-run stable across three full runs the same day
+  (ratios 1.2–2.3×). Why: synchronous UDP request/response — zero thread
+  hops on the socket branch vs selector → processing-pool fireDatagram →
+  parked-caller wake per exchange on the service branch, plus a longer
+  JIT-warm path. Same shape as D-14 (dns). The service branch is the
+  unified default; the socket branch is the measured high-rate
+  alternative. The eval harness is KEPT in the suite as
+  `TransportEvaluationTest` (tag `transport-eval`) per the D-20
+  keep-both precedent — rerunnable evidence.
+
+### Verification
+- 325/325 green (27 test files; was 113 / 23 files pre-phase)
+- `SnmpServiceBranchE2ETest` 8/8: full operation surface (GET/GETNEXT/
+  GETBULK/SET) over loopback UDP, trap delivery to the auxiliary listener
+  channel, agent statistics through the branch, bounded failure on a
+  non-responding agent (<5 s, `IOException`, no hang)
+- `SnmpRequestProcessorTest` 14/14 incl. envelope echo and the byte-level
+  codec loop; `SnmpAgentServiceTest` 8/8, `SnmpManagerServiceTest` 8/8
+- Full `./gradlew test` graph + `mvn install -pl '!benchmarks'` verified
+
+See WIP.md Phase 6, D-22, and the snmp measurement table.
+
+---
+
+## 2026-12-08: enforce_dpdf CI fix (WIP.md D-31) — load-tolerant eval exchange timeout
+
+### Context
+CI run 129734488109: `TransportEvaluationTest.evalServiceManager`
+failed on ubuntu — one exchange exhausted the 3 s timeout under the
+full-graph parallel CI load (whole-JVM stalls of >5 s broke budgets
+sized for a healthy loopback).
+
+### Change
+- `TransportEvaluationTest` — the per-exchange timeout 3 s → 30 s
+  (`EXCHANGE_TIMEOUT_MS`, all four manager/agent constructions): a
+  budget is a hang detector, not a rate limiter (the measured
+  latency is the actual elapsed time; retries=0 unchanged —
+  retransmissions would pollute the latency samples); the
+  class-level `@Timeout(300)` still catches a genuinely hung
+  exchange.
+
+### Verification
+- snmp module suite 325/325 green; `TransportEvaluationTest` rerun in
+  the D-31 forced-rerun shake-out (0 failures)
+
+See WIP.md D-31.
+
 ---
 
 ## Document Maintenance

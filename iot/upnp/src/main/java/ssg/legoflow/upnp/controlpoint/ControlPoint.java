@@ -25,6 +25,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 /**
  * UPnP Control Point for discovering and controlling devices on the local network.
  *
@@ -72,6 +76,17 @@ public class ControlPoint implements AutoCloseable {
     private volatile SsdpService ssdpService;
     private volatile MultiInterfaceSsdpService multiSsdpService;
     private volatile boolean running;
+
+    /**
+     * Re-scan period. The one-shot M-SEARCH at start and the device's
+     * one-shot NOTIFY can each be lost (per-datagram multicast loss is
+     * normal) — without a retry on either side, a single lost datagram
+     * leaves the device undiscoverable.
+     * @since 0.2.0
+     */
+    static final long RESCAN_PERIOD_SECONDS = 10;
+    private volatile ScheduledExecutorService rescanScheduler;
+    private volatile ScheduledFuture<?> rescanTask;
 
     /**
      * Creates a new control point without a specific network interface.
@@ -163,6 +178,7 @@ public class ControlPoint implements AutoCloseable {
                 ssdpService.addListener(this::handleSsdpEvent);
                 ssdpService.start();
                 ssdpService.searchAll();
+                startRescan();
                 LOG.info("Control point started with SSDP on interface {}", iface.getName());
             } catch (IOException e) {
                 LOG.error("Failed to start SSDP service on interface {}: {}. "
@@ -190,6 +206,7 @@ public class ControlPoint implements AutoCloseable {
                 multi.start();
                 multi.searchAll();
                 multiSsdpService = multi;
+                startRescan();
                 LOG.info("Control point started with SSDP on {} of {} interfaces",
                         added, networkInterfaces.size());
             } else {
@@ -210,6 +227,7 @@ public class ControlPoint implements AutoCloseable {
      */
     public void stop() {
         running = false;
+        stopRescan();
         closeSsdpService();
         pendingFetches.clear();
         deviceCache.clear();
@@ -264,6 +282,53 @@ public class ControlPoint implements AutoCloseable {
         if (multi != null && multi.isRunning()) {
             multi.searchAll();
             LOG.debug("Triggered M-SEARCH refresh (multi-interface)");
+        }
+    }
+
+    /**
+     * Starts the periodic M-SEARCH re-scan. A pure {@code searchAll} on
+     * schedule — deliberately NOT {@link #refresh()}, whose cache-clearing
+     * would race in-flight description fetches (clearing their pending
+     * markers).
+     * @since 0.2.0
+     */
+    private void startRescan() {
+        var task = rescanTask;
+        if (task != null) {
+            task.cancel(false);
+        }
+        var scheduler = rescanScheduler;
+        if (scheduler == null) {
+            scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                var t = Thread.ofVirtual().unstarted(r);
+                t.setName("controlpoint-rescan");
+                return t;
+            });
+            rescanScheduler = scheduler;
+        }
+        rescanTask = scheduler.scheduleAtFixedRate(() -> {
+            var service = ssdpService;
+            if (service != null && service.isRunning()) {
+                service.searchAll();
+            }
+            var multi = multiSsdpService;
+            if (multi != null && multi.isRunning()) {
+                multi.searchAll();
+            }
+        }, RESCAN_PERIOD_SECONDS, RESCAN_PERIOD_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** Cancels the periodic re-scan and releases its scheduler. */
+    private void stopRescan() {
+        var task = rescanTask;
+        if (task != null) {
+            task.cancel(false);
+            rescanTask = null;
+        }
+        var scheduler = rescanScheduler;
+        if (scheduler != null) {
+            scheduler.shutdown();
+            rescanScheduler = null;
         }
     }
 
@@ -465,6 +530,16 @@ public class ControlPoint implements AutoCloseable {
                         + msg.usn().orElse("?") + " @ " + msg.location().orElse("?"), null);
                 handleSearchResponse(msg);
             }
+
+            case SsdpEvent.SearchReceived received -> {
+                // Another control point is searching — a control point is
+                // not a device, so there is nothing to answer (a core with
+                // registered device identities would already have answered
+                // in processMessage before this event was fired).
+                messageLog.logIncoming("SSDP", "M-SEARCH (ST="
+                        + received.message().searchTarget().orElse("?")
+                        + ") from " + received.message().source(), null);
+            }
         }
     }
 
@@ -613,9 +688,14 @@ public class ControlPoint implements AutoCloseable {
                     location, e.getMessage());
             LOG.debug("Device description fetch error details", e);
 
-            // Track the failure for the "Unrecognized" UI category
+            // Track the failure for the "Unrecognized" UI category. The JDK
+            // HttpClient throws ConnectException WITHOUT a message for a
+            // refused connection, so fall back to the class name — the
+            // failure record must be human-readable.
             failedDeviceCache.put(udn, new FailedDevice(
-                    udn, location, e.getMessage(), responseXml, System.currentTimeMillis()));
+                    udn, location,
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
+                    responseXml, System.currentTimeMillis()));
         } finally {
             // Always clean up pending marker so a retry is possible after refresh
             pendingFetches.remove(udn);

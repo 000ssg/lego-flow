@@ -134,6 +134,18 @@ public sealed interface SearchFilter
         /** Returns a copy of the assertion value. */
         @Override public byte[] value() { return value.clone(); }
 
+        // Content-based equality (record default compares byte[] by reference)
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof EqualityMatch e
+                    && attribute.equals(e.attribute) && java.util.Arrays.equals(value, e.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(attribute, java.util.Arrays.hashCode(value));
+        }
+
         @Override
         public String toString() {
             return "(" + attribute + "=" + new String(value, java.nio.charset.StandardCharsets.UTF_8) + ")";
@@ -193,6 +205,18 @@ public sealed interface SearchFilter
         @Override public int tagNumber() { return 5; }
         @Override public byte[] value() { return value.clone(); }
 
+        // Content-based equality (record default compares byte[] by reference)
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof GreaterOrEqual e
+                    && attribute.equals(e.attribute) && java.util.Arrays.equals(value, e.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(attribute, java.util.Arrays.hashCode(value));
+        }
+
         @Override
         public String toString() {
             return "(" + attribute + ">=" + new String(value, java.nio.charset.StandardCharsets.UTF_8) + ")";
@@ -216,6 +240,18 @@ public sealed interface SearchFilter
 
         @Override public int tagNumber() { return 6; }
         @Override public byte[] value() { return value.clone(); }
+
+        // Content-based equality (record default compares byte[] by reference)
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof LessOrEqual e
+                    && attribute.equals(e.attribute) && java.util.Arrays.equals(value, e.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(attribute, java.util.Arrays.hashCode(value));
+        }
 
         @Override
         public String toString() {
@@ -258,6 +294,18 @@ public sealed interface SearchFilter
         @Override public int tagNumber() { return 8; }
         @Override public byte[] value() { return value.clone(); }
 
+        // Content-based equality (record default compares byte[] by reference)
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof ApproxMatch e
+                    && attribute.equals(e.attribute) && java.util.Arrays.equals(value, e.value);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(attribute, java.util.Arrays.hashCode(value));
+        }
+
         @Override
         public String toString() {
             return "(" + attribute + "~=" + new String(value, java.nio.charset.StandardCharsets.UTF_8) + ")";
@@ -284,6 +332,22 @@ public sealed interface SearchFilter
 
         @Override public int tagNumber() { return 9; }
         @Override public byte[] matchValue() { return matchValue.clone(); }
+
+        // Content-based equality (record default compares byte[] by reference)
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof ExtensibleMatch e
+                    && java.util.Objects.equals(matchingRule, e.matchingRule)
+                    && java.util.Objects.equals(attribute, e.attribute)
+                    && java.util.Arrays.equals(matchValue, e.matchValue)
+                    && dnAttributes == e.dnAttributes;
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(matchingRule, attribute,
+                    java.util.Arrays.hashCode(matchValue), dnAttributes);
+        }
 
         @Override
         public String toString() {

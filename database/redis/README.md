@@ -3,15 +3,15 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-176-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-403-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 Redis RESP2/RESP3 wire protocol module for the Lego Flow framework, providing a complete Redis-compatible server and client library.
 
 ## Overview
 
-This module implements the Redis Serialization Protocol (RESP) versions 2 and 3, enabling Java applications to build Redis-compatible servers and clients. The architecture provides an in-memory key-value store with virtual-thread-based concurrency:
+This module implements the Redis Serialization Protocol (RESP) versions 2 and 3, enabling Java applications to build Redis-compatible servers and clients. The architecture provides an in-memory key-value store with virtual-thread-based concurrency, layered on the `RedisTransport` byte seam so both the direct-socket branch and the DP/DF/service branch share one protocol core:
 
 ```
 Redis Client / Cluster Client (application layer)
@@ -20,7 +20,8 @@ Redis Client / Cluster Client (application layer)
       -> Command Registry (dispatch to handlers)
         -> Database (key-value store, 16 databases)
           -> Key Expiration (lazy + active TTL eviction)
-            -> TCP Transport (virtual threads, service module)
+            -> RedisTransport (byte seam: SocketRedisTransport, PipelineRedisTransport,
+               InMemoryRedisTransport)
 ```
 
 ## Features
@@ -43,6 +44,7 @@ Redis Client / Cluster Client (application layer)
 - **Cluster support** -- CRC16 hash slot calculation, hash tag extraction, MOVED/ASK redirect handling
 - **Virtual threads** -- each client connection handled on its own virtual thread
 - **TTL expiration** -- lazy expiration on access plus active sweep
+- **DP/DF/service branch** -- `RedisClientService` / `RedisServerService` on the service-manager `DataChannel` pipeline, sharing the exact same `RedisClient` / `RedisServer` core as the socket branch (D-27: keep both — the socket branch is the measured high-rate alternative, ≈1.63× client / ≈1.59× server on the OLTP-polling workload)
 
 ## Quick Start
 
@@ -128,24 +130,70 @@ try (var cluster = new ClusterClient("127.0.0.1", 6379)) {
 }
 ```
 
+### DP/DF/service branch
+
+```java
+var ctx = new DefaultServiceContext(ServiceUser.anonymous());
+var manager = new SelectableChannelManager(ctx, 8192, 50);
+ctx.setAttribute("channelManager", manager);
+manager.startEventLoop();
+
+var server = RedisServerService.builder("0.0.0.0", 6379)
+        .password("secret")            // optional — no-auth if omitted
+        .sessionReadWait(600_000)      // silent-client bound (socket-branch parity)
+        .build();
+server.connect(ctx);
+
+var client = RedisClientService.builder("127.0.0.1", 6379)
+        .password("secret")
+        .connectTimeout(5000)          // bounded connect (a refused server fails, not hangs)
+        .readTimeout(60_000)           // per-read budget (socket-branch SO_TIMEOUT parity)
+        .build();
+client.connect(ctx);
+
+// The shared RedisClient core — the full operation surface.
+client.client().set("key", "value");
+String value = client.client().get("key");
+
+client.disconnect(ctx);
+server.disconnect(ctx);
+manager.stopEventLoop();
+manager.close();
+```
+
+## Transport Branches
+
+Both branches share one core (`RedisClient` on the client side, the command registry + `Database[16]` + `PubSubManager` on the server side); only the byte path differs (D-27):
+
+| Branch | Client | Server | Byte path |
+|--------|--------|--------|-----------|
+| Direct socket (high-rate) | `RedisClient.connect` (blocking `Socket`) | `RedisServer` (own acceptor + virtual thread per session) | `Socket` wrapped in `SocketRedisTransport`, bounded stream reads (60 s client / 600 s session) |
+| DP/DF/service (unified default) | `RedisClientService` | `RedisServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelineRedisTransport` → the same shared core (the manager's selector drives the channel; per-client session on a virtual thread) |
+
+The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../doc/plans/enforce_dpdf/WIP.md) (D-27).
+
 ## Package Structure
 
 ```
-ssg.legoflow.database.redis/
-├── protocol/          -- RESP wire protocol: RespType (15 types), RespCodec, RespParser, RespVersion
-├── command/           -- Command framework: RedisCommand enum, CommandArgs, CommandHandler, CommandRegistry
-├── server/            -- Server core: RedisServer, ClientConnection, Database, KeyExpiration, PubSubManager, StreamStore, TransactionExecutor
-│   └── impl/          -- Command handlers: StringCommands, ListCommands, SetCommands, SortedSetCommands, HashCommands, KeyCommands, PubSubCommands, StreamCommands, TransactionCommands, ServerCommands
-├── client/            -- Client library: RedisClient, RedisPipeline, RedisSubscriber, ClusterClient
-├── cluster/           -- Cluster support: HashSlot (CRC16), ClusterInfo (topology, redirects)
-└── demo/              -- Demo applications: RedisCacheDemo, RedisPubSubDemo, RedisStreamDemo
+- ssg.legoflow.database.redis/
+    - protocol/ — RESP wire protocol: RespType (15 types), RespCodec, RespParser, RespVersion
+    - command/ — Command framework: RedisCommand enum, CommandArgs, CommandHandler, CommandRegistry
+    - server/ — Server core: RedisServer, ClientConnection, Database, KeyExpiration, PubSubManager, StreamStore, TransactionExecutor
+    - impl/ — Command handlers: StringCommands, ListCommands, SetCommands, SortedSetCommands, HashCommands, KeyCommands, PubSubCommands, StreamCommands, TransactionCommands, ServerCommands
+    - client/ — Client library: RedisClient, RedisPipeline, RedisSubscriber, ClusterClient
+    - cluster/ — Cluster support: HashSlot (CRC16), ClusterInfo (topology, redirects)
+    - service/ — Service-branch client and server: RedisClientService + RedisClientChannelHandler, RedisServerService + RedisServerChannelHandler
+    - transport/ — RedisTransport SPI, SocketRedisTransport, PipelineRedisTransport, InMemoryRedisTransport, RedisTransportStreamAdapter (bounded stream view)
 ```
 
 ## Demo Applications
 
-1. **RedisCacheDemo** -- SET/GET with TTL, atomic counters (INCR/DECR), hash-based object storage, MSET/MGET batch operations
-2. **RedisPubSubDemo** -- Multi-channel pub/sub with subscriber and publisher on virtual threads
-3. **RedisStreamDemo** -- Stream entries (XADD), consumer groups (XGROUP CREATE), group reading (XREADGROUP)
+The demo applications live in the top-level `demos` module (`ssg.legoflow.database.redis.demo`):
+
+1. **DemoRedisAll** — Full feature tour
+2. **RedisCacheDemo** -- SET/GET with TTL, atomic counters (INCR/DECR), hash-based object storage, MSET/MGET batch operations
+3. **RedisPubSubDemo** -- Multi-channel pub/sub with subscriber and publisher on virtual threads
+4. **RedisStreamDemo** -- Stream entries (XADD), consumer groups (XGROUP CREATE), group reading (XREADGROUP)
 
 ## Dependencies
 

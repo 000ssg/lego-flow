@@ -90,8 +90,7 @@ public final class DiffieHellmanGroup14 implements KexAlgorithm {
             ka.init(keyPair.getPrivate());
             ka.doPhase(kf.generatePublic(pubSpec), true);
             byte[] rawSecret = ka.generateSecret();
-            // Return raw big-endian bytes (not mpint)
-            // computeExchangeHash wraps with writeBuf → correct mpint [4-len][raw-bytes]
+            // [FREEZE-F4] Return minimal big-endian bytes (OpenSSH bignum2 K).
             byte[] rawBytes = new BigInteger(1, rawSecret).toByteArray();
             if (rawBytes.length > 0 && rawBytes[0] == 0) {
                 byte[] trimmed = new byte[rawBytes.length - 1];
@@ -111,10 +110,19 @@ public final class DiffieHellmanGroup14 implements KexAlgorithm {
             byte[] hostKey, byte[] e, byte[] f, byte[] sharedSecret) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            // [FREEZE-F4] H per OpenSSH kex_gen_hash (kexgen.c, identical in
+            // 8.7/8.9/master), verified against a captured OpenSSH 8.9p1
+            // server signature (doc/plans/claude-fixes/WIP.md):
+            // string(V_C) || string(V_S) || string(I_C) || string(I_S) || string(K_S)
+            // || string(Q_C) || string(Q_S) || mpint(K)
+            // I_C/I_S are full KEXINIT messages (type byte + payload, no packet
+            // padding). mpint(K) = [4-byte length][big-endian K, 0x00 pad if MSB
+            // set] — OpenSSH hashes the shared-secret bignum2 buffer verbatim;
+            // no leading K. See doc/plans/claude-fixes/WIP.md.
             ByteBuffer buf = ByteBuffer.allocate(
                     4 + clientVersion.length() + 4 + serverVersion.length()
                     + 4 + clientKexInit.length + 4 + serverKexInit.length
-                    + 4 + hostKey.length + 4 + e.length + 4 + f.length + 4 + sharedSecret.length + 256);
+                    + 4 + hostKey.length + 4 + e.length + 4 + f.length + 8 + sharedSecret.length);
             writeString(buf, clientVersion);
             writeString(buf, serverVersion);
             writeBinary(buf, clientKexInit);
@@ -122,7 +130,7 @@ public final class DiffieHellmanGroup14 implements KexAlgorithm {
             writeBinary(buf, hostKey);
             writeBinary(buf, e);
             writeBinary(buf, f);
-            writeBinary(buf, sharedSecret);
+            buf.put(BigIntegerUtils.toMpintBytes(sharedSecret)); // mpint K: [u32 len][value]
             buf.flip();
             byte[] data = new byte[buf.remaining()];
             buf.get(data);

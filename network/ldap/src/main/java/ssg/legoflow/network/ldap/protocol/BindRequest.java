@@ -85,7 +85,19 @@ public record BindRequest(
          * @param mechanism   the SASL mechanism name
          * @param credentials the optional SASL credentials
          */
-        record Sasl(String mechanism, byte[] credentials) implements AuthenticationChoice {}
+        record Sasl(String mechanism, byte[] credentials) implements AuthenticationChoice {
+            // Content-based equality (record default compares byte[] by reference)
+            @Override
+            public boolean equals(Object o) {
+                return o instanceof Sasl s && mechanism.equals(s.mechanism)
+                        && java.util.Arrays.equals(credentials, s.credentials);
+            }
+
+            @Override
+            public int hashCode() {
+                return java.util.Objects.hash(mechanism, java.util.Arrays.hashCode(credentials));
+            }
+        }
 
         /**
          * NULL authentication — for true anonymous binds (RFC 4511).

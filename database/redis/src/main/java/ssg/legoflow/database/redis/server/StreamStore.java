@@ -96,7 +96,8 @@ public final class StreamStore {
      * @return matching entries
      */
     public List<StreamEntry> range(String start, String end, int count) {
-        String from = "-".equals(start) ? "" : start;
+        // "0-0" is the lowest parseable ID (the comparator parses keys, so "" is not a valid bound)
+        String from = "-".equals(start) ? "0-0" : start;
         String to = "+".equals(end) ? "99999999999999-99999999999999" : end;
 
         NavigableMap<String, Map<String, String>> sub = entries.subMap(from, true, to, true);
@@ -117,7 +118,8 @@ public final class StreamStore {
      * @return matching entries in reverse order
      */
     public List<StreamEntry> revRange(String end, String start, int count) {
-        String from = "-".equals(start) ? "" : start;
+        // "0-0" is the lowest parseable ID (the comparator parses keys, so "" is not a valid bound)
+        String from = "-".equals(start) ? "0-0" : start;
         String to = "+".equals(end) ? "99999999999999-99999999999999" : end;
 
         NavigableMap<String, Map<String, String>> sub = entries.subMap(from, true, to, true).descendingMap();
@@ -137,7 +139,17 @@ public final class StreamStore {
      * @return new entries
      */
     public List<StreamEntry> read(String lastId, int count) {
-        String from = "0".equals(lastId) || "0-0".equals(lastId) ? "" : lastId;
+        String from;
+        if ("$".equals(lastId)) {
+            // only entries newer than the current last one -> nothing yet
+            String last = lastEntryId();
+            if (last == null) return new ArrayList<>();
+            from = last;
+        } else if ("0".equals(lastId) || "0-0".equals(lastId)) {
+            from = "0-0";
+        } else {
+            from = lastId;
+        }
         NavigableMap<String, Map<String, String>> tail = entries.tailMap(from, false);
         List<StreamEntry> result = new ArrayList<>();
         for (var entry : tail.entrySet()) {
@@ -164,6 +176,21 @@ public final class StreamStore {
             removed++;
         }
         return removed;
+    }
+
+    /**
+     * Trims entries older than the given ID (XTRIM MINID).
+     *
+     * @param minId entries with an ID strictly older than this are removed
+     * @return number of entries removed
+     */
+    public long trimMinId(String minId) {
+        List<String> toRemove = new ArrayList<>();
+        for (String id : entries.keySet()) {
+            if (compareIds(id, minId) < 0) toRemove.add(id);
+        }
+        toRemove.forEach(entries::remove);
+        return toRemove.size();
     }
 
     // ---- Consumer groups ----

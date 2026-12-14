@@ -61,6 +61,7 @@ class ImapIntegrationTest {
     }
 
     @Test void testClientRejectsNullConfig() {
-        assertThatThrownBy(() -> new ImapClient(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> new ImapClient((ImapClientConfig) null))
+                .isInstanceOf(NullPointerException.class);
     }
 }

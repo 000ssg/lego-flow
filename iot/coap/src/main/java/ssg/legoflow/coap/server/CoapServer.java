@@ -3,6 +3,7 @@ package ssg.legoflow.coap.server;
 import ssg.legoflow.coap.codec.CoapCodec;
 import ssg.legoflow.coap.observe.ObserveRegistry;
 import ssg.legoflow.coap.protocol.CoapCode;
+import ssg.legoflow.coap.transport.CoapDatagramSink;
 import ssg.legoflow.coap.protocol.CoapMessage;
 import ssg.legoflow.coap.protocol.CoapOption;
 import ssg.legoflow.coap.protocol.CoapType;
@@ -58,9 +59,18 @@ public final class CoapServer implements AutoCloseable {
 
     private DatagramChannel channel;
     private Thread receiveThread;
-    private ScheduledExecutorService scheduler;
+    private volatile ScheduledExecutorService scheduler;
     private WellKnownCoreResource wellKnownCore;
     private volatile boolean multicastEnabled = false;
+
+    /**
+     * Datagram sink — the transport-branch seam. The socket branch uses the
+     * own-channel default; the DP/DF/service branch passes one over its
+     * channel-manager-driven {@code UdpDataChannel} via
+     * {@link #setResponseSink(CoapDatagramSink)} and reuses this core
+     * unstarted (no self-owned channel or receive thread).
+     */
+    private volatile CoapDatagramSink sink;
 
     /**
      * Creates a CoAP server with the given configuration.
@@ -71,8 +81,22 @@ public final class CoapServer implements AutoCloseable {
      */
     public CoapServer(CoapServerConfig config) {
         this.config = Objects.requireNonNull(config, "config must not be null");
+        this.sink = this::sendOverOwnChannel;
         this.wellKnownCore = new WellKnownCoreResource(this::getAllResources);
         resources.put(WellKnownCoreResource.PATH, wellKnownCore);
+    }
+
+    /**
+     * Replaces the datagram sink — the service-branch seam. The DP/DF/service
+     * branch passes a sink over its manager-driven {@code UdpDataChannel}
+     * ({@code UdpDataChannel::sendTo}) and reuses this core unstarted.
+     *
+     * @param sink the sink replies/notifications/separate responses go through
+     * @throws NullPointerException if {@code sink} is {@code null}
+     * @since 0.3.0
+     */
+    public void setResponseSink(CoapDatagramSink sink) {
+        this.sink = Objects.requireNonNull(sink, "sink must not be null");
     }
 
     /**
@@ -145,11 +169,7 @@ public final class CoapServer implements AutoCloseable {
         channel.configureBlocking(true);
         channel.bind(new InetSocketAddress(config.port()));
 
-        scheduler = Executors.newScheduledThreadPool(2, Thread.ofVirtual().factory());
-
-        // Schedule deduplication cache cleanup
-        scheduler.scheduleAtFixedRate(this::cleanupDeduplicationCache,
-                config.deduplicationWindow(), config.deduplicationWindow(), TimeUnit.MILLISECONDS);
+        startDedupMaintenance();
 
         receiveThread = Thread.ofVirtual().name("coap-server-recv").start(this::receiveLoop);
 
@@ -166,9 +186,6 @@ public final class CoapServer implements AutoCloseable {
             return;
         }
 
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
         if (channel != null) {
             try {
                 channel.close();
@@ -179,12 +196,58 @@ public final class CoapServer implements AutoCloseable {
         if (receiveThread != null) {
             receiveThread.interrupt();
         }
+        shutdown();
+
+        LOG.info("CoAP server stopped");
+    }
+
+    /**
+     * Stops the deduplication maintenance and clears the server's state maps —
+     * the branch-neutral half of {@link #stop()}. The DP/DF/service branch
+     * calls this from its own teardown (the service owns the channel and never
+     * calls {@code start()}/{@code stop()}).
+     *
+     * @since 0.3.0
+     */
+    public void shutdown() {
+        stopDedupMaintenance();
         observeRegistry.clear();
         deduplicationCache.clear();
         responseCache.clear();
         pendingSeparateResponses.clear();
+    }
 
-        LOG.info("CoAP server stopped");
+    /**
+     * Starts the deduplication cache cleanup task — idempotent. The socket
+     * branch runs this from {@link #start()}; the DP/DF/service branch runs it
+     * from its connect so the deduplication window is maintained the same way
+     * in both branches.
+     *
+     * @since 0.3.0
+     */
+    public void startDedupMaintenance() {
+        var existing = scheduler;
+        if (existing != null && !existing.isShutdown()) {
+            return;
+        }
+        var s = Executors.newScheduledThreadPool(2, Thread.ofVirtual().factory());
+        // Schedule deduplication cache cleanup
+        s.scheduleAtFixedRate(this::cleanupDeduplicationCache,
+                config.deduplicationWindow(), config.deduplicationWindow(), TimeUnit.MILLISECONDS);
+        scheduler = s;
+    }
+
+    /**
+     * Stops the deduplication cache cleanup task — idempotent.
+     *
+     * @since 0.3.0
+     */
+    public void stopDedupMaintenance() {
+        var s = scheduler;
+        if (s != null) {
+            s.shutdownNow();
+            scheduler = null;
+        }
     }
 
     /**
@@ -463,10 +526,31 @@ public final class CoapServer implements AutoCloseable {
     private void sendMessage(CoapMessage message, SocketAddress target) {
         try {
             var buffer = codec.encode(message);
-            channel.send(buffer, target);
+            sink.send(buffer, target);
         } catch (IOException e) {
             LOG.error("Error sending message to {}", target, e);
         }
+    }
+
+    private void sendOverOwnChannel(ByteBuffer data, SocketAddress target) throws IOException {
+        var ch = channel;
+        if (ch == null) {
+            throw new IllegalStateException("Server is not started");
+        }
+        ch.send(data, target);
+    }
+
+    /**
+     * Sends a response through the branch's sink — the seam the DP/DF/service
+     * handler calls with the response returned by {@link
+     * #handleMessage(CoapMessage, SocketAddress)}.
+     *
+     * @param response the response to send
+     * @param target   the request's source address
+     * @since 0.3.0
+     */
+    public void sendResponse(CoapMessage response, SocketAddress target) {
+        sendMessage(response, target);
     }
 
     private void handleObserveNotification(String path) {

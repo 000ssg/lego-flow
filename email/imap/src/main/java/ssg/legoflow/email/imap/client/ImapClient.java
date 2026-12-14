@@ -33,6 +33,19 @@ public final class ImapClient implements AutoCloseable {
     }
 
     /**
+     * Creates a client over an existing connection (the DP/DF service
+     * branch, enforce_dpdf Phase 13 — the service builds the connection
+     * over its channel transport; use the two-argument
+     * {@link #login(String, String)} since no config is attached).
+     *
+     * @param connection the (already connected) shared connection
+     */
+    public ImapClient(ImapConnection connection) {
+        this.config = null;
+        this.connection = Objects.requireNonNull(connection, "connection");
+    }
+
+    /**
      * Connects to the server and logs in.
      *
      * @throws IOException if connection or login fails

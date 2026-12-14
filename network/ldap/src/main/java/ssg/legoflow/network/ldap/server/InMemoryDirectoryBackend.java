@@ -110,8 +110,11 @@ public final class InMemoryDirectoryBackend implements DirectoryBackend {
 
         for (LdapAttribute attr : entry.attributes) {
             if (attr.type().equalsIgnoreCase(request.attribute())) {
+                // Case-insensitive, matching the search equality semantics
+                // (RFC 4517 caseIgnoreMatch is the default for string attributes)
+                String requestValue = new String(request.value(), StandardCharsets.UTF_8);
                 for (byte[] val : attr.values()) {
-                    if (Arrays.equals(val, request.value())) {
+                    if (new String(val, StandardCharsets.UTF_8).equalsIgnoreCase(requestValue)) {
                         return true;
                     }
                 }

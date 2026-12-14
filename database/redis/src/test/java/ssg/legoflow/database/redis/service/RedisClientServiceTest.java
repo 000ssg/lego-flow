@@ -2,67 +2,77 @@ package ssg.legoflow.database.redis.service;
 
 import org.junit.jupiter.api.Test;
 import ssg.legoflow.service.DefaultServiceContext;
-import ssg.legoflow.service.ServiceDescriptor;
-import ssg.legoflow.service.user.SimpleServiceUser;
-import ssg.legoflow.service.user.UserType;
+import ssg.legoflow.service.channel.ChannelHandler;
+import ssg.legoflow.service.user.ServiceUser;
 import java.nio.ByteBuffer;
-import java.util.Set;
-import static org.assertj.core.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+
+/**
+ * Unit tests for the service-branch Redis client (enforce_dpdf
+ * Phase 11): builder, lifecycle state, and the transport surface without
+ * a network round trip. The pre-Phase-11 stub API (fake
+ * {@code Consumer<Object>} command callback, the data-discarding
+ * outbound path) is replaced by the real channel datapath — the bounded
+ * connect failure is covered by the L3 E2E rig, so the unit suite stays
+ * rig-free (modbus/pg precedent).
+ */
 class RedisClientServiceTest {
 
-    @Test void testBuilderBasic() {
-        var svc = RedisClientService.builder("localhost", 6379)
-            .name("my-redis").priority(50).dependencies("network").build();
-        ServiceDescriptor desc = svc.getDescriptor();
-        assertThat(desc.name()).isEqualTo("my-redis");
-        assertThat(desc.priority()).isEqualTo(50);
-        assertThat(desc.dependencies()).contains("network");
+    private static DefaultServiceContext ctx() {
+        return new DefaultServiceContext(ServiceUser.anonymous());
     }
 
-    @Test void testInitialState() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
+    @Test
+    void testBuilderBasic() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379)
+                .password("pw")
+                .name("my-redis-client").priority(75)
+                .build();
+        assertThat(svc.getDescriptor().name()).isEqualTo("my-redis-client");
+        assertThat(svc.getDescriptor().priority()).isEqualTo(75);
+    }
+
+    @Test
+    void testBuilderDefaults() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379).build();
+        assertThat(svc.getDescriptor().dependencies()).isEmpty();
+        assertThat(RedisClientService.DEFAULT_CONNECT_TIMEOUT_MS).isEqualTo(5000);
+        // Parity with the socket branch's 60 s SO_TIMEOUT / adapter cap.
+        assertThat(RedisClientService.DEFAULT_READ_TIMEOUT_MS).isEqualTo(60_000);
+    }
+
+    @Test
+    void testInitialState() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379).build();
         assertThat(svc.isConnected()).isFalse();
+        assertThat(svc.client()).isNull();
+        assertThat(svc.getTransport()).isNull();
     }
 
-    @Test void testGetClientBeforeConnect() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
-        assertThat(svc.getClient()).isNull();
+    @Test
+    void testCreateChannelHandlerIdempotent() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379).build();
+        ChannelHandler handler = svc.createChannelHandler();
+        assertThat(handler).isInstanceOf(RedisClientChannelHandler.class);
+        assertThat(svc.createChannelHandler()).isSameAs(handler);
     }
 
-    @Test void testChannelHandlerCreation() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
-        var handler = (RedisClientChannelHandler) svc.createChannelHandler();
-        assertThat(handler).isNotNull();
-        assertThat(handler.getRedisClientService()).isEqualTo(svc);
+    @Test
+    void testDisconnectBeforeConnect() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379).build();
+        assertThatCode(() -> svc.disconnect(ctx())).doesNotThrowAnyException();
     }
 
-    @Test void testCommandCallbackRegistration() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
-        final boolean[] cbSet = {false};
-        svc.setCommandCallback(result -> cbSet[0] = true);
-    }
-
-    @Test void testDisconnectBeforeConnect() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
-        var ctx = new DefaultServiceContext(
-            new SimpleServiceUser("test", "Test User", UserType.EXACT, Set.of()));
-        assertThatCode(() -> svc.disconnect(ctx)).doesNotThrowAnyException();
-    }
-
-    @Test void testConnectionRefusedThrows() {
-        var svc = RedisClientService.builder("nonexistent.invalid.host", 9999).build();
-        var ctx = new DefaultServiceContext(
-            new SimpleServiceUser("test", "Test User", UserType.EXACT, Set.of()));
-        assertThatThrownBy(() -> svc.connect(ctx)).isInstanceOf(Exception.class);
-    }
-
-    @Test void testStatisticsBeforeProcessing() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
+    @Test
+    void testStatisticsBeforeProcessing() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379).build();
         assertThat(svc.getStatistics().getInCount(ByteBuffer.class)).isEqualTo(0);
     }
 
-    @Test void testPriorityDefault() {
-        var svc = RedisClientService.builder("localhost", 6379).build();
-        assertThat(svc.getPriority()).isEqualTo(100);
+    @Test
+    void testDescriptorDescription() {
+        var svc = RedisClientService.builder("127.0.0.1", 6379).build();
+        assertThat(svc.getDescriptor().description()).isEqualTo("Redis Client Service");
     }
 }

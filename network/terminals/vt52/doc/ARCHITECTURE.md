@@ -31,6 +31,3 @@ VT52 uses printable ASCII for cursor addressing:
 - **No attributes** — uses DisplayModel but only for cursor and character placement
 - **Extends DisplayModel** — reuses screen buffer and cursor from base module
 
----
-
-**Last Updated**: 2026-08-17

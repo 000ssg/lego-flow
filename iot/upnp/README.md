@@ -3,9 +3,9 @@
 
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](../LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-412-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-523-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 UPnP/DLNA module for the Lego Flow framework, providing device discovery, media sharing, and playback control on local networks.
 
@@ -23,15 +23,17 @@ SSDP (UDP multicast discovery)
 
 ## Features
 
-- **SSDP multicast discovery** — M-SEARCH requests and NOTIFY advertisements over UDP 239.255.255.250:1900; multi-interface support for Wi-Fi + Ethernet simultaneously with VPN-tolerant error handling
+- **SSDP multicast discovery** — M-SEARCH requests, NOTIFY advertisements, and the device-side M-SEARCH → 200 OK responder over UDP 239.255.255.250:1900; multi-interface support for Wi-Fi + Ethernet simultaneously with VPN-tolerant error handling
+- **Dual SSDP transport branches** — the unified `SsdpServiceService` (DP/DF/service: manager-driven `MulticastDataChannel`, the module default) and the direct-socket `SsdpService` (the measured high-rate alternative) over the same branch-agnostic core (the `SsdpDatagramSink` seam); two or more endpoints per host via the fixed-port SO_REUSEADDR+SO_REUSEPORT bind
 - **SOAP action invocation** — XML envelope construction, action dispatch, fault handling; remote device control via SoapClient with automatic control URL resolution from device description XML
-- **GENA event subscription** — SUBSCRIBE/UNSUBSCRIBE/NOTIFY for state variable change events
+- **GENA eventing, both directions** — client: SUBSCRIBE/UNSUBSCRIBE/renewal and a callback HTTP server for NOTIFY delivery (`GenaSubscriber`); `MediaRendererProxy.subscribeTransportEvents` runs the full remote round trip (SUBSCRIBE to the device's AVTransport + RenderingControl event endpoints, NOTIFYs mapped to `PlaybackEvent`s); server: per-endpoint event servers that answer SUBSCRIBE/UNSUBSCRIBE (SID issue/renew, 412 on unknown SID) and push HTTP NOTIFY with per-subscription monotonic SEQ (`GenaEventServer`)
 - **ContentDirectory** — Browse and Search actions with DIDL-Lite XML responses, container/item hierarchy
 - **AVTransport** — Play, Pause, Stop, Seek, SetAVTransportURI; full state machine (STOPPED, PLAYING, PAUSED_PLAYBACK, TRANSITIONING)
 - **RenderingControl** — GetVolume, SetVolume, GetMute, SetMute per channel (Master, LF, RF)
 - **DIDL-Lite XML** — parsing and generation of media metadata (title, artist, album, genre, resolution, protocolInfo)
 - **DLNA profiles** — media format profiles (DLNA.ORG_PN) and protocol info negotiation; 30+ profiles including MP3, FLAC, WAV, WMA, OGG, AAC, AVC HD, MPEG-TS, AVI, WMV
 - **Complex devices** — smart TV support with both MediaServer and MediaRenderer services in a single device; embedded device registration
+- **Device-side HTTP host** — the `MediaServerDevice`/`MediaRendererDevice` serve their own description, SCPD documents, content bytes, SOAP control endpoints (with UPnP fault mapping), and GENA event endpoints over a real HTTP host (`UpnpDeviceHttpServer`); with an injected `SsdpService` they advertise themselves over SSDP (rootdevice + device type + each service) and send BYE-BYE on stop — a device on this LAN is discoverable and fully controllable by any UPnP control point
 - **Streaming media proxy** — HTTP reverse proxy for DLNA content to browser; uses InputStream piping (no full-file buffering) with Range request forwarding (206 Partial Content) and DLNA transfer mode headers
 - **Browser playback** — HTML5 audio/video/img elements with expand/collapse overlay, volume control slider, and media support info in footer; Renderer/Browser mode toggle
 - **Audio codecs** — MP3 (mp3spi) and FLAC (jflac-codec) decoding via javax.sound.sampled SPI providers; explicit SPI registration for JDK 25 module system compatibility
@@ -71,53 +73,73 @@ controlPoint.discoverMediaRenderers();
 controlPoint.refresh();
 ```
 
+### Run SSDP as a service-branch endpoint (the module default)
+
+```java
+var ctx = new DefaultServiceContext(ServiceUser.anonymous());
+var manager = new SelectableChannelManager(ctx, 8192, 50);
+ctx.setAttribute("channelManager", manager);
+manager.startEventLoop();
+
+var ssdp = SsdpServiceService.builder(networkInterface)
+        .multicastTtl(4)
+        .build();
+// Register the identity this endpoint represents — advertised in NOTIFY
+// and answered for in M-SEARCH responses (UDA §1.5.2).
+ssdp.core().registerDevice(new SsdpService.DeviceIdentity(
+        "http://host:80/desc.xml", "upnp:rootdevice",
+        "uuid:abc-123::upnp:rootdevice", "LegoFlow/0.2", 1800));
+ssdp.connect(ctx);   // binds the fixed 239.255.255.250:1900, joins the group
+ssdp.core().searchAll();   // or listen: ssdp.core().addListener(...)
+```
+
 ### Browse a media server library
 
 ```java
-var contentDirectory = controlPoint.service(device, ContentDirectory.class);
-var result = contentDirectory.browse("0", BrowseFlag.DIRECT_CHILDREN, "*", 0, 50);
-result.items().forEach(item ->
-    System.out.println(item.title() + " — " + item.protocolInfo()));
+var server = controlPoint.discoverMediaServers().getFirst();
+server.browseRoot().forEach(item ->
+    System.out.println(item.getTitle() + " — " + item.getProtocolInfo()));
 ```
 
 ### Play content on a renderer
 
 ```java
-var avTransport = controlPoint.service(renderer, AVTransport.class);
-avTransport.setAVTransportURI(0, contentUri, metadata);
-avTransport.play(0, "1");
+var renderer = controlPoint.discoverMediaRenderers().getFirst();
+renderer.playItem(item);   // SetAVTransportURI + Play via SOAP
 ```
 
 ### Control playback volume
 
 ```java
-var renderingControl = controlPoint.service(renderer, RenderingControl.class);
-renderingControl.setVolume(0, "Master", 50);
-renderingControl.setMute(0, "Master", false);
+var renderer = controlPoint.discoverMediaRenderers().getFirst();
+renderer.setVolume(50);
+renderer.setMute(false);
 ```
 
 ## Package Structure
 
 ```
-ssg.legoflow.upnp/
-├── ssdp/              — SSDP discovery (M-SEARCH, NOTIFY, device advertisements)
-├── device/            — Device/service description model, UDN, device types
-├── soap/              — SOAP envelope construction, action invocation, fault handling
-├── gena/              — GENA event subscription and notification
-├── dlna/              — DLNA profiles, protocolInfo, media format negotiation
-├── mediaserver/       — Media server (ContentDirectory, ConnectionManager)
-├── mediarenderer/     — Media renderer (AVTransport, RenderingControl)
-├── controlpoint/      — Control point orchestration (discover, describe, invoke, subscribe)
-└── demo/              — Demo applications and examples
+- ssg.legoflow.upnp/
+    - ssdp/ — SSDP discovery (M-SEARCH, NOTIFY, device advertisements) — both transport branches, shared core
+    - ssdp.service/ — `SsdpServiceService` (service branch, the module default)
+    - device/ — Device/service description model, UDN, device types
+    - soap/ — SOAP envelope construction, action invocation, fault handling
+    - gena/ — GENA event subscription and notification
+    - dlna/ — DLNA profiles, protocolInfo, media format negotiation
+    - mediaserver/ — Media server (ContentDirectory, ConnectionManager)
+    - mediarenderer/ — Media renderer (AVTransport, RenderingControl)
+    - controlpoint/ — Control point orchestration (discover, describe, invoke, subscribe)
 ```
 
 ## Demo Applications
 
-1. **DeviceDiscoveryDemo** — Discovers all UPnP devices on the local network and prints their details
-2. **MediaBrowserDemo** — Connects to a media server and browses its content library hierarchy
-3. **MediaPlaybackDemo** — Discovers a renderer, selects content from a server, and plays it
-4. **EventSubscriptionDemo** — Subscribes to AVTransport and RenderingControl events, logs state changes
-5. **MediaServerDemo** — Exposes a local directory as a UPnP/DLNA media server on the network
+The demo applications live in the top-level `demos` module (`ssg.legoflow.upnp.demo`):
+
+1. **SimpleMediaServerDemo** — UPnP media server hosting a sample content library
+2. **SimpleMediaRendererDemo** — Media renderer that logs playback events (AVTransport + RenderingControl)
+3. **MediaControllerDemo** — DLNA control point: discovers servers and renderers, browses content, plays it
+4. **DlnaPlayerDemo** — Full end-to-end DLNA playback
+5. **MultiRoomDemo** — Multi-room audio: one server, multiple renderers (rooms), synchronized playback
 6. **Media Control Center (Swing)** — Full desktop GUI with dark theme matching the web variant (slate color palette, flat three-column layout, 1px separators). Device list with Servers/Renderers/All tabs (accent-underlined active tab, emoji device icons, green selection border). Content browser (tree+table) with dark styling and drag-and-drop from both tree and table. Circular playback control buttons (⏮⏪▶⏸⏹⏩⏭) with hover effects. Local player with real image display (ImageIO, aspect-ratio scaling), WAV/AIFF/MP3/FLAC audio playback (via SPI), and metadata panels for unsupported formats. Gradient album art in Now Playing panel with seek-on-click progress bar. Scans real network via SSDP with Refresh button. All device types shown including routers. Drag-and-drop from content browser (tree or table) to renderer or local player; cross-sync between renderer and local player. Per-type device details: server protocol info, renderer transport state, generic device services. Remote media server browsing via SOAP. Diagnostic error messages on browse/search failures. Proper JVM exit on window close.
 7. **Media Control Center (Web)** — React SPA served by TCP HTTP server with virtual threads: same features as Swing variant with REST API. Three-tab device panel (Servers/Renderers/All), content browser, transport controls, volume. Real network scanning with refresh. HTML5 drag-and-drop for playing content on renderer or local player. Per-type device details panel with manufacturer/model/services info. **Browser playback mode**: Renderer/Browser toggle switches between DLNA renderer control and in-browser HTML5 playback via media proxy. Independent column scrolling for devices, content, and player areas. Accessible at `http://host:port/` (URL printed on startup).
 
@@ -153,9 +175,9 @@ This module depends on:
 
 ---
 
-**Part of the [Lego Flow](../README.md) framework.**
+**Part of the [Lego Flow](../../README.md) framework.**
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
-- [Root README](../README.md) | [Root Architecture](../doc/ARCHITECTURE.md)
+- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

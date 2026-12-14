@@ -16,7 +16,7 @@ Enumeration of feature categories: CORE, TRANSFER, CONTENT, CACHING, CONNECTION,
 
 ### HttpFeatureSet
 
-Immutable, ordered collection of features assembled for a specific configuration. Features execute in category order during request/response processing. Created via builder or standard profile constants.
+Ordered collection of features assembled for a specific configuration. Features execute in category order during request/response processing. Created via the `StandardProfiles` factory methods or composed with `add()`/`remove()`.
 
 ### HttpFeatureRegistry
 
@@ -32,18 +32,18 @@ ssg.legoflow.http/
   content/         — ContentNegotiator, ContentTypeResolver, MediaTypeRegistry
   caching/         — CacheControl, CachePolicy, CacheValidator, ResponseCache, InMemoryResponseCache
   connection/      — ConnectionManager, ConnectionConfig, UpgradeHandler
-  websocket/       — WebSocketUpgradeFeature, WebSocket handshake
+  websocket/       — WebSocketFrameCodec, WebSocketHandshake, WebSocketSession
   security/        — SslFilter, SslConfig, SslHandshakeHandler, HstsPolicy, SecurityExtension, AppSecurityExtension
   staticcontent/   — ContentResolver, ClasspathContentResolver, DirectoryContentResolver, StaticContentHandler, StaticContentConfig
   feature/         — HttpFeature, HttpFeatureCategory, HttpFeatureSet, HttpFeatureRegistry
-  config/          — HttpServerConfig, HttpClientConfig
+  config/          — ServerConfig, ClientConfig, HttpConfig, StandardProfiles, FeatureConfigurer
   server/          — HttpServer, HttpRouter, request dispatching
-  client/          — HttpClient, request sending, response handling
-  demo/
-    server/        — server demos: MinimalServer, StaticFileServer, UserManagementServer, SecureServer, WebSocketServer, CachingServer, FullFeaturedServer
-    client/        — client demos: MinimalClient, AdaptiveClient, RangeClient, SecureClient, WebSocketClient
-    multi/         — multi-component demos: MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo
+  client/          — HttpClient, HttpClientBuilder, request sending, response handling
+  cluster/         — StickySessionFeature, CacheCoherenceFeature
+  transport/       — HttpTransport, InMemoryHttpTransport, PipelineHttpTransport
 ```
+
+Demo applications live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
 
 ## Data Flow — HTTP Request Lifecycle
 
@@ -91,7 +91,7 @@ SSL/TLS is implemented as `SslFilter extends AbstractDataFilter<ByteBuffer>`, po
 
 ## Standard Profiles Design
 
-Profiles are predefined `HttpFeatureSet` constants that bundle feature categories for common use cases:
+Profiles are `HttpFeatureSet` values returned by the `StandardProfiles` factory methods, bundling feature categories for common use cases:
 
 ```
 SERVER_MINIMAL   = [CORE, TRANSFER, CONNECTION]
@@ -105,7 +105,7 @@ CLIENT_FULL      = [CORE, TRANSFER, CONTENT, CONNECTION, ENTITY,
                     METADATA, SECURITY, WEBSOCKET]
 ```
 
-Profiles can be extended via the builder: start from a profile and add/remove categories.
+Profiles can be extended: start from a profile and add/remove features with `HttpFeatureSet.add()` / `remove()`.
 
 ## Content Negotiation with Q-Factor
 
@@ -138,7 +138,7 @@ Content negotiation follows RFC 2616 Section 12:
 
 ## Default Gzip Compression
 
-`HttpServer` has `compressionEnabled = true` by default. When a client sends `Accept-Encoding: gzip` in the request, the server automatically applies gzip encoding to the response body via `ContentEncodingCodec` in the TRANSFER feature category. No explicit configuration is required — compression is transparent to `HttpService` handlers and is disabled only when the client omits `Accept-Encoding: gzip` or when `compressionEnabled` is set to `false` in `HttpServerConfig`.
+`HttpServer` has `compressionEnabled = true` by default. When a client sends `Accept-Encoding: gzip` in the request, the server automatically applies gzip encoding to the response body via `ContentEncodingCodec` in the TRANSFER feature category. No explicit configuration is required — compression is transparent to `HttpService` handlers and is disabled only when the client omits `Accept-Encoding: gzip` or when `setCompressionEnabled(false)` is called on the `HttpServer`.
 
 ## Extension Points
 
@@ -156,7 +156,7 @@ New `HttpFeature` implementations can be registered with `HttpFeatureRegistry` t
 
 ## Demo Architecture
 
-Demos are organized into three sub-packages under `demo/` reflecting progressive complexity:
+Demos live in the top-level `demos` module (`ssg.legoflow.http.demo`, plus `DemoHttpAll`) and are organized into three sub-packages reflecting progressive complexity:
 
 | Sub-package | Demos | Purpose |
 |---|---|---|
@@ -164,9 +164,9 @@ Demos are organized into three sub-packages under `demo/` reflecting progressive
 | `demo/client/` | MinimalClient, AdaptiveClient, RangeClient, SecureClient, WebSocketClient | Client-side feature patterns including adaptive profile switching |
 | `demo/multi/` | MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo | Multi-component scenarios: dual servers, matched pairs, load balancing |
 
-**AdaptiveClient** is architecturally notable: it demonstrates runtime feature set switching (MINIMAL → STANDARD → FULL) driven by server capability signals, exercising the `HttpFeatureSet` builder's incremental composition. This is a first-class usage pattern — feature sets are immutable, so adaptation creates a new `HttpFeatureSet` from the current one via `.toBuilder()`.
+**AdaptiveClient** demonstrates client-side adaptation to server capabilities through content negotiation headers (`Accept`, `Accept-Encoding`, `Accept-Charset`) applied per request, built on the `HttpClientBuilder` profile shortcuts (`new HttpClientBuilder().standard().build()`).
 
-**LoadBalancedDemo** composes multiple `HttpServer` instances behind a routing layer implemented at demo level (no dedicated `LoadBalancer` infrastructure class). This validates that the builder/router API supports multi-server deployment scenarios with the existing abstractions.
+**LoadBalancedDemo** composes multiple `HttpServer` instances behind a routing layer implemented at demo level (no dedicated `LoadBalancer` infrastructure class). This validates that the router/config API supports multi-server deployment scenarios with the existing abstractions.
 
 ## Stream-Oriented Codec Design
 
@@ -176,32 +176,15 @@ TCP delivers an arbitrary byte stream, not message-aligned buffers. A single `re
 
 ### Pattern: Internal Accumulator
 
-All ByteBuffer-based codecs in the HTTP module follow the same accumulator pattern (originally established by `Http2FrameCodec` in the http2 module):
+All ByteBuffer-based codecs in the HTTP module follow the same accumulator pattern (shared with `Http2FrameCodec` in the http2 module):
 
-```
-┌─────────────────────────────────────────────┐
-│  Codec (ChunkedCodec / WebSocketFrameCodec  │
-│         / HttpProtocolCodec)                 │
-│                                              │
-│  ByteBuffer accumulator                      │
-│  ┌────────────────────────────┐              │
-│  │ leftover from previous call│              │
-│  └────────────────────────────┘              │
-│           │                                  │
-│           ▼                                  │
-│  combineWithAccumulator(newInput)            │
-│  ┌────────────────────────────────────┐      │
-│  │ accumulator bytes + new bytes      │      │
-│  └────────────────────────────────────┘      │
-│           │                                  │
-│           ▼                                  │
-│  Parse complete protocol units               │
-│  (chunks / frames / HTTP messages)           │
-│           │                                  │
-│           ▼                                  │
-│  Save remainder back into accumulator        │
-│  Return parsed units (or null if incomplete) │
-└─────────────────────────────────────────────┘
+```mermaid
+graph TD
+  A["Codec<br/>(ChunkedCodec / WebSocketFrameCodec / HttpProtocolCodec)"] --> B["ByteBuffer accumulator<br/>(leftover from previous call)"]
+  B --> C["combineWithAccumulator(newInput)<br/>(accumulator bytes + new bytes)"]
+  C --> D["Parse complete protocol units<br/>(chunks / frames / HTTP messages)"]
+  D --> E["Save remainder back into accumulator"]
+  E --> F["Return parsed units<br/>(or null if incomplete)"]
 ```
 
 Each codec provides three accumulator-related members:
@@ -216,10 +199,10 @@ Each codec provides three accumulator-related members:
 
 | Codec | Protocol Unit | Streaming Entry Point |
 |-------|---------------|----------------------|
-| `ChunkedCodec` | Individual transfer-encoding chunks | `decodeChunks()` (rewritten for streaming) |
-| `WebSocketFrameCodec` | WebSocket frames | `decodeFrames(ByteBuffer...)` (new) |
-| `HttpProtocolCodec` | Complete HTTP request/response | `parseRequestStreaming(ByteBuffer)` / `parseResponseStreaming(ByteBuffer)` (new) |
-| `Http2FrameCodec` (http2 module) | HTTP/2 frames | Original reference implementation |
+| `ChunkedCodec` | Individual transfer-encoding chunks | DP/DF `process()` (DECODE mode) |
+| `WebSocketFrameCodec` | WebSocket frames | `decodeFrames(ByteBuffer...)` |
+| `HttpProtocolCodec` | Complete HTTP request/response | `parseRequestStreaming(ByteBuffer)` / `parseResponseStreaming(ByteBuffer)` |
+| `Http2FrameCodec` (http2 module) | HTTP/2 frames | Reference implementation |
 
 ### Null-Return Convention
 
@@ -230,7 +213,7 @@ Streaming parse methods return `null` when insufficient data is available to ass
 3. If result is non-null, process the parsed unit
 4. Repeat
 
-No exceptions are thrown for incomplete data. `WebSocketFrameCodec.decodeFrame()` previously threw `ArrayIndexOutOfBoundsException` on partial frames; it now returns `null`.
+No exceptions are thrown for incomplete data — the streaming parse methods return `null` for partial protocol units.
 
 ### Backward Compatibility
 
@@ -241,8 +224,4 @@ Existing non-streaming methods (`parseRequest()`, `parseResponse()`, `decodeFram
 ## Related Documentation
 
 - [Module README](../README.md) | [Requirements](REQUIREMENTS.md) | [Compliance](COMPLIANCE.md)
-- [Root Architecture](../../doc/ARCHITECTURE.md) | [Root README](../../README.md)
-
----
-
-**Last Updated**: 2026-07-06
+- [Root Architecture](../../../doc/ARCHITECTURE.md) | [Root README](../../../README.md)

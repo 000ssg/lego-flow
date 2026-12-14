@@ -1,0 +1,252 @@
+package ssg.legoflow.upnp.ssdp.service;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import ssg.legoflow.blocks.exceptions.StateTransitionException;
+import ssg.legoflow.service.DefaultServiceContext;
+import ssg.legoflow.service.manager.SelectableChannelManager;
+import ssg.legoflow.service.user.ServiceUser;
+import ssg.legoflow.upnp.ssdp.SsdpConstants;
+import ssg.legoflow.upnp.ssdp.SsdpEvent;
+import ssg.legoflow.upnp.ssdp.SsdpService;
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * L3 E2E for the SSDP service branch (enforce_dpdf Phase 15): two
+ * manager-driven {@link SsdpServiceService} endpoints on the SAME host
+ * (SO_REUSEPORT — the SSDP two-services-per-host contract) exchanging
+ * REAL multicast datagrams on 239.255.255.250:1900 through the
+ * channel-manager selector — NOTIFY alive/byebye discovery, the UDA
+ * §1.5.2 M-SEARCH 200 OK response, and the strict disconnect contract.
+ *
+ * <p>The identities are unique per test run (random NT/USN) so real UPnP
+ * stacks on the network cannot answer for us — a device MUST NOT respond
+ * to a non-matching ST (UDA). (On an active LAN the probe traffic also
+ * picks up the router's own TP-LINK alive broadcasts — the parser is
+ * exercised against real wire traffic for free.)
+ *
+ * <p>Why the M-SEARCH test asserts REQUEST delivery (not the full
+ * response round trip): the response is a UNSOLICITED UNICAST to
+ * (hostIp, 1900) — and on macOS (probed directly with a two-socket
+ * REUSEPORT/REUSEADDR harness) the kernel delivers a local unicast to
+ * port 1900 to ONE of the co-located :1900 sockets, not to both. A
+ * same-host response round trip is therefore a kernel-delivery property,
+ * not a branch property, and cannot be asserted deterministically at L3.
+ * Group delivery (M-SEARCH egress, NOTIFY, byebye) reaches EVERY joined
+ * :1900 socket and IS asserted here. The 200 OK response logic (matching,
+ * construction, unicast target) is covered at L1 by
+ * {@code SsdpServiceTest.ManagedCore} (recording sink).
+ *
+ * <p>Lifecycle mirrors the other service-branch E2E suites: one
+ * manager-driven rig per test, endpoints torn down BEFORE the rig. Skipped
+ * (not failed) where the environment cannot run it: no multicast-capable
+ * IPv4 interface (e.g. Windows), or port 1900 held by the host's own
+ * UPnP/Control-Center stack (the graceful pattern of
+ * {@code SsdpServiceGroupTest}).
+ */
+@Timeout(90)
+class SsdpServiceBranchE2ETest {
+
+    private static final String SERVER_ID = "LegoFlow/0.2";
+    private static final String LOCATION = "http://127.0.0.1:1900/e2e/desc.xml";
+
+    /** Unique per test instance — no real device matches this NT/USN. */
+    private final UUID id = UUID.randomUUID();
+    private final String nt = "upnp:legoflow-e2e-" + id;
+    private final String usn = "uuid:" + id + "::" + nt;
+
+    private NetworkInterface iface;
+    private DefaultServiceContext ctx;
+    private SelectableChannelManager manager;
+    private SsdpServiceService device;
+    private SsdpServiceService receiver;
+
+    @BeforeEach
+    void startRig() throws SocketException {
+        var iface = multicastIface();
+        Assumptions.assumeTrue(iface != null,
+                "no multicast-capable IPv4 interface (e.g. Windows) — SSDP E2E skipped");
+        this.iface = iface;
+
+        ctx = new DefaultServiceContext(ServiceUser.anonymous());
+        manager = new SelectableChannelManager(ctx, 8192, 50);
+        ctx.setAttribute("channelManager", manager);
+        manager.startEventLoop();
+
+        // Device side: the identity is registered BEFORE connect — the
+        // unstarted managed core is available from build time.
+        device = SsdpServiceService.builder(iface).name("e2e-ssdp-device").build();
+        device.core().registerDevice(
+                new SsdpService.DeviceIdentity(LOCATION, nt, usn, SERVER_ID, 1800));
+        // Discovery side: the second service on this host (port 1900 shared).
+        receiver = SsdpServiceService.builder(iface).name("e2e-ssdp-receiver").build();
+
+        try {
+            device.connect(ctx);
+            receiver.connect(ctx);
+        } catch (Exception e) {
+            // Port 1900 may be held by the host's own UPnP stack, or the
+            // group join may be refused in a restricted network namespace.
+            Assumptions.assumeTrue(false, "SSDP E2E unavailable — " + e);
+        }
+    }
+
+    @AfterEach
+    void stopRig() {
+        // Endpoints before the rig: their disconnects unregister channels
+        // on the still-running manager.
+        if (device != null) {
+            try { device.disconnect(ctx); } catch (Exception ignored) {}
+        }
+        if (receiver != null) {
+            try { receiver.disconnect(ctx); } catch (Exception ignored) {}
+        }
+        if (manager != null) {
+            manager.stopEventLoop();
+            manager.close();
+        }
+    }
+
+    /** A multicast-capable, up, non-loopback interface with an IPv4 address. */
+    private static NetworkInterface multicastIface() throws SocketException {
+        var ifaces = NetworkInterface.getNetworkInterfaces();
+        while (ifaces.hasMoreElements()) {
+            var ni = ifaces.nextElement();
+            if (!ni.isUp() || ni.isLoopback() || !ni.supportsMulticast()) {
+                continue;
+            }
+            var addresses = ni.getInetAddresses();
+            while (addresses.hasMoreElements()) {
+                if (addresses.nextElement() instanceof Inet4Address i4
+                        && !i4.isLoopbackAddress()) {
+                    return ni;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void testBothServicesShareFixedPort() {
+        // SSDP has no port-0 option: two services per host share 1900
+        // through SO_REUSEADDR + SO_REUSEPORT.
+        assertThat(device.localPort()).isEqualTo(SsdpConstants.MULTICAST_PORT);
+        assertThat(receiver.localPort()).isEqualTo(SsdpConstants.MULTICAST_PORT);
+    }
+
+    @Test
+    void testNotifyAliveReachesServiceBranchReceiver() throws Exception {
+        var discovered = new CountDownLatch(1);
+        var locationSeen = new AtomicReference<String>();
+        receiver.core().addListener(e -> {
+            if (e instanceof SsdpEvent.DeviceDiscovered d && d.usn().equals(usn)) {
+                locationSeen.set(d.location());
+                discovered.countDown();
+            }
+        });
+
+        // UDA refresh semantics: three immediate advertises are three
+        // distinct datagrams (no TCP-style coalescing) — per-datagram loss
+        // is normal, the latch waits for the first that arrives.
+        for (int i = 0; i < 3; i++) {
+            device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
+        }
+
+        assertThat(discovered.await(30, TimeUnit.SECONDS))
+                .describedAs("NOTIFY ssdp:alive must reach the receiver through the manager")
+                .isTrue();
+        assertThat(locationSeen.get()).isEqualTo(LOCATION);
+        assertThat(receiver.core().getDeviceCache()).containsKey(usn);
+    }
+
+    @Test
+    void testMsearchRequestReachesServiceBranchDevice() throws Exception {
+        // The M-SEARCH multicast egress leg: the request sent through the
+        // receiver's manager-driven channel must arrive at the device
+        // through the device's manager-driven channel (group delivery —
+        // deterministic; see the class javadoc for why the response leg
+        // is asserted at L1 instead).
+        var received = new CountDownLatch(1);
+        var stSeen = new AtomicReference<String>();
+        device.core().addListener(e -> {
+            if (e instanceof SsdpEvent.SearchReceived sr
+                    && nt.equals(sr.message().searchTarget().orElse(null))) {
+                stSeen.set(sr.message().searchTarget().orElse(null));
+                received.countDown();
+            }
+        });
+
+        var future = receiver.core().search(nt, 2);
+        assertThat(future.get(15, TimeUnit.SECONDS))
+                .as("search() must complete within the MX wait, bounded")
+                .isNotNull();
+
+        assertThat(received.await(30, TimeUnit.SECONDS))
+                .describedAs("the M-SEARCH must reach the device through the manager datapath")
+                .isTrue();
+        assertThat(stSeen.get()).isEqualTo(nt);
+    }
+
+    @Test
+    void testUnmatchedMsearchGetsNoResponse() throws Exception {
+        var otherNt = "upnp:legoflow-e2e-none-" + UUID.randomUUID();
+        var responses = receiver.core().search(otherNt, 2).get(15, TimeUnit.SECONDS);
+        assertThat(responses)
+                .as("a device must not answer a non-matching ST")
+                .isEmpty();
+    }
+
+    @Test
+    void testByebyeRemovesFromReceiverCache() throws Exception {
+        var discovered = new CountDownLatch(1);
+        receiver.core().addListener(e -> {
+            if (e instanceof SsdpEvent.DeviceDiscovered d && d.usn().equals(usn)) {
+                discovered.countDown();
+            }
+        });
+        for (int i = 0; i < 3; i++) {
+            device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
+        }
+        assertThat(discovered.await(30, TimeUnit.SECONDS)).isTrue();
+
+        var lost = new CountDownLatch(1);
+        receiver.core().addListener(e -> {
+            if (e instanceof SsdpEvent.DeviceLost l && l.usn().equals(usn)) {
+                lost.countDown();
+            }
+        });
+        device.core().sendByebye(nt, usn);
+
+        assertThat(lost.await(30, TimeUnit.SECONDS))
+                .describedAs("NOTIFY ssdp:byebye must remove the cached device")
+                .isTrue();
+        assertThat(receiver.core().getDeviceCache()).doesNotContainKey(usn);
+    }
+
+    @Test
+    void testDisconnectClearsStateAndIsStrict() {
+        device.disconnect(ctx);
+        assertThat(device.isConnected()).isFalse();
+        assertThat(device.localPort()).isEqualTo(-1);
+        // The branch-neutral teardown cleared the core's identity set.
+        assertThat(device.core().registeredDevices()).isEmpty();
+
+        // The state machine is strict: a second disconnect is an invalid
+        // STOPPED → STOPPED transition — the same contract the CoAP/SMTP/
+        // IMAP service branches share; the rig's teardown swallows it.
+        assertThatThrownBy(() -> device.disconnect(ctx))
+                .isInstanceOf(StateTransitionException.class)
+                .hasMessageContaining("STOPPED");
+    }
+}

@@ -8,11 +8,11 @@ This document describes the development practices, patterns, and conventions use
 |-------|----------|-------------|
 | Test patterns & anti-patterns | [doc/AGENTS_test_patterns.md](doc/AGENTS_test_patterns.md) | Writing/fixing tests, CI failures |
 | Protocol accuracy rules | [doc/AGENTS_protocol_accuracy.md](doc/AGENTS_protocol_accuracy.md) | Protocol tests, wire format, interop debugging |
-| AMQP module notes | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | AMQP-specific work |
-| MQTT module notes | [messaging/mqtt/AGENTS.md](messaging/mqtt/AGENTS.md) | MQTT-specific work |
-| STOMP module notes | [messaging/stomp/AGENTS.md](messaging/stomp/AGENTS.md) | STOMP-specific work |
-| Protocol client implementation | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | New protocol module |
+| Interop groups & SSH scope | [interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md) | Interop tests, CI interop jobs |
+| SSH cycling prevention | [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md) | Before touching SSH protocol code |
 | Service patterns | [service/AGENTS.md](service/AGENTS.md) | Service layer work |
+| Protocol module template | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | New protocol module |
+| Module-specific notes | `<module>/AGENTS.md` (symlinked as `<module>/CLAUDE.md`) | Before touching that module — every module has one; they carry only module-specific details (key interfaces, package breakdown, protocol conventions, test counts) and reference this file for everything else |
 
 ---
 
@@ -20,7 +20,7 @@ This document describes the development practices, patterns, and conventions use
 
 **Lego Flow** is a composable data processing framework for Java built on JDK 25. It provides layered abstractions for building data-driven services: composable blocks (DP/DF), service orchestration, HTTP protocol, web services, and messaging protocol support.
 
-- **Total Tests**: 8582
+- **Total Tests**: 16065
 - **Categories**: 9 (web, iot, auth, messaging, rpc, database, email, network, media)
 - **Leaf Modules**: 42 (blocks, service + 40 protocol leaf modules)
 - **JDK**: 25
@@ -49,7 +49,12 @@ run: mvn -B verify --no-daemon -DskipInteropTests=false ...
 
 ### 1. Requirements Documentation
 
-All requirements, design decisions, and their evolution MUST be tracked in `doc/REQUIREMENTS.md` (append-only, commit-based).
+All requirements, design decisions, and their evolution MUST be tracked in the requirements documents (append-only, commit-based).
+
+**Ownership rule**:
+- A change to a submodule MUST update THAT submodule's `doc/REQUIREMENTS.md`. A commit touching several submodules adds an entry to EACH affected submodule's `doc/REQUIREMENTS.md`, scoped to that module's own changes (category parents like `network/` or `email/` have no `doc/` — the affected leaf modules are the owners).
+- The TOP `doc/REQUIREMENTS.md` entry for a commit keeps only the summary plus REFERENCES to the submodule entries (module path + one line each) — and carries detailed information only when the change is GLOBAL (build system, CI pipeline, cross-module behavior, new modules).
+- Current-state docs (README / ARCHITECTURE / COMPLIANCE / USAGE) describe the CURRENT state only — no dates, no "as of", no branch references, no "moved from X", no run-by-run narrative. History lives in git history and in the REQUIREMENTS.md documents.
 
 ### 2. Architecture Documentation
 
@@ -101,8 +106,8 @@ All requirements, design decisions, and their evolution MUST be tracked in `doc/
 
 ### CI Behavior
 - Interop tests are **disabled by default** — enable with `run-interop` label on PR
-- Windows build is **disabled by default** — enable with `run-windows` label on PR
-- Coverage gate can be skipped with `skip-coverage` label
+- macOS/Windows test runs are **disabled by default** — enable with `run-macos` / `run-windows` label on PR (ubuntu is the always-on default platform)
+- Coverage gate is **disabled by default on PRs** — runs automatically on push to `master`/`productize`, or on PR with `run-coverage` label
 - CI uses Node.js 24 (GitHub Actions deprecation of Node.js 20)
 
 ---
@@ -112,8 +117,8 @@ All requirements, design decisions, and their evolution MUST be tracked in `doc/
 **CRITICAL**: Two independent build systems (Maven and Gradle) with different module resolution strategies.
 
 ### Key Differences
-1. **Maven root POM has empty modules list** — child modules built individually
-2. **Gradle uses settings.gradle.kts** — fully declares all modules
+1. **Maven root POM declares all modules** and centralizes every inter-module dep's version in one `dependencyManagement` block (child POMs declare lego deps version-less). Adding a new inter-module dependency requires a matching `dependencyManagement` entry — a version-less dep with no entry makes the entire reactor fail to load.
+2. **Gradle uses settings.gradle.kts** — fully declares all modules; inter-module deps are `project(...)` references (no version-management file to update)
 3. **Dependency groupId is `ssg`** — never `ssg.legoflow`
 
 ### Pre-Approved Build Commands
@@ -121,6 +126,21 @@ All requirements, design decisions, and their evolution MUST be tracked in `doc/
 mvn install -DskipTests -pl '!benchmarks'
 ./gradlew test
 ```
+
+### interop-tests Build Policy
+
+`interop-tests` is **NOT part of the normal build** — a plain `./gradlew test`
+/ `mvn test` never compiles or runs it. It runs only with explicit opt-in
+(`-PskipInteropTests=false` / `-DskipInteropTests=false`) and on CI only in
+dedicated jobs (`interoperability-tests`, `ssh-interop`), enabled by the
+`run-interop` PR label.
+
+**Dependency mirror rule**: the Gradle interop dependency list in the root
+`build.gradle.kts` (`setupInteropTestsModule`) must stay in sync with
+`interop-tests/pom.xml` — same lego modules, same external reference
+implementations. A stale Gradle list broke CI (run 127880780880: 100
+"cannot find symbol" errors). Adding an interop test against a new protocol
+requires updating **both** files.
 
 ### Verification Checklist
 - [ ] `mvn compile -DskipTests -pl '!benchmarks'` succeeds
@@ -174,10 +194,53 @@ Every module MUST have all files. New modules without these are **non-compliant*
 
 ---
 
+## Protocol Fix Discipline (SSH lesson)
+
+The SSH interop effort cycled for weeks because fixes were applied from
+**unverified claims** (a fabricated "RFC 8701" citation, wrong GCM nonce
+formulae, conflicting tracking docs that told fixers not to re-evaluate).
+Guardrails, now mandatory for protocol work:
+
+1. **Evidence gate** — a protocol formula is applied only after verification
+   against (a) actual spec text, (b) the reference implementation's source,
+   and (c) live captures. "The docs say" is not evidence.
+2. **Frozen registry** — proven formulae are frozen in
+   `network/ssh/doc/plans/claude-fixes/WIP.md` (FREEZE-F1..F13) with the
+   canonical list in `network/ssh/FINDINGS.md`. Changing a frozen formula
+   requires new evidence **and** a registry update.
+3. **Single source of truth** — one tracking document per effort;
+   README/ARCHITECTURE/COMPLIANCE describe current state only; history
+   lives in `doc/REQUIREMENTS.md` (append-only).
+4. **External findings are hypotheses** — results from any other agent or
+   tool (including earlier sessions) must be re-derived before applying;
+   never cite a document number without opening it.
+5. **Round-trip tests are not proof** — encode→decode in the same codebase
+   passes even when the wire layout is wrong; pin golden vectors from
+   captured reference bytes.
+
+Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md)
+
+---
+
 ## CI Workflow
 
 - `cleanup-1`, `master`, `productize` branches trigger CI on push/PR
-- `skip-coverage` label skips coverage gate
+- Coverage gate runs on push to `master`/`productize`, or on PR with the `run-coverage` label (disabled by default otherwise)
 - `run-interop` label enables interop tests (disabled by default)
-- `run-windows` label enables Windows build (disabled by default)
+- `run-macos` label enables the macOS test run (disabled by default)
+- `run-windows` label enables the Windows test run (disabled by default)
 - Node.js 24 forced via `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true`
+- **Build-once / test-per-platform** (D-33/D-34): a `build-once` job downloads all dependencies and compiles every module exactly once per run (`classes testClasses`, then `resolveTestRuntime` — the resolve step also downloads every module's test-RUNTIME classpath incl. the interop reference implementations, so no test job ever downloads anything), then primes a shared OS-agnostic warm cache (`modules-2` + `build-cache-1` + wrapper). The platform test jobs run the TEST SUITES only — compilation restores FROM-CACHE, zero dependency downloads (the Maven Central HTTP 429 surface). Add a new download-heavy step here at your peril: parallel dependency downloads across jobs are what trips the 429 rate limit.
+- **429 retries use exponential backoff; resolve runs serialized** (D-35): one 429 makes Gradle disable the WHOLE Maven repository for that build (65 cascading failures in run 130567791580), and the rate-limit window outlasts a fixed 3×90 s budget — so every retry wrapper (build-once, build, build-macos, ssh-tests, protocol-tests) retries 5 attempts at ~0/1.5/4.5/10.5/22.5 min (backoff 90/180/360/720 s, inside the 40-min deadline), and build-once's `resolveTestRuntime` runs as a separate `--max-workers=1` invocation — the 60 project resolutions are a ~300-connection burst in parallel and that burst is what trips the limit. Non-429 failures fail immediately (a real compile error is never retried).
+- **CI test runs stream per-test progress with full failure stacks** (D-36, build.gradle.kts gated on the `CI` env var): under `--parallel` passing tests are otherwise invisible until their task flushes (run 130688521811: a 4.5-min silent tail read as a hang), and the default one-line failure summary carries no exception message. Local runs keep the quiet default.
+- **`transport-eval` tests are excluded on CI** (D-36, `-PrunTransportEval` to include): the A/B `TransportEvaluationTest` classes are the WIP.md evidence base, produced locally per phase (decisions cite the machine) — ~17 % of CI test time without evidentiary value in a regression run. A borderline decision needing CI-runner numbers (R-3) passes `-PrunTransportEval`.
+- **The warm-cache key includes the root build files** (D-36): `hashFiles('**/*.gradle.kts', '*.gradle.kts', …)` — `**/` alone does not match root-level `build.gradle.kts`/`settings.gradle.kts`, so a root-only build change never rotated the key (run 130688521811: a stale entry was restored instead of the key changing).
+- **E2E load-tolerance budgets are one 30 s policy scale** (D-38, the D-31/D-33 policy): the flake history across the ten saved CI runs is entirely service-branch E2E classes + transport-eval classes (evals excluded from CI by D-36) — each run a different class (telnet, syslog, ssh, ssdp, ftp). Positive-path receive latches / connect-read detectors / teardown state polls in service-branch E2E tests run the 30 s scale (a hang detector that must outlast the documented whole-JVM stall regime); a client-side detector must also OUTLAST the server's legitimate per-exchange worst case (ftp active mode: 60 s server data-connect → 90 s client control-read detector, D-38); rig READ budgets ride the same scale (16× 3 s `readTimeout(3000)` survived D-38's batch and failed the Coverage Gate — the JaCoCo-instrumented SECOND full-suite run — in CI run 131010741632, D-39); and a connect-LATCH budget must outlast the sum of the bounded reads that run INSIDE `doConnect` (the five db/mail E2E classes: 90 s latch over the 30 s greeting/startup reads, D-39). Fast-fail negative budgets (500 ms closed-port connects, `elapsedMs < 5000` assertions) assert the fail-fast contract and stay at their fast values. A new service-branch E2E test must follow the scale (and its class backstop must outlast a single stall regime).
+- **The Coverage Gate consumes the Test job's exec files; the agent is gated** (D-40): pre-D-40 the gate re-ran the whole instrumented suite (`jacocoAggregateReport` dependsOn ALL test tasks — 7 m 08 s of redundant work in run 131053643461, ≈ 16 min serial critical path, the heaviest load regime the suites see). Now: `build-once` primes the agent jar (`primeJacocoAgent`); the Test job + ssh-tests run with `-PenableCoverage=true` (push / `run-coverage` label) and upload the per-module `test.exec` under ONE artifact PER UPLOADER (`coverage-exec-{a,b,c,ssh}` — D-51: upload-artifact v6 does NOT merge same-named multi-job uploads; CI 133079686417 downloaded one of four same-named artifacts and the gate silently checked 5 of 59 modules); the Gate downloads the `coverage-exec-*` pattern (`merge-multiple: true`), restores `classes` FROM-CACHE, and runs report-only tasks (`jacocoTestReport` per module + `jacocoAggregateReportOnly` + `jacocoCoverageGate`) — the gate task fails the job if ANY in-scope module's exec data is missing. The standard JaCoCo plugin (0.8.14, same GAV as the old manual agent) attaches ONLY with `-PenableCoverage=true` — normal PR builds pay zero instrumentation cost. The gate is a REAL gate: per-module LINE floor, 80 % default, ratchet floors at floor5(2026-12-10 baseline) for the 17 modules below 80 % (aggregate baseline 81.1 %), aggregate floor 80 %; the 90-95 % desired target is documented, not yet enforced; `demos` is out of scope; `-PcoverageFloorOverride` overrides all floors. Raise a module's floor in `build.gradle.kts` `coverageFloors` once its coverage climbs.
+- **Coverage exec uploads use a `**`-rooted glob, never a single explicit file** (D-52): upload-artifact v6 special-cases a single-file upload without a wildcard (`src/shared/search.ts`: `searchResults.length == 1 && searchPaths[0] == searchResults[0]` → `rootDirectory = dirname(file)`) and zips the entry as bare `test.exec` — the gate's extract-to-workspace-root then lands it at the repo root instead of `<module>/build/jacoco/`, the built-in report task's `onlyIf(file.exists())` SKIPS it, and the gate hard-fails `exec data missing` (run 133224686798: `:lego-flow-ssh` missing while all 58 glob-uploaded part a/b/c modules reported). The `**` glob anchors the zip root at the workspace root (full relative path preserved); in the ssh job the pattern still matches exactly one file (only `:lego-flow-ssh:test` runs there). Floors calibrate to the CI measurement with a variance margin (run 133224686798: upnp 81.9 % CI vs 82.28 % local on the new timing-dependent SSDP refresh/rescan lines — floor 0.81, the telnet-gateway/cluster-discovery precedent).
+- **Ubuntu is the default platform; macOS/Windows are on-demand** (D-34): the `build` job always runs ubuntu-24.04 (canonical runner, the only platform with Docker for the interop jobs, where build-once runs); `build-macos` / `build-windows` run only with the `run-macos` / `run-windows` PR labels — each extra platform is another runner on the limited self-hosted pool and another environment-flake surface (run 130410383915: 2 of 3 agents red for environment reasons).
+- **CI caps Gradle workers by physical RAM** (D-34): gradle.properties pins `org.gradle.workers.max=10` for local dev; every full-suite/protocol job overrides it with `--max-workers=clamp(cores, 1..6, RAM_GB−5)` — 10 concurrent 512 m test-worker JVMs plus the 2 g daemon OOM'd the ubuntu agent (run 130410383915). The chosen count + machine spec are echoed to the build log.
+- **Checkout line endings are pinned LF** (`.gitattributes`, D-34): a CRLF checkout changes the warm-cache key (`hashFiles`) AND every build-cache input hash — the Windows agent re-ran 247/247 tasks in run 130410383915. `*.bat` stays CRLF (gradlew.bat).
+- **The SSH suite runs outside the platform jobs**: `:lego-flow-ssh:test` is excluded (`-x`) and runs in a dedicated `ssh-tests` job (single ubuntu runner, the shape of the `protocol-tests` jobs — the suite is a duration outlier and stalls past its deadlines under full-graph `--parallel` load). It runs in the normal per-PR run, in PARALLEL with the platform jobs, so it adds no wall time to the pipeline (total = max of jobs)
+- **The ubuntu suite runs as THREE parallel parts** (D-45 two parts → D-48 three, `build-split` matrix a/b/c): one 4-worker job wall'd at ~8.5 min because the three E2E-heavy anchors (`:lego-flow-smtp`, `:lego-flow-imap`, `:lego-flow-ftp` — the D-38 30 s-budget E2E regimes) serialized behind each other's worker slots; the two-part equal-sum split still walls at ~6.4 min because a part's wall is `max(anchor, rest/workers)` — the anchor dominates. D-48 re-measured (local CI-mode, per-task timing init script; the CI log's D-36 STARTED timestamps are burst-flushed and cannot measure durations) and sized ANCHOR-FIRST: part a = the smtp anchor with demos+mqtt on the free workers, part b = the imap anchor + stomp/nats/redis/mysql, part c = ftp + the 50 remaining modules (walls well below a/b). A 4th part would not help — the smtp suite alone is the wall floor. Each part keeps its own RAM-clamped worker count, 429 retry, and hang watchdog, and uploads its exec files under its OWN `coverage-exec-<part>` artifact name (D-51: artifact names must be unique per job — upload-artifact v6 does NOT merge same-named multi-job uploads, so the same-name scheme in D-48 never merged: CI 133079686417's gate saw only part b's 5 files; the Coverage Gate `needs` all parts + ssh-tests, downloads the `coverage-exec-*` pattern with `merge-multiple: true`, and fails if any in-scope module's exec is missing). macos/windows stay SINGLE jobs by design (on-demand labels — the ~1.5 min saving is not worth a second always-on runner on a platform that runs only when labelled). Adding/moving a module's tests between parts: keep the three lists disjoint and complete (every `settings.gradle.kts` leaf project except `:lego-flow-ssh`) and re-balance when a module's measured weight changes.
+- Build jobs run with a 45-minute hang watchdog: it sends SIGQUIT to the Gradle java processes (thread dumps land in the build log and the failure artifact), then hard-kills them — a parked build fails with diagnostics instead of silently hitting the job timeout

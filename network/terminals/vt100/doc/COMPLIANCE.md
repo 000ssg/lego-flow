@@ -186,6 +186,3 @@ height, which conflicts with the VT100's fixed-display architecture.
 does not include it. Adding scrollback would be an extension beyond the VT100
 spec.
 
----
-
-**Last Updated**: 2026-08-18

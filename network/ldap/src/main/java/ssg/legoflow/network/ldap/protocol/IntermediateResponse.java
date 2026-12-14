@@ -22,6 +22,19 @@ public record IntermediateResponse(
     /** APPLICATION tag number for IntermediateResponse. */
     public static final int TAG = 25;
 
+    // Content-based equality (record default compares byte[] by reference)
+    @Override
+    public boolean equals(Object o) {
+        return o instanceof IntermediateResponse e
+                && java.util.Objects.equals(responseName, e.responseName)
+                && java.util.Arrays.equals(responseValue, e.responseValue);
+    }
+
+    @Override
+    public int hashCode() {
+        return java.util.Objects.hash(responseName, java.util.Arrays.hashCode(responseValue));
+    }
+
     /** Creates an intermediate response. */
     public IntermediateResponse {
         if (responseValue != null) responseValue = responseValue.clone();

@@ -6,10 +6,12 @@ import ssg.legoflow.coap.protocol.CoapCode;
 import ssg.legoflow.coap.protocol.CoapMessage;
 import ssg.legoflow.coap.protocol.CoapOption;
 import ssg.legoflow.coap.protocol.CoapType;
+import ssg.legoflow.coap.transport.CoapDatagramSink;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.util.Map;
@@ -41,12 +43,23 @@ public final class CoapClient implements AutoCloseable {
     private final Map<Integer, CompletableFuture<CoapMessage>> pendingRequests = new ConcurrentHashMap<>();
     private final Map<TokenKey, CoapObserveHandler> observeHandlers = new ConcurrentHashMap<>();
 
+    /**
+     * Datagram sink — the transport-branch seam. The socket branch uses the
+     * own-channel default; the DP/DF/service branch passes one over its
+     * channel-manager-driven {@code UdpDataChannel} ({@code
+     * UdpDataChannel::sendTo}) and feeds datagrams in through
+     * {@link #onDatagram(ByteBuffer)}.
+     */
+    private CoapDatagramSink sink;
+
     private DatagramChannel channel;
     private Thread receiveThread;
     private boolean confirmable = true;
 
     /**
-     * Creates a CoAP client with the given configuration.
+     * Creates a CoAP client with the given configuration (direct-socket
+     * branch: the client owns a {@code DatagramChannel} and a receive
+     * virtual thread).
      *
      * @param config the client configuration
      * @throws IOException if opening the UDP channel fails
@@ -54,10 +67,39 @@ public final class CoapClient implements AutoCloseable {
      */
     public CoapClient(CoapClientConfig config) throws IOException {
         this.config = Objects.requireNonNull(config, "config must not be null");
+        this.sink = this::sendOverOwnChannel;
         this.channel = DatagramChannel.open();
         this.channel.configureBlocking(true);
-        this.channel.socket().setSoTimeout(500); // 500ms receive timeout for polling
+        // Note: on JDK 25 / Darwin 25.6 a blocking-mode UDP receive
+        // ignores SO_TIMEOUT (WIP.md D-13a) — the receive vthread parks
+        // in the kernel until a datagram arrives or close() closes the
+        // channel.
+        this.channel.socket().setSoTimeout(500);
         this.receiveThread = Thread.ofVirtual().name("coap-client-recv").start(this::receiveLoop);
+    }
+
+    /**
+     * Creates a client for the DP/DF/service branch: no self-owned channel or
+     * receive thread. Request datagrams go out through the given sink (over
+     * the manager-driven {@code UdpDataChannel}); incoming datagrams are fed
+     * in through {@link #onDatagram(ByteBuffer)} by the channel handler.
+     *
+     * @param config the client configuration (host/port target, timeouts)
+     * @param sink   the datagram sink (e.g. {@code UdpDataChannel::sendTo})
+     * @throws NullPointerException if {@code config} or {@code sink} is {@code null}
+     * @since 0.3.0
+     */
+    public CoapClient(CoapClientConfig config, CoapDatagramSink sink) {
+        this.config = Objects.requireNonNull(config, "config must not be null");
+        this.sink = Objects.requireNonNull(sink, "sink must not be null");
+    }
+
+    private void sendOverOwnChannel(ByteBuffer data, SocketAddress target) throws IOException {
+        var ch = channel;
+        if (ch == null) {
+            throw new IllegalStateException("Client has no channel");
+        }
+        ch.send(data, target);
     }
 
     /**
@@ -361,7 +403,7 @@ public final class CoapClient implements AutoCloseable {
     private void sendMessage(CoapMessage message) throws IOException {
         var buffer = codec.encode(message);
         var target = new InetSocketAddress(config.host(), config.port());
-        channel.send(buffer, target);
+        sink.send(buffer, target);
     }
 
     private void receiveLoop() {
@@ -373,32 +415,53 @@ public final class CoapClient implements AutoCloseable {
                 if (source == null) continue;
 
                 buffer.flip();
-                var message = codec.decode(buffer);
-
-                // Check if this is an observe notification
-                var observeOpt = message.getOption(CoapOption.OBSERVE);
-                if (observeOpt != null) {
-                    var handler = observeHandlers.get(new TokenKey(message.token()));
-                    if (handler != null) {
-                        handler.onNotification(toResponse(message));
-                    }
-                }
-
-                // Complete pending request
-                var future = pendingRequests.remove(message.messageId());
-                if (future != null) {
-                    future.complete(message);
-                }
+                onDatagram(buffer);
             } catch (java.net.SocketTimeoutException e) {
                 // Expected timeout for polling, continue
             } catch (IOException e) {
                 if (!closed.get()) {
                     LOG.debug("Receive error", e);
                 }
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 if (!closed.get()) {
                     LOG.debug("Error processing received message", e);
                 }
+            }
+        }
+    }
+
+    /**
+     * Feeds one received datagram into the client core — decode, observe
+     * notification dispatch, pending-request completion. The socket branch
+     * calls this from its receive loop; the DP/DF/service branch calls it from
+     * its channel handler (the manager's dispatch thread).
+     *
+     * @param data the datagram payload (read from its current position)
+     * @since 0.3.0
+     */
+    public void onDatagram(ByteBuffer data) {
+        try {
+            var message = codec.decode(data);
+
+            // Check if this is an observe notification
+            var observeOpt = message.getOption(CoapOption.OBSERVE);
+            if (observeOpt != null) {
+                var handler = observeHandlers.get(new TokenKey(message.token()));
+                if (handler != null) {
+                    handler.onNotification(toResponse(message));
+                }
+            }
+
+            // Complete pending request
+            var future = pendingRequests.remove(message.messageId());
+            if (future != null) {
+                future.complete(message);
+            }
+        } catch (RuntimeException e) {
+            // A stray or undecodable datagram on this ephemeral port is
+            // ignored, as the socket branch's receive loop does.
+            if (!closed.get()) {
+                LOG.debug("Error processing received message", e);
             }
         }
     }
