@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: June 2026
-- **Tests**: 233
+- **Tests**: 258
 - **Dependencies**: blocks (DP/DF), service (lifecycle), http (WebSocket adapter, optional)
 - **Standards**: STOMP 1.2 (stomp.github.io), backward compatible with 1.0 and 1.1
 
@@ -98,6 +98,68 @@
 2. RequestReplyDemo: request-reply pattern over two destinations
 3. TransactionalDemo: BEGIN/SEND/COMMIT and BEGIN/SEND/ABORT flows
 4. InMemoryStompTransport: blocking queue pairs for testing without network I/O
+
+---
+
+## 2026-12-14: WebSocket adapter — first tests (16), 3 transport bugs + 1 broker event-contract gap fixed; coverage 81.6 % → 85.1 %
+
+### Context
+
+CI coverage gate (run 133079686417) reported the stomp module at 79.8 %,
+below the uniform 80 % floor. The uncovered lines were dominated by the
+`adapter.websocket` package (`WebSocketStompTransport` /
+`WebSocketStompHandler`, 50 lines at 0 %) — never tested since the module
+was written. Writing the first tests for the adapter exposed three real
+bugs in `WebSocketStompTransport` and one gap in the broker's event
+contract.
+
+### Change
+
+- **`WebSocketStompTransport`** — three receive-path bugs:
+  - The read path called `flip()` on a buffer that was already wrapped at
+    position 0 / limit N — `flip()` zeroed the remaining count, so every
+    `receiveWithTimeout` returned 0 bytes and the adapter could never
+    deliver a frame. Removed (a fresh `wrap()` chunk and a stashed tail
+    are both positioned to read).
+  - Short reads dropped the tail of a chunk that did not fit the caller's
+    buffer — bytes were lost and frame order corrupted. Added a `pending`
+    tail: the undelivered suffix is served before the queue on the next
+    read (a stashed tail is positioned at its head, so the read re-slices
+    it to position 0 before use).
+  - `close()` (and the remote-close callback) never woke a reader parked
+    in `incomingQueue.poll(...)` — it blocked until its timeout even
+    though the transport was closed. Now a CAS-guarded zero-length EOF
+    sentinel is offered on close (mirroring the in-memory pair's
+    data-then-EOF contract: buffered data is drained first, then EOF).
+- **`StompBroker`** — `SESSION_DISCONNECTED` fired only on the graceful
+  DISCONNECT-frame path; an abrupt disconnect (EOF — network drop, client
+  crash, hard close) removed the session from the broker's maps with no
+  event, so monitoring never saw a dropped connection. The event now
+  fires in `cleanupSession` — exactly once per session, on every cleanup
+  path (graceful, abrupt, broker shutdown) — guarded by the
+  `sessions.remove` return so a connection-thread/shutdown race cannot
+  fire it twice. Removed the now-duplicate fire in `handleDisconnect`
+  (the client still receives its RECEIPT before the cleanup closes the
+  transport — ordering preserved).
+- **`WebSocketStompTransportTest`** (new, 16 tests) — transport state and
+  send (text-frame emission, sink-less drop, closed-throw), receive
+  (round-trip incl. multi-byte UTF-8, multi-frame order, timeout ≠ EOF,
+  short-read tail in order, buffered-data-before-EOF, close wakes a
+  parked reader, remote close frame closes and wakes, interrupt flag
+  restored), handler (session→broker binding, `v12.stomp` subprotocol),
+  and an end-to-end client + broker exchange over the WebSocket adapter
+  with a loopback frame network (the client's connect handshake as a
+  text frame; the RFC 6455 close handshake via the session's frame
+  sender; broker `SESSION_DISCONNECTED` on the hard close).
+
+### Verification
+
+- `:lego-flow-stomp` suite: 258 tests, 0 failures (was 242).
+- Local LINE coverage (CI-mode, `CI=true … -PenableCoverage=true`):
+  81.63 % (1222/1497) before → 85.12 % (1287/1512) after; the
+  `adapter.websocket` classes go from 0 % to fully covered.
+- The E2E test fails without the broker event fix (`SESSION_DISCONNECTED`
+  never fires on a hard close) — the test pins the contract.
 
 ---
 

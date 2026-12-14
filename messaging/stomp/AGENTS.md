@@ -104,7 +104,13 @@ The module follows the **invariant core + transport** pattern. All protocol logi
   closes the connection transport on every handler exit path so a peer
   observes EOF promptly.
 - Service-layer tests: `StompClientService` / `StompServerService` + channel handlers, `PipelineTransport` stream reassembly
-- Test count: 242 (24 test files)
+- WebSocket adapter tests: `WebSocketStompTransportTest` drives the pure
+  `WebSocketSession` state machine (no sockets) — frames in via
+  `handleFrame` / `injectFrame`, frames out via `onFrame` / `setFrameSender`;
+  the end-to-end test wires two sessions as a loopback network against a
+  real `StompBroker` (the RFC 6455 close handshake travels the session's
+  frame sender)
+- Test count: 258 (25 test files)
 
 > **General test patterns**: See [../../doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md)
 > **Protocol accuracy rules**: See [../../doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md)

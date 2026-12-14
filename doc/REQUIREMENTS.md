@@ -6825,4 +6825,29 @@ lucky — stomp happened to be in the downloaded artifact.)
   PASS path verified (`-PcoverageFloorOverride=0.5` — local macOS runs
   skip cluster-discovery's `@EnabledOnOs(LINUX)` mDNS suite, whose
   95 % floor is calibrated to the CI/ubuntu measurement, D-41).
+- The module below the floor in the evidence run (stomp 79.8 %) is
+  raised with new tests — see the messaging/stomp entry below.
+
+## 2026-12-14: messaging/stomp — WebSocket adapter first tests exposed 3 transport bugs + 1 broker event-contract gap; coverage 81.6 % → 85.1 %
+
+### Summary
+
+The stomp module fell below the 80 % floor in CI (79.8 %, run
+133079686417); the uncovered lines were dominated by the never-tested
+`adapter.websocket` package (50 lines at 0 %). A new 16-test
+`WebSocketStompTransportTest` covers the adapter (including an
+end-to-end client + broker exchange over WebSocket frames) and exposed,
+in addition to the uncovered code itself: three `WebSocketStompTransport`
+receive-path bugs (flip() zeroing every read, short-read tails dropped,
+close not waking a parked reader) and a `StompBroker` event-contract gap
+(`SESSION_DISCONNECTED` never fired on abrupt disconnects). Module
+LINE coverage: 81.63 % → 85.12 % locally (CI-mode); 258 tests, 0
+failures.
+
+### REFERENCES
+
+- `messaging/stomp/doc/REQUIREMENTS.md` — full entry: the three
+  transport bugs (flip, short-read tail, close sentinel), the broker
+  `SESSION_DISCONNECTED`-on-every-cleanup-path fix, and the new test
+  class.
 
