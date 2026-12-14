@@ -458,12 +458,22 @@ tasks.register("jacocoCoverageGate") {
         var totalC = 0L
         var analyzed = 0
         val failures = mutableListOf<String>()
+        // Never tested in the coverage run: demo apps (out of scope), the
+        // benchmarks and interop-tests modules (excluded from the normal
+        // build — no exec data, D-33/interop policy), and the three
+        // intermediate category aggregators that have no src of their own
+        // (lego-flow-cluster/terminals/telnet — included as projects, no
+        // classes, no test task output, never produce an exec file).
+        val outOfScope = setOf("demos", "benchmarks", "interop-tests",
+                "lego-flow-cluster", "lego-flow-terminals", "lego-flow-telnet")
+        val missing = mutableListOf<String>()
         logger.lifecycle("Per-module line coverage (floors; 80 % default, baseline floors in coverageFloors):")
         subprojects.filter { it.name !in parentProjects }.sortedBy { it.path }.forEach { p ->
-            if (p.name == "demos") return@forEach // demo apps — out of gate scope
+            if (p.name in outOfScope) return@forEach
             val xml = p.layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml").get().asFile
             if (!xml.exists()) {
-                logger.lifecycle("${p.path.padEnd(44)}  no report — skipped")
+                missing.add(p.path)
+                logger.lifecycle("${p.path.padEnd(44)}  NO REPORT — exec data missing")
                 return@forEach
             }
             // the LAST LINE counter in the document is the root (module total)
@@ -484,10 +494,19 @@ tasks.register("jacocoCoverageGate") {
             if (!ok) failures.add("${p.path} (${(rate * 100).let { String.format("%.1f", it) }} % < floor ${(floor * 100).let { String.format("%.0f", it) }} %)")
             logger.lifecycle("${p.path.padEnd(44)}  ${(rate * 100).let { String.format("%6.1f", it) }} %   floor ${(floor * 100).let { String.format("%3.0f", it) }} %   ${if (ok) "ok" else "BELOW"}")
         }
+        val inScope = subprojects.filter { it.name !in parentProjects && it.name !in outOfScope }.size
         val aggRate = if (totalM + totalC > 0) totalC.toDouble() / (totalM + totalC) else 0.0
         val aggFloor = coverageFloorOverride ?: 0.80
-        logger.lifecycle("${"AGGREGATE (${analyzed} modules)".padEnd(44)}  ${(aggRate * 100).let { String.format("%6.1f", it) }} %   floor ${(aggFloor * 100).let { String.format("%3.0f", it) }} %   ${if (aggRate + 1e-9 >= aggFloor) "ok" else "BELOW"}")
+        logger.lifecycle("${"AGGREGATE (${analyzed} of $inScope modules)".padEnd(44)}  ${(aggRate * 100).let { String.format("%6.1f", it) }} %   floor ${(aggFloor * 100).let { String.format("%3.0f", it) }} %   ${if (aggRate + 1e-9 >= aggFloor) "ok" else "BELOW"}")
         if (analyzed == 0) throw GradleException("coverage-gate: no module reports found — run with -PenableCoverage=true and exec files in place")
+        // D-51: a missing exec file used to print "no report — skipped" and
+        // silently shrink the gate to the modules that DID upload (CI
+        // 133079686417: same-named multi-job artifacts were not merged —
+        // the gate checked 5 of 59 modules). Every in-scope module must
+        // have a report; otherwise the gate cannot vouch for the floor.
+        if (missing.isNotEmpty()) {
+            throw GradleException("coverage-gate: exec data missing for ${missing.size} module(s): " + missing.joinToString(", "))
+        }
         if (failures.isNotEmpty() || aggRate + 1e-9 < aggFloor) {
             throw GradleException("coverage gate failed: " + failures.joinToString("; ") + if (aggRate + 1e-9 < aggFloor) " aggregate ${(aggRate * 100).let { String.format("%.1f", it) }} % < ${String.format("%.0f", aggFloor * 100)} %" else "")
         }

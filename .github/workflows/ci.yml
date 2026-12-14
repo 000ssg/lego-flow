@@ -211,11 +211,13 @@ jobs:
   #    ~160 s, well below a/b). A 4th part would not help: the smtp
   #    suite alone is the wall floor. Each part keeps its own 4-worker
   #    cap (RAM formula unchanged per runner), its own 429 retry/
-  #    watchdog, and uploads its exec files under the SAME
-  #    coverage-exec-data artifact name (upload-artifact v6 merges
-  #    same-named artifacts from multiple jobs — the same mechanism
-  #    ssh-tests already relies on), so the Coverage Gate is unchanged
-  #    except that it needs all three parts. macOS/Windows stay SINGLE
+  #    watchdog, and uploads its exec files under its OWN artifact name
+  #    (coverage-exec-a/-b/-c; ssh-tests: coverage-exec-ssh — artifact
+  #    names must be unique per job: upload-artifact v6 does NOT merge
+  #    same-named multi-job uploads, CI 133079686417). The Coverage Gate
+  #    downloads the coverage-exec-* pattern and merges the four into
+  #    one directory (download-artifact merge-multiple). macOS/Windows
+  #    stay SINGLE
   #    jobs by design (D-48, on-demand labels): the split's ~1.5 min
   #    saving only pays where the job always runs.
   # ──────────────────────────────────────────────
@@ -395,16 +397,17 @@ jobs:
 
       # D-40: per-module JaCoCo exec files for the Coverage Gate. The
       # upload preserves workspace-relative paths, so the gate job
-      # restores them to <module>/build/jacoco/test.exec verbatim. All
-      # parts upload under the same artifact name (upload-artifact v6
-      # merges same-named artifacts from multiple jobs; the parts' module
-      # sets are disjoint, so the merge is a plain union — the same
-      # mechanism ssh-tests already relies on).
+      # restores them to <module>/build/jacoco/test.exec verbatim.
+      # D-51: each part uploads under its OWN artifact name — upload-
+      # artifact v6 does NOT merge same-named multi-job uploads (CI
+      # 133079686417: the gate downloaded only one of four same-named
+      # artifacts and checked 5 of 59 modules). The gate downloads the
+      # coverage-exec-* pattern with merge-multiple.
       - name: Upload coverage exec data
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
         uses: actions/upload-artifact@v6
         with:
-          name: coverage-exec-data
+          name: coverage-exec-${{ matrix.part }}
           path: |
             **/build/jacoco/test.exec
           retention-days: 7
@@ -621,11 +624,13 @@ jobs:
           path: network/ssh/build/reports/tests/test/index.html
           retention-days: 30
 
+      # D-51: own artifact name (coverage-exec-ssh) — see the build-split
+      # upload step: same-named multi-job uploads are not merged.
       - name: Upload coverage exec data
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
         uses: actions/upload-artifact@v6
         with:
-          name: coverage-exec-data
+          name: coverage-exec-ssh
           path: network/ssh/build/jacoco/test.exec
           retention-days: 7
 
@@ -695,8 +700,9 @@ jobs:
   #    Enabled on PR only with 'run-coverage' label (disabled by default).
   #    Runs automatically on push to master/productize branches.
   #    Does NOT run tests: the instrumented exec files arrive as the
-  #    coverage-exec-data artifact (uploaded by both ubuntu Test parts
-  #    and the ssh-tests job), `classes` restores FROM-CACHE, and
+  #    coverage-exec-{a,b,c,ssh} artifacts (one per uploader — upload-
+  #    artifact v6 does not merge same-named multi-job uploads,
+  #    CI 133079686417), `classes` restores FROM-CACHE, and
   #    jacocoTestReport / jacocoAggregateReportOnly / jacocoCoverageGate
   #    are all report-only tasks (no test-task dependency). Pre-D-40 this
   #    job re-ran the whole instrumented suite — 7 m 8 s of redundant
@@ -713,8 +719,10 @@ jobs:
     timeout-minutes: 30
     # D-45/D-48: `build` is now the three-part `build-split` matrix —
     # `needs` on the job key waits for ALL parts, so the gate sees every
-    # module's exec file (the three parts + ssh-tests upload under one
-    # artifact name, merged by upload-artifact v6).
+    # module's exec file (the three parts + ssh-tests upload under four
+    # distinct artifact names — D-51 — and the download step merges them).
+    # The gate task fails the job if ANY in-scope module's exec data is
+    # missing (133079686417: a silent 5-of-59 partial check).
     needs: [build-split, ssh-tests, build-once]
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
 
@@ -739,14 +747,18 @@ jobs:
           restore-keys: |
             lego-gradle-warm-v1-
 
-      # The exec files uploaded by the Test job (both build-split parts)
-      # + the ssh-tests job, merged under one artifact name (upload-
-      # artifact v6 merges same-named artifacts). `needs` above
-      # guarantees all three uploads are done before this job starts.
+      # The exec files uploaded by the build-split parts + ssh-tests,
+      # one artifact PER UPLOADER (D-51: upload-artifact v6 does not
+      # merge same-named multi-job uploads — CI 133079686417 saw only
+      # one of four same-named artifacts). `pattern` + `merge-multiple`
+      # restores all four into the workspace; the parts' module sets
+      # are disjoint, so the paths union cleanly. `needs` above
+      # guarantees all four uploads are done before this job starts.
       - name: Download coverage exec data
         uses: actions/download-artifact@v6
         with:
-          name: coverage-exec-data
+          pattern: coverage-exec-*
+          merge-multiple: true
           path: .
 
       # Restore compiled classes FROM-CACHE (the report tasks enumerate

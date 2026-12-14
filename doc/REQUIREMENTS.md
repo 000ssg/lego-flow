@@ -6772,3 +6772,57 @@ deps are `project(...)` references (no version-management file).
 - `settings.gradle.kts` declares all modules (17 `include`s + the
   module→path map); `demos/build.gradle.kts` inter-module deps are
   `api(project(":lego-flow-…"))` references.
+
+## 2026-12-14: CI — Coverage Gate checked 5 of 59 modules: same-named multi-job exec artifacts were never merged (D-51)
+
+### Context
+
+D-40's scheme had all four exec uploaders (build-split parts a/b/c +
+ssh-tests) upload under the SAME artifact name `coverage-exec-data`, on
+the assumption that upload-artifact merges same-named artifacts from
+multiple jobs. upload-artifact v6 does not: same-named uploads from
+different jobs create SEPARATE idempotent artifacts ("uploading to the
+same artifact via multiple jobs is not supported"). CI run 133079686417
+proved it empirically — four artifacts existed, `download-artifact`
+fetched ONE of them (part b), and the gate silently checked 5 of 59
+modules (part b's set: imap, stomp, nats, redis, mysql) and passed. The
+old gate only hard-failed when ZERO modules had reports, so the partial
+data was never flagged. (That run's stomp 79.8 % < 80 % finding was
+lucky — stomp happened to be in the downloaded artifact.)
+
+### Change
+
+- **`.github/workflows/ci.yml`** — unique artifact names per uploader:
+  `coverage-exec-{a,b,c,ssh}`. The Coverage Gate downloads the
+  `coverage-exec-*` pattern with `merge-multiple: true` (v6 preserves
+  workspace-relative paths; the parts' module sets are disjoint, so the
+  merge is a union of the per-module exec files).
+- **`build.gradle.kts` `jacocoCoverageGate`** — the gate now:
+  - prints the FULL per-module table for every in-scope module, with a
+    `NO REPORT — exec data missing` row for any module without exec data
+    (previously "no report — skipped" shrank the gate's scope silently);
+    the aggregate line reads `AGGREGATE (analyzed of inScope modules)`
+    so a shrunken scope is visible at a glance;
+  - FAILS the job if any in-scope module's exec data is missing
+    (previously only `analyzed == 0` failed — one missing part
+    shrank the gate to the rest);
+  - `outOfScope` extended with the three intermediate aggregators that
+    are included as Gradle projects but have no src of their own
+    (`lego-flow-cluster`, `lego-flow-terminals`, `lego-flow-telnet`) —
+    they never produce an exec file, and the new missing-data hard-fail
+    would otherwise keep the gate red permanently. (The ten top-level
+    category aggregators are already excluded via `parentProjects`.)
+- **`AGENTS.md`** — the D-40/D-48 CI notes updated to the unique-name +
+  merge-multiple + missing-data-fail scheme.
+
+### Verification
+
+- Local end-to-end (`test -PenableCoverage=true jacocoTestReport
+  jacocoCoverageGate`): the gate prints the full 59-module table; the
+  missing-data hard-fail fires on an interrupted run (`exec data missing
+  for 3 module(s)` — exactly the modules whose tests did not finish);
+  with the aggregator exclusion, `AGGREGATE (59 of 59 modules)` and the
+  PASS path verified (`-PcoverageFloorOverride=0.5` — local macOS runs
+  skip cluster-discovery's `@EnabledOnOs(LINUX)` mDNS suite, whose
+  95 % floor is calibrated to the CI/ubuntu measurement, D-41).
+
