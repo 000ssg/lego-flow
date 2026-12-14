@@ -167,3 +167,24 @@ A pure-JDK loop reproducing the exact exchange — scripted RFC 6455 server (101
 
 - `:lego-flow-graphql:test` 320/0 locally (22 files).
 - The next CI run's part c confirms the 90 s poll under the heaviest regime.
+
+## 2026-12-14: D-50 — CI run 133043885755: the 90 s poll outlasted in part c again; root cause = the client's non-atomic post-ack state set; the client lifecycle becomes order-safe
+
+### Background
+
+The D-49 fix moved the post-teardown connected-state poll 30 s → 90 s on the basis that the JDK client's close handling was stalled by the D-38 regime. CI run 133043885755 failed the same part c test again — `serverSideCloseMarksClientDisconnected` ran the full budget (04:53:43.73 → 04:55:11.50, ≈ the whole 90 s poll after a ~2 s connect) and failed the final `assertThat(client.isConnected()).isFalse()` with "Expecting value to be false but was true". In the same JVM in the same window the class's other receive/close detectors (30 s budgets: the subscription receive latch, the client→server close-frame latch) all passed — a ≥90 s stall of the JDK client's processing thread alone while the rest of the JVM stays healthy is the unlikely branch of the two explanations.
+
+### Root cause (evidence gate)
+
+`GraphQLWebSocketClient.connect()` set `connected = true` unconditionally after `connectionAck.get()`. The scripted server sends `connection_ack` and then a close frame ~immediately; the JDK listener processes both sequentially on its own thread: `onText(ack)` → `connectionAck.complete(null)`, then the close frame → `onClose` → `connected = false`. If the caller thread is descheduled between the future completing and the flag set (part c: 51 modules / 4 workers / 4 cores starves the carrier pool) and the JDK thread processes the close frame in that window, the caller's `connected = true` overwrites the `false` — `isConnected()` reports `true` forever and the poll runs the full budget. The D-49 local repro (150 iterations, 36 busy threads) exercised the whole-JVM stall axis, not this ack/close ordering window, which is why it stayed clean. Two consecutive full-budget failures (30 s, then 90 s) with the other detectors healthy is the signature of a permanently-true flag, not a growing stall.
+
+### Changes
+
+- `GraphQLWebSocketClient`: `volatile boolean connected` → `AtomicReference<State>` (`CONNECTING` → `CONNECTED` → `CLOSED`; CLOSED is terminal — the client has no reconnect). `connect()` transitions with `state.compareAndSet(CONNECTING, CONNECTED)` after the ack: if `onClose` already ran, the state is `CLOSED` and the CAS is a no-op, so the close can no longer be overwritten back to connected. `onClose` and `close()` set `CLOSED`; `isConnected()` = state == `CONNECTED`.
+- `GraphQLWebSocketClientE2ETest`: javadoc + inline comment updated — the 90 s poll guards a genuine stall of the JDK close processing only; the ordering race is fixed in the client. Budgets unchanged (the 90 s client-side scale, D-38).
+
+### Verification
+
+- `:lego-flow-graphql:cleanTest :lego-flow-graphql:test` — 320/0 locally (22 files).
+- The racy E2E class re-run 10× (cleanTest + filtered test each iteration) — 0 failures.
+- The next CI run's part c confirms under the heaviest regime.

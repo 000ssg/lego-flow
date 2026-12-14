@@ -9,6 +9,7 @@ import java.net.http.WebSocket;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 /**
  * WebSocket client for GraphQL subscriptions using the graphql-ws protocol.
@@ -24,7 +25,16 @@ public final class GraphQLWebSocketClient implements GraphQLTransport, AutoClose
     private final Map<String, CompletableFuture<ExecutionResult>> pendingQueries = new ConcurrentHashMap<>();
     private final Map<String, Consumer<ExecutionResult>> subscriptionHandlers = new ConcurrentHashMap<>();
     private final CompletableFuture<Void> connectionAck = new CompletableFuture<>();
-    private volatile boolean connected = false;
+
+    /**
+     * Connection lifecycle; CLOSED is terminal (no reconnect). The
+     * CONNECTING→CONNECTED transition is a CAS so a server close frame
+     * processed between the ack and the caller's resume (the listener's
+     * {@code onClose} and {@code connect()} run on different threads)
+     * can never be overwritten back to CONNECTED.
+     */
+    private enum State { CONNECTING, CONNECTED, CLOSED }
+    private final AtomicReference<State> state = new AtomicReference<>(State.CONNECTING);
 
     /**
      * Creates a new GraphQL WebSocket client.
@@ -61,7 +71,7 @@ public final class GraphQLWebSocketClient implements GraphQLTransport, AutoClose
 
                     @Override
                     public CompletionStage<?> onClose(WebSocket ws, int statusCode, String reason) {
-                        connected = false;
+                        state.set(State.CLOSED);
                         return null;
                     }
                 }).get();
@@ -71,7 +81,10 @@ public final class GraphQLWebSocketClient implements GraphQLTransport, AutoClose
 
         // Wait for connection_ack
         connectionAck.get();
-        connected = true;
+        // CAS, not an unconditional set: if the listener's onClose already
+        // ran (server closed between the ack and our resume), the state is
+        // CLOSED and the CAS must not flip it back to CONNECTED.
+        state.compareAndSet(State.CONNECTING, State.CONNECTED);
     }
 
     @SuppressWarnings("unchecked")
@@ -192,7 +205,7 @@ public final class GraphQLWebSocketClient implements GraphQLTransport, AutoClose
      * @return true if connected
      */
     public boolean isConnected() {
-        return connected;
+        return state.get() == State.CONNECTED;
     }
 
     @Override
@@ -202,7 +215,7 @@ public final class GraphQLWebSocketClient implements GraphQLTransport, AutoClose
 
     @Override
     public void close() {
-        connected = false;
+        state.set(State.CLOSED);
         if (webSocket != null) {
             webSocket.sendClose(1000, "Normal closure");
         }

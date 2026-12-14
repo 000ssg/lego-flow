@@ -6687,3 +6687,34 @@ discipline: measurements, not claims).
 - Referenced docs verified to exist: `doc/PERFORMANCE_IMPROVEMENTS.md`,
   `doc/plans/enforce_dpdf/{PLAN.md, WIP.md}`, `doc/COMPARISON.md`,
   `doc/REVIEW_2026-12-13.md`.
+
+## 2026-12-14: fix — CI 133043885755 (D-50): graphql WS client post-ack state overwrite made isConnected() permanently true
+
+### Summary
+
+CI run 133043885755: part c `:lego-flow-graphql:test` — 320 completed, 1
+failed: `GraphQLWebSocketClientE2ETest.serverSideCloseMarksClientDisconnected`
+ran the full 90 s client-side poll (the D-49 budget) and failed the final
+`isConnected()` assertion ("Expecting value to be false but was true",
+04:53:43.73 → 04:55:11.50). Root cause: `GraphQLWebSocketClient.connect()`
+set `connected = true` unconditionally after the ack future completed — the
+scripted server sends a close frame right after `connection_ack`, and when
+the JDK listener thread processes it before the caller thread resumes
+(carrier starvation in the part c regime: 51 modules / 4 workers / 4
+cores), the caller's `true` overwrote `onClose`'s `false` — permanently
+connected. The D-49 local repro (150 iterations, 36 busy threads) exercised
+the whole-JVM stall axis, not this ack/close ordering window, and concluded
+"no deterministic bug" — the recurrence shows the race. Fix: order-safe
+lifecycle state in the client (`AtomicReference` CONNECTING →CAS→ CONNECTED,
+CLOSED terminal; CAS no-ops if `onClose` already ran). The 90 s poll budget
+is unchanged (D-38 client-side scale) — it now guards a genuine stall of
+the JDK close processing only; in the race case the poll returns
+immediately.
+
+### Verification
+
+- `:lego-flow-graphql:cleanTest :lego-flow-graphql:test` — 320/0 locally
+  (22 files); the racy E2E class re-run 10× — 0 failures.
+
+REFERENCES: rpc/graphql/doc/REQUIREMENTS.md — D-50 (root-cause analysis,
+state-machine change, test-comment updates).

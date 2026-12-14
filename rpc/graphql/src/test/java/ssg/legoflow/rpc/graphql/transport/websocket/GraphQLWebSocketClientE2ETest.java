@@ -40,8 +40,12 @@ import static org.assertj.core.api.Assertions.*;
  * handling is what must complete) and runs the 90 s client-side scale
  * (D-38/D-39: CI run 132651145794, part c — the 51-module/4-core
  * heaviest pipeline regime — stalled the client's close-frame/FIN
- * processing past the 30 s poll). The class backstop (150 s) outlasts a
- * single stall regime; {@code execute()} waits 30 s internally.
+ * processing past the 30 s poll). The client's ack→CONNECTED transition
+ * is a CAS, so an onClose landing between the ack and {@code connect()}
+ * resume wins instead of being overwritten (CI run 133043885755) — the
+ * poll then returns immediately and only guards a genuine stall of the
+ * JDK close processing. The class backstop (150 s) outlasts a single
+ * stall regime; {@code execute()} waits 30 s internally.
  */
 @Timeout(150)
 class GraphQLWebSocketClientE2ETest {
@@ -315,7 +319,10 @@ class GraphQLWebSocketClientE2ETest {
                 // 90 s client-side scale (D-38/D-39): the poll waits on the JDK
                 // client's close processing, which under the heaviest CI regime
                 // (132651145794, part c: 51 modules / 4 cores / 4 workers) stalled
-                // past the 30 s poll the test carried since 132288014536.
+                // past the 30 s poll the test carried since 132288014536. The
+                // client's ack→CONNECTED is a CAS, so an onClose landing between
+                // the ack and connect()'s resume wins (133043885755) and this
+                // poll returns immediately in that case.
                 awaitUntil(() -> !client.isConnected(), 90, TimeUnit.SECONDS);
                 assertThat(client.isConnected()).isFalse();
             }
