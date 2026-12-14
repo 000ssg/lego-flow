@@ -644,7 +644,8 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: coverage-exec-ssh
-          path: **/build/jacoco/test.exec
+          path: |
+            **/build/jacoco/test.exec
           retention-days: 7
 
   # ──────────────────────────────────────────────
