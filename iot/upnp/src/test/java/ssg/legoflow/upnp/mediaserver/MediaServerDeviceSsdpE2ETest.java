@@ -41,6 +41,10 @@ import static org.assertj.core.api.Assertions.*;
  *
  * <p>D-38 scale: the discovery latch and the GENA delivery poll run 30 s
  * (the documented whole-JVM stall regime); the class backstop is 120 s.
+ * Per-datagram multicast loss is the documented flake source: the device
+ * re-advertises a few seconds after start (early refresh) and answers
+ * M-SEARCH (registered identities), and the control point re-scans
+ * periodically — discovery no longer depends on one datagram.
  */
 @Timeout(120)
 class MediaServerDeviceSsdpE2ETest {
@@ -73,8 +77,9 @@ class MediaServerDeviceSsdpE2ETest {
         ssdp.start();
 
         // The control point must join the multicast group BEFORE the device
-        // announces: the initial NOTIFY is fire-and-forget (real devices
-        // refresh on a long period), so announcing first loses the datagram.
+        // announces: the initial NOTIFY is fire-and-forget, so announcing
+        // first loses the datagram (the device's early re-advertisement a
+        // few seconds later is the in-window recovery for it).
         controlPoint = new ControlPoint(iface);
         controlPoint.start();
 

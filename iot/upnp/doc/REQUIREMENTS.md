@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: May 2026
-- **Tests**: 523
+- **Tests**: 526
 - **Dependencies**: service (UDP), http (server), web-services (XML endpoints)
 - **Standards**: UPnP Device Architecture 1.0/2.0, DLNA Guidelines
 
@@ -937,6 +937,67 @@ device-side `GenaEventServer` now in place, the remote path can be real.
   replaced — the old assertion encoded the no-op stub; the new test asserts
   the subscription fails LOUDLY against a non-GENA endpoint.
 - `:lego-flow-upnp:test` 523/0.
+
+## Commit: SSDP discovery no longer depends on one datagram — early re-advertisement, M-SEARCH answers, periodic CP re-scan (2026-12-14)
+
+### Request
+
+CI run 133157561680 (post-D-51) failed in `MediaServerDeviceSsdpE2ETest
+.discoveryBrowseAndContentBytesRoundTrip` — the 30 s discovery latch
+never fired. The same class had flaked locally a day earlier
+(`genaSubscribePublishNotifyRoundTrip`, same latch). The rig's discovery
+path was TWO one-shot signals with no retry on either side: the device's
+single fire-and-forget NOTIFY on start, and the control point's single
+M-SEARCH at start. Per-datagram multicast loss is normal (the sibling
+`ControlPointSsdpE2ETest` documents it and advertises three times) — one
+dropped datagram meant a guaranteed 30 s timeout. Worse, the production
+devices could not recover either: `MediaServerDevice`/`MediaRendererDevice`
+never called `SsdpService.registerDevice`, so their SSDP cores ANSWERED
+NO M-SEARCH (UDA §1.5.2), and `SsdpService` had no periodic re-
+advertisement at all (RFC 6331 §3.2 requires it) despite advertising
+with `max-age: 1800`.
+
+### Changes
+
+- **`SsdpService`** — registering a `DeviceIdentity` now schedules a
+  refresh: the first re-advertisement comes early (5 s — a fresh device
+  is discoverable even when its first datagram is dropped), then settles
+  into the `max-age/2` cadence (floor 30 s). Re-registering the same USN
+  REPLACES the task (the predecessor is cancelled — no stacked timers).
+  `unregisterDevice` and `sendByebye` cancel the refresh (a departed
+  device must not re-advertise); `close()` clears the tasks.
+- **`MediaServerDevice` / `MediaRendererDevice`** — register every
+  advertised identity with the SSDP core on start (and unregister on
+  stop): the cores now ANSWER matching M-SEARCHes (UDA §1.5.2 — the
+  gap the `SsdpService` javadoc documented since 0.2.0: "a core with no
+  registered identities answers nothing"), and the early re-
+  advertisement runs.
+- **`ControlPoint`** — a periodic M-SEARCH re-scan every 10 s while
+  running (single- and multi-interface branches; a pure `searchAll` —
+  deliberately NOT `refresh()`, whose cache-clearing would race
+  in-flight description fetches by clearing their pending markers).
+  A device that announces after the CP started, or whose NOTIFY was
+  dropped, is discovered on the next scan; the CP's existing
+  `SearchResponse → fetch → register` path completes the discovery.
+
+### Verification
+
+- New L1 `SsdpServiceTest.ManagedCore.registeredIdentityReadvertisesEarly`
+  — the recording-sink seam captures the early re-advertisement
+  (deterministic, no multicast needed).
+- New L1 `SsdpServiceTest.ManagedCore.reRegisteringAnIdentityReplacesTheRefreshTask`
+  — re-registration starts a fresh early-advertisement cycle (the
+  replacement is observable via a shorter max-age on the second
+  registration) instead of stacking a second timer.
+- New L3 `ControlPointSsdpE2ETest.periodicRescanReissuesMsearch` — the
+  device-side core counts two M-SEARCHes (initial + rescan) within 30 s
+  over real multicast (the group-delivery leg — the reliable one; the
+  200-OK response leg stays a documented kernel-delivery gap).
+- `:lego-flow-upnp:test` 526/0 locally (524/0 CI-mode — the
+  `transport-eval` class is CI-excluded); both real-multicast E2E
+  classes (`ControlPointSsdpE2ETest` 12, `MediaServerDeviceSsdpE2ETest`
+  4) green. Coverage 82.28 % LINE (CI-mode) — above the module's 82 %
+  floor with the new refresh/rescan lines in.
 
 ## Document Maintenance
 

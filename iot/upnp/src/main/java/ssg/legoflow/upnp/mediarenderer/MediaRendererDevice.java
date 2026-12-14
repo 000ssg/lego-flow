@@ -163,6 +163,14 @@ public class MediaRendererDevice {
                 for (var identity : advertised) {
                     ssdpService.advertise(location, identity[0], identity[1],
                             SSDP_SERVER_ID, SSDP_MAX_AGE);
+                    // Also register the identity so this core ANSWERS matching
+                    // M-SEARCHes (UDA §1.5.2) — the initial NOTIFY is
+                    // fire-and-forget, so discovery must not depend on a
+                    // single datagram. Registration also schedules the
+                    // periodic re-advertisement (RFC 6331 §3.2).
+                    ssdpService.registerDevice(new SsdpService.DeviceIdentity(
+                            location, identity[0], identity[1],
+                            SSDP_SERVER_ID, SSDP_MAX_AGE));
                 }
             } else {
                 LOG.warn("Media renderer '{}' started in local mode: no SsdpService "
@@ -218,6 +226,7 @@ public class MediaRendererDevice {
                 } catch (IOException e) {
                     LOG.debug("SSDP BYE-BYE failed for {}: {}", identity[1], e.getMessage());
                 }
+                ssdpService.unregisterDevice(identity[1]);
             }
             advertised = List.of();
         }

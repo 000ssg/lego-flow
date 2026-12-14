@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import ssg.legoflow.upnp.ssdp.SsdpEvent;
 import ssg.legoflow.upnp.ssdp.SsdpService;
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -31,8 +32,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  * {@code handleSsdpEvent} dispatch, the USN→UDN extraction, the
  * description fetch/classification, the multi-service and embedded-device
  * registration, the UDN-alias dedupe, the failed-device record +
- * refresh retry, the SearchReceived log arm, and the stop/close
- * teardown of the SSDP service.
+ * refresh retry, the SearchReceived log arm, the periodic M-SEARCH
+ * re-scan, and the stop/close teardown of the SSDP service.
  *
  * <p>The identities are unique per test instance (random UUIDs) so real
  * UPnP stacks on the network cannot answer for us. Skipped (not failed)
@@ -350,6 +351,24 @@ class ControlPointSsdpE2ETest {
         assertThat(entry.get())
                 .describedAs("the SearchReceived arm logs the incoming M-SEARCH")
                 .isNotNull();
+    }
+
+    @Test
+    void periodicRescanReissuesMsearch() throws Exception {
+        // The one-shot M-SEARCH at start can be lost, and a device that
+        // announces after the CP started is missed by it — the periodic
+        // re-scan (10 s) must re-issue. Counted on the device side: the
+        // M-SEARCHes join-delivered to the group fire SearchReceived
+        // there (the reliable leg). Two within 30 s = initial + rescan.
+        var seen = new CountDownLatch(2);
+        device.addListener(event -> {
+            if (event instanceof SsdpEvent.SearchReceived) {
+                seen.countDown();
+            }
+        });
+        assertThat(seen.await(30, TimeUnit.SECONDS))
+                .describedAs("initial M-SEARCH + a periodic rescan must both arrive")
+                .isTrue();
     }
 
     @Test

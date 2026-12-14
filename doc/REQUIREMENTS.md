@@ -6851,3 +6851,29 @@ failures.
   `SESSION_DISCONNECTED`-on-every-cleanup-path fix, and the new test
   class.
 
+## 2026-12-14: iot/upnp — SSDP discovery no longer depends on one datagram (CI 133157561680: MediaServerDeviceSsdpE2ETest discovery latch)
+
+### Summary
+
+CI run 133157561680 (testing the D-51 + stomp merge, commit 61e6c5e)
+failed in `MediaServerDeviceSsdpE2ETest.discoveryBrowseAndContentBytesRoundTrip`
+— the 30 s discovery latch, the same class/method family that flaked
+locally a day earlier. Root cause: discovery ran on TWO one-shot
+signals with no retry — the device's single fire-and-forget NOTIFY and
+the control point's single M-SEARCH at start — and the production
+devices additionally could not answer M-SEARCH at all (never called
+`SsdpService.registerDevice`, UDA §1.5.2) and never re-advertised
+(RFC 6331 §3.2) despite `max-age: 1800`. Fixed: early device re-
+advertisement (5 s, then max-age/2 cadence) + M-SEARCH answers on both
+device kinds + a periodic 10 s control-point re-scan. Three new tests
+pin the contracts (recording-sink early re-advertisement, re-registration
+replacing the refresh task, rescan over real multicast). 526/0 locally
+(524/0 CI-mode), coverage 82.28 % LINE, above the module's 82 % floor.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — full entry: the one-shot-signal
+  analysis, the `SsdpService` refresh scheduling, the device identity
+  registration, the `ControlPoint` re-scan (and why it is a pure
+  `searchAll`, not `refresh()`), and the new tests.
+

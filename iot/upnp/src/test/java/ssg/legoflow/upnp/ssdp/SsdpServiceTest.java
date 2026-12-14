@@ -3,6 +3,7 @@ package ssg.legoflow.upnp.ssdp;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import java.net.InetSocketAddress;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -341,6 +342,71 @@ class SsdpServiceTest {
             assertThat(sends.getFirst().to()).isEqualTo(from);
             assertThat(sends.getFirst().payload()).contains("200 OK");
             assertThat(sends.getFirst().payload()).contains("uuid:e2e::upnp:rootdevice");
+            core.close();
+        }
+
+        @Test
+        void registeredIdentityReadvertisesEarly() throws Exception {
+            // The initial advertise is fire-and-forget: a registered
+            // identity must re-advertise within the first seconds (per-
+            // datagram multicast loss is normal — one dropped datagram
+            // must not leave the device undiscoverable), then settle into
+            // the max-age/2 cadence. Poll the recording sink on the 30 s
+            // scale (the tick itself is 5 s; the budget outlasts stalls).
+            var core = newCore();
+            var sends = captureSink(core);
+            core.registerDevice(identity("upnp:rootdevice", "uuid:refresh::upnp:rootdevice"));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (sends.isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(sends)
+                    .as("an early re-advertisement within the first seconds")
+                    .extracting(Sent::payload)
+                    .anySatisfy(payload -> {
+                        assertThat(payload).contains("NOTIFY");
+                        assertThat(payload).contains("uuid:refresh::upnp:rootdevice");
+                    });
+            core.close();
+        }
+
+        @Test
+        @Timeout(90)
+        void reRegisteringAnIdentityReplacesTheRefreshTask() throws Exception {
+            // Re-registering the same USN must REPLACE the refresh timer
+            // (the predecessor is cancelled) and start a fresh early
+            // re-advertisement cycle — not stack a second timer on top.
+            // The second registration carries a shorter max-age so the
+            // replacement is observable: its early tick arrives a few
+            // seconds after the re-registration.
+            var core = newCore();
+            var sends = captureSink(core);
+            var usn = "uuid:replace::upnp:rootdevice";
+            core.registerDevice(new SsdpService.DeviceIdentity(
+                    "http://192.168.1.50:8080/desc.xml", "upnp:rootdevice", usn,
+                    "LegoFlow/0.2", 1800));
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (sends.isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(sends)
+                    .as("first registration's early re-advertisement")
+                    .isNotEmpty();
+            int afterFirst = sends.size();
+
+            core.registerDevice(new SsdpService.DeviceIdentity(
+                    "http://192.168.1.50:8080/desc.xml", "upnp:rootdevice", usn,
+                    "LegoFlow/0.2", 60));
+
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (sends.size() <= afterFirst && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(sends)
+                    .as("re-registration reschedules the refresh task")
+                    .hasSizeGreaterThan(afterFirst);
             core.close();
         }
 

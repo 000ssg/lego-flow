@@ -68,6 +68,8 @@ public class SsdpService implements Closeable {
     private final List<SsdpListener> listeners = new CopyOnWriteArrayList<>();
     private final Map<String, CachedDevice> deviceCache = new ConcurrentHashMap<>();
     private final Map<String, DeviceIdentity> identities = new ConcurrentHashMap<>();
+    /** Periodic re-advertisement tasks for registered identities, keyed by USN. */
+    private final Map<String, ScheduledFuture<?>> refreshTasks = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final ScheduledExecutorService scheduler;
     private final int multicastTtl;
@@ -386,6 +388,35 @@ public class SsdpService implements Closeable {
      */
     public void registerDevice(DeviceIdentity identity) {
         identities.put(Objects.requireNonNull(identity, "identity must not be null").usn(), identity);
+        scheduleRefresh(identity);
+    }
+
+    /**
+     * Re-sends NOTIFY ssdp:alive for the identity. The initial advertise
+     * is fire-and-forget: without a refresh, one lost datagram (per-
+     * datagram multicast loss is normal) would leave the device
+     * undiscoverable until max-age. The first re-advertisement comes
+     * early (a few seconds) so a fresh device is discoverable even when
+     * its first datagram is dropped; it then settles into the
+     * max-age/2 cadence (RFC 6331 §3.2 — a device MUST keep advertising
+     * while present).
+     */
+    private void scheduleRefresh(DeviceIdentity identity) {
+        var interval = Math.max(30, identity.maxAge() / 2);
+        var firstDelay = Math.min(5, interval);
+        var task = scheduler.scheduleAtFixedRate(() -> {
+            try {
+                advertise(identity.location(), identity.nt(), identity.usn(),
+                        identity.server(), identity.maxAge());
+            } catch (Exception e) {
+                LOG.debug("SSDP refresh advertisement failed for {}: {}",
+                        identity.usn(), e.getMessage());
+            }
+        }, firstDelay, interval, TimeUnit.SECONDS);
+        var previous = refreshTasks.put(identity.usn(), task);
+        if (previous != null) {
+            previous.cancel(false);
+        }
     }
 
     /**
@@ -396,6 +427,10 @@ public class SsdpService implements Closeable {
      */
     public void unregisterDevice(String usn) {
         identities.remove(usn);
+        var task = refreshTasks.remove(usn);
+        if (task != null) {
+            task.cancel(false);
+        }
     }
 
     /**
@@ -560,6 +595,11 @@ public class SsdpService implements Closeable {
      * @since 0.1.0
      */
     public void sendByebye(String nt, String usn) throws IOException {
+        // A departed device must not be re-advertised by its refresh task.
+        var task = refreshTasks.remove(usn);
+        if (task != null) {
+            task.cancel(false);
+        }
         var message = SsdpMessage.byebye(nt, usn);
         sendMessage(message, SsdpConstants.getMulticastSocketAddress());
         LOG.debug("Sent byebye for USN: {}", usn);
@@ -604,6 +644,7 @@ public class SsdpService implements Closeable {
             multicastChannel.close();
         }
         deviceCache.clear();
+        refreshTasks.clear();
         identities.clear();
         LOG.info("SSDP service closed");
     }
