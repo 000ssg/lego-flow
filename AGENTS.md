@@ -117,8 +117,8 @@ All requirements, design decisions, and their evolution MUST be tracked in the r
 **CRITICAL**: Two independent build systems (Maven and Gradle) with different module resolution strategies.
 
 ### Key Differences
-1. **Maven root POM has empty modules list** — child modules built individually
-2. **Gradle uses settings.gradle.kts** — fully declares all modules
+1. **Maven root POM declares all modules** and centralizes every inter-module dep's version in one `dependencyManagement` block (child POMs declare lego deps version-less). Adding a new inter-module dependency requires a matching `dependencyManagement` entry — a version-less dep with no entry makes the entire reactor fail to load.
+2. **Gradle uses settings.gradle.kts** — fully declares all modules; inter-module deps are `project(...)` references (no version-management file to update)
 3. **Dependency groupId is `ssg`** — never `ssg.legoflow`
 
 ### Pre-Approved Build Commands

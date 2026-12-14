@@ -6742,3 +6742,33 @@ the commit's `:demos:test` 781/0 verification passed. Added the two
   reactor incl. demos, tn3270, tn5250, graphql).
 - (Pre-existing, untouched: `interop-tests/pom.xml` duplicate
   redis/ftp/ldap declarations emit non-fatal warnings.)
+
+## 2026-12-14: doc — AGENTS.md build-system section: the "Maven empty modules list" item was stale; rewritten to the actual state
+
+### Summary
+
+AGENTS.md ("Build System Consistency" — CLAUDE.md is a symlink to it)
+claimed "Maven root POM has empty modules list — child modules built
+individually". The root `pom.xml` has carried a full `<modules>` list
+(all category aggregators + core + demos/benchmarks/interop-tests) since
+the initial squash; the stale item implied the two build systems resolve
+modules differently, which masked the 4ed45794 regression pattern (a new
+version-less dep in `demos/pom.xml` without the matching root
+`dependencyManagement` entry — the Gradle path passed, the Maven reactor
+broke, and nothing flagged the gap). Rewritten to the actual state:
+Maven declares all modules in the root POM and centralizes every
+inter-module dep's version in one `dependencyManagement` block (a new
+inter-module dependency needs an entry there — a version-less dep with no
+entry makes the whole reactor fail to load); Gradle's
+`settings.gradle.kts` likewise declares all modules, and inter-module
+deps are `project(...)` references (no version-management file).
+
+### Verification
+
+- Root `pom.xml`: 16 `<module>` entries (blocks, service, acl,
+  service/cluster-coordination, web, iot, auth, messaging, rpc, database,
+  email, network, media, demos, benchmarks, interop-tests) + the
+  `dependencyManagement` block all lego deps version-less in children.
+- `settings.gradle.kts` declares all modules (17 `include`s + the
+  module→path map); `demos/build.gradle.kts` inter-module deps are
+  `api(project(":lego-flow-…"))` references.
