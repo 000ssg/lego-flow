@@ -626,12 +626,25 @@ jobs:
 
       # D-51: own artifact name (coverage-exec-ssh) — see the build-split
       # upload step: same-named multi-job uploads are not merged.
+      # D-52: SAME `**` GLOB as the build-split parts, NOT the explicit
+      # file path — upload-artifact v6 special-cases a single explicit
+      # file (src/shared/search.ts: searchResults.length == 1 &&
+      # searchPaths[0] == searchResults[0]) and zips it with
+      # rootDirectory = dirname(file), so the entry would be bare
+      # `test.exec` and the gate's extract-to-root would land it at the
+      # workspace root instead of network/ssh/build/jacoco/ — the
+      # report task's onlyIf(file.exists()) then SKIPS and the gate
+      # hard-fails "exec data missing" (run 133224686798). The `**`
+      # glob anchors the root at the workspace root (full relative
+      # path preserved); the ssh workspace holds only the ssh exec
+      # (only :lego-flow-ssh:test runs here), so the artifact is still
+      # exactly one file.
       - name: Upload coverage exec data
         if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-coverage')) }}
         uses: actions/upload-artifact@v6
         with:
           name: coverage-exec-ssh
-          path: network/ssh/build/jacoco/test.exec
+          path: **/build/jacoco/test.exec
           retention-days: 7
 
   # ──────────────────────────────────────────────
