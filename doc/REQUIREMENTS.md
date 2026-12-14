@@ -6917,9 +6917,11 @@ the Coverage Gate, with TWO independent faults:
 ### Changes
 
 - `.github/workflows/ci.yml` — ssh-tests `Upload coverage exec data`:
-  `path: network/ssh/build/jacoco/test.exec` → `path: **/build/jacoco/
-  test.exec`, with the v6 single-file special-case rationale in a
-  comment.
+  `path: network/ssh/build/jacoco/test.exec` → the `**/build/jacoco/
+  test.exec` glob in a `|` block scalar (a bare `**` plain scalar is
+  a YAML alias indicator — the first attempt failed workflow parsing
+  at ci.yml#L647), with the v6 single-file special-case rationale in
+  a comment.
 - `build.gradle.kts` — `coverageFloors["iot/upnp"]` 0.82 → 0.81 with
   the new baseline comment.
 - `AGENTS.md` — D-52 bullet in the CI Workflow section.
