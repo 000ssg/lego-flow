@@ -11,6 +11,7 @@ import ssg.legoflow.service.manager.SelectableChannelManager;
 import ssg.legoflow.service.user.ServiceUser;
 import ssg.legoflow.upnp.ssdp.SsdpConstants;
 import ssg.legoflow.upnp.ssdp.SsdpEvent;
+import ssg.legoflow.upnp.ssdp.SsdpMulticastEnv;
 import ssg.legoflow.upnp.ssdp.SsdpService;
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
@@ -77,6 +78,9 @@ class SsdpServiceBranchE2ETest {
         var iface = multicastIface();
         Assumptions.assumeTrue(iface != null,
                 "no multicast-capable IPv4 interface (e.g. Windows) — SSDP E2E skipped");
+        Assumptions.assumeTrue(SsdpMulticastEnv.reusePortSupported(),
+                "SO_REUSEPORT unsupported (e.g. Windows JDK) — SSDP E2E skipped");
+        SsdpMulticastEnv.assumeMulticastEgress(iface);
         this.iface = iface;
 
         ctx = new DefaultServiceContext(ServiceUser.anonymous());

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import ssg.legoflow.upnp.ssdp.SsdpEvent;
+import ssg.legoflow.upnp.ssdp.SsdpMulticastEnv;
 import ssg.legoflow.upnp.ssdp.SsdpService;
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -65,11 +66,19 @@ class ControlPointSsdpE2ETest {
         var iface = multicastIface();
         Assumptions.assumeTrue(iface != null,
                 "no multicast-capable IPv4 interface (e.g. Windows) — SSDP E2E skipped");
-        // Probe :1900 before wiring anything: the host's own UPnP stack
-        // (ControlCenter & co.) can hold the port.
-        var probe = new SsdpService(iface);
-        probe.start();
-        probe.close();
+        Assumptions.assumeTrue(SsdpMulticastEnv.reusePortSupported(),
+                "SO_REUSEPORT unsupported (e.g. Windows JDK) — SSDP E2E skipped");
+        SsdpMulticastEnv.assumeMulticastEgress(iface);
+        // Probe :1900 + group join before wiring anything: the host's own
+        // UPnP stack (ControlCenter & co.) can hold the port, and a
+        // restricted namespace can refuse the join.
+        try {
+            var probe = new SsdpService(iface);
+            probe.start();
+            probe.close();
+        } catch (Exception e) {
+            Assumptions.assumeTrue(false, "SSDP E2E unavailable — " + e);
+        }
         this.iface = iface;
 
         device = new SsdpService(iface);

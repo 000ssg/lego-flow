@@ -242,6 +242,23 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 
 ---
 
+## 2026-12-16: Bind-pair retry gains a growing backoff and a 5th attempt (CI run 134111499609)
+
+### Background
+The windows test job of CI run 134111499609 (a labelled PR run under `--parallel` part-c-class load) failed the dns suite with three `BindException: Address already in use` on port-0 (ephemeral) UDP→TCP bind pairs — the D-31 race from a different angle: three IMMEDIATE retries (no backoff, 3 attempts) collided in a row because the contention window (a sibling socket's allocation in the UDP→TCP gap, plus dense ephemeral allocation under parallel load) outlives an immediate re-bind. This is the same regime as run 129734488109 (the D-31 original) with the retry budget proven insufficient under heavier parallel load.
+
+### Changes
+- **`DnsServer.start()`** — the UDP→TCP bind-pair retry now runs **5 attempts** (was 3) with a **growing backoff** between them (100/250/500/1000 ms, `bindBackoff`: the sibling's allocation needs time to settle). `bindBackoff` is package-visible so the service branch carries the same schedule.
+- **`DnsServerService.doConnect()`** — the mirrored retry loop (D-31, run 131857053074) adopts the same 5-attempt + backoff schedule.
+- **CI (`.github/workflows/ci.yml`, windows job)** — a best-effort `netsh int ipv4 set dynamicport start=10000 num=55000` step widens the Windows dynamic range (default 49152-65535, ~16k ports — the exhaustion floor for port-0 churn) before the tests; a refusal logs a warning and the in-test retry is the backstop.
+- **CI (root `build.gradle.kts` + ubuntu part job)** — see the top `doc/REQUIREMENTS.md` entry for the global part: the OOM of the same run (native exhaustion of the 6-worker part-c agent) is addressed with a 1g per-worker heap cap on CI plus `-XX:+HeapDumpOnOutOfMemoryError` and a failure-time heap-dump upload.
+
+### Verification
+- `./gradlew :lego-flow-dns:test` — 520 tests, 0 failures locally (all suites bind port-0 pairs under the new loop; the backoff path fires only on a real collision, so no local timing change in the happy path).
+- ci.yml YAML validation; the netsh step is best-effort by design (a refusal must never fail the job).
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -249,4 +266,4 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 
 ---
 
-**Last Updated**: 2026-12-15
+**Last Updated**: 2026-12-16

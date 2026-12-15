@@ -285,3 +285,16 @@ media source uses the documented `SessionBuilder`/`MediaBuilder` path
 - `:demos:test` 783/0 across 185 test files (781 + `MqttCoapBridgeDemoTest`
   + `RtspRtpMediaDemoTest`); the RTSP demo tests (`StreamingServerDemoTest`,
   `DemoRtspAllTest`) stay green after the fixture SDP change.
+
+## 2026-12-16: DlnaDiscoveryDemoTest environment gates (CI run 134111499609)
+
+### Background
+CI run 134111499609 (the first labelled PR run on the windows/macOS agents) failed `DlnaDiscoveryDemoTest` on both platforms for environment reasons, not demo defects: on windows the demo's `SsdpService` construction hit `UnsupportedOperationException: 'SO_REUSEPORT' not supported` (the Windows JDK does not expose the option — the demo runs two or more co-located :1900 services); on macOS the demo's first multicast SEND threw `NoRouteToHostException` (the agent exposed a multicast-capable interface but had no multicast route). The test's existing gate covered only interface presence.
+
+### Changes
+- **`DlnaDiscoveryDemoTest`** — the gate now mirrors the upnp module's L3 E2E contract (the `SsdpMulticastEnv` helper's logic, inlined because the demos module cannot reference upnp's test sources): a `SO_REUSEPORT` capability probe (skip where the JDK rejects the option) and a one-datagram multicast-EGRESS probe on the demo's own `findMulticastInterface()` (skip where the :1900 bind or the group send is refused). The interface-presence assumption is unchanged. The production-side resilience for the REUSEPORT option itself is in `iot/upnp` (see below).
+
+### Verification
+- `:demos:test --tests "*DlnaDiscoveryDemoTest"` — 1/0 locally (macOS, multicast available — the gates pass and the full composite runs).
+
+- REFERENCES: `iot/upnp/doc/REQUIREMENTS.md` (2026-12-16 entry) — the production SO_REUSEPORT resilience + the `SsdpMulticastEnv` helper this gate mirrors.

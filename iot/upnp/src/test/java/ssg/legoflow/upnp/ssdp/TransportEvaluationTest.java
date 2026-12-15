@@ -267,9 +267,11 @@ class TransportEvaluationTest {
      * the group but joins nothing (it receives none of its own traffic).
      */
     private static DatagramChannel firehoseChannel(NetworkInterface networkInterface) throws Exception {
+        // No SO_REUSEPORT: the sender binds an ephemeral port and joins
+        // nothing — the option would only add a setOption failure surface
+        // on platforms that do not expose it (the Windows JDK).
         var channel = DatagramChannel.open(java.net.StandardProtocolFamily.INET)
                 .setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_TTL, 4)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, networkInterface);
         channel.bind(new InetSocketAddress(0));

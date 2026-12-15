@@ -385,6 +385,19 @@ jobs:
           path: build-attempt-*.log
           retention-days: 7
 
+      # Heap dumps from a worker OOM (the 1g CI cap in build.gradle.kts
+      # sets -XX:+HeapDumpOnOutOfMemoryError — run 134111499609 died with
+      # native exhaustion and NO per-test output; the dump is the evidence
+      # for the next occurrence).
+      - name: Upload heap dump (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: heap-dump-ubuntu-${{ matrix.part }}
+          path: '**/build/*.hprof'
+          retention-days: 7
+          if-no-files-found: ignore
+
       # ── Upload test results (Gradle format) ───────────────────────────
       # Upload only the root report (aggregates all module results) to avoid
       # uploading 1,489+ individual HTML files which causes timeout.
@@ -797,6 +810,18 @@ jobs:
           key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
+
+      - name: Widen dynamic port range (ephemeral bind contention, run 134111499609)
+        # Windows' default dynamic range (49152-65535, ~16k ports) gets
+        # exhausted under the parallel test load (port-0 UDP→TCP bind
+        # pairs across many suites) — the dns suite saw a BindException
+        # even with the 5-attempt retry. Best-effort: if the runner
+        # refuses, fall back to the default range — the in-test retry
+        # backoff (DnsServer.bindBackoff) is the backstop.
+        run: |
+          netsh int ipv4 set dynamicport start=10000 num=55000
+          if ($LASTEXITCODE -ne 0) { Write-Host "WARNING: could not widen the dynamic port range (rc=$LASTEXITCODE) — continuing with the default" }
+          netsh int ipv4 show dynamicport
 
       - name: Run unit tests
         # --continue: same rationale as the build job — never leave the

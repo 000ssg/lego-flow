@@ -105,10 +105,14 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - **`DnsServer.start()` bind-pair retry (D-31)** — the UDP bind allocates
   an ephemeral port, then the TCP bind to that port is not atomic: under
   parallel load another socket can take the port in the gap. `start()`
-  retries the whole pair up to 3 times
-  with a fresh kernel-assigned port; the vthreads start only after BOTH
-  binds succeeded, and a final failure rolls back the state (running flag
-  + executor) so `start()` can be retried.
+  retries the whole pair up to 5 times with a fresh kernel-assigned port
+  and a growing backoff between attempts (100/250/500/1000 ms — `bindBackoff`;
+  run 134111499609: three IMMEDIATE retries collided in a row on the windows
+  agent under parallel load — the contention window outlives an immediate
+  re-bind), and the service branch's `DnsServerService.doConnect()` retry
+  loop carries the same schedule (the method is package-shared); the
+  vthreads start only after BOTH binds succeeded, and a final failure rolls
+  back the state (running flag + executor) so `start()` can be retried.
 - **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
   per-query `QUERY_DEADLINE` is 60 s, not a rate limit: whole-JVM stalls
   under loaded CI runners can exceed 30 s, while the class-level

@@ -225,16 +225,29 @@ public class SsdpService implements Closeable {
 
     /**
      * Opens and binds the SSDP multicast channel on the given interface
-     * (fixed 239.255.255.250:1900, SO_REUSEADDR+SO_REUSEPORT, loopback
-     * enabled — local discovery depends on it).
+     * (fixed 239.255.255.250:1900, loopback enabled — local discovery
+     * depends on it). SO_REUSEADDR always; SO_REUSEPORT where the platform
+     * supports it — it is what lets two or more services share the fixed
+     * port per host. The Windows JDK does not expose the option
+     * (UnsupportedOperationException on setOption — observed on the windows
+     * CI agent, run 134111499609): there a single service still binds with
+     * SO_REUSEADDR alone, and a second co-located service gets a
+     * BindException — the honest signal that the environment cannot host
+     * two (the L3 E2E suites gate on the option's support and skip).
      */
     private static DatagramChannel openMulticastChannel(NetworkInterface iface, int ttl) throws IOException {
         var channel = DatagramChannel.open(StandardProtocolFamily.INET)
                 .setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_TTL, ttl)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, iface);
+        try {
+            channel.setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true);
+        } catch (UnsupportedOperationException unsupported) {
+            // SO_REUSEPORT unavailable (e.g. the Windows JDK) — SO_REUSEADDR
+            // only: a single service binds, a second co-located one gets a
+            // BindException at bind (the environment cannot host two).
+        }
         channel.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
         channel.join(SsdpConstants.getMulticastAddress(), iface);
         return channel;

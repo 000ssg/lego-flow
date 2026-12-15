@@ -11,6 +11,7 @@ import ssg.legoflow.upnp.controlpoint.DeviceProxy;
 import ssg.legoflow.upnp.controlpoint.MediaServerProxy;
 import ssg.legoflow.upnp.dlna.DlnaProtocolInfo;
 import ssg.legoflow.upnp.gena.GenaSubscriber;
+import ssg.legoflow.upnp.ssdp.SsdpMulticastEnv;
 import ssg.legoflow.upnp.ssdp.SsdpService;
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
@@ -66,11 +67,19 @@ class MediaServerDeviceSsdpE2ETest {
         var iface = multicastIface();
         Assumptions.assumeTrue(iface != null,
                 "no multicast-capable IPv4 interface (e.g. Windows) — UPnP device E2E skipped");
-        // Probe :1900 before wiring anything: the host's own UPnP stack
-        // (ControlCenter & co.) can hold the port.
-        var probe = new SsdpService(iface);
-        probe.start();
-        probe.close();
+        Assumptions.assumeTrue(SsdpMulticastEnv.reusePortSupported(),
+                "SO_REUSEPORT unsupported (e.g. Windows JDK) — UPnP device E2E skipped");
+        SsdpMulticastEnv.assumeMulticastEgress(iface);
+        // Probe :1900 + group join before wiring anything: the host's own
+        // UPnP stack (ControlCenter & co.) can hold the port, and a
+        // restricted namespace can refuse the join.
+        try {
+            var probe = new SsdpService(iface);
+            probe.start();
+            probe.close();
+        } catch (Exception e) {
+            Assumptions.assumeTrue(false, "UPnP device E2E unavailable — " + e);
+        }
         this.iface = iface;
 
         ssdp = new SsdpService(iface);

@@ -110,9 +110,16 @@ public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuff
             // kernel-assigned port — the same fix the socket branch's
             // DnsServer.start() carries (run 129734488109); the channels are
             // registered only after BOTH binds succeeded, so no loop ever runs
-            // against a doomed channel.
+            // against a doomed channel. The retries carry the same growing
+            // backoff DnsServer.start() applies (bindBackoff) — three
+            // immediate retries collided in a row on the windows agent under
+            // parallel load (run 134111499609); the next attempt needs the
+            // sibling's allocation to settle first.
             IOException last = null;
-            for (int attempt = 1; attempt <= 3; attempt++) {
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                if (attempt > 1) {
+                    DnsServer.bindBackoff(attempt);
+                }
                 UdpDataChannel udp = null;
                 ServerDataChannel tcp = null;
                 try {

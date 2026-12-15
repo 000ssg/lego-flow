@@ -999,6 +999,22 @@ with `max-age: 1800`.
   4) green. Coverage 82.28 % LINE (CI-mode) — above the module's 82 %
   floor with the new refresh/rescan lines in.
 
+## 2026-12-16: SO_REUSEPORT platform resilience + complete L3 E2E environment gates (CI run 134111499609)
+
+### Background
+CI run 134111499609 (a labelled PR run — the first in which the upnp L3 suites ran on the windows agent) exposed two environment failures the module's "measure or skip" contract did not cover. (1) windows (17 failures incl. the demos module): `SsdpService.openMulticastChannel` set `SO_REUSEPORT` unconditionally, which the Windows JDK does not expose (`UnsupportedOperationException: 'SO_REUSEPORT' not supported`) — every rig constructing a real `SsdpService`/`SsdpServiceService` failed. (2) macOS (18 failures incl. demos): the agent exposed a multicast-capable interface and the :1900 bind + group join succeeded, but no multicast route existed — the first SEND threw `NoRouteToHostException` mid-test and the latches/assertions failed. The documented gates covered interface presence and connect/bind refusal (`SsdpServiceBranchE2ETest` try/catch) and the eval's send side (`TransportEvaluationTest` egress probe), but not the `ControlPointSsdpE2ETest` / `MediaServerDeviceSsdpE2ETest` setups — and not the send side of any suite other than the eval.
+
+### Changes
+- **`SsdpService.openMulticastChannel`** (socket branch) and **`SsdpServiceService.doConnect`** (service branch): `SO_REUSEPORT` is now set best-effort — the `UnsupportedOperationException` from a platform that does not expose the option (Windows JDK) is caught and the channel proceeds with `SO_REUSEADDR` alone. A single service still binds the fixed :1900 there; a second co-located service gets a `BindException` — the honest signal that the environment cannot host two (the two-services-per-host contract is unchanged on supporting platforms).
+- **`SsdpMulticastEnv`** (new shared test helper, `ssg.legoflow.upnp.ssdp`): `reusePortSupported()` — the setOption capability probe (false on the Windows JDK); `assumeMulticastEgress(iface)` — binds :1900 and sends one probe datagram to the group, aborting the test as a SKIP on a bind refusal (a foreign holder of the port) or a send failure (no multicast route).
+- **`ControlPointSsdpE2ETest` / `MediaServerDeviceSsdpE2ETest`**: the setups now gate on REUSEPORT support + the egress probe before wiring the rig, and the pre-existing :1900 + group-join probe `SsdpService` is wrapped in the skip-on-failure try/catch (it was unguarded — a bind refusal there failed the test).
+- **`SsdpServiceBranchE2ETest`**: the same two gates (its connect try/catch is retained for bind/group-join refusal).
+- **`TransportEvaluationTest.firehoseChannel`**: no longer sets `SO_REUSEPORT` — the sender binds an ephemeral port and joins nothing, so the option only added a setOption failure surface on non-supporting platforms (the eval's egress probe is unchanged).
+
+### Verification
+- `:lego-flow-upnp:test --tests "*SsdpE2ETest" --tests "*SsdpServiceBranchE2ETest" --tests "*TransportEvaluationTest"` — 24/0 locally (macOS, multicast available: the gates pass and the resilient REUSEPORT path carries the two/three-socket rigs; 0 skipped). `:demos:test --tests "*DlnaDiscoveryDemoTest"` — 1/0.
+- The windows/macOS agents cannot be reproduced locally; the skip conditions are the exact mechanisms observed in run 134111499609 (setOption UOE, NoRouteToHost on send) — the egress-probe pattern is the same one that turned run 130410383915's macOS regime into skips.
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
