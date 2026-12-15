@@ -58,6 +58,33 @@ public class DpDfOverheadBenchmark {
         }
     }
 
+    /**
+     * Protocol-core shape (opt_2 P1-6): {@code accept} RETAINS the
+     * output array (the element is handed to the protocol layer) — the
+     * per-consume array escapes, so the allocation profiler sees the
+     * array traffic the non-escaping shapes above scalar-replace away.
+     * The rotating sink keeps exactly one array live at a time.
+     */
+    static final class EscapingDP extends AbstractDataProcessor<byte[], byte[]> {
+        volatile byte[][] sink;
+
+        EscapingDP() {
+            super(byte[].class, byte[].class);
+        }
+        @Override
+        protected byte[][] convertToOutput(Context ctx, byte[]... input) {
+            return input;
+        }
+        @Override
+        protected byte[][] convertToInput(Context ctx, byte[]... output) {
+            return output;
+        }
+        @Override
+        public void accept(Context ctx, byte[]... data) {
+            sink = data; // retain: the array escapes
+        }
+    }
+
     /** Pass-through filter — returns the input array unchanged (in-contract). */
     static final class IdentityFilter implements DataFilter<byte[]> {
         @Override
@@ -104,6 +131,7 @@ public class DpDfOverheadBenchmark {
         IdentityDP noFilterDP = new IdentityDP();
         IdentityDP passThroughDP = new IdentityDP();
         IdentityDP transformingDP = new IdentityDP();
+        EscapingDP escapingDP = new EscapingDP();
         byte[] item = new byte[128];
 
         @Setup
@@ -118,7 +146,75 @@ public class DpDfOverheadBenchmark {
             noFilterDP.close();
             passThroughDP.close();
             transformingDP.close();
+            escapingDP.close();
         }
+    }
+
+    /**
+     * The protocol-core production shape (opt_2 P1-6): one varargs
+     * consume where {@code accept} retains the array — the per-consume
+     * array ALLOCATES (the non-escaping shapes above are
+     * scalar-replaced away by C2, which is why they read ≈ 0 B/op).
+     * The before side of the P1-6 pair; {@code consumeSingleEscaping}
+     * is the after side, measured in the same run.
+     */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time = 2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void consumeEscaping(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        s.escapingDP.consume(s.ctx, s.item);
+        bh.consume(1);
+    }
+
+    /** The single-item form on the same escaping shape (opt_2 P1-6 after side). */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time = 2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void consumeSingleEscaping(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        s.escapingDP.consumeSingle(s.ctx, s.item);
+        bh.consume(1);
+    }
+
+    /** The single-item form on the pass-through-filter shape (P1-6 after side of {@code consumePassThroughFilter}). */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time = 2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void consumeSinglePassThroughFilter(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        s.passThroughDP.consumeSingle(s.ctx, s.item);
+        bh.consume(1);
+    }
+
+    /** The single-item form on the transforming-filter shape (P1-6 after side of {@code consumeTransformingFilter}). */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time = 2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void consumeSingleTransformingFilter(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        s.transformingDP.consumeSingle(s.ctx, s.item);
+        bh.consume(1);
+    }
+
+    /** The single-item form on the non-escaping shape (P1-6 after side of {@code consumeNoFilters}). */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time =  2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void consumeSingleNoFilters(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        s.noFilterDP.consumeSingle(s.ctx, s.item);
+        bh.consume(1);
     }
 
     /** The protocol-read shape: one item, no filters registered. */

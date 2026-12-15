@@ -195,7 +195,7 @@ of the flag/park shape is the regression risk it pins).
 
 ## Testing
 
-- **464 tests passing** (54 files)
+- **475 tests passing** (55 files)
 
 ## Dependencies
 - blocks (core DP/DF framework)

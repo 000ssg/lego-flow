@@ -26,7 +26,11 @@ graph LR
 
 Filter application order (matches `AbstractDataProcessor`):
 - **`consume()`**: inputFilters → convertToOutput → outputFilters → accept
+- **`consumeSingle()`** — one-item form: the base class builds the single-element array once and runs the identical pipeline (opt_2 P1-6); interface default delegates to `consume()`
 - **`submit()`**: outputFilters → convertToInput → inputFilters → produce
+- **`submitSingle()`** — one-item form of `submit()` (opt_2 P1-6)
+
+A filter MAY return the input array unchanged (pass-through) — the pipeline reuses the array reference without copying; an empty filter list skips the stage entirely (no iteration).
 
 ### DataFilter<T> (DF)
 Positioned at type boundaries:

@@ -44,6 +44,50 @@ public abstract class AbstractDataProcessor<I, O> implements DataProcessor<I, O>
         accept(ctx, outputFiltered);
     }
 
+    /**
+     * Single-item consume (opt_2 P1-6): builds the single-element array
+     * exactly once, in one place, and runs the same pipeline as
+     * {@link #consume} — the caller's varargs allocation is the same
+     * single array, made explicit here; a pass-through filter (returns
+     * the input array unchanged — in-contract) is reused without copying.
+     * A subclass that overrides {@code consume} with different semantics
+     * should override this too (no in-tree DP does either).
+     */
+    @SuppressWarnings("unchecked")
+    @Override
+    public void consumeSingle(Context ctx, I item) {
+        statistics.recordIn(inputType, 1, 1);
+        I[] data = (I[]) Array.newInstance(inputType, 1);
+        data[0] = item;
+        I[] filtered = applyFilters(inputFilters, ctx, data, inputType);
+        if (filtered == null || filtered.length == 0) return;
+        O[] converted = convertToOutput(ctx, filtered);
+        if (converted == null || converted.length == 0) return;
+        O[] outputFiltered = applyFilters(outputFilters, ctx, converted, outputType);
+        if (outputFiltered == null || outputFiltered.length == 0) return;
+        statistics.recordOut(outputType, outputFiltered.length, outputFiltered.length);
+        accept(ctx, outputFiltered);
+    }
+
+    /**
+     * Single-item submit (opt_2 P1-6): the one-item form of
+     * {@link #submit} — same pipeline, one array built once.
+     */
+    @SuppressWarnings("unchecked")
+    @Override
+    public void submitSingle(Context ctx, O item) {
+        statistics.recordIn(outputType, 1, 1);
+        O[] data = (O[]) Array.newInstance(outputType, 1);
+        data[0] = item;
+        O[] outputFiltered = applyFilters(outputFilters, ctx, data, outputType);
+        if (outputFiltered == null || outputFiltered.length == 0) return;
+        I[] converted = convertToInput(ctx, outputFiltered);
+        if (converted == null || converted.length == 0) return;
+        I[] filtered = applyFilters(inputFilters, ctx, converted, inputType);
+        if (filtered == null || filtered.length == 0) return;
+        produce(ctx, filtered);
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public void produce(Context ctx, I... data) {
@@ -133,6 +177,12 @@ public abstract class AbstractDataProcessor<I, O> implements DataProcessor<I, O>
 
     @SuppressWarnings("unchecked")
     private <T> T[] applyFilters(List<DataFilter<T>> filters, Context ctx, T[] data, Class<T> type) {
+        // opt_2 P1-6: the no-filter stage hands the caller's array through
+        // untouched — no stage iteration (the empty COW iteration is the
+        // common protocol-read case: a DP with no boundary filters).
+        if (filters.isEmpty()) {
+            return data;
+        }
         T[] current = data;
         for (var filter : filters) {
             current = filter.filter(ctx, current);
