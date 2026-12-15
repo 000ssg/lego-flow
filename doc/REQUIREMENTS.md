@@ -6946,3 +6946,44 @@ the Coverage Gate, with TWO independent faults:
 - Global change (CI pipeline + coverage floors) — no submodule code
   touched; module REQUIREMENTS unchanged.
 
+
+## 2026-12-15: service/dns/ftp — opt_2 P0-2: no-timeout select poll mode (the data-selection default) + registration-site wakeups
+
+### Summary
+
+Phase 1 of the opt_2 effort (doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of
+attack): the data-selection loops polled with a fixed bounded window, and a
+cross-thread `register()`/`interestOps()` — which JDK 25 installs only at the
+next select entry — cost the FULL poll window while dormant; the measured
+worst tail (dns service-branch A/B p99 60.87 ms ≈ the poll window).
+JDK 25 source evidence (opt_2 WIP O2-6): on kqueue/epoll a virtual thread in
+unbounded `select()` parks via the JDK poller and wakes on any readiness
+event, so a no-timeout mode is safe IF every cross-thread registration site
+wakes explicitly. Implemented: unbounded `select()` + a 1 s backstop
+scheduler (bounds a lost wakeup, keeps the loop re-checking `running`) as
+the data-selection default for both `SelectableChannelManager` and
+`ServiceGroup` data selectors (connector stays bounded 100 ms); explicit
+`selector.wakeup()` at the five `SelectableChannelManager` registration
+sites (`ServiceGroup` already woke); the documented ladder
+(`LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10` / 100) exposed via
+`ServiceGroup.dataSelectTimeoutMs` and the `SelectableChannelManager`
+constructor (`0` = no-timeout). Measured: dns service p99 60.87 → 0.59 ms
+and throughput 190.75 → 8439.01 q/s (44×); ftp service p99 57.04 → 1.55 ms;
+JMH wakeup 2.814 µs (unchanged mechanism) and the new backstop tick 2.731 µs
+(no added tail). The parallel-suite regime (10 workers) exposed a
+pre-existing 5 s flush-before-close budget in the dns one-shot TCP path
+(D-12) that the close used to discard the queued response (bare EOF to the
+client); re-scaled to the 30 s D-38 policy. Suites: service 457/0; the
+7-module affected parallel suite (dns/ftp/upnp/amqp/nats/xmpp/stomp)
+2927/0 after the budget fix.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the JDK 25 evidence, both
+  managers' mode changes, the builder/constructor API, verification.
+- `service/doc/ARCHITECTURE.md` — "Select Poll Modes" section (current state).
+- `network/dns/doc/REQUIREMENTS.md` — eval wiring + the D-38-scale flush
+  budget (WIP O2-8).
+- `network/ftp/doc/REQUIREMENTS.md` — eval wiring + A/B re-run numbers.
+- `doc/plans/opt_2/WIP.md` — the effort's single source of truth: B-1/B-2
+  ledgers, decisions O2-6/O2-7/O2-8, Phase 1 log.

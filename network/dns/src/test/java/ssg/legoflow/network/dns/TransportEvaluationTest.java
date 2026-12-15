@@ -95,7 +95,9 @@ class TransportEvaluationTest {
     @Test
     void evalServiceBranch() throws Exception {
         var serverCtx = new DefaultServiceContext(ServiceUser.anonymous());
-        var serverMgr = new SelectableChannelManager(serverCtx, 8192, 50);
+        // P0-2: no-timeout select mode (the new default for data selection) —
+        // the baseline row of this eval ran on the bounded 50 ms poll.
+        var serverMgr = new SelectableChannelManager(serverCtx, 8192, SelectableChannelManager.NO_TIMEOUT_SELECT);
         serverCtx.setAttribute("channelManager", serverMgr);
         serverMgr.startEventLoop();
         var serverService = DnsServerService.builder("localhost", 0)
@@ -103,7 +105,7 @@ class TransportEvaluationTest {
                 .zones(zone())
                 .build();
         var clientCtx = new DefaultServiceContext(ServiceUser.anonymous());
-        var clientMgr = new SelectableChannelManager(clientCtx, 8192, 50);
+        var clientMgr = new SelectableChannelManager(clientCtx, 8192, SelectableChannelManager.NO_TIMEOUT_SELECT);
         clientCtx.setAttribute("channelManager", clientMgr);
         clientMgr.startEventLoop();
         DnsClientService clientService = null;

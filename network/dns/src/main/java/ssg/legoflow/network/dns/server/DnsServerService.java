@@ -54,7 +54,17 @@ import org.slf4j.LoggerFactory;
  */
 public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuffer> {
 
-    private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 5000;
+    /** One-shot TCP flush-before-close budget (D-12): the response must be
+     *  on the wire before {@code close()} clears the outbound queue. Rides
+     *  the 30 s policy scale (D-38): under full parallel-suite load the
+     *  writable-event drain task can be starved for seconds (the whole-JVM
+     *  stall regime), and a 5 s budget failed in exactly that regime
+     *  (observed: the client received a bare EOF — "Connection closed
+     *  before message length" — because the response was still queued when
+     *  the flush expired and the close discarded it). A vanished peer does
+     *  NOT hold this budget: the drain's write fails fast, latches the
+     *  transport closed, and the flush returns false at its open check. */
+    private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 30_000;
     private static final Logger LOG = LoggerFactory.getLogger(DnsServerService.class);
 
     private final String bindHost;

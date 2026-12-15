@@ -98,6 +98,12 @@ Composes multiple services into ordered chains with `connectAll`/`disconnectAll`
 - `ChannelRegistration` record associates a `DataChannel` with its `ChannelPipeline` as SelectionKey attachment
 - `UdpDataChannel` supports deferred registration (construct without Selector, register later via `registerWith(Selector)`)
 
+### Select Poll Modes
+Both event loops support two select modes:
+
+- **No-timeout (the data-selection default):** the loop parks in unbounded `select()`. On JDK 25 (kqueue/epoll) a virtual thread in unbounded `select()` parks via the JDK poller and is woken by any readiness event — but a cross-thread `register()` or `interestOps()` only queues its change, installed at the next select entry, so it stays dormant until an event or an explicit `wakeup()`. The loops therefore call `selector.wakeup()` at every cross-thread registration site (and `PipelineByteTransport` edge-wakes when it arms `OP_WRITE`), and a backstop scheduler virtual thread wakes the loop once per second so a LOST wakeup costs at most one tick and the loop always re-checks `running` for teardown. Per-tick cost is µs-scale (measured: `SelectWakeupBenchmark.schedulerTickCost` ≈ 2.7 µs). Measured effect: the dns service-branch A/B p99 left the ~60 ms poll-window regime (60.87 → 0.59 ms) and its throughput went 190 → 8439 queries/s (opt_2 WIP B-2, Phase 1).
+- **Bounded (legacy):** `select(timeoutMs)`; the timeout itself is the liveness backstop. `SelectableChannelManager` takes it in the 3-arg constructor (`0` = no-timeout, negative rejected); `ServiceGroup`'s `selectTimeoutMs(t)` pins it for all selectors, and `dataSelectTimeoutMs(t)` (0 = no-timeout) sets it for the data selectors only. Documented ladder: `LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10` for latency-sensitive groups, `DEFAULT_SELECT_TIMEOUT_MS = 100` otherwise. The `ServiceGroup` connector selector stays bounded (100 ms) in all modes — the connector path is low-rate and the bounded window is its liveness backstop.
+
 #### UDP Dispatch in ServiceGroup
 ServiceGroup dispatches UDP readable events differently from TCP. For non-UDP channels, `dispatchKey()` submits a `ProcessingThread` task which calls `channel.read(buffer)` and then `ChannelPipeline.fireRead()`. This does not work for UDP because `ProcessingThread` consumes the datagram via `channel.read()`, and then `DatagramHandler.onRead()` tries `receiveDatagram()` on an already-empty channel.
 

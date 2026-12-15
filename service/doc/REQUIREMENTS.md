@@ -10,6 +10,7 @@
 | Stream Contract | ByteBuffer stream contract documentation & flaky test fix | 194 |
 | ServiceGroup | Multi-selector I/O event loop, ServiceGroupStatistics, deferred channel registration | ~228 |
 | ServiceGroup Test Fixes + UPnP Integration | UDP dispatch fix, ChannelPipeline.fireDatagram(), SsdpService ServiceGroup integration | 230 |
+| No-Timeout Select Poll Mode (opt_2 P0-2) | unbounded select() + 1 s backstop scheduler as the data-selection default, registration-site wakeups, per-group timeout ladder | 457 |
 
 ---
 
@@ -285,3 +286,52 @@ CI run 132357596061: the service-branch FTP E2E server died mid-transfer — `Se
 ### Verification
 - Full `:lego-flow-service` suite 457/0.
 - With the ftp bounded data-socket reads (D-47, `network/ftp`), the same failure mode is now a logged error plus a fast bounded SOTE in the peer, not a 40-minute job killer.
+
+## Commit: No-Timeout Select Poll Mode (2026-12-15, opt_2 P0-2)
+
+### Background
+opt_2 (PERFORMANCE_IMPROVEMENTS_2.md) P0-2: the data-selection loops polled
+with a fixed bounded window (100 ms default, 50 ms in the A/B evals), and a
+cross-thread `register()` or `interestOps()` that the JDK installs only at
+the next select entry cost the FULL poll window while dormant — the measured
+worst tail (dns service-branch A/B p99 60.87 ms ≈ the poll window; opt_2
+WIP B-2). JDK 25 evidence (WIP O2-6): on kqueue/epoll a virtual thread in
+unbounded `select()` parks via the JDK poller and wakes on any readiness
+event, but queued interest-set changes stay dormant without an event or an
+explicit `wakeup()`.
+
+### Changes
+- **No-timeout mode** as the data-selection default: the loop parks in
+  unbounded `select()`; a backstop scheduler virtual thread wakes it once
+  per second (`SCHEDULER_WAKEUP_INTERVAL_MS`, bounds a lost wakeup at one
+  tick and keeps the loop re-checking `running` for teardown). Per-tick cost
+  is µs-scale (measured ≈ 2.7 µs, `SelectWakeupBenchmark.schedulerTickCost`).
+- **Registration-site wakeups:** `SelectableChannelManager` now calls
+  `selector.wakeup()` at every cross-thread registration site
+  (registerChannel, registerServerChannel, registerAuxiliaryChannel,
+  registerAuxiliaryServerChannel, handleAccept) — `ServiceGroup` already
+  woke at its registration sites.
+- **`SelectableChannelManager`:** the 3-arg constructor takes
+  `selectTimeoutMs` where `0` (`NO_TIMEOUT_SELECT`) selects no-timeout, a
+  positive value the legacy bounded poll, negative rejected; the single-arg
+  constructor is now no-timeout. New constants: `NO_TIMEOUT_SELECT`,
+  `LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10` (ladder rung),
+  `DEFAULT_SELECT_TIMEOUT_MS = 100` (now public).
+- **`ServiceGroup`:** data selectors default to no-timeout with a per-selector
+  backstop; the connector selector stays bounded (100 ms). Legacy
+  `selectTimeoutMs(t)` still pins all selectors bounded at t (0 still
+  rejected — `ServiceGroupTest` contract); new `dataSelectTimeoutMs(t)`
+  (0 = no-timeout) exposes the ladder for the data selectors only.
+
+### Verification
+- Full `:lego-flow-service` suite 457/0.
+- JMH (opt_2 WIP B-1, post-phase column): `wakeupLatency` 2.814 µs on the
+  unbounded production shape (baseline 2.90 µs — same delivery mechanism,
+  unchanged); new `schedulerTickCost` 2.731 µs (the backstop adds no tail).
+- A/B re-runs (WIP B-2, Phase 1 rows): dns service p99 60.87 → 0.59 ms,
+  throughput 190.75 → 8439.01 q/s; ftp service p99 57.04 → 1.55 ms,
+  throughput 419.43 → 1696.41 ex/s.
+- Affected-module parallel suite (dns/ftp/upnp/amqp/nats/xmpp/stomp,
+  10-worker regime): 2927 tests, 0 failures. This regime exposed a
+  pre-existing 5 s flush-before-close budget in the dns one-shot TCP path
+  (WIP O2-8), re-scaled to the 30 s D-38 policy in `network/dns`.

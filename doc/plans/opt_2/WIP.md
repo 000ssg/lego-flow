@@ -1,0 +1,304 @@
+# Performance Improvements Phase 2 — Working State
+
+**Single source of truth** for the effort specified in
+[PERFORMANCE_IMPROVEMENTS_2.md](../../PERFORMANCE_IMPROVEMENTS_2.md),
+executed in the order of its **§5 Suggested Order of Attack**.
+Decisions and measurements land here first; module docs and
+`doc/REQUIREMENTS.md` are updated in the same commit as each phase.
+
+Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
+
+## Attack order (§5)
+
+| Phase | Proposal | Target | Status |
+|---|---|---|---|
+| B | Baseline evaluation, ALL components (JMH + A/B) + missing benchmarks | everything | ✅ (B-1, B-2, B-3 complete 2026-12-15) |
+| B′ | A/B-approach applicability check to the 10 remaining candidate modules | amqp, kafka, ldap, mqtt, nats, stomp, xmpp, sip, rtsp, web-services | ✅ verdicts (O2-5): rtsp + sip server-A/B → into B; 8 not applicable |
+| 1 | P0-2 — per-purpose select poll timeout (no-timeout mode + ladder) | dns tail (p99 ≈289×) | ✅ 2026-12-15 (dns service p99 60.87 → 0.59 ms; ftp 57.04 → 1.55 ms) |
+| 2 | P0-3 — wait-free SPSC inbound handoff | ~0.1 ms/hop ring+semaphore | ⬜ |
+| 3 | P0-1 — outbound drain on selector thread + event coalescing | task-per-event hop | ⬜ |
+| 4 | P1-4 — pool the outbound send-copy | `new byte[n]` per send | ⬜ |
+| 5 | P1-5 — `receiveUntilIdle` for line/framed protocols | park cycles per line | ⬜ |
+| 6 | P1-6 — single-item DP/DF path (no varargs) | per-consume arrays | ⬜ |
+| 7 | P1-7 — statistics fast path | recordIn/Out on hot path | ⬜ |
+| 8 | P1-8 — TLS synchronization tax measurement | SslByteFilter | ⬜ |
+| 9 | P2-9 / P2-10 — FTP scoping doc + A/B CI drift detector | scope + CI | ⬜ |
+| F | Final verification (full suites) + docs (REQUIREMENTS/ARCHITECTURE/README) | — | ⬜ |
+
+**After each P0** (§5 rule): re-run the affected module's
+`TransportEvaluationTest` (5 runs + warmup, the D-6 shape) and record the
+new row in the ledger below — the A/B table in §2 of the document is the
+before/after ledger.
+
+---
+
+## Baseline ledger (pre-optimization)
+
+Machine: local mac, Darwin 25.6, JDK 25 (record exact `java -version` per
+phase). The baseline is measured on **this** machine so every before/after
+pair below is comparable; the §2 table numbers were produced on the same
+machine class (D-6..D-32) but are not re-derivable run-for-run — the local
+baseline columns are the authority for this branch.
+
+### B-1. JMH micro-benchmarks (current code = baseline)
+
+Added in `benchmarks/` (P2-11 set + the P1-6/P1-7 instruments):
+`TransportHandoffBenchmark` (spscHandoff-vs-semaphoreHandoff, send-copy
+allocation, outbound drain shape, receiveLine park cycles),
+`SelectWakeupBenchmark` (wakeup latency at the current 100 ms poll),
+`SslFilterBenchmark` (P1-8: filter vs engine direct),
+`DpDfOverheadBenchmark` (P1-6/P1-7: consume path + statistics).
+
+Run shape: 3 × 2 s warmup, 5 × 3 s measurement, fork 1, `--prof gc`
+(JMH 1.37's built-in allocation profiler — O2-3). Local mac,
+JDK 25.0.3 (Temurin), Darwin 25.6.
+
+| Benchmark | Section measured | Baseline result | Post-phase result | Δ |
+|---|---|---|---|---|
+| `TransportHandoffBenchmark.inboundHandoff` | ring handoff producer↔consumer (P0-3) | 149,041 ±702 ops/s per thread (298,082 group); **32.0 B/op** | | |
+| `TransportHandoffBenchmark.drainInline` | `onWrite` drain body (P0-1) | 0.184 ±0.004 µs/op; 4,384 B/op | | |
+| `TransportHandoffBenchmark.drainViaPool` | drain via VT task hop (P0-1) | 6.948 ±0.008 µs/op → **task-hop tax ≈ 6.76 µs** (validates P0-1); 4,824 B/op | | |
+| `TransportHandoffBenchmark.sendCopyAlloc` | send copy per 1 KB payload (P1-4) | 48.7 ±3.2 ns/op; **1,096 B/op** | | |
+| `TransportHandoffBenchmark.receiveLine` | 3-chunk line receive (P1-5) | 48,184 ±1,636 lines/s per thread (96,367 group) — 3 park cycles per line | | |
+| `SelectWakeupBenchmark.wakeupLatency` | selector wakeup — post-P0-2 measures the no-timeout production shape (unbounded select, the loop's normal event path) | 2.90 ±0.20 µs/op (bounded 100 ms poll) | 2.814 ±0.150 µs/op (no-timeout) — the wakeup delivery is the same pipe-write mechanism; unchanged, as designed | ≈ 0 |
+| `SelectWakeupBenchmark.idleSelectCycle` | stranded-event price = one quiet 100 ms poll (P0-2) | 101,739 ±200 µs/op (confirms the 100 ms tail regime) | method retired — the quiet bounded poll no longer exists in the default no-timeout mode; the stranded path is the 1 s backstop by design (O2-7), the normal delivery cost is `wakeupLatency` | — |
+| `SelectWakeupBenchmark.schedulerTickCost` (new) | one full backstop tick: wakeup → select return → re-park (the doc's "does not itself add tail" gate) | — | 2.731 ±0.106 µs/op — µs-scale, not a poll window; gate passed | — |
+| `SslFilterBenchmark.roundTrip` | 1 KB ping-pong through the filters (P1-8) | 2.479 ±0.146 µs/op; 14,464 B/op | | |
+| `SslFilterBenchmark.roundTripDirect` | same ping-pong on raw engines (P1-8 baseline) | 2.239 ±0.012 µs/op; 5,312 B/op → filter overhead ≈ 9.7 % (time) / ≈ 172 % (alloc) | | |
+| `SslFilterBenchmark.filterContended` | two-thread production shape (P0-2: TLS lock) | 814,932 ops/s (407.4 k per thread); 7,232 B/op — ≈ 2 × single-thread rate, i.e. the monitor does NOT serialize the two drivers | | |
+| `DpDfOverheadBenchmark.consumeNoFilters` | consume, zero filters (P1-6) | 10.88 ±0.87 ns/op; ≈ 0 B/op | | |
+| `DpDfOverheadBenchmark.consumePassThroughFilter` | consume, 1 pass-through filter (P1-6) | 11.19 ±1.05 ns/op; ≈ 0 B/op | | |
+| `DpDfOverheadBenchmark.consumeTransformingFilter` | consume, 1 transforming filter (P1-6) | 14.66 ±0.86 ns/op; **48 B/op** | | |
+| `DpDfOverheadBenchmark.recordStats` | statistics recording (P1-7) | 10.99 ±0.51 ns/op; ≈ 0 B/op (P1-7 is a time-only win) | | |
+
+P1-8 pre-read (single-thread formal numbers): the filter costs ≈ 10 % of
+a TLS round trip in time — far below the > 50 % gate of doc §3 (P1-8);
+the contended two-driver shape runs at ≈ 2 × the single-thread rate, so
+the blanket monitor does not serialize the production pair. Provisional
+decision: document-and-close (finalized in Phase 8 after the full-suite
+re-run).
+
+### B-2. A/B transport evaluations — full dual-branch module set
+
+14 protocol modules carry a socket + service branch pair and already
+have a `TransportEvaluationTest` (redis, mysql, postgresql, smtp, imap,
+dns, ftp, modbus, snmp, ssh, syslog, coap, upnp, telnet-gateway). The 10
+candidate modules without one (ldap, amqp, kafka, mqtt, nats, stomp,
+xmpp, sip, rtsp, web-services) were assessed in B′ — verdicts below.
+
+Workload = each module's existing/new `TransportEvaluationTest` profile
+(5 runs + warmup, value-verified exchanges, machine-greppable EVAL lines).
+
+#### B′ — applicability verdicts (evidence first, per the protocol-fix
+discipline: each verdict cites the code, not an assumption)
+
+| Module | Verdict | Evidence |
+|---|---|---|
+| rtsp | not applicable | the "service branch" server instantiates the SAME socket-branch core: `RtspServerService.doConnect` = `new RtspServer(port); server.start()` (`.../server/service/RtspServerService.java:35-36`) — one implementation, two lifecycles; and `RtspClient.send()` in standalone mode performs NO wire I/O (returns a hardcoded OK placeholder, `.../client/RtspClient.java` `send()`), so no client peer can generate wire traffic in either branch. A/B would measure lifecycle glue, not a transport. |
+| sip | not applicable | same shape: `SipServerService.doConnect` = `new SipServer(port); server.start()` (`.../server/service/SipServerService.java:35-36`); the client package holds only the raw-byte service adapter (`convertToInput` returns empty — no outbound protocol path) and `SipRegistrationClient`, which BUILDS requests but never sends them (no transport field). |
+| ldap | not applicable | socket branch REMOVED — commit 1bdd7c9b (enforce_dpdf Phase 5, D-21: service-prevailing, "socket branch removed"); `LdapClient` javadoc: "The socket branch (blocking Socket + LdapServer) was removed on this branch". |
+| stomp | not applicable | headless broker (`StompBroker.accept(ByteTransport)`); TCP = service branch only (`StompServerService`); transports are in-memory / pipeline / WebSocket — no socket transport class. |
+| nats | not applicable | headless `NatsServer.handleConnection(ByteTransport)` — "the core opens no sockets and has no accept loop"; TCP = service branch only. |
+| mqtt | not applicable | headless `MqttBroker.handleConnection(MqttTransport)`; transports in-memory / pipeline / TLS / WebSocket — no socket transport; demos run in-memory pairs. |
+| xmpp | not applicable | headless `XmppServer.handleConnection` — "the core opens no sockets"; pipeline + in-memory only. |
+| kafka | not applicable | headless `KafkaBroker` — "Called by the service layer for each accepted connection"; pipeline + in-memory only. |
+| amqp | not applicable | NO socket-branch server at all — `server/` contains only `service/AmqpContainerService`; the client is transport-agnostic. A server A/B needs two server branches. |
+| web-services | not applicable | endpoint framework (`WebService` / `WebServiceRegistry` / request-response mappers), not a protocol client/server pair — there is no branch pair to A/B. |
+
+Readout: the enforce_dpdf architecture converged on a single (service)
+TCP path for the transport-agnostic cores, and the rtsp/sip
+"service branches" are lifecycle wrappers around the same socket-branch
+core — so the A/B approach does NOT extend beyond the 14 already
+evaluated modules; the 14-module ledger stands as the full A/B set for
+this effort. The service-branch-specific cost of the non-candidate
+modules (selector → ring → parked-reader handoff, outbound task hop,
+select wakeup, send-copy, line-receive parks) is covered by the JMH B-1
+instruments instead, which is exactly what the P0-1/2/3 and P1-4..7
+phases optimize. The remaining leaf modules outside the doc's scope
+(http, http2, http3, grpc, graphql, http-proxy, …) expose TCP only
+through the service branch as well (verified: no non-service socket I/O
+in `web/http`, `web/http2`, `web/grpc`), so they are candidates only if
+a socket branch is ever re-introduced.
+
+Baseline (phase B, 2026-12-15, same machine as B-1): medians of the 5
+measured runs; per-run heap/vthread deltas stay in the test XMLs.
+Phase re-runs add rows below their module's B rows — the Δ column of the
+doc §2 table is service-vs-socket on the SAME phase's rows.
+
+| Module | Workload | branch | throughput med | p50 med (ms) | p99 med (ms) | phase |
+|---|---|---|---|---|---|---|
+| redis | OLTP-polling (400 GET + 100 SET) | socket-client | 7165.87 ex/s | 0.13 | 0.26 | B |
+| | | service-client | 2482.13 ex/s | 0.32 | 1.30 | B |
+| | | socket-server | 6816.67 ex/s | 0.14 | 0.29 | B |
+| | | service-server | 3899.16 ex/s | 0.24 | 0.52 | B |
+| mysql | OLTP-polling | socket-client | 5542.35 ex/s | 0.16 | 0.40 | B |
+| | | service-client | 2799.66 ex/s | 0.33 | 1.16 | B |
+| | | socket-server | 6602.86 ex/s | 0.14 | 0.30 | B |
+| | | service-server | 2242.56 ex/s | 0.35 | 1.80 | B |
+| postgresql | OLTP-polling | socket-client | 4427.97 ex/s | 0.21 | 0.39 | B |
+| | | service-client | 2130.46 ex/s | 0.42 | 1.55 | B |
+| | | socket-server | 3918.97 ex/s | 0.24 | 0.69 | B |
+| | | service-server | 3279.04 ex/s | 0.29 | 0.53 | B |
+| smtp | 500 full send transactions | socket-client | 1385.14 tx/s | 0.60 | 2.68 | B |
+| | | service-client | 1492.43 tx/s | 0.65 | 1.19 | B |
+| | | socket-server | 2774.37 tx/s | 0.35 | 0.59 | B |
+| | | service-server | 1556.29 tx/s | 0.63 | 0.91 | B |
+| imap | 500 single-message FETCH | socket-client | 7647.42 ex/s | 0.12 | 0.28 | B |
+| | | service-client | 4042.81 ex/s | 0.23 | 0.67 | B |
+| | | socket-server | 6994.61 ex/s | 0.12 | 0.86 | B |
+| | | service-server | 4514.57 ex/s | 0.20 | 0.52 | B |
+| dns | 1000 A-queries + 100 TC→TCP | socket | 2641.14 q/s | 0.30 | 1.11 | B |
+| | | service | 190.75 q/s | 0.13 | **60.87** (≈ the doc §2 ≈60 ms regime) | B |
+| | | socket | 5121.04 q/s | 0.15 | 0.85 | 1 (P0-2; no-timeout wiring; socket path unchanged — machine noise vs B) |
+| | | service | **8439.01 q/s** (44×) | 0.08 | **0.59** (103× — out of the ~60 ms regime; at/above the socket branch this run) | 1 (P0-2, no-timeout) |
+| ftp | 300 NLST (per-exchange data conn) | socket | 2683.59 ex/s | 0.33 | 0.56 | B |
+| | | service | 419.43 ex/s | 0.54 | **57.04** (tail-dominated) | B |
+| | | socket | 2360.88 ex/s | 0.37 | 0.88 | 1 (P0-2; machine noise vs B) |
+| | | service | **1696.41 ex/s** (4×) | 0.52 | **1.55** (37× — out of the per-exchange data-connect tail) | 1 (P0-2, no-timeout) |
+| ssh | 300×256 B + 30×64 KB echo | socket | 586.27 ex/s | 0.38 | 16.24 | B |
+| | | service | 419.51 ex/s | 0.74 | 19.99 | B |
+| snmp | 300 GET + 100 GETBULK | socket-manager | 4979.41 ex/s | 0.19 | 0.35 | B |
+| | | service-manager | 2970.60 ex/s | 0.31 | 1.17 | B |
+| | | socket-agent | 7551.56 ex/s | 0.12 | 0.24 | B |
+| | | service-agent | 6691.52 ex/s | 0.14 | 0.30 | B |
+| modbus | 400 reg-read + 100 reg-write | socket-client | 7413.34 ex/s | 0.11 | 0.53 | B |
+| | | service-client | 5031.35 ex/s | 0.18 | 0.63 | B |
+| | | socket-server | 11233.14 ex/s | 0.08 | 0.23 | B |
+| | | service-server | 7575.89 ex/s | 0.12 | 0.41 | B |
+| telnet (gateway) | 400×256 B echo stream | socket-client | 35337.25 ex/s | 0.03 | 0.05 | B |
+| | | service-client | 15070.53 ex/s | 0.05 | 0.17 | B |
+| | | socket-server | 34135.76 ex/s | 0.03 | 0.06 | B |
+| | | service-server | 20010.92 ex/s | 0.05 | 0.10 | B |
+| coap | 500 verified GETs | socket-client | 5841.91 ex/s | 0.16 | 0.42 | B |
+| | | service-client | 6190.07 ex/s | 0.14 | 0.34 | B |
+| | | socket-server | 5973.24 ex/s | 0.15 | 0.49 | B |
+| | | service-server | 5823.13 ex/s | 0.15 | 0.34 | B |
+| upnp (ssdp) | SSDP M-SEARCH pass | socket-receiver | 28498.55 ev/s | 0.01 | 0.12 | B |
+| | | service-receiver | 27199.41 ev/s | 0.02 | 0.10 | B |
+| syslog | 2000 small + 200 bulk messages | socket | 352413.48 msg/s | 0.00 | 0.02 | B |
+| | | service | 83209.49 msg/s | 0.00 | 0.36 | B |
+
+Baseline readout (local machine, phase B): the doc §2 regimes reproduce
+— dns service p99 ≈ 60.9 ms (P0-2 target), ftp service p99 ≈ 57 ms
+(per-exchange data-connect tail), ssh service p50 0.74 ms (P0-3 target
+≤ 0.27 ms is against the doc's 0.35 ms machine class — this machine's
+socket-branch p50 is 0.38 ms, so the P0-3 success criterion for THIS
+ledger is service p50 ≤ socket p50 + 10 %, i.e. ≤ ≈ 0.42 ms); the
+OLTP modules (redis/mysql/postgresql) are 2–3× behind on throughput
+(socket-branch winners per the D-25/26/27 keep-both decisions); smtp is
+the mixed case (service client wins p99, socket server wins
+throughput); coap/upnp are tied (the below-threshold deltas of D-30/D-32).
+
+### B-3. Full-suite timing (regression canary)
+
+`./gradlew test` wall time before/after each phase (CI local-suite ~5 m 35 s
+reference, 2026-12-13) — a perf change must not regress the suite budget.
+
+Measurement shape: `./gradlew test --rerun --no-build-cache` — forces every
+test task to really execute (a plain run is cache-saturated: 200 up-to-date,
+nothing executes); compilation stays warm, matching the CI test-job shape
+(compilation from cache, suites actually run). 60 of 65 test tasks
+executed (the rest are no-ops: interoptests without opt-in, benchmarks
+without tests).
+
+| Phase | `./gradlew test` wall | notes |
+|---|---|---|
+| B (baseline) | 5 m 53 s (353 s), 2026-12-15 | green except 1 flake: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` (30 s SSDP discovery latch) failed under full 10-worker load, passed on isolated re-run — multicast timing flake, no code involved |
+
+---
+
+## Decisions log
+
+| # | Date | Decision | Evidence |
+|---|------|----------|----------|
+| O2-1 | 2026-12-14 | Execution order = PERFORMANCE_IMPROVEMENTS_2.md §5 verbatim (P0-2 → P0-3 → P0-1 → P1-4/5/6/7 → P1-8 → P2-*); baseline (JMH + A/B, all components) is measured BEFORE any optimization commit so every before/after pair is same-machine comparable. | owner directive 2026-12-14 + doc §5 |
+| O2-2 | 2026-12-14 | Guardrails inherited from doc §4 unchanged: D-4 FIFO head-requeue, D-12 flush-before-close, D-41/42 InMemory close ordering + four-deque wiring, short-read contract, backpressure gate, PLAN §2 decision rule, D-38 30 s budget scale. Any P-item whose verification touches a guardrail re-runs the pinned regression suite (e.g. `PipelineByteTransportWriteOrderingTest`, `PipelineByteTransportShortReadTest`, `InMemoryByteTransportCloseOrderingTest`) inside the same commit. | doc §4 |
+| O2-3 | 2026-12-15 | JMH 1.37 allocation profiling = the built-in `gc` profiler (`--prof gc`; emits `gc.alloc.rate` / `gc.alloc.rate.norm`). There is NO standalone `alloc` profiler in jmh-core 1.37 (the registered names are async, cl, comp, gc, jfr, stack, perf/perfnorm/perfasm, mempool, xperfasm, dtraceasm, pauses, safepoints, perfc2c — verified from the jar's `ProfilerFactory` registry); `--profiler alloc` and `--prof alloc` both fail (`ClassNotFoundException: alloc`). The option flag is `--prof`/`-prof` ("profiler" is only the value's `describedAs` label). | jmh-core 1.37 bytecode + openjdk/jmh@1.37 source; two failed runs |
+| O2-4 | 2026-12-15 | JMH group-benchmark tail rule (applies to every group bench in `benchmarks/`): JMH 1.37 exposes NO iteration-end signal to user code — `Control` has only `startMeasurement`/`stopMeasurement` (verified: full class hierarchy dump, no `isDone`), and the peer thread is ALIVE at the tail (parked at the preTearDown barrier or already in the next phase's per-iteration state — verified by thread dump of an 18-minute hang where a peer-liveness check could never fire). Therefore every paced wait in a group bench is bounded (3 × 1 s budget) with a graceful early exit; steady-state waits are µs-scale so the budget bites only at the tail (correct) or after a ≥3 s peer stall (a short iteration is the honest outcome — tail and stall are indistinguishable from user code). No starvation asserts on the paced path. | thread dumps (preTearDown barrier vs in-loop producer); JMH 1.37 `Control.java` source |
+| O2-5 | 2026-12-15 | B′ verdicts (see B-2): NONE of the 10 candidate modules extends the A/B approach — the 14 evaluated modules stay the full A/B set. ldap: socket branch removed (1bdd7c9b); stomp/nats/mqtt/xmpp/kafka: headless transport-agnostic cores, service-only TCP; amqp: no socket-branch server; web-services: not a client/server pair; **rtsp/sip: the "service branch" instantiates the SAME socket-branch core** (`RtspServerService.java:35-36` / `SipServerService.java:35-36` = `new *Server(port); start()`; the client-side `*ChannelHandler` is never wired, and `RtspClient` standalone mode performs no wire I/O) — A/B would measure lifecycle glue, not a transport. Per-module evidence in the B-2 table. | code inspection + git history |
+| O2-6 | 2026-12-15 | JDK 25 selector wakeup facts (govern the P0-2 design): in JDK 25 the selector impls moved to `sun.nio.ch` (`java/nio/SelectorImpl` no longer exists — verified via the openjdk/jdk@jdk25 tree). On macOS (kqueue), a VIRTUAL thread in unbounded `select()` parks via `Poller.pollSelector(kqfd, 0)` (`KQueueSelectorImpl.doSelect:112-115` → `untimedPoll`); ANY kqueue event — inbound data or the wakeup pipe — wakes it, so `wakeup()` (the byte-write to the interrupt pipe, `wakeup():322-334`) reliably wakes a blocked VT. BUT cross-thread `register()` and `interestOps()` do NOT trigger a wakeup: `setEventOps` (`:315-319`) only queues the key into `updateKeys`, and the kqueue `EV_ADD`/`EV_DELETE` are installed only at the NEXT `doSelect` entry (`processUpdateQueue`, `doSelect:109`). Under unbounded select a registration therefore stays dormant until some other event or an explicit wakeup. Consequence: no-timeout mode REQUIRES an explicit `selector.wakeup()` at every cross-thread registration site — `ServiceGroup` already does (`registerConnector:174`, `registerData:198`); `SelectableChannelManager` does NOT (registerChannel / registerServerChannel / registerAuxiliary(Channel/ServerChannel) / handleAccept) — those latent registration tails are part of what the 50/100 ms poll was masking (the dns p99 ≈ poll window). `PipelineByteTransport.registerOps()` already edge-wakes on OP_WRITE arm (`:215-224`), so the outbound path is wakeup-complete. | openjdk/jdk@jdk25 `sun/nio/ch/{SelectorImpl,KQueueSelectorImpl}.java` (fetched 2026-12-15) |
+| O2-7 | 2026-12-15 | P0-2 design (from O2-6): (1) no-timeout mode = `select()` + a backstop scheduler VT that sleeps 1 s and calls `selector.wakeup()` while running (doc §3 P0-2: "slow wakeup scheduler every N ms that only checks running/teardown flags"; 1 s keeps the stop() join(5000) margin and bounds any missed-wakeup tail at 1 s; per-tick cost is one µs-scale idle wake). (2) `SelectableChannelManager`: 3-arg ctor `selectTimeoutMs == 0` = no-timeout (new), `> 0` = bounded legacy (unchanged), `< 0` = IAE; the single-arg ctor becomes no-timeout (the doc's "default for data selectors" — this class's single selector IS the data selector); explicit `selector.wakeup()` added at every registration site (O2-6). (3) `ServiceGroup`: data selectors default to no-timeout + per-selector backstop; the connector selector stays bounded at 100 ms (doc: "keep the bounded timeout for connector/teardown paths"); legacy `selectTimeoutMs(t>0)` pins ALL selectors bounded at t (existing contract, `ServiceGroupTest:62` asserts 0 throws — kept); new `dataSelectTimeoutMs(t)` (0 = no-timeout) exposes the documented ladder via `LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10` / default 100. (4) A/B re-runs for the poll-window-tail modules (dns, ftp) use the no-timeout constructor. | doc §3 P0-2 + O2-6 |
+| O2-8 | 2026-12-15 | P0-2 exposed a D-38-scale budget in the dns one-shot TCP path: `DnsServerService.DEFAULT_TCP_READ_TIMEOUT_MS` = 5 s doubles as the D-12 flush-before-close budget, and in the 7-module 10-worker parallel-suite run (the CI load regime) the writable-event drain task was starved past 5 s once — the flush expired, the close discarded the still-queued response, and the client saw a bare EOF ("Connection closed before message length", bulk query of run 1). Solo module run: green. This is the documented whole-JVM stall regime (D-38: the 3 s read budgets failed the instrumented second full-suite run in CI 131010741632), NOT a no-timeout wakeup defect — in no-timeout mode an armed OP_WRITE is an immediately-ready key, so the write dispatches within one select iteration; the 5 s hole is VT scheduling latency of the drain task. Fix: default 30 s (the D-38 policy scale). A vanished peer does not hold the budget — the drain's write fails fast, latches the transport closed, and the flush returns false at its open check. Residual risk noted: the CLIENT-side TCP read budget (the user query timeout, default 5 s) must outlive the server's 30 s per-exchange worst case per the D-38 ftp precedent (server 60 s → client 90 s detector) — a follow-up candidate for Phase F if it flakes in the final full-suite runs. | parallel-suite failure 2026-12-15 + solo re-run green + D-38 precedent |
+
+---
+
+## Phase logs
+
+### Phase B — baseline
+
+- [x] Read the §1 hot-path map, §3 proposals, §4 guardrails
+- [x] Locate the 14 existing `TransportEvaluationTest` classes; identify the 10 candidate modules without one (B′)
+- [x] Add JMH instruments (P2-11 set + P1-6/P1-7 + P1-8) — measure CURRENT code (4 classes in `benchmarks/`; group-bench tail rule O2-4; `gc` profiler O2-3)
+- [x] Run JMH baseline → B-1 table (formal 3×2 s / 5×3 s / fork 1 / `--prof gc`, all rows green)
+- [x] B′ applicability check → verdicts O2-5 (all 10 not applicable; the 14 evaluated modules stay the full A/B set)
+- [x] Run A/B baseline (14 existing) → B-2 table (2026-12-15, all medians recorded; suite exit 0)
+- [x] `./gradlew test` baseline wall → B-3 (5 m 53 s; 1 upnp SSDP discovery-latch flake, passed isolated)
+
+### Phase 1 — P0-2 (select timeout) — DONE 2026-12-15
+
+- [x] No-timeout select mode + slow wakeup scheduler backstop (both managers; O2-6/O2-7; registration-site wakeups)
+- [x] Per-ServiceGroup builder timeout ladder (10 ms latency-sensitive, 100 ms default) — `dataSelectTimeoutMs` + `LATENCY_SENSITIVE_SELECT_TIMEOUT_MS`; connector stays bounded
+- [x] JMH `selectWakeupLatency` before/after — 2.90 → 2.814 µs (same mechanism); new `schedulerTickCost` 2.731 µs (backstop adds no tail) → B-1 Δ column
+- [x] dns A/B re-run (D-14 workload) → ledger row; **target met: service p99 60.87 → 0.59 ms** (103×), throughput 190.75 → 8439.01 q/s (44×); ftp re-run as a second poll-window-tail module (57.04 → 1.55 ms)
+- [x] Full service-module suite (457/0) + affected module suites green (dns/ftp/upnp/amqp/nats/xmpp/stomp parallel: 2927/0)
+- [x] O2-8 follow-up: the parallel regime exposed the dns 5 s flush-before-close budget → 30 s D-38 scale (`network/dns`)
+
+### Phase 2 — P0-3 (SPSC handoff)
+
+- [ ] Volatile ready flag + LockSupport.park in place of Semaphore; synchronized fallback for grow/compact
+- [ ] Batched wake — one release per select cycle
+- [ ] `PipelineTransportTest` + `PipelineByteTransportShortReadTest` unchanged-green
+- [ ] New 100k-iteration concurrent soak
+- [ ] JMH spscHandoff vs semaphoreHandoff → B-1 Δ
+- [ ] ssh A/B re-run (D-6 workload) → ledger row; target p50 ≤ 0.27 ms
+- [ ] Full service-module suite green
+
+### Phase 3 — P0-1 (outbound hops)
+
+- [ ] `onWrite` drain on the selector thread (common case); pool only for the blocking case
+- [ ] Coalesce writable events (skip duplicate submission)
+- [ ] `PipelineByteTransportWriteOrderingTest` + ssh server E2E green (D-4 flake)
+- [ ] JMH `outboundDrainInline` → B-1 Δ
+- [ ] redis + smtp A/B re-runs → ledger rows
+
+### Phase 4 — P1-4 (send-copy pooling)
+
+- [ ] `PipelineByteTransport.send` pool-backed array, returned in `onWrite` after the buffer's last byte is on the wire; partial writes keep it checked out
+- [ ] `InMemoryByteTransport` same treatment
+- [ ] Pool exhaustion → `new byte[n]` fallback (never block)
+- [ ] JMH allocation-rate 1 KB send loop → steady-state alloc traffic → 0
+
+### Phase 5 — P1-5 (idle-drain receive)
+
+- [ ] `ByteTransport.receiveUntilIdle(dst, idleMs, timeout)`; PipelineByteTransport impl on `fetch` + `tryAcquire(idleMs)`; `receiveWithTimeout` contract untouched
+- [ ] Line-based protocol readers opt in (smtp/imap/ftp/modbus as applicable)
+- [ ] JMH `receiveLine` 3-chunk park-cycle count before/after
+- [ ] smtp/imap A/B re-runs → ledger rows
+
+### Phase 6 — P1-6 (single-item DP/DF path)
+
+- [ ] `consumeSingle`/`submitSingle` overloads; filter may return the input array (contract documented); `applyFilters` early-return
+- [ ] JMH consumeNoFilters/consumeWithFilter ns/op + alloc/op → B-1 Δ (expect −1..−2 allocs)
+
+### Phase 7 — P1-7 (statistics fast path)
+
+- [ ] Per-type AtomicLong pair resolved once at first use; clean fallback when a 2nd type appears; `statisticsEnabled` flag (default on)
+- [ ] JMH recordStats ns/op → B-1 Δ; one A/B suite re-run with stats off to bound the current contribution
+
+### Phase 8 — P1-8 (TLS measurement)
+
+- [ ] JMH `sslWrapUnwrap` vs `sslEngineDirect` → B-1 row
+- [ ] Decision gated on measured share (>50% of a TLS round trip → lock refinement, else document-and-close)
+
+### Phase 9 — P2-9 / P2-10
+
+- [ ] P2-9: `network/ftp/doc/USAGE.md` high-rate LIST/NLST → socket branch (branch-status line)
+- [ ] P2-10: decide the master-only redis A/B drift detector (ratchet band, per-platform); implement or document the deferral
+
+### Phase F — final
+
+- [ ] `mvn compile` + `./gradlew test` full green
+- [ ] JMH suite re-run → final B-1 rows
+- [ ] A/B re-runs complete → final B-2 rows; §2 table updated in the document
+- [ ] doc/REQUIREMENTS.md (top + service + blocks + touched modules), doc/ARCHITECTURE.md, README per CLAUDE.md rules
+- [ ] Commit (no push)

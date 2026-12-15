@@ -209,6 +209,23 @@ See WIP.md D-33.
 
 ---
 
+## 2026-12-15: opt_2 P0-2 — no-timeout select wiring in the A/B eval + D-38-scale flush budget
+
+### Background
+The service-branch A/B p99 sat in the ~60 ms regime (= the bounded select poll window; opt_2 WIP B-2). The service module's P0-2 change made the no-timeout select mode the data-selection default; the eval now runs that mode, and the one-shot TCP fallback's flush-before-close budget (D-12) was re-scaled to the D-38 load-tolerance policy.
+
+### Changes
+- **`TransportEvaluationTest`** — both the server and client channel managers are now built with `SelectableChannelManager.NO_TIMEOUT_SELECT` (unbounded `select()` + the 1 s backstop scheduler) instead of the bounded 50 ms poll; the baseline (bounded) medians stay recorded in the opt_2 WIP ledger as the before-rows.
+- **`DnsServerService.DEFAULT_TCP_READ_TIMEOUT_MS`** 5 s → 30 s: the value doubles as the flush-before-close budget of the one-shot TCP close path, and in the 7-module 10-worker parallel-suite run (the CI load regime) the drain task was starved past 5 s once — the flush expired and the close discarded the still-queued response (client: bare EOF, "Connection closed before message length"). A vanished peer does not hold the budget: the drain's write fails fast and the flush returns false at its open check.
+
+### Verification
+- A/B re-run (5 runs + warmup): service **8439.01 q/s** (baseline 190.75), p50 0.08 ms, **p99 0.59 ms** (baseline 60.87 — out of the ~60 ms regime, at/above the socket branch this run); socket branch unchanged code path (5121.04 q/s this run — machine noise vs the baseline's 2641.14).
+- `./gradlew :lego-flow-dns:test` — 519 tests, 0 failures; re-verified in the 7-module parallel suite (2927 tests across dns/ftp/upnp/amqp/nats/xmpp/stomp, 0 failures) after the budget fix.
+
+See doc/plans/opt_2/WIP.md (Phase 1, O2-6/O2-7/O2-8).
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -216,4 +233,4 @@ See WIP.md D-33.
 
 ---
 
-**Last Updated**: 2026-12-08
+**Last Updated**: 2026-12-15
