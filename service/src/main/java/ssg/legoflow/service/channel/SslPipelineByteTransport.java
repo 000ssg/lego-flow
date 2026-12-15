@@ -71,7 +71,7 @@ public final class SslPipelineByteTransport extends PipelineByteTransport {
             }
         }
         if (delivered) {
-            available.release(1);
+            wakeReader();
         }
         for (var buf : filter.drainWrap()) {
             if (buf.hasRemaining()) {
@@ -185,9 +185,9 @@ public final class SslPipelineByteTransport extends PipelineByteTransport {
     /**
      * The parent waits on the plaintext ring; a reader parked before
      * the handshake completes must not wait out the full timeout when
-     * the handshake flips — so the flip releases the ring's semaphore
-     * (a false positive that the parent's loop handles: it re-checks
-     * and returns promptly).
+     * the handshake flips — so the flip wakes the reader (a false
+     * positive that the parent's loop handles: it re-checks and
+     * returns promptly).
      */
     @Override
     public int receiveWithTimeout(ByteBuffer buffer, long timeout, TimeUnit unit) {
@@ -201,7 +201,7 @@ public final class SslPipelineByteTransport extends PipelineByteTransport {
                 // Wake a reader parked in receiveWithTimeout (false
                 // positive → re-check → return) and a caller parked in
                 // flushHandshake.
-                available.release(1);
+                wakeReader();
                 handshakeReady.release(1);
             }
         }

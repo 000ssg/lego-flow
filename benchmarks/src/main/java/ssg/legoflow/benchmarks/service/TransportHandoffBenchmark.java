@@ -76,10 +76,12 @@ public class TransportHandoffBenchmark {
     }
 
     /**
-     * Exposes the transport's wait section ({@code available}) to the
-     * consumer-side benchmarks — the exact production consumer step
-     * (acquire, then fetch) without the {@code receiveWithTimeout}
-     * deadline bookkeeping, so the measured op is the handoff itself.
+     * Exposes the transport's wait section to the consumer-side
+     * benchmarks — the exact production consumer step (park, then fetch)
+     * without the {@code receiveWithTimeout} deadline bookkeeping, so the
+     * measured op is the handoff itself. P0-3: this is the SPSC flag +
+     * {@code LockSupport} park the Semaphore handoff was replaced with —
+     * the same op shape, so the before/after pair isolates the mechanism.
      */
     static final class MeasuredTransport extends PipelineByteTransport {
         MeasuredTransport(DataChannel channel) {
@@ -87,12 +89,7 @@ public class TransportHandoffBenchmark {
         }
 
         boolean acquireForRead(long timeoutMs) {
-            try {
-                return available.tryAcquire(1, timeoutMs, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
+            return waitForData(timeoutMs);
         }
     }
 
@@ -139,9 +136,11 @@ public class TransportHandoffBenchmark {
     }
 
     /**
-     * P0-3 baseline: the current Semaphore + synchronized ring. One
-     * producer thread + one consumer thread (1:1 — the group default; the
-     * window pacing requires exactly one of each per iteration).
+     * P0-3 before/after pair (opt_2 WIP B-1): the same op shape measures
+     * the Semaphore handoff (baseline) and the SPSC flag + park handoff
+     * (post-phase). One producer thread + one consumer thread (1:1 — the
+     * group default; the window pacing requires exactly one of each per
+     * iteration).
      */
     @Benchmark
     @BenchmarkMode(Mode.Throughput)

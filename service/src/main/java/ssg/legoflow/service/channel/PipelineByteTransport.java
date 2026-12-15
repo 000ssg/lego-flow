@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * {@link ByteTransport} implementation backed by a {@link DataChannel} in the service pipeline.
@@ -18,7 +19,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * class only moves bytes between that channel and the protocol core.
  *
  * <p>Inbound buffer (growable, see {@link #add}): one writer ({@link #onRead}),
- * one reader ({@link #receiveWithTimeout}).
+ * one reader ({@link #receiveWithTimeout}). The SPSC handoff (opt_2 P0-3) is a
+ * volatile {@code ready} flag plus a {@link LockSupport} unpark of the reader
+ * thread — no AQS: the reader parks in the wait section, the writer wakes it
+ * on every append, and the reader drains the whole ring per wake, so a burst
+ * of fires within one select cycle costs one release.
  * <p>Outbound queue: {@link #send} enqueues and wakes the selector for OP_WRITE; the actual
  * write happens in {@link #onWrite} — never write the channel from the calling thread.
  *
@@ -40,6 +45,10 @@ public class PipelineByteTransport implements ByteTransport {
     /** Growth cap: one SSH connection-layer window (2 MB) plus headroom.
      *  A burst past this means a stalled or abusive peer, not a workload. */
     private static final int MAX_INBOUND = 4 * 1024 * 1024;
+    /** Max park slice in the wait section (P0-3): bounds how long an
+     *  interrupted reader stays parked before observing the interrupt
+     *  (the old Semaphore wait returned on interrupt immediately). */
+    private static final long PARK_SLICE_NS = 10_000_000; // 10 ms
 
     private final DataChannel channel;
 
@@ -53,8 +62,32 @@ public class PipelineByteTransport implements ByteTransport {
      *  Buffered bytes stay deliverable until drained; afterwards receives
      *  return -1 immediately instead of burning the timeout. */
     private final AtomicBoolean eof = new AtomicBoolean(false);
-    /** Protected so subclasses can override receiveWithTimeout with their own semantics. */
-    protected final Semaphore available = new Semaphore(0);
+    // Inbound handoff (opt_2 P0-3): the AQS Semaphore this replaced was a
+    // park/unpair + permit bookkeeping on every wait round (the inbound
+    // handoff cost measured in the opt_2 B-1 ledger). The SPSC discipline
+    // is already the ring's contract (one writer via onRead, one reader),
+    // so the signaling shrinks to a flag + LockSupport.unpark(thread).
+    /** Park blocker for the inbound handoff: per-instance, so thread
+     *  dumps name this transport for a parked reader (a shared static
+     *  blocker would label every connection's reader alike). */
+    private final Object readWake = new Object();
+    /** The reader thread, published by the reader before it parks. The
+     *  writer unparks it (LockSupport has no unpark-by-blocker — the
+     *  wake targets a thread). Stable in practice: one protocol virtual
+     *  thread per connection for the transport's lifetime; even a
+     *  replaced reference cannot stall the reader, because the wait
+     *  section re-checks the ring every park slice (see
+     *  {@link #waitForData}). */
+    private volatile Thread readerThread;
+    /** Inbound data (or EOF/close state) has landed since the reader's
+     *  last pre-park clear. The writer sets it on every append; the
+     *  reader clears it right before parking. A writer racing ahead of
+     *  the reader's unpark-before-park edge still grants the park
+     *  permit (LockSupport semantics) and the park returns immediately —
+     *  and the reader's post-wake re-check trusts the ring as well,
+     *  because the pre-park clear can erase a writer's flag write (see
+     *  {@link #waitForData}). */
+    private volatile boolean ready;
 
     // Outbound queue — guarded by writeLock; head-ordered FIFO.
     private final Object writeLock = new Object();
@@ -78,7 +111,7 @@ public class PipelineByteTransport implements ByteTransport {
         if (!open.get()) return;
         int n = data == null ? 0 : data.remaining();
         add(data);
-        if (n > 0) available.release(1);
+        if (n > 0) wakeReader();
     }
 
     /**
@@ -289,42 +322,88 @@ public class PipelineByteTransport implements ByteTransport {
             // before seeing the -1).
             if (count == 0 && eof.get()) return fetched > 0 ? fetched : -1;
 
-            // Wait for more data
-            try {
-                if (!available.tryAcquire(1, remainingMs, TimeUnit.MILLISECONDS)) {
-                    return fetched > 0 ? fetched : -1;
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return fetched > 0 ? fetched : -1;
+            // Wait for more data (P0-3: flag + bounded park, no AQS)
+            if (!waitForData(remainingMs)) {
+                return fetched > 0 ? fetched : -1; // budget exhausted or interrupt
             }
 
-            // Data arrived — fetch it
+            // Data (or EOF state) landed — fetch it
             int n = fetch(buffer);
             fetched += n;
-            if (n == 0) continue; // semaphore false positive — retry
+            if (n == 0) continue; // false positive — re-check and retry
         }
 
         return fetched;
     }
 
     /**
-     * Latches end-of-data: the peer closed the connection cleanly, so no
-     * further inbound bytes will arrive. Bytes already in the inbound buffer
-     * stay deliverable; once drained, {@link #receiveWithTimeout} returns -1
-     * immediately instead of waiting out the timeout. Wakes a reader parked
-     * in the wait so it can finish promptly.
+     * The wait section of {@link #receiveWithTimeout}: parks until inbound
+     * data, EOF, or close lands, or the budget expires.
      *
-     * <p>Call this from the channel handler's disconnect/error path for
-     * protocols where a peer-initiated close is a normal exchange terminator
-     * (e.g. DNS-over-TCP: one request/response per connection, server closes
-     * after the response). For protocols where a mid-stream close is a defect,
-     * keep calling {@link #close()} — which also latches EOF, so a reader
-     * blocked on a dead transport fails fast on the next call instead of
-     * burning its deadline.
+     * <p>SPSC discipline: the single writer (selector thread:
+     * {@link #onRead}/{@link #markEof}/{@link #close()}) releases the reader
+     * through {@link #wakeReader()}; the single reader (this protocol thread)
+     * publishes itself in {@link #readerThread} and is the only thread ever
+     * parked under {@link #readWake}. The wake is <b>unconditional</b> — a
+     * false→true guard on the writer races with the reader's pre-park clear
+     * and can drop the last wake of a cycle; the consumer-side batching
+     * instead comes from draining the whole ring per wake (the extra wakes
+     * in a burst grant the same single park permit and are no-ops). The
+     * post-wake re-check trusts the ring, not the flag alone: the reader's
+     * pre-park clear can erase a writer's flag write (append → flag →
+     * unpark vs clear → park interleaving) before the writer's unpark lands
+     * — the data is in the ring either way, and a stale {@code readerThread}
+     * (a replaced reader) costs at most one park slice.
      *
-     * @since 0.3.0
+     * <p>Parks in bounded slices so an INTERRUPTED reader exits within one
+     * slice instead of the full budget (the old
+     * {@code Semaphore.tryAcquire} returned on interrupt; {@code LockSupport}
+     * park does not, so the flag is checked slice by slice).
+     *
+     * @param timeoutMs budget for the wait (the caller's remaining deadline)
+     * @return true once the caller should fetch or re-check its exit
+     *         conditions; false when the budget expired or the thread was
+     *         interrupted (interrupt flag preserved — the old contract)
      */
+    protected boolean waitForData(long timeoutMs) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        readerThread = Thread.currentThread(); // publish before the first park
+        while (true) {
+            if (!open.get() || eof.get()) return true;
+            long remainingNs = deadline - System.nanoTime();
+            if (remainingNs <= 0) return false;
+            ready = false; // pre-park clear — the writer's wake of this cycle
+                           // lands the permit either before the park (returns
+                           // immediately) or after (wakes it): no lost wake
+            LockSupport.parkNanos(readWake,
+                    Math.min(remainingNs, PARK_SLICE_NS));
+            if (Thread.currentThread().isInterrupted()) {
+                Thread.currentThread().interrupt(); // preserve (contract)
+                return false;
+            }
+            if (ready || count > 0 || !open.get() || eof.get()) return true;
+            // otherwise: spurious or budget-expired wake — re-check, re-park
+        }
+    }
+
+    /**
+     * Inbound handoff wake: set the flag and release the reader's park
+     * permit. Called from the single-writer paths (selector thread:
+     * {@link #onRead}) and the EOF/close latches; the TLS subclass calls it
+     * on the handshake flip (a false positive the reader's loop handles —
+     * it re-checks and returns promptly).
+     *
+     * <p>Protected so the TLS/MQTT subclasses and the handoff benchmarks
+     * drive the exact production wait section.
+     */
+    protected void wakeReader() {
+        ready = true;
+        var reader = readerThread;
+        if (reader != null) {
+            LockSupport.unpark(reader);
+        }
+    }
+
     /**
      * Blocks until every queued byte has been handed to the socket (the
      * outbound queue fully drained by {@link #onWrite}), or the timeout
@@ -374,11 +453,28 @@ public class PipelineByteTransport implements ByteTransport {
         }
     }
 
+    /**
+     * Latches end-of-data: the peer closed the connection cleanly, so no
+     * further inbound bytes will arrive. Bytes already in the inbound buffer
+     * stay deliverable; once drained, {@link #receiveWithTimeout} returns -1
+     * immediately instead of waiting out the timeout. Wakes a reader parked
+     * in the wait section so it can finish promptly.
+     *
+     * <p>Call this from the channel handler's disconnect/error path for
+     * protocols where a peer-initiated close is a normal exchange terminator
+     * (e.g. DNS-over-TCP: one request/response per connection, server closes
+     * after the response). For protocols where a mid-stream close is a defect,
+     * keep calling {@link #close()} — which also latches EOF, so a reader
+     * blocked on a dead transport fails fast on the next call instead of
+     * burning its deadline.
+     *
+     * @since 0.3.0
+     */
     public void markEof() {
         if (eof.compareAndSet(false, true)) {
-            // Wake a reader parked in tryAcquire: it fetches 0 (false positive),
-            // loops, and returns -1 at the eof check above.
-            available.release(1);
+            // Wake a reader parked in waitForData: it re-checks and returns
+            // -1 at the eof check in receiveWithTimeout.
+            wakeReader();
         }
     }
 
@@ -391,7 +487,7 @@ public class PipelineByteTransport implements ByteTransport {
     public void close() {
         if (!open.compareAndSet(true, false)) return;
         eof.set(true);
-        available.release(1); // wake a reader parked in tryAcquire
+        wakeReader(); // wake a reader parked in waitForData
         synchronized (writeLock) {
             outboundQueue.clear();
         }

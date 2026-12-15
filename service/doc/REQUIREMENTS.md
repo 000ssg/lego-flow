@@ -11,6 +11,7 @@
 | ServiceGroup | Multi-selector I/O event loop, ServiceGroupStatistics, deferred channel registration | ~228 |
 | ServiceGroup Test Fixes + UPnP Integration | UDP dispatch fix, ChannelPipeline.fireDatagram(), SsdpService ServiceGroup integration | 230 |
 | No-Timeout Select Poll Mode (opt_2 P0-2) | unbounded select() + 1 s backstop scheduler as the data-selection default, registration-site wakeups, per-group timeout ladder | 457 |
+| SPSC Inbound Handoff (opt_2 P0-3) | volatile ready flag + LockSupport park replaces the AQS Semaphore on the ring handoff; wakeReader/waitForData for the TLS + MQTT subclasses | 464 |
 
 ---
 
@@ -335,3 +336,57 @@ explicit `wakeup()`.
   10-worker regime): 2927 tests, 0 failures. This regime exposed a
   pre-existing 5 s flush-before-close budget in the dns one-shot TCP path
   (WIP O2-8), re-scaled to the 30 s D-38 policy in `network/dns`.
+
+---
+
+## Commit: SPSC Inbound Handoff (2026-12-15, opt_2 P0-3)
+
+### Context
+The inbound ring handoff (selector thread → protocol thread) signaled with an
+AQS `Semaphore` — a park/unpair plus permit bookkeeping on every wait round,
+and a Park Node allocation on every real park. The ring already runs a strict
+one-writer/one-reader discipline (documented on the class), so the doc's P0-3
+prescription applies: replace the Semaphore with a volatile ready flag +
+`LockSupport` park (no AQS state machine), keep the `synchronized` data
+section as the SPSC guard (grow/compact is the rare fallback), and batch the
+wake to once per select cycle.
+
+### Change
+- **`PipelineByteTransport`:** the `available` Semaphore is replaced by a
+  volatile `ready` flag + `LockSupport` park of the reader on a per-instance
+  blocker (WIP O2-9 for the four implementation realities: `LockSupport`
+  has no unpark-by-blocker, so the reader publishes its own thread — stable
+  per connection; the wake is UNCONDITIONAL because a transition guard races
+  with the reader's pre-park clear — batching is realized consumer-side by
+  draining the whole ring per wake; the post-wake re-check trusts the ring
+  as well because the pre-park clear can erase a writer's flag write; the
+  park runs in 10 ms slices to preserve the old `tryAcquire` interrupt
+  responsiveness, flag preserved). New `waitForData(timeoutMs)` (the wait
+  section of `receiveWithTimeout`) and `wakeReader()` (the writer's release);
+  `onRead`/`markEof`/`close` call `wakeReader()`. The `synchronized`
+  `add`/`fetch` data section is unchanged.
+- **`SslPipelineByteTransport`:** the onRead delivery and the handshake flip
+  call `wakeReader()` (the false-positive semantics of the flip are
+  preserved — the parent's loop re-checks and returns promptly).
+- **`MqttPipelineTransport`:** the one-shot receive drives `waitForData()`
+  (same wake → fetch shape as the old single `tryAcquire`; the 0-fetch-on-EOF
+  outcome is preserved).
+- **`PipelineByteTransportSpscHandoffTest`** (7 tests): 100k lockstep
+  iterations with per-byte order verification, a 64 KB burst through the
+  grow/compact path, paced fires while the reader is parked, markEof/close
+  wakes of a parked reader, buffered-then-EOF, interrupt-exits-fast.
+
+### Verification
+- Full `:lego-flow-service` suite 464/0 — including the unchanged
+  `PipelineTransportTest` and `PipelineByteTransportShortReadTest` contract
+  suites (8/8 each).
+- `MqttPipelineTransport` user verified: `:lego-flow-mqtt` suite 363/0.
+- JMH (WIP B-1, post-phase): `inboundHandoff` 149,041 → 146,554 ops/s per
+  thread (Δ ≈ 0, error bands overlap — the same-code rows ran ≈10 % faster
+  this day) but **32.0 → 16.0 B/op (−50 % allocation)**.
+- A/B (WIP B-2, Phase 2 rows): ssh service 419.51 → 900.34 exchanges/s,
+  p50 0.74 → 0.32 ms, p99 19.99 → 9.36 ms — this machine's ledger criterion
+  (service p50 ≤ socket p50 + 10 % ≈ 0.42 ms) met; the residual service-
+  versus-socket gap is P0-1's outbound task hop.
+
+See doc/plans/opt_2/WIP.md (Phase 2, O2-9).

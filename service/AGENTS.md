@@ -49,7 +49,13 @@ Protocol cores plug into the service layer through `ByteTransport`:
 
 - `PipelineByteTransport` — the production TCP transport. Owns no sockets; the
   `SelectableChannelManager` selector drives the `DataChannel`. Inbound: ring
-  buffer (one writer via `onRead`, one reader via `receiveWithTimeout`).
+  buffer (one writer via `onRead`, one reader via `receiveWithTimeout`)
+  signaled by a volatile `ready` flag + `LockSupport` park of the reader
+  (SPSC handoff, opt_2 P0-3 — no AQS: unconditional writer wake, consumer-
+  side batching by draining the whole ring per wake, 10 ms park slices so
+  an interrupted reader exits with the flag preserved; `waitForData`/
+  `wakeReader` are the production wait/wake sections the TLS + MQTT
+  subclasses drive).
   Outbound: `send()` enqueues + re-arms `OP_WRITE`; the drain happens in
   `onWrite` — **asynchronously**. A one-shot connection that closes right
   after its final message must call `flush(timeout)` (blocks until the
@@ -150,7 +156,7 @@ pipelines (FTP and other dual-channel protocols): control-side handlers
 are bound to their channel(s) — the
 pipeline fires every event at every handler.
 
-**Channel-package contract suites** (D-41 heavy tier, 61 tests):
+**Channel-package contract suites** (D-41 heavy tier, 68 tests):
 `BufferPoolTest` (14 — sizing, reuse, the 100-buffer cap, metrics, a
 virtual-thread concurrency smoke), `InMemoryByteHeadBufferTest` (11),
 `PipelineTransportTest` (10 — over a queue-backed `FakeChannel` with no
@@ -164,11 +170,16 @@ surfaces from `onRead`/`send`), `TcpServerTest` (6), `TcpClientTest` (3),
 `TransportStreamAdapterTest` (5), `WireCaptureInterceptorTest` (4),
 `InMemoryTransportPairTest` (3 — the generic `InMemoryTransport` pair;
 deterministic two-direction tests use `TcpSemantics.NONE`, the
-data-then-EOF order is pinned on DEFAULT-async).
+data-then-EOF order is pinned on DEFAULT-async),
+`PipelineByteTransportSpscHandoffTest` (7 — the P0-3 handoff: 100k
+lockstep iterations with per-byte order verification, a burst through
+the ring's grow/compact path, paced fires while the reader is parked,
+markEof/close/interrupt wakes of a parked reader — the lost-wake window
+of the flag/park shape is the regression risk it pins).
 
 ## Testing
 
-- **457 tests passing** (53 files)
+- **464 tests passing** (54 files)
 
 ## Dependencies
 - blocks (core DP/DF framework)

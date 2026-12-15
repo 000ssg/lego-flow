@@ -6987,3 +6987,50 @@ client); re-scaled to the 30 s D-38 policy. Suites: service 457/0; the
 - `network/ftp/doc/REQUIREMENTS.md` — eval wiring + A/B re-run numbers.
 - `doc/plans/opt_2/WIP.md` — the effort's single source of truth: B-1/B-2
   ledgers, decisions O2-6/O2-7/O2-8, Phase 1 log.
+
+---
+
+## 2026-12-15: service/mqtt — opt_2 P0-3: wait-free SPSC inbound handoff (flag + LockSupport park replaces the AQS Semaphore)
+
+### Summary
+
+Phase 2 of the opt_2 effort (doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of
+attack): the inbound ring handoff of `PipelineByteTransport` — the selector
+thread to the protocol thread — signaled with an AQS `Semaphore` (a
+park/unpair plus permit bookkeeping on every wait round, a Park Node
+allocation on every real park) although the ring already runs a strict
+one-writer/one-reader discipline. Replaced with the doc's P0-3 shape: a
+volatile `ready` flag + `LockSupport` park of the reader (opt_2 WIP O2-9
+for the four implementation realities: `LockSupport` has no
+unpark-by-blocker so the reader publishes its own thread; the wake is
+unconditional because a transition guard races the reader's pre-park clear,
+with the doc's "one release per select cycle" batching realized
+consumer-side by draining the whole ring per wake; the post-wake re-check
+trusts the ring because the pre-park clear can erase a writer's flag write;
+10 ms park slices preserve the old interrupt responsiveness, flag
+preserved). The `synchronized` `add`/`fetch` data section is unchanged (the
+monitor is the SPSC guard; grow/compact is the rare fallback). New
+`waitForData`/`wakeReader` sections; `SslPipelineByteTransport` and
+`MqttPipelineTransport` (the only subclass outside the service module that
+drove the Semaphore directly) adapt to them. Measured: JMH `inboundHandoff`
+149,041 → 146,554 ops/s per thread (Δ ≈ 0, error bands overlap; same-code
+rows ran ≈10 % faster the same day) but **32.0 → 16.0 B/op (−50 %
+allocation)**; ssh service-branch A/B 419.51 → 900.34 exchanges/s, p50
+0.74 → 0.32 ms, p99 19.99 → 9.36 ms — this machine's ledger criterion
+(service p50 ≤ socket p50 + 10 % ≈ 0.42 ms) met; the residual 1.5×
+service-vs-socket gap is P0-1's outbound task hop (next phase). New
+`PipelineByteTransportSpscHandoffTest` (7: 100k lockstep iterations with
+per-byte order verification, burst through the grow/compact path,
+EOF/close/interrupt wakes of a parked reader). Suites: service 464/0
+(including the unchanged `PipelineTransportTest` +
+`PipelineByteTransportShortReadTest` contracts); mqtt 363/0.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the O2-9 design realities,
+  the subclass adaptations, verification.
+- `service/doc/ARCHITECTURE.md` — "Inbound Handoff (SPSC)" section (current
+  state).
+- `messaging/mqtt/doc/REQUIREMENTS.md` — the one-shot receive adaptation.
+- `doc/plans/opt_2/WIP.md` — B-1/B-2 ledgers (post-phase cells), decision
+  O2-9, Phase 2 log.

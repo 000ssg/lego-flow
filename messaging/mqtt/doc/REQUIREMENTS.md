@@ -140,6 +140,30 @@ See WIP.md D-33.
 
 ---
 
+## 2026-12-15: opt_2 P0-3 — SPSC handoff wake in the one-shot receive
+
+### Context
+The service module's `PipelineByteTransport` replaced its inbound AQS
+`Semaphore` with a volatile flag + `LockSupport` park SPSC signaling
+(opt_2 P0-3). `MqttPipelineTransport` drove the old Semaphore directly in
+its one-shot `receiveWithTimeout` — the only pipeline-transport subclass
+outside the service module that did.
+
+### Change
+- **`MqttPipelineTransport`** — the one-shot wait now drives the
+  parent's `waitForData(unit.toMillis(timeout))` (the production wait
+  section) instead of `available.tryAcquire`; the wake → fetch shape,
+  the 0-fetch-on-EOF outcome, and the interrupt-preserving exit are
+  all preserved (the parent's wait checks the ring, the EOF latch, the
+  open flag, and the interrupt flag per park slice).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — 363 tests, 0 failures (post-change).
+
+See doc/plans/opt_2/WIP.md (Phase 2, O2-9).
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
