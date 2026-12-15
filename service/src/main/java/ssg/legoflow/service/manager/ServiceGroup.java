@@ -376,6 +376,16 @@ public class ServiceGroup implements AutoCloseable {
             } catch (ClosedSelectorException e) {
                 LOG.debug("Selector closed in group '{}', index {}", name, selectorIndex);
                 break;
+            } catch (RuntimeException e) {
+                // D-47 (same guard as SelectableChannelManager): a
+                // non-IOException escaping dispatchKey (handler bug, null
+                // attachment, ...) must not kill the loop — an uncaught
+                // exception in the selector-loop virtual thread dies
+                // SILENTLY and takes every channel of this selector with
+                // it. Required now that the write drain runs inline on
+                // the loop thread (P0-1).
+                LOG.error("Error in selector loop for group '{}', index {} — continuing",
+                        name, selectorIndex, e);
             } catch (IOException e) {
                 if (running.get()) {
                     LOG.error("Error in selector loop for group '{}', index {}", name, selectorIndex, e);
@@ -419,12 +429,19 @@ public class ServiceGroup implements AutoCloseable {
             }
         }
         if (key.isWritable()) {
+            // P0-1: drain INLINE on the selector thread (see
+            // SelectableChannelManager.dispatchKey for the rationale) —
+            // this path also drops the second hop that
+            // ProcessingThread.processWritable() added via its own
+            // PROCESSING_POOL.
             long started = System.nanoTime();
-            var processingThread = new ProcessingThread(channel, pipeline, bufferSize);
-            processingPool.submit(() -> {
-                processingThread.processWritable();
-                statistics.addKeyProcessed(ServiceGroupStatistics.WRITE, System.nanoTime() - started);
-            });
+            try {
+                pipeline.fireWrite(channel);
+            } catch (Exception e) {
+                LOG.error("Error processing write in group '{}'", name, e);
+                pipeline.fireError(channel, e);
+            }
+            statistics.addKeyProcessed(ServiceGroupStatistics.WRITE, System.nanoTime() - started);
         }
         if (key.isAcceptable()) {
             long started = System.nanoTime();

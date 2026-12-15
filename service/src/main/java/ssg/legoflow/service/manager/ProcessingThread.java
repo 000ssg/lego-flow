@@ -89,6 +89,14 @@ public class ProcessingThread {
         });
     }
 
+    /**
+     * Fires the write event through the pipeline — the legacy POOL-HOP
+     * shape (opt_2 P0-1 moved the production write dispatch inline onto
+     * the selector thread in both managers; the drain is a non-blocking
+     * write loop, so the hop only added ~6.8 µs/op of task-handoff).
+     * Retained for direct use and pinned by {@code ProcessingThreadTest};
+     * the managers no longer call it.
+     */
     public void processWritable() {
         PROCESSING_POOL.submit(() -> {
             try {

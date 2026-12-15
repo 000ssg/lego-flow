@@ -7052,3 +7052,16 @@ The opt_2 Phase 3 full-suite regression caught a first-read-before-`onConnect` r
 - `messaging/mqtt/doc/REQUIREMENTS.md` — `MqttBrokerChannelHandler` transport factory (TLS init wrapped for the `computeIfAbsent` mapping function).
 - `service/doc/ARCHITECTURE.md` — "Accept Path Contract (D-16)" section (current state).
 - `doc/plans/opt_2/WIP.md` — O2-11 (diagnosis + fix list + regression test).
+
+---
+
+## 2026-12-15: service — opt_2 Phase 3 (P0-1): inline outbound drain on the selector thread
+
+### Summary
+The outbound write path was the last task hop left in the channel managers: a writable key submitted a `ProcessingThread` task to the processing pool and the drain ran there — a VT task handoff measured at ~6.76 µs/op in JMH (`TransportHandoffBenchmark.drainViaPool`), while the TCP read path already ran inline on the selector thread (`ServiceGroup` even carried a double hop: `processingPool` → `ProcessingThread.processWritable` → static pool). P0-1: the drain runs INLINE on the selector thread in both managers, symmetric with `fireRead` — `SelectableChannelManager.dispatchKey` OP_WRITE goes from pool submission to inline `pipeline.fireWrite` under try/catch (log + `fireError`, containment identical to the removed pool task); `ServiceGroup` removes both hops and gains the D-47 `RuntimeException` guard in `selectorLoop` (the drain now runs in-loop). Coalescing falls out (one key per select iteration; a drain that empties the queue disarms `OP_WRITE` via `registerOps`, so a duplicate writable event cannot re-run a drain in flight); the D-4 FIFO head-requeue invariant is preserved; the onWrite audit (~35 module handlers, all thin drain delegates or no-ops) ruled out starvation risk, so no pool opt-out was built. JMH same-day re-measurement (identical to the baseline rows → no machine drift): `drainInline` 0.191 µs/op, 4,384 B/op (now the production shape) vs `drainViaPool` 6.955 µs/op, 4,824 B/op (off-path) — **6.76 µs/op removed from the common write path** (36× the inline cost). The A/B signature is below the ping-pong workloads' resolution (ledger measure = same-phase Δ vs Phase 2: redis client 0.35×→0.78×, smtp client 0.56×→0.76×, ssh 0.87×→0.88× unchanged — the residual 1.5× p50 gap is JMH-attributed, ~2 % of the ssh p50; the unchanged socket branch moved 2.9–5.7× on machine-state variance). Suites: service 464/0, ssh 940/0, full suite 5 m 51 s with 0 failing tasks.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: design, the D-47 guard, coalescing, measurements.
+- `service/doc/ARCHITECTURE.md` — "Outbound Dispatch (inline drain)" section (current state).
+- `doc/plans/opt_2/WIP.md` — B-1 drain rows, B-2 Phase 3 rows, decision O2-10, Phase 3 log.

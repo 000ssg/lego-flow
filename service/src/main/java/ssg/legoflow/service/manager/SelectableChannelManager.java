@@ -599,13 +599,25 @@ public class SelectableChannelManager extends AbstractServicesManager {
 
             // OP_WRITE: first retry flushing any TCP remainder the protocol may have consumed since
             // the last attempt (the protocol drains its ring buffer while producing writes),
-            // then fire the write async — the handler drains its outbound queue in order.
+            // then drain the outbound queue INLINE on the selector thread (opt_2 P0-1): the
+            // drain is a non-blocking channel.write loop bounded by socket readiness — the
+            // same discipline the inline fireRead above runs — so the processingPool hop
+            // (measured ~6.8 µs/op task-handoff, JMH drainViaPool) is gone. Coalescing falls
+            // out: a key is dispatched once per select iteration, and a drain that empties
+            // the queue disarms OP_WRITE via the transport's registerOps, so a channel
+            // drains at most once per cycle. Error containment matches the old pool task
+            // (log + fireError, no loop kill).
             if (key.isWritable()) {
                 if (channel instanceof TcpDataChannel && reg.tcpBufHasData) {
                     pipeline.fireRead(channel, reg.tcpBuf); // retry flush; no new TCP read — not readable
                     reg.tcpBufHasData = reg.tcpBuf.hasRemaining();
                 }
-                processingPool.submit(() -> pipeline.fireWrite(channel));
+                try {
+                    pipeline.fireWrite(channel);
+                } catch (Exception e) {
+                    LOG.error("Error processing write on {}", channel, e);
+                    pipeline.fireError(channel, e);
+                }
             }
         } catch (CancelledKeyException e) {
             // Key was cancelled between selection and this code running — ignore.

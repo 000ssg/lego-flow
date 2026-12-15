@@ -390,3 +390,67 @@ wake to once per select cycle.
   versus-socket gap is P0-1's outbound task hop.
 
 See doc/plans/opt_2/WIP.md (Phase 2, O2-9).
+
+---
+
+## Commit: Outbound Inline Drain (2026-12-15, opt_2 P0-1)
+
+### Context
+The outbound write path was the last task hop left in the managers: a
+writable key submitted a `ProcessingThread` task to the processing pool and
+the drain ran there — a VT task handoff measured at ~6.76 µs/op in JMH
+(`TransportHandoffBenchmark.drainViaPool`), while the TCP read path already
+ran inline on the selector thread. `ServiceGroup` carried a DOUBLE hop
+(`processingPool` → `ProcessingThread.processWritable` → static
+`PROCESSING_POOL`). The doc's P0-1: run the drain inline on the selector
+thread, symmetric with `fireRead`.
+
+### Change
+- **`SelectableChannelManager.dispatchKey`:** the OP_WRITE branch replaces
+  `processingPool.submit(...)` with an inline `pipeline.fireWrite(channel)`
+  under try/catch (handler exception → LOG.error + `pipeline.fireError` —
+  error containment identical to the removed pool task). The TCP buffer-feed
+  remainder flag is unchanged.
+- **`ServiceGroup`:** both hops removed — the writable branch fires
+  `fireWrite` inline on the loop thread, with per-event timing into
+  `ServiceGroupStatistics`. `selectorLoop` gained the D-47 `RuntimeException`
+  guard (previously only ClosedSelector/CancelledKey/IOException were
+  caught) — with the drain running in-loop, a handler RuntimeException must
+  not kill the loop.
+- **Coalescing falls out:** a key dispatches once per select iteration and a
+  drain that empties the queue disarms `OP_WRITE` via `registerOps` — a
+  duplicate writable event cannot re-run a drain that is in flight. The D-4
+  FIFO write-ordering invariant is preserved (the drain still runs under the
+  transport's lock and re-inserts a partially written buffer at the HEAD of
+  the queue).
+- **No pool opt-out built:** the onWrite audit covered ~35 module handlers —
+  all thin channel→transport drain delegates or no-ops (nothing blocks), so
+  the inline drain cannot starve the selector.
+- **`ProcessingThread.processWritable`** retained for direct use (pinned by
+  `ProcessingThreadTest`), documented as the legacy pool-hop shape; the
+  managers no longer call it.
+
+### Verification
+- JMH drain pair same-day re-measurement (identical to the baseline rows →
+  no machine drift on this pair): `drainInline` 0.191 ±0.018 µs/op, 4,384
+  B/op (now the production shape); `drainViaPool` 6.955 ±0.104 µs/op, 4,824
+  B/op (legacy shape, no longer on the path) — **6.76 µs/op removed from
+  the common write path** (36× the inline cost).
+- A/B re-runs (5 runs + warmup; the same-phase Δ versus the Phase 2 run is
+  the ledger measure — the hop is below the ping-pong workloads' A/B
+  resolution): redis client 16,201.28 ex/s / p50 0.06 ms / p99 0.15 ms (Δ
+  0.78×/1.5×/1.5×; Phase 2: 0.35×/2.5×/5.0×), redis server 21,876.25 / 0.04 /
+  0.10 (0.78×/1.3×/1.4×); smtp client 5,843.80 / 0.17 / 0.24
+  (0.74×/1.4×/1.0×), smtp server 6,778.45 / 0.15 / 0.19 (0.76×/1.4×/1.2×);
+  ssh 829.29 / 0.33 / 10.49 (0.88×/1.5×/1.06× — the residual 1.5× p50 gap
+  unchanged: the ~6.8 µs hop is ~2 % of the ssh p50, JMH-attributed, not
+  A/B-visible). The unchanged socket branch moved 2.9–5.7× on machine-state
+  variance this day — the same-phase Δ is the comparable measure.
+- `:lego-flow-service` suite 464/0; `:lego-flow-ssh` 940/0 (server-branch
+  E2E — the D-4 flake surface).
+- Full-suite regression `./gradlew test --rerun --no-build-cache` 5 m 51 s —
+  0 failing tasks (the earlier Phase-3 run of the same shape caught the
+  D-16 first-read-before-`onConnect` race, fixed separately in 6
+  service-branch handlers — WIP O2-11; the final run is clean).
+
+See doc/plans/opt_2/WIP.md (Phase 3, O2-10/O2-11, B-1/B-2 Phase 3 rows).
