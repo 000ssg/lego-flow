@@ -155,3 +155,18 @@ suite kept flaking the per-platform full-graph `--parallel` runs.
   OpenSSH interop, no local sshd)
 
 See WIP.md D-33.
+
+---
+
+## 2026-12-15: D-16 accept-path race — idempotent per-channel transport creation (opt_2 WIP O2-11)
+
+### Background
+The manager's accept path is not ordered with the first read (enforce_dpdf WIP D-16): the accepted channel is registered and the selector woken **before** `fireConnect` runs, so a fast client's first bytes can be dispatched as `onRead` before `onConnect` creates the per-channel transport. The dns one-shot TC→TCP path hit exactly this in the opt_2 Phase 3 full-suite regression (opt_2 WIP O2-11) and dropped the bytes on the null map lookup; `SshServerServiceHandler` carried the same `get()` + drop shape.
+
+### Changes
+- **`SshServerServiceHandler`** — the per-channel `PipelineByteTransport` is created through `transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new)` from **both** `onConnect` and `onRead`: whichever event wins the race, the transport exists exactly once and the early read is buffered, not dropped.
+
+### Verification
+- `./gradlew :lego-flow-ssh:test --rerun` — 940 tests, 0 failures (33 skips = OpenSSH interop, no local sshd). D-16 battery: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363 — 0 failures.
+
+See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".

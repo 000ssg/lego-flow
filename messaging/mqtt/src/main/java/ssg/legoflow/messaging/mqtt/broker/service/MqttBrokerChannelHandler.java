@@ -19,7 +19,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Pattern mirrors {@code AmqpContainerChannelHandler}: one transport
  * per DataChannel, mapped via {@link ConcurrentHashMap}. If TLS is configured,
- * wraps the pipeline transport with {@link MqttTlsTransport} before handing to broker.</p>
+ * wraps the pipeline transport with {@link MqttTlsTransport} before handing to broker.
+ * The transport pair is created idempotently ({@code computeIfAbsent}) from
+ * BOTH {@code onConnect} and the first {@code onRead} — the manager's accept
+ * path is not ordered with the first read (WIP.md D-16), so the client's
+ * first bytes must be buffered, not dropped.</p>
  */
 public final class MqttBrokerChannelHandler implements ChannelHandler {
 
@@ -38,31 +42,49 @@ public final class MqttBrokerChannelHandler implements ChannelHandler {
     /** Returns the service this handler belongs to. */
     public MqttBrokerService getService() { return service; }
 
+    /**
+     * Creates the per-channel transport pair (inner pipeline, outer
+     * TLS-wrapped if configured) and registers the pipeline in
+     * {@link #pipelineByChannel}. D-16: the first read can dispatch ahead
+     * of {@code onConnect} (the accept path wakes the selector before
+     * {@code fireConnect}), so this runs as a {@code computeIfAbsent}
+     * mapping function from BOTH {@code onConnect} and the first
+     * {@code onRead} — whichever event wins, the pair exists exactly once.
+     * A TLS misconfiguration throws before anything is registered.
+     */
+    private MqttTransport newTransport(DataChannel channel) {
+        var pipeline = new MqttPipelineTransport(channel);
+        MqttTransport transport = pipeline;
+        if (service.getConfig() != null && service.getConfig().tlsConfig() != null) {
+            try {
+                var sslContext = service.getConfig().tlsConfig().createSslContext();
+                var engine = service.getConfig().tlsConfig().createServerEngine(sslContext);
+                transport = new MqttTlsTransport(pipeline, engine);
+            } catch (Exception e) {
+                // computeIfAbsent mapping functions may not throw checked
+                // exceptions — rethrow unchecked so the caller handles it
+                // exactly as onConnect did before D-16 (log + close).
+                throw new IllegalStateException(
+                        "TLS initialization failed for " + channel, e);
+            }
+        }
+        pipelineByChannel.put(channel, pipeline);
+        return transport;
+    }
+
     @Override
     public void onConnect(DataChannel channel) {
         LOG.debug("Client channel accepted by broker");
         if (channel instanceof TcpDataChannel) {
-            var pipeline = new MqttPipelineTransport(channel);
-            MqttTransport transport = pipeline;
-
-            // Wrap with TLS if configured
-            MqttBroker broker = service.getBroker();
-            if (broker != null && service.getConfig() != null && service.getConfig().tlsConfig() != null) {
-                try {
-                    var sslContext = service.getConfig().tlsConfig().createSslContext();
-                    var engine = service.getConfig().tlsConfig().createServerEngine(sslContext);
-                    transport = new MqttTlsTransport(pipeline, engine);
-                } catch (Exception e) {
-                    LOG.error("Failed to initialize TLS for connection", e);
-                    transport.close();
-                    try { channel.close(); } catch (Exception ignored) {}
-                    return;
-                }
+            MqttTransport transport;
+            try {
+                transport = transportByChannel.computeIfAbsent(channel, this::newTransport);
+            } catch (Exception e) {
+                LOG.error("Failed to initialize TLS for connection", e);
+                try { channel.close(); } catch (Exception ignored) {}
+                return;
             }
-
-            // Store both: outer transport for reads (TLS unwraps), pipeline for writes
-            transportByChannel.put(channel, transport);
-            pipelineByChannel.put(channel, pipeline);
+            MqttBroker broker = service.getBroker();
             try {
                 if (broker != null) {
                     broker.handleConnection(transport);
@@ -85,15 +107,23 @@ public final class MqttBrokerChannelHandler implements ChannelHandler {
 
     @Override
     public void onRead(DataChannel channel, ByteBuffer data) {
-        var transport = transportByChannel.get(channel);
+        if (data == null || !data.hasRemaining()) return;
+        MqttTransport transport;
+        try {
+            transport = transportByChannel.computeIfAbsent(channel, this::newTransport);
+        } catch (Exception e) {
+            // D-16: first read won the race and exposed a broken TLS
+            // configuration — same handling as onConnect.
+            LOG.error("Failed to initialize TLS for connection", e);
+            try { channel.close(); } catch (Exception ignored) {}
+            return;
+        }
         if (transport instanceof MqttTlsTransport tls) {
             // TLS transport handles handshake + unwrap
             tls.onRead(channel, data);
         } else if (transport instanceof MqttPipelineTransport pt) {
             // Plain pipeline transport
             pt.onRead(channel, data);
-        } else {
-            LOG.debug("No transport mapped for channel in onRead");
         }
     }
 

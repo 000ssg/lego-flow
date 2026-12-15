@@ -7034,3 +7034,21 @@ EOF/close/interrupt wakes of a parked reader). Suites: service 464/0
 - `messaging/mqtt/doc/REQUIREMENTS.md` — the one-shot receive adaptation.
 - `doc/plans/opt_2/WIP.md` — B-1/B-2 ledgers (post-phase cells), decision
   O2-9, Phase 2 log.
+
+---
+
+## 2026-12-15: fix — D-16 accept-path race: the first read can dispatch before `onConnect` (opt_2 WIP O2-11)
+
+### Summary
+The opt_2 Phase 3 full-suite regression caught a first-read-before-`onConnect` race in the dns one-shot TC→TCP path (enforce_dpdf WIP D-16): the manager's accept path registers the accepted channel and wakes the selector BEFORE `fireConnect`, so a fast client's query could be read and dispatched as `onRead` before the handler created the per-connection transport — and six service-branch handlers (dns, ssh, amqp, kafka, stomp, mqtt) dropped those bytes on a null map lookup (the dns exchange then died on its 30 s read budget: bare client EOF, ~1 % per exchange). Bisection exonerated the Phase 3 code; the P0-2 registration-site wakeup widened a pre-existing window to a systematic interleave. Fix per the D-16 prescription: handlers create per-client state through the channel-keyed map's `computeIfAbsent` from BOTH `onConnect` and the first `onRead` (early reads buffered, never dropped); the manager keeps the order (the handler's first `send()` needs the key registered to arm `OP_WRITE`). New regression `DnsOneShotTcpConnectRaceTest` (3000 one-shot TCP exchanges; pre-fix failed within ~100). Suites green: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363, 0 failures; full-suite `./gradlew test --rerun --no-build-cache` 5 m 51 s, 0 failures.
+
+### REFERENCES
+
+- `network/dns/doc/REQUIREMENTS.md` — full entry: diagnosis (O2-11), fix, regression test.
+- `network/ssh/doc/REQUIREMENTS.md` — `SshServerServiceHandler` idempotent transport.
+- `messaging/amqp/doc/REQUIREMENTS.md` — `AmqpContainerChannelHandler` idempotent transport.
+- `messaging/kafka/doc/REQUIREMENTS.md` — `KafkaBrokerChannelHandler` idempotent transport.
+- `messaging/stomp/doc/REQUIREMENTS.md` — `StompServerChannelHandler` idempotent transport.
+- `messaging/mqtt/doc/REQUIREMENTS.md` — `MqttBrokerChannelHandler` transport factory (TLS init wrapped for the `computeIfAbsent` mapping function).
+- `service/doc/ARCHITECTURE.md` — "Accept Path Contract (D-16)" section (current state).
+- `doc/plans/opt_2/WIP.md` — O2-11 (diagnosis + fix list + regression test).

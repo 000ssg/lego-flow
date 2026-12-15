@@ -226,6 +226,22 @@ See doc/plans/opt_2/WIP.md (Phase 1, O2-6/O2-7/O2-8).
 
 ---
 
+## 2026-12-15: D-16 accept-path race in the one-shot TC→TCP path — idempotent per-connection transport (opt_2 WIP O2-11)
+
+### Background
+The full-suite regression verifying opt_2 Phase 3 (P0-1) failed the dns service-branch one-shot TC→TCP exchange at ~1 % per exchange: the server's 30 s read budget expired and the client saw a bare EOF ("Connection closed before message length"). Per-event tracing (opt_2 WIP O2-11) showed the cause is the manager's accept path, which is not ordered with the first read (enforce_dpdf WIP D-16): `handleAccept` registers the accepted channel and wakes the selector **before** `fireConnect` runs, so a fast client's query can be read and dispatched as `onRead` before `onConnect` created the per-connection `PipelineByteTransport`. The pre-fix `onRead` did a map lookup and **dropped** the bytes on null — the exchange then died on its read budget. Bisection exonerated the Phase 3 code (P0-1/P0-2/P0-3); the registration-site wakeup of P0-2 widened a pre-existing window from a poll-boundary coincidence to a systematic interleave.
+
+### Changes
+- **`DnsServerServiceHandler`** — the per-channel `PipelineByteTransport` is now created through `transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new)` from **both** `onConnect` and `onRead`: whichever event wins the race, the transport exists exactly once, and a first read that wins is buffered into it, never dropped. The manager keeps the registration → wakeup → `fireConnect` order (D-16: the handler's first `send()` needs the key registered to arm `OP_WRITE`).
+
+### Verification
+- New `DnsOneShotTcpConnectRaceTest` — 3000 one-shot TC→TCP exchanges (60-record bulk answers, `NO_TIMEOUT_SELECT` managers): pre-fix it failed within the first ~100 exchanges; post-fix 3000/3000 green.
+- `./gradlew :lego-flow-dns:test --rerun` — 520 tests, 0 failures.
+
+See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)

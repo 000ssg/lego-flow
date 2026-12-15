@@ -29,7 +29,13 @@ import java.util.concurrent.TimeUnit;
  *       stream view. {@code onConnect} runs on the manager's connection
  *       pool (virtual thread), so the exchange's blocking read is
  *       near-zero-cost and mirrors the socket branch's per-connection
- *       virtual thread.</li>
+ *       virtual thread. The transport is created idempotently
+ *       ({@code computeIfAbsent}) from BOTH {@code onConnect} and the
+ *       first {@code onRead} — the manager's accept path is not ordered
+ *       with the first read (WIP.md D-16): the accept registers the
+ *       channel and wakes the selector BEFORE {@code fireConnect} runs,
+ *       so a fast client's query can be read (and must be buffered)
+ *       before {@code onConnect} has created the transport.</li>
  * </ul>
  *
  * @since 0.3.0
@@ -78,8 +84,10 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
         if (!(channel instanceof ssg.legoflow.service.channel.TcpDataChannel)) {
             return;
         }
-        var pipeline = new PipelineByteTransport(channel);
-        transportByChannel.put(channel, pipeline);
+        // D-16: the first read can dispatch ahead of onConnect (the accept
+        // path wakes the selector before fireConnect) — create the transport
+        // idempotently so whichever event wins, it exists exactly once.
+        var pipeline = transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new);
         try {
             var streams = new ByteTransportStreamAdapter(
                     pipeline, service.tcpReadTimeout().toMillis());
@@ -114,10 +122,13 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
 
     @Override
     public void onRead(DataChannel channel, ByteBuffer data) {
-        var transport = transportByChannel.get(channel);
-        if (transport != null && data != null && data.hasRemaining()) {
-            transport.onRead(channel, data);
-        }
+        if (data == null || !data.hasRemaining()) return;
+        // D-16: the first read can dispatch ahead of onConnect — the bytes
+        // must be BUFFERED, not dropped: create the transport idempotently
+        // (opt_2 Phase 3: a dropped first read lost the whole one-shot
+        // TCP exchange — "Stream read timed out" + bare client EOF).
+        transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new)
+                .onRead(channel, data);
     }
 
     @Override

@@ -33,8 +33,10 @@ public final class KafkaBrokerChannelHandler implements ChannelHandler {
     public void onConnect(DataChannel channel) {
         LOG.debug("Client channel accepted");
         if (channel instanceof TcpDataChannel) {
-            var transport = new PipelineKafkaTransport(channel);
-            transportByChannel.put(channel, transport);
+            // D-16: the first read can dispatch ahead of onConnect — create
+            // the transport idempotently so whichever event wins, it exists
+            // exactly once.
+            var transport = transportByChannel.computeIfAbsent(channel, PipelineKafkaTransport::new);
             try {
                 var broker = service.getBroker();
                 if (broker != null) {
@@ -56,10 +58,11 @@ public final class KafkaBrokerChannelHandler implements ChannelHandler {
 
     @Override
     public void onRead(DataChannel channel, ByteBuffer data) {
-        var transport = transportByChannel.get(channel);
-        if (transport != null) {
-            transport.onRead(channel, data);
-        }
+        if (data == null || !data.hasRemaining()) return;
+        // D-16: the first read can dispatch ahead of onConnect — the bytes
+        // must be BUFFERED, not dropped; create the transport idempotently.
+        transportByChannel.computeIfAbsent(channel, PipelineKafkaTransport::new)
+                .onRead(channel, data);
     }
 
     @Override

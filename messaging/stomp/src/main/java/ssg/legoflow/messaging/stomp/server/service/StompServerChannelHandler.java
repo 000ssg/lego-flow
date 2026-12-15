@@ -32,8 +32,10 @@ public final class StompServerChannelHandler implements ChannelHandler {
     public void onConnect(DataChannel channel) {
         LOG.debug("Client channel accepted by broker");
         if (channel instanceof TcpDataChannel) {
-            var transport = new PipelineTransport(channel);
-            transportByChannel.put(channel, transport);
+            // D-16: the first read can dispatch ahead of onConnect — create
+            // the transport idempotently so whichever event wins, it exists
+            // exactly once.
+            var transport = transportByChannel.computeIfAbsent(channel, PipelineTransport::new);
             try {
                 if (service.getBroker() != null) {
                     service.getBroker().accept(transport);
@@ -54,10 +56,11 @@ public final class StompServerChannelHandler implements ChannelHandler {
 
     @Override
     public void onRead(DataChannel channel, ByteBuffer data) {
-        var transport = transportByChannel.get(channel);
-        if (transport != null) {
-            transport.onRead(channel, data);
-        }
+        if (data == null || !data.hasRemaining()) return;
+        // D-16: the first read can dispatch ahead of onConnect — the bytes
+        // must be BUFFERED, not dropped; create the transport idempotently.
+        transportByChannel.computeIfAbsent(channel, PipelineTransport::new)
+                .onRead(channel, data);
     }
 
     @Override

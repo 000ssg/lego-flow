@@ -164,6 +164,21 @@ See doc/plans/opt_2/WIP.md (Phase 2, O2-9).
 
 ---
 
+## 2026-12-15: D-16 accept-path race — idempotent per-channel transport creation (opt_2 WIP O2-11)
+
+### Background
+The manager's accept path is not ordered with the first read (enforce_dpdf WIP D-16): the accepted channel is registered and the selector woken **before** `fireConnect` runs, so a fast client's first bytes can be dispatched as `onRead` before `onConnect` creates the per-channel transport. The dns one-shot TC→TCP path hit exactly this in the opt_2 Phase 3 full-suite regression (opt_2 WIP O2-11) and dropped the bytes on the null map lookup; `MqttBrokerChannelHandler` carried the same `get()` + drop shape.
+
+### Changes
+- **`MqttBrokerChannelHandler`** — the per-channel transport pair (inner `MqttPipelineTransport`, outer `MqttTlsTransport` when TLS is configured) is created through an extracted `newTransport` factory run as `transportByChannel.computeIfAbsent(channel, this::newTransport)` from **both** `onConnect` and `onRead`: whichever event wins the race, the pair exists exactly once and the early read is buffered, not dropped. The factory wraps TLS initialization in `IllegalStateException` because a `computeIfAbsent` mapping function cannot throw checked exceptions (`createSslContext` throws `GeneralSecurityException`/`IOException`); `onRead` handles an initialization failure exactly as `onConnect` did pre-D-16 (log + close).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test --rerun` — 363 tests, 0 failures. D-16 battery: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363 — 0 failures.
+
+See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
