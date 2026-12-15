@@ -131,6 +131,7 @@ public class DpDfOverheadBenchmark {
         IdentityDP noFilterDP = new IdentityDP();
         IdentityDP passThroughDP = new IdentityDP();
         IdentityDP transformingDP = new IdentityDP();
+        IdentityDP statsOffDP = new IdentityDP();
         EscapingDP escapingDP = new EscapingDP();
         byte[] item = new byte[128];
 
@@ -139,6 +140,7 @@ public class DpDfOverheadBenchmark {
             for (int i = 0; i < item.length; i++) item[i] = (byte) i;
             passThroughDP.addInputFilter(new IdentityFilter());
             transformingDP.addInputFilter(new CopyFilter());
+            statsOffDP.getStatistics().setStatisticsEnabled(false); // opt_2 P1-7 bound
         }
 
         @TearDown
@@ -146,6 +148,7 @@ public class DpDfOverheadBenchmark {
             noFilterDP.close();
             passThroughDP.close();
             transformingDP.close();
+            statsOffDP.close();
             escapingDP.close();
         }
     }
@@ -279,7 +282,7 @@ public class DpDfOverheadBenchmark {
         return 0.0;
     }
 
-    /** The statistics section in isolation (P1-7). */
+    /** The statistics section in isolation (P1-7) — since P1-7 this is the FAST path (the after side). */
     @Benchmark
     @BenchmarkMode(Mode.AverageTime)
     @OutputTimeUnit(TimeUnit.NANOSECONDS)
@@ -291,6 +294,32 @@ public class DpDfOverheadBenchmark {
         stats.recordIn(byte[].class, 1, s.item.length);
         stats.recordOut(byte[].class, 1, s.item.length);
         bh.consume(stats.getInCount(byte[].class));
+    }
+
+    /** The full-path shape — the pre-P1-7 code (the before side of the {@code recordStats} pair). */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time = 2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void recordStatsFull(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        var stats = s.ctx.getStatistics();
+        stats.recordInFull(byte[].class, 1, s.item.length);
+        stats.recordOutFull(byte[].class, 1, s.item.length);
+        bh.consume(stats.getInCount(byte[].class));
+    }
+
+    /** The no-filter consume with statistics DISABLED (opt_2 P1-7): bounds the statistics contribution to the consume path. */
+    @Benchmark
+    @BenchmarkMode(Mode.AverageTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    @Warmup(iterations = 3, time = 2)
+    @Measurement(iterations = 5, time = 3)
+    @Fork(1)
+    public void consumeNoFiltersStatsOff(State s, org.openjdk.jmh.infra.Blackhole bh) {
+        s.statsOffDP.consume(s.ctx, s.item);
+        bh.consume(1);
     }
 
     /** Allocation traffic per recordIn+recordOut (P1-7 fast path). */

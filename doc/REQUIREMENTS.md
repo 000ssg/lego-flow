@@ -7100,3 +7100,14 @@ The outbound write path was the last task hop left in the channel managers: a wr
 - `blocks/doc/REQUIREMENTS.md` — full entry: the API, the reflective-array reality, the measurement, verification.
 - `blocks/doc/ARCHITECTURE.md` — the single-item forms + the pass-through contract (current state).
 - `doc/plans/opt_2/WIP.md` — B-1 Phase-6 rows (the 6-cell matrix), B-3 row 6, decision O2-14, Phase 6 log.
+
+## 2026-12-15: blocks — opt_2 Phase 7 (P1-7): statistics fast path
+
+### Summary
+Every `consume`/`submit` records statistics, and each record paid two string-keyed `ConcurrentHashMap.get` (hash + bin) plus `type.getName()` per counter map. P1-7: `ProcessorStatistics` gains a per-direction **fast pair** — the `AtomicLong` count/amount pair for the direction's single type, resolved once at first use, holding the VERY SAME instances the `ConcurrentHashMap` maps hold (the doc's "same `AtomicLong`s, same keys") — so the fast path and the full path write into the same counters and no merge is needed when a second type appears and the holder is invalidated; the per-direction multi-type latch is set when a second type appears (the amqp-performatives shape) and cleared only by `reset()`. `recordIn`/`recordOut` now read one volatile holder + a reference compare instead of two CHM lookups. `statisticsEnabled` (default on) gates the production entry points; the public `recordInFull`/`recordOutFull` are the unconditional full path (the fallback and the legacy-shape measurement entry). Measured: same-run JMH pair `recordStats` fast **4.743 ±0.037 ns/op** vs full **11.723 ±0.026 ns/op** — **−59.5 % (2.47×)** (≈ 0 B/op either way — a time-only win, as the baseline predicted); machine sanity: the full-path shape reads 10.99 / 11.841 / 11.723 ns across the three days — same code at baseline speed. Bound (the doc's "re-run one suite with stats off"): `consumeNoFiltersStatsOff` 1.761 vs `consumeNoFilters` 4.067 ns/op — the statistics section is ≈ 57 % of the no-filter consume at micro scale; a suite-level off-switch would require a production hook, so the JMH shape is the honest bound. A/B unchanged: the redis D-6-shape re-run's same-phase Δ is 0.73×/0.73× (Phase 3 0.78×/0.78×, Phase 4 0.70×/0.66×) — stats is not a silent variable. Suites: blocks 103/0 (10 files, incl. the new 10-test `ProcessorStatisticsFastPathTest`); service 475/0; redis eval 4 cells 0 failures; the full-suite canary runs in Phase F.
+
+### REFERENCES
+
+- `blocks/doc/REQUIREMENTS.md` — full entry: the same-instance design, the multi-type fallback, the measurement, verification.
+- `blocks/doc/ARCHITECTURE.md` — the thread-safety statistics line (current state).
+- `doc/plans/opt_2/WIP.md` — B-1 Phase-7 rows (the pair + the bound), B-2 Phase-7 rows (redis), B-3 row 7, decision O2-15, Phase 7 log.

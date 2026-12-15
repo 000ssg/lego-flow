@@ -82,7 +82,7 @@ STOPPED is terminal — no transitions out.
 ## Thread Safety
 
 - AtomicReference for state (both AbstractDataProcessor and AbstractDataFilter)
-- ConcurrentHashMap + AtomicLong for statistics
+- Statistics: `ConcurrentHashMap` + `AtomicLong` full path, fronted by a per-direction fast pair (volatile holder) resolved at first use — the pair holds the SAME `AtomicLong` instances the maps hold, so fast and full paths write the same counters; a second type in a direction latches the clean fallback; `statisticsEnabled` flag (default on) gates the hot-path records (opt_2 P1-7)
 - CopyOnWriteArrayList for filter chains (inputFilters, outputFilters) and StateListeners — in AbstractDataProcessor only; AbstractDataFilter uses no concurrent collections
 
 ## Extension Points

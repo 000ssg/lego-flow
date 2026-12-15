@@ -29,10 +29,13 @@ The **blocks** module is the core data processing framework for Lego Flow. It de
 ### ProcessorState
 - IDLE → CONNECTING → READY → PAUSED → FAILED → STOPPED
 
+### ProcessorStatistics
+- `recordIn`/`recordOut` — hot path: per-direction fast pair resolved once at first use (the same `AtomicLong` instances as the `ConcurrentHashMap`-backed full path — no merge on fallback); a second type in a direction latches the clean fallback; `setStatisticsEnabled(false)` switches the hot-path records off (default on, opt_2 P1-7); `recordInFull`/`recordOutFull` are the unconditional full path
+
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **93 tests passing** (9 files)
+- **103 tests passing** (10 files)
 
 ## Dependencies
 - None (this is the base module)
