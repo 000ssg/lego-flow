@@ -539,3 +539,98 @@ for codecs, but the transport never used it. P1-4: pool the send copy.
 
 See doc/plans/opt_2/WIP.md (Phase 4, O2-12, B-1 `sendCopyAlloc` row,
 B-3 Phase 4 row).
+
+## Commit: Idle-Drain Receive Facility (2026-12-15, opt_2 P1-5)
+
+### Context
+Line/framed protocol readers on a chunked inbound pay one wait-section
+entry per chunk: each short `receiveWithTimeout` returns to the reader,
+which re-enters the wait for the next chunk (opt_2 doc §3 P1-5: "fewer
+parks, lower p50" was the prediction). P1-5 adds the facility — a read
+that runs until the inbound has been quiet for `idleMs` — so a complete
+line usually arrives in ONE call. The reader opt-in itself was measured
+and rejected (see below); the mechanism is retained as a facility.
+
+### Changes
+- **`ByteTransport.receiveUntilIdle(dst, idleMs, timeout, unit)`** (new
+  SPI default, `@since 0.3.0`): the first-byte wait runs the FULL budget
+  (the idle gate paces delivery, not first-byte latency); after the first
+  byte, a quiet gap of `idleMs` ends the read; -1 only when NOTHING
+  arrived and the transport is closed or the budget expired
+  (`isOpen()` distinguishes, exactly as `receiveWithTimeout`);
+  `idleMs == 0` degenerates to a single short read. Delivered bytes are
+  always returned, never -1.
+- **`PipelineByteTransport`** ring-native override: direct `fetch` + the
+  P0-3 wait section (`waitForData` in bounded park slices — the doc's
+  `tryAcquire(idleMs)` shape); the continuation cost is the park slice,
+  not a per-chunk `receiveWithTimeout` re-entry.
+- **`SslPipelineByteTransport`** mirrors the override via
+  `observeHandshake()` (handshake-flip wake semantics preserved).
+  `MqttPipelineTransport` deliberately NOT overridden — its one-shot
+  receive contract is specific to the legacy receive path.
+- **Idle-gate requirement** (documented in the SPI javadoc): the gate is
+  only as tight as the transport's `receiveWithTimeout` honors the
+  requested slice. A transport whose read blocks for a FIXED bound
+  regardless of the slice (a blocking socket read on a fixed
+  `SO_TIMEOUT`) makes each continuation wait cost that bound instead of
+  `idleMs`, and one call can take up to two of the caller's per-call
+  budgets (first-byte + continuation) — a caller enforcing its own
+  deadline between calls loses that enforcement on a delivered-byte
+  return. This is the measured rejection shape below.
+- **`PipelineByteTransportIdleDrainTest`** (11, new): the quiet-gap
+  contract (3-chunk line in one call; a quiet gap longer than the idle
+  ends the read with the late chunk still queued), first-byte-wait =
+  full budget, overall budget beats the idle gate, EOF/close deliver
+  buffered data then -1, closed-and-empty returns -1, dst-full stops at
+  the buffer limit, `idleMs == 0` is a single short read, an interrupted
+  reader returns delivered bytes with the flag preserved, and the
+  generic default over an `InMemoryByteTransport` pair (256 B async
+  chunks: 700 B in one call, follow-up -1 with the transport open).
+- **`TransportHandoffBenchmark`** burst-regime pair (new):
+  `receiveLineCurrentBurst`/`receiveLineIdle` — 3 chunks 1 ms apart,
+  3 lines in flight; the current short-read consumer vs the idle-drain
+  consumer, with per-line wait-entry and call counters (EVAL lines).
+
+### Measurement (the opt-in attempt)
+The service-branch stream adapters (smtp/imap) opted in at
+`DEFAULT_IDLE_MS = 1` (the doc's loopback floor) and were reverted the
+same day after the A/B evidence (doc/plans/opt_2/WIP.md O2-13):
+- socket branch, the headline regression: the SPI default's continuation
+  `receiveWithTimeout(dst, 1ms)` is honored only if the transport
+  honors the slice; `SocketImapTransport` ignores the parameter (kernel
+  read on the fixed 5 s `SO_TIMEOUT`) — the 1 ms gate became a 5 s block
+  per line batch; the imap socket-server eval ran ≈ 1.67 fetches/s
+  in-flight (fetch #302 at the JUnit 300 s timeout) vs 8,839.06
+  fetches/s for the same code without the opt-in.
+- under the concurrent-run load regime the opt-in run failed 3 of 4 imap
+  eval cells (socket-client 5 s SOTE fetch #35; socket-server the 300 s
+  timeout; service-client 5 s SOTE during LOGIN) and hung the fourth
+  (service-server, 80+ min; kernel queues 0 both directions, server
+  session parked in the ring wait, client in an interrupt-swallowed read
+  loop); the same code without the opt-in was 4/4 green in the
+  full-suite run 90 minutes earlier.
+- JMH burst pair: park entries per line 2.004 → 2.990 (the doc's
+  "fewer parks" prediction does not hold in the microbench); call
+  re-entry halves (2.0 → 1.0) — the A/B-level quantity, which the
+  failed opt-in run did not arbitrate.
+Disposition (the doc's decision pattern — measure, and on rejection
+document-and-close while retaining the mechanism): the two adapter files
+were reverted to the baseline reader; the SPI facility + ring-native
+override + TLS mirror + 11 tests + JMH pair are committed and available
+for slice-honoring transports.
+
+### Verification
+- `:lego-flow-service` suite green — including the new
+  `PipelineByteTransportIdleDrainTest` (11) and the P0-3/P1-4 channel
+  suites (SPSC handoff, write ordering, close ordering).
+- JMH burst pair, formal shape: producer-paced ≈ 670 ops/s both
+  consumers (consumer shape does not move throughput); per-line
+  wait-entries 2.004 (current) / 2.990 (idle); per-line calls
+  2.005 (current) / 1.000 (idle).
+- Post-revert confirmation battery `:lego-flow-service:test
+  :lego-flow-smtp:test :lego-flow-imap:test --rerun` — 5 m 22 s, 0
+  failures, incl. both `TransportEvaluationTest`s (8 cells green,
+  medians in WIP B-2 Phase-5 rows) and the E2E classes.
+
+See doc/plans/opt_2/WIP.md (Phase 5, O2-13, B-1 burst row, B-2 Phase-5
+rows, B-3 Phase-5 row).

@@ -195,6 +195,18 @@ public final class SslPipelineByteTransport extends PipelineByteTransport {
         return super.receiveWithTimeout(buffer, timeout, unit);
     }
 
+    /**
+     * The idle-drain path runs the parent's fetch + wait-section loop —
+     * observe the handshake first, same as the receiveWithTimeout override
+     * (a reader parked before the flip must see it on entry, and the flip
+     * itself wakes the parent's wait section via the onRead append).
+     */
+    @Override
+    public int receiveUntilIdle(ByteBuffer dst, long idleMs, long timeout, TimeUnit unit) {
+        observeHandshake();
+        return super.receiveUntilIdle(dst, idleMs, timeout, unit);
+    }
+
     private void observeHandshake() {
         if (!handshakeDone.get() && filter.handshakeComplete()) {
             if (handshakeDone.compareAndSet(false, true)) {

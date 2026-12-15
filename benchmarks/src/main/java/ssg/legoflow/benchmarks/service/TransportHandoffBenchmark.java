@@ -358,4 +358,161 @@ public class TransportHandoffBenchmark {
             }
         }
     }
+
+    /**
+     * P1-5 park-cycle counter: every WAIT-SECTION ENTRY (the park cycle —
+     * pre-park clear + park) is one increment, whatever slices the entry
+     * parks in. Only the consumer thread ever waits, so the consumer-side
+     * per-op delta is the op's park-cycle count.
+     */
+    static final class CountingTransport extends PipelineByteTransport {
+        final java.util.concurrent.atomic.AtomicLong waitEntries = new java.util.concurrent.atomic.AtomicLong();
+        CountingTransport(DataChannel channel) {
+            super(channel);
+        }
+        @Override
+        protected boolean waitForData(long timeoutMs) {
+            waitEntries.incrementAndGet();
+            return super.waitForData(timeoutMs);
+        }
+    }
+
+    /**
+     * Line receive, BURST regime (P1-5 before/after pair): the producer may
+     * run a full line ahead ({@code chunkWindow} = LINE_CHUNKS) and spaces
+     * the chunks ~1 ms apart — a segmented reply line, the regime where the
+     * reader parks across the inter-chunk gaps. The unchanged
+     * {@code receiveLine} group (window = 1) models the one-chunk-at-a-time
+     * shape; this regime is where the idle gate pays (a reader parked in
+     * one call across the gaps instead of re-entering the wait section per
+     * short read). Both consumers read the SAME 3-chunk line through the
+     * counting transport, so the wait-entry totals are the park-cycle
+     * count the doc asks for. The per-line wall time is producer-paced
+     * (2 × ~1 ms chunk gaps), so lines/s measures the regime, not the
+     * reader; the reader delta shows in the per-op wait entries and in the
+     * protocol A/B (smtp/imap) where the reader machinery per short read
+     * is the cost.
+     */
+    @org.openjdk.jmh.annotations.State(Scope.Benchmark)
+    public static class LineBurstState {
+        static final int LINE_CHUNKS = 3;
+        static final long CHUNK_GAP_MS = 1;
+        static final int IDLE_MS = 50;
+        NoopChannel channel = new NoopChannel();
+        CountingTransport transport = new CountingTransport(channel);
+        ByteBuffer src = ByteBuffer.allocate(CHUNK);
+        ByteBuffer dst = ByteBuffer.allocate(CHUNK * LINE_CHUNKS);
+        final java.util.concurrent.Semaphore chunkWindow = new java.util.concurrent.Semaphore(LINE_CHUNKS);
+        final java.util.concurrent.atomic.AtomicLong parkCyclesTotal = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong linesDone = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong recvCallsTotal = new java.util.concurrent.atomic.AtomicLong();
+
+        @org.openjdk.jmh.annotations.Setup
+        public void setup() {
+            src.clear();
+            dst.clear();
+        }
+
+        @org.openjdk.jmh.annotations.TearDown
+        public void teardown() {
+            transport.close();
+            long lines = linesDone.get();
+            if (lines > 0) {
+                System.out.printf("EVAL receiveLine wait_entries_per_line %.3f calls_per_line %.3f%n",
+                        (double) parkCyclesTotal.get() / lines,
+                        (double) recvCallsTotal.get() / lines);
+            }
+        }
+    }
+
+    /** One burst line: acquire the window per chunk, push, space.
+     *  Returns false on a budget-exhausted tail exit (class javadoc). */
+    private static boolean burstLine(LineBurstState s) throws InterruptedException {
+        for (int c = 0; c < LineBurstState.LINE_CHUNKS; c++) {
+            if (!waitFor(() -> {
+                try {
+                    return s.chunkWindow.tryAcquire(1, 1000, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            })) {
+                return false;
+            }
+            s.src.clear();
+            s.transport.onRead(s.channel, s.src);
+            if (c < LineBurstState.LINE_CHUNKS - 1) {
+                Thread.sleep(LineBurstState.CHUNK_GAP_MS);
+            }
+        }
+        return true;
+    }
+
+    @Benchmark
+    @BenchmarkMode(Mode.Throughput)
+    @Group("receiveLineCurrentBurst")
+    public void burstCurrentProducer(LineBurstState s, org.openjdk.jmh.infra.Blackhole bh) throws InterruptedException {
+        burstLine(s);
+        bh.consume(LineBurstState.LINE_CHUNKS);
+    }
+
+    @Benchmark
+    @BenchmarkMode(Mode.Throughput)
+    @Group("receiveLineCurrentBurst")
+    public void burstCurrentConsumer(LineBurstState s) {
+        s.dst.clear();
+        long w0 = s.transport.waitEntries.get();
+        int got = 0;
+        int silenceRounds = 0;
+        while (got < LineBurstState.LINE_CHUNKS * CHUNK) {
+            s.recvCallsTotal.incrementAndGet();
+            int n = s.transport.receiveWithTimeout(s.dst, 1000, TimeUnit.MILLISECONDS);
+            if (n > 0) {
+                got += n;
+                s.chunkWindow.release(n / CHUNK);
+                silenceRounds = 0;
+            } else if (++silenceRounds >= PAUSE_BUDGET) {
+                break;
+            }
+        }
+        s.parkCyclesTotal.addAndGet(s.transport.waitEntries.get() - w0);
+        if (got == LineBurstState.LINE_CHUNKS * CHUNK) {
+            s.linesDone.incrementAndGet();
+        }
+    }
+
+    @Benchmark
+    @BenchmarkMode(Mode.Throughput)
+    @Group("receiveLineIdle")
+    public void burstIdleProducer(LineBurstState s, org.openjdk.jmh.infra.Blackhole bh) throws InterruptedException {
+        burstLine(s);
+        bh.consume(LineBurstState.LINE_CHUNKS);
+    }
+
+    @Benchmark
+    @BenchmarkMode(Mode.Throughput)
+    @Group("receiveLineIdle")
+    public void burstIdleConsumer(LineBurstState s) {
+        s.dst.clear();
+        long w0 = s.transport.waitEntries.get();
+        int got = 0;
+        int silenceRounds = 0;
+        while (got < LineBurstState.LINE_CHUNKS * CHUNK) {
+            // One idle-drain call per batch: the quiet gap (IDLE_MS) ends
+            // the read instead of a short-read re-entry per chunk.
+            s.recvCallsTotal.incrementAndGet();
+            int n = s.transport.receiveUntilIdle(s.dst, LineBurstState.IDLE_MS, 1000, TimeUnit.MILLISECONDS);
+            if (n > 0) {
+                got += n;
+                s.chunkWindow.release(n / CHUNK);
+                silenceRounds = 0;
+            } else if (++silenceRounds >= PAUSE_BUDGET) {
+                break; // producer left its loop (tail) — partial line
+            }
+        }
+        s.parkCyclesTotal.addAndGet(s.transport.waitEntries.get() - w0);
+        if (got == LineBurstState.LINE_CHUNKS * CHUNK) {
+            s.linesDone.incrementAndGet();
+        }
+    }
 }

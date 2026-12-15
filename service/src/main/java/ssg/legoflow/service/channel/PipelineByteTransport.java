@@ -369,6 +369,52 @@ public class PipelineByteTransport implements ByteTransport {
     }
 
     /**
+     * Ring-native idle-drain receive (opt_2 P1-5): fetch directly from the
+     * ring and wait through the wait section between batches — one call
+     * per logical line instead of one per chunk. Same contract as
+     * {@link ByteTransport#receiveUntilIdle}; this override skips the
+     * {@link #receiveWithTimeout} loop bookkeeping per continuation batch
+     * (its short-read return + reader re-entry is exactly what the idle
+     * gate collapses). The idle gate itself is the wait section with a
+     * bounded budget: {@code waitForData} parks in bounded slices and
+     * returns false when the budget expires or the thread is interrupted
+     * (interrupt flag preserved — the read then returns what it delivered,
+     * matching the SPI's -1/total contract).
+     */
+    @Override
+    public int receiveUntilIdle(ByteBuffer dst, long idleMs, long timeout, TimeUnit unit) {
+        long deadlineMs = System.currentTimeMillis() + unit.toMillis(timeout);
+        int total = 0;
+        while (dst.hasRemaining()) {
+            long remainingMs = deadlineMs - System.currentTimeMillis();
+            if (remainingMs <= 0) break;
+            int n = fetch(dst);
+            if (n > 0) {
+                total += n;
+                continue;
+            }
+            // Ring empty: first-byte wait runs the full budget, then the
+            // idle gate ends the read at the first quiet gap.
+            long sliceMs = total > 0 ? Math.min(idleMs, remainingMs) : remainingMs;
+            if (sliceMs <= 0) {
+                return total > 0 ? total : -1; // idleMs == 0 — single short read
+            }
+            if (!waitForData(sliceMs)) {
+                return total > 0 ? total : -1; // budget exhausted or interrupt
+            }
+            if (eof.get() || !open.get()) {
+                // End of data: deliver whatever landed with the EOF, then
+                // stop (no more will come).
+                int tail = fetch(dst);
+                if (tail > 0) total += tail;
+                return total > 0 ? total : -1;
+            }
+            // Data landed — the loop fetches it
+        }
+        return total; // dst filled
+    }
+
+    /**
      * The wait section of {@link #receiveWithTimeout}: parks until inbound
      * data, EOF, or close lands, or the budget expires.
      *

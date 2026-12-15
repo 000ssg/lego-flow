@@ -65,6 +65,14 @@ Protocol cores plug into the service layer through `ByteTransport`:
   consumed: `onWrite` after the full write (a partial write keeps it checked
   out — the D-4 head requeue tracks the live buffer), `close()` for whatever
   is still queued, and the drain `IOException` path (opt_2 P1-4).
+  Idle-drain receive: `receiveUntilIdle(dst, idleMs, timeout)` (opt_2
+  P1-5) — the SPI's quiet-gap read, overridden ring-native here (direct
+  `fetch` + the P0-3 wait section): first-byte wait runs the full budget,
+  then a quiet gap of `idleMs` ends the read. The facility is for
+  slice-honoring transports — a transport whose `receiveWithTimeout`
+  blocks for a fixed bound (a socket read on a fixed `SO_TIMEOUT`)
+  degrades the gate to that bound (opt_2 WIP O2-13 measured the
+  smtp/imap reader opt-in and rejected it).
   A one-shot connection that closes right
   after its final message must call `flush(timeout)` (blocks until the
   queue is fully written to the socket) before `close()`: `close()` clears

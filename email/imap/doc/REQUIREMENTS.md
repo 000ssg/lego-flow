@@ -264,4 +264,24 @@ See WIP.md Phase 13, D-29, and the imap measurement table.
 
 ---
 
-**Last Updated**: 2026-12-08
+---
+
+## Commit: Idle-Drain Reader Opt-In Attempt — Measured Rejection (2026-12-15, opt_2 P1-5)
+
+### Context
+opt_2 P1-5 (doc/plans/opt_2): the `ByteTransport.receiveUntilIdle(dst, idleMs, timeout, unit)` SPI quiet-gap read (after the first byte, a quiet gap of `idleMs` ends the read) was measured against the imap stream reader — `ImapTransportStreamAdapter` switched from `receiveWithTimeout(bb, 5, SECONDS)` to `receiveUntilIdle(bb, 1, 5, SECONDS)` at `DEFAULT_IDLE_MS = 1`. The re-armable IDLE read bound (`setReadWaitMs`, 0 = unbounded) was left untouched — the gate paces delivery, never the first-byte wait.
+
+### Outcome — rejected and reverted (the rejection evidence for the module)
+- The same code WITHOUT the opt-in: 4/4 eval cells green in the 12:30 full-suite run (socket-server 8,839.06 fetches/s p50 0.10 ms; service-server 4,596.97 fetches/s p50 0.17 ms — D-38 full-suite load regime).
+- The 14:28 opt-in run (concurrent-run load regime): socket-client 5 s SOTE at fetch #35; socket-server JUnit 300 s timeout — in-flight rate ≈ 1.67 fetches/s (fetch #302/500) vs the 8,839.06 baseline: the SPI default's continuation `receiveWithTimeout(dst, 1ms)` is ignored by `SocketImapTransport` (kernel read on the fixed 5 s `SO_TIMEOUT`), so the 1 ms gate became a 5 s block per line batch; service-client 5 s SOTE during LOGIN; service-server HUNG 80+ min (kernel queues 0 both directions; server session parked in the ring wait; the client test thread in an interrupt-swallowed read loop — the adapter's 5 s deadline check runs only between `receiveUntilIdle` calls, one call takes up to two 5 s waits, and a delivered-byte return skips the check; JUnit's SameThread timeout interrupt cannot unblock a socket read). The worker was killed; the run is the rejection basis.
+- JMH burst pair (opt_2 WIP B-1): park entries per line 2.004 → 2.990 (the "fewer parks" prediction does not hold at microbench level); call re-entry halved (2.0 → 1.0).
+- Post-revert quiet-machine confirmation: 4/4 cells green with the baseline reader restored (socket-server 12,244.11 fetches/s p50 0.08 ms; service-server 8,983.52 fetches/s p50 0.11 ms; same-phase Δ vs this run's socket server 0.73×/0.8×/1.2× — the D-29 keep-both regime).
+
+### Change in this commit
+None to the adapter — `ImapTransportStreamAdapter` keeps the baseline `receiveWithTimeout(bb, 5, SECONDS)` read and the re-armable IDLE read bound. The facility (SPI default + ring-native `PipelineByteTransport` override + `SslPipelineByteTransport` mirror) lives in the service module (service doc/REQUIREMENTS.md, 2026-12-15 entry), with the idle-gate requirement (a transport's `receiveWithTimeout` must honor the requested slice) documented in the SPI javadoc.
+
+See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
+
+---
+
+**Last Updated**: 2026-12-15

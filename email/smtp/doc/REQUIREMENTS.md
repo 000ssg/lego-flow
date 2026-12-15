@@ -173,4 +173,22 @@ See WIP.md Phase 12, D-28, and the smtp measurement table.
 
 ---
 
-**Last Updated**: 2026-12-08
+---
+
+## Commit: Idle-Drain Reader Opt-In Attempt — Measured Rejection (2026-12-15, opt_2 P1-5)
+
+### Context
+opt_2 P1-5 (doc/plans/opt_2): the `ByteTransport.receiveUntilIdle(dst, idleMs, timeout, unit)` SPI quiet-gap read (after the first byte, a quiet gap of `idleMs` ends the read) was measured against the smtp stream reader — `SmtpTransportStreamAdapter` switched from `receiveWithTimeout(bb, 5, SECONDS)` to `receiveUntilIdle(bb, 1, 5, SECONDS)` at `DEFAULT_IDLE_MS = 1` (the doc's loopback floor).
+
+### Outcome — rejected and reverted
+- JMH burst-regime pair (opt_2 WIP B-1): park entries per line equal-or-worse (2.004 → 2.990), call re-entry halved (2.0 → 1.0) — the doc's "fewer parks" prediction does not hold at microbench level.
+- A/B (opt_2 WIP B-2 Phase-5 rows, O2-13): the same code WITHOUT the opt-in was 4/4 green in the 12:30 full-suite run (service cells in the D-38 full-suite load regime — 183.28/183.40 sends/s, p50 5.46–5.47 ms); the 14:28 opt-in run under concurrent load never produced a clean cell median (the run was killed while the imap module's opt-in cell hung — the imap evidence below is the rejection basis); the post-revert quiet-machine confirmation is 4/4 green with the baseline reader restored (service-client 3925.62 sends/s p50 0.24 ms, same-phase Δ vs this run's socket client 1.04×/1.1×/0.76×; service-server 5506.20 sends/s p50 0.18 ms, Δ 1.40×/1.4×/0.74×).
+
+### Change in this commit
+None to the adapter — `SmtpTransportStreamAdapter` keeps the baseline `receiveWithTimeout(bb, 5, SECONDS)` read. The facility (SPI default + ring-native `PipelineByteTransport` override) lives in the service module (service doc/REQUIREMENTS.md, 2026-12-15 entry), with the idle-gate requirement (a transport's `receiveWithTimeout` must honor the requested slice) documented in the SPI javadoc.
+
+See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
+
+---
+
+**Last Updated**: 2026-12-15
