@@ -454,3 +454,88 @@ thread, symmetric with `fireRead`.
   service-branch handlers — WIP O2-11; the final run is clean).
 
 See doc/plans/opt_2/WIP.md (Phase 3, O2-10/O2-11, B-1/B-2 Phase 3 rows).
+
+## Commit: Pooled Outbound Send-Copy (2026-12-15, opt_2 P1-4)
+
+### Context
+`PipelineByteTransport.send` allocated a fresh `byte[n]` (or direct
+buffer) per message — the mandatory enqueue-time copy (the drain happens
+later, off the caller). `BufferPool` already exists as the standard pool
+for codecs, but the transport never used it. P1-4: pool the send copy.
+
+### Changes
+- **`BufferPool`:**
+  - `getBuffer` now ENFORCES its documented `capacity ≥ required` contract —
+    pre-P1-4 it returned whatever it polled, so a caller could receive a
+    SMALLER-than-requested buffer and overflow on its first put (the
+    variable-size send copy made the hazard reachable). The scan HOLDS
+    every polled buffer in a local staging list until it ends: re-offering
+    a too-small buffer mid-scan lets a concurrent getter poll it right back
+    and the two scans ping-pong it forever (UNBOUNDED LIVELOCK — the
+    in-memory transport tests caught it: one test thread spinning in
+    `ConcurrentLinkedQueue.offer` inside `getBufferInternal` while a peer
+    test class cycled the small buffers). The staging list is allocated
+    lazily, so the steady-state hit (first poll fits) stays allocation-free
+    — the send loop must allocate nothing per op.
+  - `returnBuffer` no longer parks buffers larger than
+    `MAX_POOLABLE_CAPACITY` (new constant, 64 KiB — a RAM policy: parking
+    `maxPoolSize` large buffers holds O(maxPoolSize × message size) for no
+    reuse benefit) or zero-capacity buffers (a zero buffer can never
+    satisfy a positive request, so the fit-check would re-offer it forever
+    and a drain loop `while size > 0 → getBuffer(1)` —
+    `BufferPoolTest.drainDefaultPool` — would spin on it indefinitely).
+- **`PipelineByteTransport.send`:** the copy's array comes from
+  `BufferPool` (copies ≤ 64 KiB; larger allocate directly). Release points:
+  `onWrite` after the buffer's last byte is handed to the socket (a partial
+  write keeps it checked out — the D-4 head requeue tracks the live
+  buffer), `close()` for whatever is still queued (the old `clear()`
+  discarded arrays; now each is returned under the write lock), and the
+  drain `IOException` path before `close()`. JDK 25 removed
+  `ByteBuffer.get(ByteBuffer)` — the copy is `put` (exact-fit by
+  construction: the buffer is limited to `n` before the put).
+- **`InMemoryByteTransport`:** the sender pools the copy on BOTH paths —
+  the `TcpSemantics.NONE` direct path and the TCP-semantic chunk split —
+  and returns the intermediate copy after the split; the receiver's
+  `receiveWithTimeout` returns a buffer to the pool once FULLY consumed
+  (a partial read re-queues its tail at the head — checked-out state
+  preserved; the zero-length poison marker is skipped by a `capacity > 0`
+  guard; the pool's size guard discards directly-allocated large buffers).
+  The chunk split uses a bounded `copyBounded` helper (arraycopy for heap
+  buffers — zero allocation; duplicate-view fallback for non-array
+  sources): `put(src)` takes ALL of src's remaining, so an unbounded put
+  into a smaller chunk overflows — 3 D-41 close-ordering tests caught it.
+  The split chunks must be `flip()`ed — the old `ByteBuffer.wrap` started
+  at position 0, and an unflipped chunk has `remaining == 0`, which the
+  peer's receive treats as the zero-length poison marker (premature EOF).
+- **`TransportHandoffBenchmark.sendCopyAlloc`:** the op is now the FULL
+  production round-trip (`send` + `onWrite` on a NoopChannel that accepts
+  every write). The Phase-B shape drained through the `getOutboundQueue()`
+  test helper, which bypassed the pool's return path — under the pooled
+  copy that shape starves the pool in steady state (checkout every op,
+  return never). The baseline row was re-measured in this shape the same
+  day (WIP B-1).
+
+### Verification
+- JMH `sendCopyAlloc`, 1 KB send loop, formal shape (3×2 s warmup / 5×3 s /
+  fork 1 / `--prof gc`), same shape both sides: **1,096 → 24 B/op
+  (−97.8 %)**, 55.86 → 36.71 ns/op; GC 264 → 16 counts per window. The
+  send copy itself is allocation-free in steady state; the residual 24 B/op
+  is `ConcurrentLinkedQueue` node bookkeeping in the bench's degenerate
+  single-connection regime (its one-element pool queue oscillates
+  empty↔1 — an offer into the empty state allocates a 24-byte node; a
+  multi-connection production regime keeps the queue non-empty and the
+  offer appends to the existing tail).
+- `:lego-flow-service` suite 464/0 — including `BufferPoolTest` (14),
+  `InMemoryByteTransportCloseOrderingTest`, `InMemoryByteTransportSemanticsTest`,
+  `PipelineByteTransportRingBufferTest`, `PipelineByteTransportWriteOrderingTest`
+  (D-4), and the P0-3 SPSC handoff suite.
+- Full-suite regression `./gradlew test --rerun --no-build-cache`:
+  5 m 51 s, one failure — `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip`
+  (30 s NOTIFY latch under full-graph load; SSDP is a named flake family —
+  CLAUDE.md D-38 flake history). Isolated: 3/3 green runs of the upnp
+  suite; the other three upnp E2E tests (same pooled-send path) passed in
+  the full run. Confirmation full-suite run in progress at commit time —
+  see WIP Phase 4.
+
+See doc/plans/opt_2/WIP.md (Phase 4, O2-12, B-1 `sendCopyAlloc` row,
+B-3 Phase 4 row).

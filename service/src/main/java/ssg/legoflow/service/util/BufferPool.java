@@ -36,6 +36,18 @@ public final class BufferPool {
     private static final int DEFAULT_MAX_POOL_SIZE = 100;
     private static final int DEFAULT_INITIAL_CAPACITY = 1024;
 
+    /**
+     * Upper bound on the buffer size the pool will park. Larger buffers are
+     * allocated and released directly by their owner (opt_2 P1-4): parking
+     * up to {@code maxPoolSize} large buffers in the shared pool would hold
+     * O(maxPoolSize × message size) of RAM for no reuse benefit — a large
+     * send copy is rare enough that the fresh allocation is the cheaper
+     * memory profile. {@link #returnBufferInternal} enforces the bound, so
+     * callers may return any buffer and the pool discards what it cannot
+     * hold.
+     */
+    public static final int MAX_POOLABLE_CAPACITY = 64 * 1024;
+
     private final String name;
     private final int maxPoolSize;
     private final ConcurrentLinkedQueue<ByteBuffer> pool;
@@ -126,19 +138,59 @@ public final class BufferPool {
         if (requiredCapacity <= 0) {
             return ByteBuffer.allocate(0);
         }
-        ByteBuffer buf = pool.poll();
-        if (buf == null) {
-            totalAllocated.incrementAndGet();
-            return ByteBuffer.allocate(Math.max(requiredCapacity, DEFAULT_INITIAL_CAPACITY));
+        // Scan for a buffer that fits, HOLDING every polled buffer locally
+        // until the scan ends. Re-offering a too-small buffer mid-scan lets
+        // a concurrent getter poll it right back and the two scans ping-pong
+        // it forever (unbounded livelock — the in-memory transport tests
+        // hit it: one test thread spinning in offer() while a peer test
+        // class cycled the small buffers). Holding the polled set bounds
+        // each scan (one poll per queued buffer plus the re-offers of the
+        // finitely many concurrent scans); the non-fitting buffers go back
+        // at the tail at the end. The staging list is allocated lazily —
+        // the steady-state hit (first poll fits) stays allocation-free
+        // (opt_2 P1-4: the send loop must allocate nothing per op).
+        java.util.ArrayList<ByteBuffer> collected = null;
+        ByteBuffer buf;
+        while ((buf = pool.poll()) != null) {
+            if (buf.capacity() >= requiredCapacity) {
+                if (collected != null) {
+                    for (var small : collected) pool.offer(small);
+                }
+                totalHits.incrementAndGet();
+                buf.clear();
+                return buf;
+            }
+            // Too small for THIS request — hold it for the tail re-offer
+            // (the contract: "if a pooled buffer is too small, a new
+            // buffer of the required size is allocated" — before the fit
+            // check the code returned whatever it polled, so a caller
+            // could receive a SMALLER-than-requested buffer and overflow
+            // on its first put; opt_2 P1-4 variable-size send copies made
+            // the hazard reachable).
+            if (collected == null) {
+                collected = new java.util.ArrayList<>();
+            }
+            collected.add(buf);
         }
-        totalHits.incrementAndGet();
-        buf.clear();
-        return buf;
+        if (collected != null) {
+            for (var small : collected) pool.offer(small);
+        }
+        totalAllocated.incrementAndGet();
+        return ByteBuffer.allocate(Math.max(requiredCapacity, DEFAULT_INITIAL_CAPACITY));
     }
 
     private void returnBufferInternal(ByteBuffer buffer) {
         if (buffer == null) return;
-        if (pool.size() < maxPoolSize) {
+        // P1-4 RAM policy: never park a buffer larger than
+        // MAX_POOLABLE_CAPACITY (see the constant) — it is GC'd instead.
+        // A zero-capacity buffer is never parkable either: it can never
+        // satisfy a positive request, so the get-side fit check would
+        // re-offer it forever — and a drain loop that polls until the
+        // pool is empty (BufferPoolTest.drainDefaultPool) would spin on
+        // it indefinitely.
+        if (buffer.capacity() > 0
+                && buffer.capacity() <= MAX_POOLABLE_CAPACITY
+                && pool.size() < maxPoolSize) {
             pool.offer(buffer);
             totalPooled.incrementAndGet();
         }

@@ -2,6 +2,7 @@ package ssg.legoflow.service.channel;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ssg.legoflow.service.util.BufferPool;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
@@ -189,6 +190,12 @@ public class PipelineByteTransport implements ByteTransport {
                         channel.write(buf);
                     } catch (IOException e) {
                         LOG.warn("Outbound flush failed", e);
+                        // The checked-out copy never completed its drain —
+                        // return the pooled array BEFORE close() clears the
+                        // queue (close() releases only what is queued).
+                        if (buf.capacity() > 0) {
+                            BufferPool.returnBuffer(buf);
+                        }
                         close();
                         return;
                     }
@@ -200,6 +207,12 @@ public class PipelineByteTransport implements ByteTransport {
                         allOnWire = false;
                         break;
                     }
+                }
+                // The buffer's last byte has been handed to the socket (or
+                // it was an empty marker) — the send-copy has served its
+                // purpose; return the pooled array (P1-4).
+                if (buf.capacity() > 0) {
+                    BufferPool.returnBuffer(buf);
                 }
                 buf = outboundQueue.pollFirst();
             }
@@ -277,10 +290,29 @@ public class PipelineByteTransport implements ByteTransport {
         // exactly this reason). The copy also preserves the old consume
         // contract: the caller's position advances to the limit.
         int n = data.remaining();
-        byte[] copy = new byte[n];
-        data.get(copy);
+        // P1-4: the copy's backing array comes from BufferPool — steady-
+        // state send traffic allocates nothing. The buffer is returned in
+        // onWrite after its LAST byte has been handed to the socket (a
+        // partial write keeps it checked out — the head-requeue tracks the
+        // live buffer) and in close() for whatever the queue still holds.
+        // Copies above BufferPool.MAX_POOLABLE_CAPACITY allocate directly
+        // (the shared pool must not park large buffers); the pool never
+        // blocks, so exhaustion falls back to a fresh allocation per the
+        // doc's risk note.
+        ByteBuffer copy;
+        if (n <= BufferPool.MAX_POOLABLE_CAPACITY) {
+            copy = BufferPool.getBuffer(n); // n == 0: the pool's empty-buffer case
+            if (copy.capacity() > n) copy.limit(n);
+        } else {
+            copy = ByteBuffer.allocate(n);
+        }
+        // JDK 25 has no ByteBuffer.get(ByteBuffer) transfer — copy via
+        // put (reads from data's position; the caller's position advances
+        // to the limit, as the old get(byte[]) copy did).
+        copy.put(data);
+        copy.flip(); // position 0, limit n — ready for the drain
         synchronized (writeLock) {
-            outboundQueue.addLast(ByteBuffer.wrap(copy));
+            outboundQueue.addLast(copy);
             allOnWire = false;
         }
         registerOps();
@@ -489,7 +521,18 @@ public class PipelineByteTransport implements ByteTransport {
         eof.set(true);
         wakeReader(); // wake a reader parked in waitForData
         synchronized (writeLock) {
-            outboundQueue.clear();
+            // P1-4: the queued send-copies are discarded here — return the
+            // pooled arrays as they come off the queue (close() throws
+            // away unflushed bytes, so the buffers have served their last
+            // purpose; the pool's size guard discards any directly
+            // allocated large buffer).
+            var buf = outboundQueue.pollFirst();
+            while (buf != null) {
+                if (buf.capacity() > 0) {
+                    BufferPool.returnBuffer(buf);
+                }
+                buf = outboundQueue.pollFirst();
+            }
         }
         drained.release(); // wake a flusher parked in flush — it sees closed
         try {

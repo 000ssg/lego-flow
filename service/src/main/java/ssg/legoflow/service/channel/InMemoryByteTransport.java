@@ -1,5 +1,6 @@
 package ssg.legoflow.service.channel;
 
+import ssg.legoflow.service.util.BufferPool;
 import java.nio.ByteBuffer;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -122,7 +123,16 @@ public class InMemoryByteTransport implements ByteTransport {
         int lim = data.limit();
         if (lim == pos) return; // zero-length send: enqueue nothing (an empty
         // buffer on the wire is indistinguishable from the close poison marker)
-        var copy = ByteBuffer.allocate(lim - pos);
+        // P1-4: the copies come from BufferPool — the peer's
+        // receiveWithTimeout returns a buffer to the pool once its last
+        // byte has been consumed (a partially read buffer stays checked
+        // out with the head-requeue). Large copies allocate directly (the
+        // pool's size guard, BufferPool.MAX_POOLABLE_CAPACITY).
+        int size = lim - pos;
+        var copy = size <= BufferPool.MAX_POOLABLE_CAPACITY
+                ? BufferPool.getBuffer(size)
+                : ByteBuffer.allocate(size);
+        if (copy.capacity() > size) copy.limit(size);
         copy.put(data);
         copy.flip();
         data.position(pos); // Restore caller's buffer position
@@ -137,15 +147,50 @@ public class InMemoryByteTransport implements ByteTransport {
         int chunks = Math.max(1, (remaining + maxChunkSize - 1) / maxChunkSize);
         for (int i = 0; i < chunks; i++) {
             int chunkSize = Math.min(maxChunkSize, remaining);
-            byte[] chunk = new byte[chunkSize];
-            copy.get(chunk);
-            outbound.offer(ByteBuffer.wrap(chunk));
+            var chunk = chunkSize <= BufferPool.MAX_POOLABLE_CAPACITY
+                    ? BufferPool.getBuffer(chunkSize)
+                    : ByteBuffer.allocate(chunkSize);
+            if (chunk.capacity() > chunkSize) chunk.limit(chunkSize);
+            copyBounded(copy, chunk, chunkSize);
+            chunk.flip(); // the old ByteBuffer.wrap started at position 0 —
+                          // without the flip the peer's receive sees
+                          // remaining == 0 and treats the chunk as the
+                          // zero-length poison marker (a premature EOF)
+            outbound.offer(chunk);
             outboundQueueSize.incrementAndGet();
             remaining -= chunkSize;
+        }
+        // The intermediate copy has been split into the queued chunks —
+        // its array goes back to the pool (the chunks are released by the
+        // peer's receive, P1-4).
+        if (copy.capacity() > 0) {
+            BufferPool.returnBuffer(copy);
         }
         // Start delivery thread if not already running (async semantics)
         if (semantics.asyncDelivery() && deliveryThread == null) {
             startDeliveryThread();
+        }
+    }
+
+    /**
+     * Bounded byte copy (opt_2 P1-4): JDK 25 has no
+     * {@code get(ByteBuffer)} transfer, and {@code put(src)} would take
+     * ALL of src's remaining — the chunk split needs exactly
+     * {@code n} bytes. Heap buffers go through {@code arraycopy}
+     * (zero allocation); the duplicate-view path covers a non-array
+     * source (one view buffer; not reachable with the pool/allocated
+     * buffers this class builds).
+     */
+    private static void copyBounded(ByteBuffer src, ByteBuffer dst, int n) {
+        if (src.hasArray() && dst.hasArray()) {
+            System.arraycopy(src.array(), src.arrayOffset() + src.position(),
+                    dst.array(), dst.arrayOffset(), n);
+            src.position(src.position() + n);
+            dst.position(dst.position() + n);
+        } else {
+            var view = src.duplicate();
+            view.limit(view.position() + n);
+            dst.put(view);
         }
     }
 
@@ -228,6 +273,12 @@ public class InMemoryByteTransport implements ByteTransport {
                 } else {
                     inbound.offer(data);
                 }
+            } else if (data.capacity() > 0) {
+                // P1-4: the send-copy is fully consumed — return the pooled
+                // array (the capacity>0 guard skips the zero-length poison
+                // marker; the pool's size guard discards any directly
+                // allocated large buffer).
+                BufferPool.returnBuffer(data);
             }
             return n;
         }

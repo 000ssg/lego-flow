@@ -204,6 +204,15 @@ public class TransportHandoffBenchmark {
      * {@code gc.alloc.rate.norm} column when the suite runs (JMH 1.37 has
      * no Allocation mode; its built-in allocation profiler is the
      * {@code gc} profiler).
+     *
+     * <p>The op is the full production round trip: {@code send} enqueues
+     * the copy, {@code onWrite} (the P0-1 inline drain) writes it out —
+     * NoopChannel is the socket-ready case — and is where the pooled copy
+     * comes back to the pool. P1-4: the steady-state loop MUST run through
+     * onWrite, because that is where the pooled array is returned; the
+     * Phase-B shape (drain via the {@code getOutboundQueue()} test helper)
+     * bypassed the release and would starve the pool, so the baseline row
+     * was re-measured in this shape the same day (opt_2 WIP B-1).
      */
     @Benchmark
     @BenchmarkMode(Mode.AverageTime)
@@ -211,10 +220,8 @@ public class TransportHandoffBenchmark {
     public double sendCopyAlloc(SendState s, org.openjdk.jmh.infra.Blackhole bh) {
         s.payload.clear();
         s.transport.send(s.payload);
-        // Keep the queue bounded: drain what the drain would write.
-        while (s.transport.getOutboundQueue() != null) {
-            // consumed
-        }
+        s.transport.onWrite(s.channel);
+        bh.consume(CHUNK);
         return 0.0;
     }
 

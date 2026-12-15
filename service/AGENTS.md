@@ -56,8 +56,16 @@ Protocol cores plug into the service layer through `ByteTransport`:
   an interrupted reader exits with the flag preserved; `waitForData`/
   `wakeReader` are the production wait/wake sections the TLS + MQTT
   subclasses drive).
-  Outbound: `send()` enqueues + re-arms `OP_WRITE`; the drain happens in
-  `onWrite` — **asynchronously**. A one-shot connection that closes right
+  Outbound: `send()` enqueues a pooled copy + re-arms `OP_WRITE`; the
+  drain happens in `onWrite` — fired **inline on the selector thread**
+  (opt_2 P0-1; the legacy pool-hop shape remains `ProcessingThread.processWritable`).
+  The send copy takes its array from `BufferPool` (≤ 64 KiB =
+  `MAX_POOLABLE_CAPACITY`; larger copies allocate directly — the shared pool
+  must not park large buffers) and is returned once its last byte is
+  consumed: `onWrite` after the full write (a partial write keeps it checked
+  out — the D-4 head requeue tracks the live buffer), `close()` for whatever
+  is still queued, and the drain `IOException` path (opt_2 P1-4).
+  A one-shot connection that closes right
   after its final message must call `flush(timeout)` (blocks until the
   queue is fully written to the socket) before `close()`: `close()` clears
   the queue and discards unflushed bytes (WIP.md D-12). The drain resolves
