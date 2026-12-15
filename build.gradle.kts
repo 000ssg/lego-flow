@@ -237,13 +237,17 @@ fun Project.setupBenchmarkModule() {
     tasks.withType<Jar>().configureEach { enabled = false }
     
     // Run benchmarks: ./gradlew :benchmarks:runBenchmarks --args=".*HttpThroughputBenchmark.*"
-    // Note: Uses runtimeClasspath directly — mirrors Maven shade plugin execution
+    // Note: uses the project's own main output + runtimeClasspath — mirrors the Maven
+    // shade plugin execution (the shaded jar bundles the module classes alongside deps;
+    // runtimeClasspath alone omits the module classes, so JMH cannot find BenchmarkList).
+    val benchmarkMainOutput = extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class)
+        .getByName("main").output
     tasks.register<JavaExec>("runBenchmarks") {
         group = "verification"
         description = "Run JMH performance benchmarks (mirrors Maven shade plugin execution)"
         dependsOn("classes")
         mainClass.set("org.openjdk.jmh.Main")
-        classpath = configurations["runtimeClasspath"]
+        classpath = benchmarkMainOutput + configurations["runtimeClasspath"]
     }
 }
 
