@@ -634,3 +634,48 @@ for slice-honoring transports.
 
 See doc/plans/opt_2/WIP.md (Phase 5, O2-13, B-1 burst row, B-2 Phase-5
 rows, B-3 Phase-5 row).
+
+---
+
+## Commit: TLS Synchronization Tax Measurement (2026-12-15, opt_2 P1-8)
+
+### Context
+`SslByteFilter` is fully synchronized (the engine is not thread-safe —
+structurally required: the selector thread reads, the protocol thread
+writes) and sits in the inline read/write path. Doc §3 P1-8
+(`doc/PERFORMANCE_IMPROVEMENTS_2.md`): measure the synchronization tax
+BEFORE touching it — proceed to the lock refinement (hand-off
+ownership) only if it exceeds ~50 % of a TLS round trip; otherwise
+document-and-close.
+
+### Measurement
+JMH `SslFilterBenchmark` (added in opt_2 Phase B; Phase-8 confirmation
+re-run on the same machine, 3 × 2 s warmup, 5 × 3 s, fork 1, `--prof
+gc`):
+- `roundTrip` (1 KB ping-pong through the filter — the doc's proposed
+  `sslWrapUnwrap`): 2.487 ±0.058 µs/op; 14,512 B/op
+- `roundTripDirect` (the same ping-pong on the raw engines — the doc's
+  `sslEngineDirect`): 2.206 ±0.185 µs/op; 5,312 B/op
+- Filter tax: **≈ 12.7 % of a TLS round trip in time** (the B day read
+  9.7 % — both days within band, the machine at baseline speed);
+  **≈ 173 % in allocation** — the extra ≈ 9.2 KB/op is the engine's
+  `NetByteBuffer` scratch traffic inside wrap/unwrap, NOT lock-related
+  (a lock refinement cannot touch it)
+- `filterContended` (the two-thread production shape): 811,412 ops/s
+  (405.7k/405.8k per thread) ≈ 2 × the single-thread rate — the
+  blanket monitor does NOT serialize the two drivers (the B day:
+  814,932 / 407.4k — same)
+
+### Decision
+**Document-and-close** (opt_2 WIP O2-16): the measured share is far
+below the doc's > 50 % gate; the monitor is structurally required
+(engine thread-safety — documented in the class, must survive any
+future change). No code change in this phase.
+
+### Verification
+- The B-day and Phase-8 numbers agree within band on all three shapes
+  (the machine ran at baseline speed — the pair is valid)
+- No production code change — the phase is measurement-only; the
+  full-suite canary runs in opt_2 Phase F
+
+See doc/plans/opt_2/WIP.md (Phase 8, O2-16, B-1 Ssl rows).

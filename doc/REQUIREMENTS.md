@@ -7111,3 +7111,14 @@ Every `consume`/`submit` records statistics, and each record paid two string-key
 - `blocks/doc/REQUIREMENTS.md` — full entry: the same-instance design, the multi-type fallback, the measurement, verification.
 - `blocks/doc/ARCHITECTURE.md` — the thread-safety statistics line (current state).
 - `doc/plans/opt_2/WIP.md` — B-1 Phase-7 rows (the pair + the bound), B-2 Phase-7 rows (redis), B-3 row 7, decision O2-15, Phase 7 log.
+
+## 2026-12-15: service — opt_2 Phase 8 (P1-8): TLS synchronization tax measured — document-and-close
+
+### Summary
+`SslByteFilter` is fully synchronized (the engine is not thread-safe — structurally required: the selector thread reads, the protocol thread writes) and sits in the inline read/write path. Doc §3 P1-8 gates any lock refinement on a measurement: proceed only if the tax exceeds ~50 % of a TLS round trip. Phase-8 confirmation re-run of the Phase-B `SslFilterBenchmark` (same machine; `roundTrip`/`roundTripDirect` = the doc's proposed `sslWrapUnwrap`/`sslEngineDirect` pair, plus the two-driver `filterContended` shape): 1 KB ping-pong through the filter 2.487 ±0.058 µs/op / 14,512 B/op vs the raw engines 2.206 ±0.185 µs/op / 5,312 B/op — the tax is **≈ 12.7 % of a TLS round trip in time** (the B day read 9.7 % — both days within band, the machine at baseline speed) and **≈ 173 % in allocation** (the extra ≈ 9.2 KB/op is the engine's `NetByteBuffer` scratch traffic inside wrap/unwrap — NOT lock-related: a lock refinement cannot touch it); the two-driver production shape runs 811,412 ops/s (405.7k/405.8k per thread) ≈ 2 × the single-thread rate — the blanket monitor does NOT serialize the pair (the B day: 814,932 / 407.4k — same). **Decision: document-and-close** (opt_2 WIP O2-16) — far below the > 50 % gate; the engine-thread-safety constraint stays, documented in the class. No code change in this phase (measurement-only; the full-suite canary runs in Phase F).
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the measurement, the decision.
+- `service/AGENTS.md` — the `SslByteFilter` bullet (the measured tax as current state).
+- `doc/plans/opt_2/WIP.md` — B-1 Ssl rows (baseline + Phase-8 confirmation), decision O2-16, Phase 8 log.

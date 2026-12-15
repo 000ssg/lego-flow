@@ -131,7 +131,11 @@ Protocol cores plug into the service layer through `ByteTransport`:
   (SunJSSE defaults engines to server mode); scratch is sized from the
   session buffer sizes (16 KiB is too small for TLS 1.3). One instance
   per connection; every public method is synchronized (the engine is
-  not thread-safe). Failures latch; subsequent calls throw — do not hide.
+  not thread-safe). Synchronization tax measured (opt_2 P1-8):
+  ≈ 10–13 % of a TLS round trip in time, and the two-driver shape does
+  not serialize (≈ 2 × the single-thread rate) — below the doc's gate
+  for lock refinement, kept as-is. Failures latch; subsequent calls
+  throw — do not hide.
 - `SslPipelineByteTransport` — `PipelineByteTransport` with the filter
   at the edges: the ring holds **plaintext**, ciphertext crosses the
   socket. `send` wraps before enqueueing and throws pre-handshake
