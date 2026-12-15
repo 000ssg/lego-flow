@@ -23,6 +23,7 @@ Status legend: ⬜ open · 🟦 in progress · ✅ done · ⛔ blocked
 | 7 | P1-7 — statistics fast path | recordIn/Out on hot path | ✅ 2026-12-15 (same-run JMH pair: recordStats full 11.723 → fast **4.743 ns/op, −59.5 % / 2.47×**; machine sanity 10.99/11.841/11.723 same code; stats ≈ 57 % of no-filter consume at micro scale — bound via the stats-off JMH shape; redis A/B same-phase Δ unchanged 0.73×/0.73×; blocks 103/0; O2-15) |
 | 8 | P1-8 — TLS synchronization tax measurement | SslByteFilter | ✅ 2026-12-15 (confirmation re-run: filter tax ≈ 12.7 % time / ≈ 173 % alloc — the ≈ 9.2 KB is engine scratch traffic, not lock tax; two-driver shape non-serializing (811,412 ops/s ≈ 2× single-thread) — **document-and-close**, far below the > 50 % gate; NO code change (measurement-only phase); O2-16) |
 | 9 | P2-9 / P2-10 — FTP scoping doc + A/B CI drift detector | scope + CI | ✅ 2026-12-15 (P2-9: the ftp USAGE branch-status line gained the doc's guidance sentence — high-rate LIST/NLST → socket branch, revisit only on a data-connection reuse protocol; a scoping decision, logged. P2-10: **implemented** — the `ab-drift-redis` CI job (push to master/productize only; the warm-cache + 429-retry shape of `ssh-tests`; re-runs ONLY the redis eval subset, the full A/B suite stays D-36 CI-excluded) + `scripts/ab-drift-ratchet.sh` (per-platform band, ratchets the baseline DOWN on ≥ 2 % improvement, bootstrap on null, hard error on missing data, marker-message loop guard); the doc's negative test passes — a 10 % regression is caught (8/8 assertions); the baseline seeds null metrics and the first master push records the fence; O2-17) |
+| F | Final verification — full suite + JMH + A/B + docs | canary + ledger | ✅ 2026-12-15 (full suite 5 m 59 s, 0 failures; final JMH same-run pairs hold; the A/B final re-run (14 modules, quiet, 56 cells, 0 failures) closes the three motivating regimes — dns 1.29×, ssh 1.54×, ftp 0.92× — while the OLTP throughput keep-both regime stands (redis 0.71×); doc §2.1 final table; docs + commit, no push) |
 | F | Final verification (full suites) + docs (REQUIREMENTS/ARCHITECTURE/README) | — | ⬜ |
 
 **After each P0** (§5 rule): re-run the affected module's
@@ -86,6 +87,26 @@ the contended two-driver shape runs at ≈ 2 × the single-thread rate, so
 the blanket monitor does not serialize the production pair. Provisional
 decision: document-and-close (finalized in Phase 8 after the full-suite
 re-run).
+
+#### B-1 Phase F (final re-run, 2026-12-15 — formal shape: 3×2 s / 5×3 s / fork 1 / `--prof gc`)
+
+Machine sanity on the unchanged shapes: `drainViaPool` 8.183 ±2.855 µs (B 6.948, Phase-3 day 6.955 — the machine ran ≈ 18 % faster in this shape today); `roundTripDirect` 2.127 ±0.009 µs (B 2.239, Phase-8 2.206); `recordStatsFull` 13.428 ±3.818 ns (B 10.99, Phase-6 11.841, Phase-7 11.723 — the machine ran slower in the ns shapes today) — same code, so the same-run pairs below are the ledger measure. The Ssl class rows are from a same-day confirmation re-run: the full-suite window was a noisy co-scheduling window (`filterContended` read 335,792 ops/s in the full run vs 906,346 in the re-run — inside the B-day/Phase-8 band 811–815k; the roundTrip error band is also ≈ 5× smaller in the re-run, ±0.01 vs ±0.70 µs).
+
+| Benchmark | Phase-F final | Read |
+|---|---|---|
+| `DpDfOverheadBenchmark.consumeEscaping` | 7.557 ±0.397 ns; 24.0 B/op | the production protocol-read shape (Phase 6: 13.181 ±2.609 / 24.0 — the machine ran ≈ 1.7× faster in this shape today) |
+| `DpDfOverheadBenchmark.consumeSingleEscaping` | 7.627 ±0.461 ns; 24.0 B/op | Δ vs the same-run varargs side: time-identical, alloc-identical — **O2-14 holds in the final run** |
+| `DpDfOverheadBenchmark.consumeNoFilters` / `consumeSingleNoFilters` | 4.648 ±0.117 / 6.051 ±0.333 ns; ≈ 0 / 24.0 B/op | the +24 B reflective-factory shape persists (O2-14) |
+| `DpDfOverheadBenchmark.recordStats` / `recordStatsFull` (same run) | 5.832 ±0.857 / 13.428 ±3.818 ns; ≈ 0 B/op | the P1-7 fast path in the final run: **0.43× the full path (−57 %)** — Phase 7 read 0.40× (2.47×) |
+| `DpDfOverheadBenchmark.consumeNoFiltersStatsOff` | 2.075 ±0.423 ns | the statistics section is ≈ 55 % of the no-filter consume — the Phase-7 bound holds |
+| `TransportHandoffBenchmark.drainInline` / `drainViaPool` | 0.144 ±0.014 / 8.183 ±2.855 µs; 96 / 536 B/op | the P0-1 hop removal in the final run: the legacy pool-hop costs 57× the inline one (Phase 3: 0.19 vs 6.955) |
+| `TransportHandoffBenchmark.sendCopyAlloc` | 35.397 ±15.797 ns; **24.0 B/op** | the P1-4 pooled copy in the final run (B production shape: 55.861 ns / 1,096 B/op) |
+| `TransportHandoffBenchmark.inboundHandoff` | 253,779 ops/s; 16.0 B/op | the P0-3 wait-free SPSC handoff in the final run |
+| `TransportHandoffBenchmark.receiveLine` / `receiveLineCurrentBurst` / `receiveLineIdle` | 83,784 / 666.49 / 666.02 ops/s; 48.0 / 62.8 / 78.7 B/op | the P1-5 idle-drain shapes in the final run |
+| `SelectWakeupBenchmark.wakeupLatency` | 3.542 ±0.522 µs | (B day 2.90; post-P0-2 2.814) µs-scale — no poll-window tail in the wakeup path |
+| `SelectWakeupBenchmark.schedulerTickCost` | 3.295 ±1.326 µs | (B day 2.731) — the 1 s backstop adds no tail (the doc's gate) |
+| `SslFilterBenchmark.roundTrip` / `roundTripDirect` (same-day re-run) | 2.535 ±0.013 / 2.127 ±0.009 µs; 14,512 / 5,312 B/op | the P1-8 tax in the final run ≈ 19 % (the full-run pair read 12 %; B day 9.7 %, Phase 8 12.7 %) — all far below the doc's > 50 % gate; the ≈ 9.2 KB alloc delta is unchanged engine scratch traffic |
+| `SslFilterBenchmark.filterContended` (same-day re-run) | 906,346 ops/s; 7,232 B/op | inside the B-day/Phase-8 band (814,932 / 811,412) — the two-driver shape does NOT serialize in the final run |
 
 ### B-2. A/B transport evaluations — full dual-branch module set
 
@@ -152,14 +173,26 @@ doc §2 table is service-vs-socket on the SAME phase's rows.
 | | | service-client | **15051.49 ex/s** | **0.06** | **0.14** | 7 (cumulative P0-2+P0-3+P0-1+P1-4+P1-7 — same-phase Δ: **0.73×** / **1.5×** / **1.2×** vs this run's socket client; Phase 3 0.78×, Phase 4 0.70× — within the inter-phase band: P1-7 does not perturb the A/B relation, per the doc's "stats must not be a silent variable" check) |
 | | | socket-server | 22941.26 ex/s | 0.04 | 0.06 | 7 (machine state as above) |
 | | | service-server | **16658.24 ex/s** | **0.06** | **0.10** | 7 (same-phase Δ: **0.73×** / **1.5×** / **1.7×** vs this run's socket server; Phase 3 0.78×, Phase 4 0.66×) |
+| | | socket-client | 26005.10 ex/s | 0.03 | 0.08 | F (final; quiet eval-only run — the redis task re-run with `--no-build-cache`: the first attempt restored the Phase-7 result FROM-CACHE, not a fresh measurement) |
+| | | service-client | **18411.66 ex/s** | **0.05** | **0.11** | F (same-phase Δ: **0.71×** / **1.7×** / **1.4×** — steady since Phase 3's 0.78×; B day 0.35×/2.5×/5.0×) |
+| | | socket-server | 30825.82 ex/s | 0.03 | 0.04 | F (final) |
+| | | service-server | **21816.99 ex/s** | **0.04** | **0.09** | F (same-phase Δ: **0.71×** / **1.3×** / **2.2×**; B day 0.57×/1.7×/1.8×) |
 | mysql | OLTP-polling | socket-client | 5542.35 ex/s | 0.16 | 0.40 | B |
 | | | service-client | 2799.66 ex/s | 0.33 | 1.16 | B |
 | | | socket-server | 6602.86 ex/s | 0.14 | 0.30 | B |
 | | | service-server | 2242.56 ex/s | 0.35 | 1.80 | B |
+| | | socket-client | 4589.67 ex/s | 0.17 | 0.78 | F (final) |
+| | | service-client | 1454.47 ex/s | 0.58 | 2.98 | F (same-phase Δ: 0.32× / 3.4× / 3.8×; B day 0.51×/2.1×/2.9× — regime-sensitive cell; keep-both stands) |
+| | | socket-server | 2723.79 ex/s | 0.28 | 1.44 | F (final) |
+| | | service-server | 2170.17 ex/s | 0.43 | 0.99 | F (same-phase Δ: 0.80× / 1.5× / 0.7×; B day 0.34×/2.5×/6.0×) |
 | postgresql | OLTP-polling | socket-client | 4427.97 ex/s | 0.21 | 0.39 | B |
 | | | service-client | 2130.46 ex/s | 0.42 | 1.55 | B |
 | | | socket-server | 3918.97 ex/s | 0.24 | 0.69 | B |
 | | | service-server | 3279.04 ex/s | 0.29 | 0.53 | B |
+| | | socket-client | 3174.92 ex/s | 0.23 | 1.42 | F (final) |
+| | | service-client | 1898.60 ex/s | 0.43 | 2.60 | F (same-phase Δ: 0.60× / 1.9× / 1.8×; B day 0.48×/2.0×/4.0×) |
+| | | socket-server | 1864.01 ex/s | 0.39 | 2.39 | F (final) |
+| | | service-server | **2711.81 ex/s** | **0.36** | **0.84** | F (same-phase Δ: 1.45× / 0.9× / 0.35× — service wins all three; B day 0.84×/1.2×/0.77×) |
 | smtp | 500 full send transactions | socket-client | 1385.14 tx/s | 0.60 | 2.68 | B |
 | | | service-client | 1492.43 tx/s | 0.65 | 1.19 | B |
 | | | socket-server | 2774.37 tx/s | 0.35 | 0.59 | B |
@@ -176,6 +209,10 @@ doc §2 table is service-vs-socket on the SAME phase's rows.
 | | | service-client | 3925.62 tx/s | 0.24 | 0.41 | 5 post-revert confirmation (same-phase Δ vs this run's socket client: 1.04× / 1.1× / 0.76×) |
 | | | socket-server | 3934.74 tx/s | 0.25 | 0.38 | 5 post-revert confirmation |
 | | | service-server | 5506.20 tx/s | 0.18 | 0.28 | 5 post-revert confirmation (same-phase Δ vs this run's socket server: 1.40× / 1.4× / 0.74× — the D-28 service-wins-p99 regime) |
+| | | socket-client | 875.55 tx/s | 0.81 | 3.67 | F (final) |
+| | | service-client | **1171.74 tx/s** | **0.84** | **1.34** | F (same-phase Δ: 1.34× / 1.0× / 0.37×; B day 1.08×/1.1×/0.44× — service-favor, widened) |
+| | | socket-server | 1215.36 tx/s | 0.72 | 2.50 | F (final) |
+| | | service-server | **1588.80 tx/s** | **0.62** | **0.78** | F (same-phase Δ: 1.31× / 0.9× / 0.31×; B day 0.56×/1.8×/1.5× — flipped to service-favor, consistent with Phase 5 post-revert 1.40×) |
 | imap | 500 single-message FETCH | socket-client | 7647.42 ex/s | 0.12 | 0.28 | B |
 | | | service-client | 4042.81 ex/s | 0.23 | 0.67 | B |
 | | | socket-server | 6994.61 ex/s | 0.12 | 0.86 | B |
@@ -189,40 +226,70 @@ doc §2 table is service-vs-socket on the SAME phase's rows.
 | | | service-client | 7471.98 ex/s | 0.13 | 0.21 | 5 post-revert confirmation (same-phase Δ vs this run's socket client: 0.69× / 1.4× / 1.3×) |
 | | | socket-server | 12244.11 ex/s | 0.08 | 0.15 | 5 post-revert confirmation |
 | | | service-server | 8983.52 ex/s | 0.11 | 0.18 | 5 post-revert confirmation (same-phase Δ vs this run's socket server: 0.73× / 0.8× / 1.2× — the D-29 keep-both regime) |
+| | | socket-client | 2032.18 ex/s | 0.33 | 2.12 | F (final) |
+| | | service-client | **2192.06 ex/s** | **0.42** | **1.24** | F (same-phase Δ: 1.08× / 1.3× / 0.6×; B day 0.53×/1.9×/2.4×; Phase 5 post-revert 0.69× — the D-29 regime narrows to parity+ under the cumulative P0/P1 changes) |
+| | | socket-server | 2584.64 ex/s | 0.29 | 1.70 | F (final) |
+| | | service-server | **3322.14 ex/s** | **0.28** | **0.70** | F (same-phase Δ: 1.29× / 1.0× / 0.4×; B day 0.65×/1.7×/0.6×) |
 | dns | 1000 A-queries + 100 TC→TCP | socket | 2641.14 q/s | 0.30 | 1.11 | B |
 | | | service | 190.75 q/s | 0.13 | **60.87** (≈ the doc §2 ≈60 ms regime) | B |
 | | | socket | 5121.04 q/s | 0.15 | 0.85 | 1 (P0-2; no-timeout wiring; socket path unchanged — machine noise vs B) |
 | | | service | **8439.01 q/s** (44×) | 0.08 | **0.59** (103× — out of the ~60 ms regime; at/above the socket branch this run) | 1 (P0-2, no-timeout) |
+| | | socket | 2090.09 q/s | 0.40 | 1.79 | F (final) |
+| | | service | **2690.24 q/s** | **0.17** | **1.82** | F (same-phase Δ: **1.29×** / 0.4× / 1.0×; B day 0.07×/0.4×/55× — the D-14 −98.4 % regime is CLOSED: throughput flipped to service-favor and the ~60 ms p99 regime is gone (1.82 vs B 60.87 ms)) |
 | ftp | 300 NLST (per-exchange data conn) | socket | 2683.59 ex/s | 0.33 | 0.56 | B |
 | | | service | 419.43 ex/s | 0.54 | **57.04** (tail-dominated) | B |
 | | | socket | 2360.88 ex/s | 0.37 | 0.88 | 1 (P0-2; machine noise vs B) |
 | | | service | **1696.41 ex/s** (4×) | 0.52 | **1.55** (37× — out of the per-exchange data-connect tail) | 1 (P0-2, no-timeout) |
+| | | socket | 852.43 ex/s | 0.97 | 4.47 | F (final) |
+| | | service | 785.20 ex/s | 1.10 | **2.50** | F (same-phase Δ: 0.92× / 1.1× / 0.56×; B day 0.16×/1.6×/102× — throughput at near parity, p99 flipped to service-favor (2.50 vs B 57.04 ms); the P2-9 socket-branch guidance for high-rate LIST/NLST stands on throughput, not tail) |
 | ssh | 300×256 B + 30×64 KB echo | socket | 586.27 ex/s | 0.38 | 16.24 | B |
 | | | service | 419.51 ex/s | 0.74 | 19.99 | B |
 | | | socket | 1033.89 ex/s | 0.21 | 9.01 | 2 (P0-3 re-run; socket path unchanged — machine noise vs B, consistent with the same-code JMH rows running ≈10 % faster) |
 | | | service | **900.34 ex/s** (2.15×) | **0.32** (2.3× — ledger criterion met: ≤ 0.42 ms) | **9.36** (2.1×) | 2 (P0-2+P0-3; residual service-vs-socket gap 0.32 vs 0.21 = 1.5× is P0-1's territory — the outbound VT task hop) |
 | | | socket | 944.65 ex/s | 0.22 | 9.89 | 3 (P0-1 re-run; socket path unchanged — 9 % below the phase-2 day, machine state) |
 | | | service | **829.29 ex/s** | **0.33** | **10.49** | 3 (cumulative P0-2+P0-3+P0-1 — same-phase Δ: **0.88×** throughput / **1.5×** p50 / **1.06×** p99 vs this run's socket; phase-2 Δ was 0.87× / 1.5× / 1.04×. The residual 1.5× p50 gap is UNCHANGED by the outbound-hop removal: the ~6.8 µs hop is ≈ 2 % of this 0.33 ms p50 — below the 5-run-median A/B resolution, so the P0-1 effect is JMH-verified (B-1 drain pair), not A/B-visible at this workload; the remaining gap is per-exchange protocol/cryptographic work, not transport scheduling) |
+| | | socket | 328.05 ex/s | 0.84 | 29.48 | F (final) |
+| | | service | **504.01 ex/s** | **0.63** | **16.57** | F (same-phase Δ: **1.54×** / **0.75×** / **0.56×**; B day 0.72×/1.9×/1.2× — the D-6 −15.7 % gap is CLOSED: service leads throughput AND both latency metrics; the Phase-3 1.5× p50 gap (per-exchange protocol work, per the row above) is now reversed in this run's machine state) |
 | snmp | 300 GET + 100 GETBULK | socket-manager | 4979.41 ex/s | 0.19 | 0.35 | B |
 | | | service-manager | 2970.60 ex/s | 0.31 | 1.17 | B |
 | | | socket-agent | 7551.56 ex/s | 0.12 | 0.24 | B |
 | | | service-agent | 6691.52 ex/s | 0.14 | 0.30 | B |
+| | | socket-manager | 6257.88 ex/s | 0.15 | 0.25 | F (final) |
+| | | service-manager | 1826.86 ex/s | 0.36 | 3.70 | F (same-phase Δ: 0.29× / 2.4× / 14.8×; B day 0.60×/1.6×/3.3× — the manager cell is the ledger's most regime-sensitive (single long-lived client, 400 exchanges); keep-both stands) |
+| | | socket-agent | 8251.93 ex/s | 0.12 | 0.18 | F (final) |
+| | | service-agent | 8344.59 ex/s | 0.11 | 0.20 | F (same-phase Δ: 1.01× / 0.9× / 1.1× — parity; B day 0.89×/1.2×/1.25×) |
 | modbus | 400 reg-read + 100 reg-write | socket-client | 7413.34 ex/s | 0.11 | 0.53 | B |
 | | | service-client | 5031.35 ex/s | 0.18 | 0.63 | B |
 | | | socket-server | 11233.14 ex/s | 0.08 | 0.23 | B |
 | | | service-server | 7575.89 ex/s | 0.12 | 0.41 | B |
+| | | socket-client | 2872.73 ex/s | 0.17 | 1.80 | F (final) |
+| | | service-client | 2555.57 ex/s | 0.31 | 1.54 | F (same-phase Δ: 0.89× / 1.8× / 0.9×; B day 0.68×/1.6×/1.2×) |
+| | | socket-server | 5048.40 ex/s | 0.15 | 0.39 | F (final) |
+| | | service-server | 5368.45 ex/s | 0.17 | 0.46 | F (same-phase Δ: 1.06× / 1.1× / 1.2×; B day 0.67×/1.5×/1.8×) |
 | telnet (gateway) | 400×256 B echo stream | socket-client | 35337.25 ex/s | 0.03 | 0.05 | B |
 | | | service-client | 15070.53 ex/s | 0.05 | 0.17 | B |
 | | | socket-server | 34135.76 ex/s | 0.03 | 0.06 | B |
 | | | service-server | 20010.92 ex/s | 0.05 | 0.10 | B |
+| | | socket-client | 5938.45 ex/s | 0.15 | 0.36 | F (final) |
+| | | service-client | 5062.41 ex/s | 0.19 | 0.28 | F (same-phase Δ: 0.85× / 1.3× / 0.8×; B day 0.43×/1.7×/3.4×) |
+| | | socket-server | 8873.39 ex/s | 0.11 | 0.17 | F (final) |
+| | | service-server | 6402.77 ex/s | 0.15 | 0.23 | F (same-phase Δ: 0.72× / 1.4× / 1.3×; B day 0.59×/1.7×/1.7×) |
 | coap | 500 verified GETs | socket-client | 5841.91 ex/s | 0.16 | 0.42 | B |
 | | | service-client | 6190.07 ex/s | 0.14 | 0.34 | B |
 | | | socket-server | 5973.24 ex/s | 0.15 | 0.49 | B |
 | | | service-server | 5823.13 ex/s | 0.15 | 0.34 | B |
+| | | socket-client | 2976.52 ex/s | 0.25 | 1.41 | F (final) |
+| | | service-client | **5208.67 ex/s** | **0.17** | **0.36** | F (same-phase Δ: **1.75×** / 0.7× / 0.26×; B day 1.06×/0.9×/0.8× — the D-30 service-favor widened) |
+| | | socket-server | 3968.88 ex/s | 0.23 | 0.68 | F (final) |
+| | | service-server | **5923.14 ex/s** | **0.16** | **0.35** | F (same-phase Δ: 1.49× / 0.7× / 0.5×; B day 0.98×/1.0×/0.7×) |
 | upnp (ssdp) | SSDP M-SEARCH pass | socket-receiver | 28498.55 ev/s | 0.01 | 0.12 | B |
 | | | service-receiver | 27199.41 ev/s | 0.02 | 0.10 | B |
+| | | socket-receiver | 27793.99 ev/s | 0.02 | 0.17 | F (final) |
+| | | service-receiver | 17359.08 ev/s | 0.03 | 0.24 | F (same-phase Δ: 0.62× / 1.5× / 1.4×; B day 0.95×/2×/0.83× — bursty M-SEARCH regime; the D-32 directional verdict unchanged) |
 | syslog | 2000 small + 200 bulk messages | socket | 352413.48 msg/s | 0.00 | 0.02 | B |
 | | | service | 83209.49 msg/s | 0.00 | 0.36 | B |
+| | | socket | 234243.98 msg/s | 0.00 | 0.01 | F (final) |
+| | | service | 157682.55 msg/s | 0.00 | 0.12 | F (same-phase Δ: 0.67× / tied / 12×; B day 0.24×/tied/18× — improved; the socket-branch winner stands) |
 
 Baseline readout (local machine, phase B): the doc §2 regimes reproduce
 — dns service p99 ≈ 60.9 ms (P0-2 target), ftp service p99 ≈ 57 ms
@@ -255,6 +322,7 @@ without tests).
 | 5 (P1-5) | 5 m 22 s (322 s), 2026-12-15 | `:lego-flow-service:test :lego-flow-smtp:test :lego-flow-imap:test --rerun` (the three touched modules) green: 0 failures — incl. the new `PipelineByteTransportIdleDrainTest` (11), both `TransportEvaluationTest`s (8 cells — the post-revert confirmation rows in B-2), and the E2E classes. The 14:28 opt-in run (same two modules, pre-revert) is what the rejection evidence comes from: 3 eval cells SOTE + 1 cell hung the worker (O2-13). The full-suite canary runs in Phase F with the mechanism commit (the mechanism is additive — an SPI default method + one override + one TLS mirror — and the opt-in is reverted) |
 | 6 (P1-6) | blocks 93/0 (9 files) + service 475/0 (55 files) batteries, 2026-12-15 | the touched-module batteries (blocks = the changed module incl. the new `SingleItemPathTest` 8; service = the `AbstractDataProcessor` base-class consumer gate — 475 = the P1-4-era 464 + the P1-5 idle-drain 11). The full-suite canary runs in Phase F (the change is additive — two interface defaults + two base-class overrides + a provably-equivalent early return — with zero in-tree call sites for the new methods at this point) |
 | 7 (P1-7) | blocks 103/0 (10 files) + service 475/0 (55 files) + redis eval 4 cells 0 failures batteries, 2026-12-15 | the touched-module batteries (blocks incl. the new `ProcessorStatisticsFastPathTest` 10; service = the base-class consumer gate) + one A/B eval re-run (the doc's "stats must not be a silent variable" check — B-2 Phase-7 rows, same-phase Δ unchanged). The full-suite canary runs in Phase F |
+| F (final) | 5 m 59 s (359 s), 2026-12-15 — **green: 0 failing tasks, 0 flakes** | the full-suite canary for the cumulative P0-2/P0-3/P0-1/P1-4/P1-5/P1-6/P1-7 code: `./gradlew test --rerun-tasks --no-build-cache` (Gradle 9.6.1 — `--rerun-tasks` replaces the `--rerun` flag of the B-3 note; same forced-execution semantics). In the B/3/4 band (5 m 46 s–5 m 53 s) — the suite budget holds. This run includes all 14 transport-eval classes (local run, `CI` unset) — those cells are under full-suite load, so the B-2 final rows come from the quiet eval-only re-run, not from this run |
 
 ---
 
@@ -378,8 +446,8 @@ without tests).
 
 ### Phase F — final
 
-- [ ] `mvn compile` + `./gradlew test` full green
-- [ ] JMH suite re-run → final B-1 rows
-- [ ] A/B re-runs complete → final B-2 rows; §2 table updated in the document
-- [ ] doc/REQUIREMENTS.md (top + service + blocks + touched modules), doc/ARCHITECTURE.md, README per CLAUDE.md rules
-- [ ] Commit (no push)
+- [x] `mvn compile` + `./gradlew test` full green — the full-suite canary `./gradlew test --rerun-tasks --no-build-cache`: **5 m 59 s, 0 failures** (B-3 row F; B day 5 m 53 s — the budget holds); `mvn compile -DskipTests -pl '!benchmarks'` green
+- [x] JMH suite re-run → final B-1 rows — all four opt_2 classes, formal shape; the same-run pairs hold in the final code (fast path 0.43× the full path, drain 57× the pool-hop, O2-14 alloc identity 24.0 = 24.0); the Ssl rows are from a same-day confirmation re-run — the full-run window was a noisy co-scheduling window (`filterContended` 335,792 → 906,346 ops/s on the re-run, inside the B-day/Phase-8 band; the re-run's error band is ≈ 5× tighter)
+- [x] A/B re-runs complete → final B-2 rows; §2 table updated in the document — quiet eval-only re-run of all 14 modules, 56 cells, 0 failures (13 at 19:29 UTC; redis re-run 19:32 with `--no-build-cache` — the 19:29 redis task restored the Phase-7 result FROM-CACHE and was not a fresh measurement); the three motivating regimes close (dns 1.29× / p99 1.82 ms, ssh 1.54×, ftp 0.92× / p99 2.50 ms); the doc gains §2.1 (the post-optimization table with B-day vs Phase-F ratios)
+- [x] doc/REQUIREMENTS.md (top + the per-phase module entries), doc/ARCHITECTURE.md, README per CLAUDE.md rules — top: the Phase F entry; `doc/ARCHITECTURE.md`: the DP single-item boundary-form line (current state); root README: the "Transport Path Optimizations" subsection (current state); blocks README: the `consumeSingle`/`submitSingle` mention
+- [x] Commit (no push)

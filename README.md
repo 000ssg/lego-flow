@@ -314,6 +314,23 @@ from the `blocks` module, providing:
 - Built-in statistics collection via `ProcessorStatistics`
 - Scoped contexts (`ApplicationScope`, `SessionScope`, `RequestScope`) propagated via JEP 481 Scoped Values
 
+### Transport Path Optimizations
+
+The service transport path (selector loop ↔ protocol cores) is measured with the
+JMH suite (`benchmarks`) and a per-protocol A/B `TransportEvaluationTest` suite:
+- **Inline outbound drain** — writable events dispatch on the selector thread, no
+  virtual-thread task hop
+- **No-timeout data select** — unbounded `select()` plus a 1 s backstop wakeup
+  scheduler; cross-thread registration sites wake the selector explicitly (no
+  poll-window tail)
+- **Wait-free inbound handoff** — the inbound ring signals its reader with a
+  volatile flag + `LockSupport` park (no AQS semaphore)
+- **Pooled send-copy** — outbound copies return to the shared `BufferPool`
+- **Statistics fast path** — `ProcessorStatistics` records through a per-direction
+  resolved counter pair and falls back to the full map when multiple types appear
+- **Single-item DP/DF forms** — `consumeSingle`/`submitSingle` build the
+  single-element array in one place
+
 
 <a id="dual-api-design"></a>
 ## Dual API Design

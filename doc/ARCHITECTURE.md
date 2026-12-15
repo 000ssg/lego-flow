@@ -134,6 +134,7 @@ Each layer depends only on layers below it. No circular dependencies.
 - Bidirectional data processing unit
 - Remote boundary: consume(I) / produce(I)
 - Local boundary: accept(O) / submit(O)
+- Single-item boundary forms: consumeSingle / submitSingle (the single-element array is built in one place; pass-through filters may reuse the input array reference)
 - Internal conversion: I↔O with filter chains at each boundary
 - Closeable, stateful, statistics-tracking
 

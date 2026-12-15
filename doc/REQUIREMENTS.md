@@ -7135,3 +7135,16 @@ Phase 9 closes the doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of attack. **P2-9
 - `network/ftp/doc/USAGE.md` — the branch-status line (current state).
 - `doc/plans/opt_2/WIP.md` — Phase 9 log, decision O2-17, phase table row 9.
 - `.github/ci/ab-drift-baseline.json` · `scripts/ab-drift-ratchet.sh` · `scripts/test-ab-drift-ratchet.sh` — the ratchet, its baseline seed, and its negative test.
+
+## 2026-12-15: doc — opt_2 Phase F: final verification (full suite + JMH + A/B) + final ledger and docs
+
+### Summary
+Final phase of the doc/PERFORMANCE_IMPROVEMENTS_2.md effort (§5 order of attack complete). No production code change — verification, final measurements, and current-state docs. **Regression canary**: `./gradlew test --rerun-tasks --no-build-cache` (Gradle 9.6.1 — `--rerun-tasks` replaces the `--rerun` flag of the earlier B-3 runs; same forced-execution semantics) — **5 m 59 s, 0 failures, 0 flakes** (the B/3/4 band is 5 m 46 s–5 m 53 s — the suite budget holds), confirming the cumulative P0-2/P0-3/P0-1/P1-4/P1-5/P1-6/P1-7 code regression-free; `mvn compile -DskipTests -pl '!benchmarks'` green (Maven/Gradle parity). **Final JMH re-run** (formal shape, the four opt_2 classes): the same-run pairs all hold in the final code — the P1-7 fast path 0.43× the full path (−57 %), the P0-1 inline drain 57× cheaper than the legacy pool-hop, the P1-4 pooled send-copy at 24 B/op, and O2-14's allocation identity (24.0 = 24.0 B/op) in the escaping shape; the P1-8 Ssl tax reads ≈ 19 % in a same-day confirmation re-run (far below the doc's > 50 % gate; the full-run window was a transient co-scheduling noise window — `filterContended` 335,792 → 906,346 ops/s on the re-run, inside the B-day/Phase-8 band). **Final A/B re-run**: all 14 dual-branch modules, quiet eval-only shape (the same shape as the baseline), 56 cells, 0 failures — the three motivating regimes close: **dns 1.29×** service-favor (B day 0.07× — the D-14 −98.4 % regime is gone; p99 60.87 → 1.82 ms), **ssh 1.54×** (B day 0.72× — the D-6 gap closed; service leads all three metrics), **ftp 0.92×** with p99 2.50 ms (B day 0.16×/102× — the per-exchange tail is gone); the OLTP throughput keep-both regime stands (redis 0.71× / mysql 0.32× / postgresql 0.60×). Transparency: the redis task's first attempt restored the Phase-7 result FROM-CACHE (identical inputs) and was re-run with `--no-build-cache` before its numbers entered the ledger. Current-state docs updated per the CLAUDE.md rules (no dates, no history in the state docs). The effort's single source of truth (B-1/B-2/B-3 final rows, decisions O2-1..O2-17, phase logs) is doc/plans/opt_2/WIP.md.
+
+### REFERENCES
+
+- `doc/plans/opt_2/WIP.md` — the final ledger: B-1 Phase-F section, B-2 Phase-F rows (14 modules), B-3 row F, Phase F log.
+- `doc/PERFORMANCE_IMPROVEMENTS_2.md` — §2.1 post-optimization table (current state).
+- `doc/ARCHITECTURE.md` — the DP single-item boundary-form line (current state).
+- `README.md` — the "Transport Path Optimizations" subsection (current state).
+- `blocks/README.md` — the `consumeSingle`/`submitSingle` mention.

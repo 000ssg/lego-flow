@@ -11,7 +11,7 @@ Core data processing framework providing composable DP/DF building blocks with c
 
 ## Key Abstractions
 
-- **`DataProcessor<I,O>`** — bidirectional data processor with consume/produce/accept/submit
+- **`DataProcessor<I,O>`** — bidirectional data processor with consume/produce/accept/submit (+ the single-item `consumeSingle`/`submitSingle` forms)
 - **`DataFilter<T>`** — positioned filter for data transformation/validation
 - **`Context`** — logging, statistics, error handling, attributes
 - **`ProcessorState`** — IDLE, CONNECTING, READY, PAUSED, FAILED, STOPPED
