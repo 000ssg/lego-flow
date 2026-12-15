@@ -1,0 +1,10 @@
+{
+  "ubuntu": {
+    "redis": {
+      "bandPct": 8,
+      "serviceClientP50Ms": null,
+      "serviceServerP50Ms": null,
+      "updatedAt": null
+    }
+  }
+}

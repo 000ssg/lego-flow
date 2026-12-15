@@ -108,3 +108,16 @@ The service-branch A/B p99 was tail-dominated (57.04 ms baseline ≈ the bounded
 - `./gradlew :lego-flow-ftp:test` — 548 tests, 0 failures; re-verified in the 7-module parallel suite after the P0-2 change.
 
 See doc/plans/opt_2/WIP.md (Phase 1, O2-7).
+
+## 2026-12-15: opt_2 P2-9 — branch scoping guidance in USAGE.md
+
+### Background
+The enforce_dpdf D-20 A/B verdict (keep both branches; service-branch p99 0.30 → 60.75 ms over the 300 NLST round trips) is recorded in `doc/USAGE.md`'s branch-status line, but the guidance sentence doc/PERFORMANCE_IMPROVEMENTS_2.md §3 P2-9 asks for — which workloads should select which branch — was missing.
+
+### Changes
+- `doc/USAGE.md` branch-status line: appended — the service branch remains the unified default; high-rate LIST/NLST workloads should select the socket branch, revisit only if a data-connection reuse protocol (EPSV long-lived) appears.
+
+### Verification
+- Scoping decision, logged in the opt_2 effort context; no code or test change.
+
+See doc/plans/opt_2/WIP.md (Phase 9, O2-17).

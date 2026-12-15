@@ -7122,3 +7122,16 @@ Every `consume`/`submit` records statistics, and each record paid two string-key
 - `service/doc/REQUIREMENTS.md` — full entry: the measurement, the decision.
 - `service/AGENTS.md` — the `SslByteFilter` bullet (the measured tax as current state).
 - `doc/plans/opt_2/WIP.md` — B-1 Ssl rows (baseline + Phase-8 confirmation), decision O2-16, Phase 8 log.
+- `doc/plans/opt_2/WIP.md` — B-1 Ssl rows (baseline + Phase-8 confirmation), decision O2-16, Phase 8 log.
+
+## 2026-12-15: CI + network/ftp — opt_2 Phase 9 (P2-9/P2-10): FTP branch scoping line + A/B CI drift detector
+
+### Summary
+Phase 9 closes the doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of attack. **P2-9 (scoping, doc-only)**: `network/ftp/doc/USAGE.md`'s branch-status line now carries the doc's guidance sentence — the service branch remains the unified default; high-rate LIST/NLST workloads should select the socket branch, revisit only if a data-connection reuse protocol (EPSV long-lived) appears (the D-20 evidence — p99 0.30 → 60.75 ms over 300 NLST round trips — already sits in the line). **P2-10 (CI pipeline — implemented)**: the A/B suite was the one piece of this effort that CI never runs (D-36 excludes the transport-eval tag from CI — the evals are the local evidence base), so a service-branch regression would drift the recorded B-2 medians silently. The new `ab-drift-redis` job in `.github/workflows/ci.yml` runs on **push to master/productize ONLY** (the `ssh-tests` warm-cache + 429-retry shape; job-local `permissions: contents: write` — the only pushing job in the workflow): it re-runs ONLY the small hot subset — `:lego-flow-redis:test --tests "*TransportEvaluationTest*"` with `-PrunTransportEval` (the full A/B suite stays D-36 CI-excluded) — and `scripts/ab-drift-ratchet.sh` compares the service-branch p50 medians (the same 5-run median shape) against the **PER-PLATFORM ratchet band** in `.github/ci/ab-drift-baseline.json` (`bandPct: 8` — runner variance fits, a 10 % regression does not; per platform because the redis socket branch runs 2.9–5.7× across this effort's machine-state variance days). Median above the band → the job fails; a pass at ≥ 2 % better **ratchets the baseline down** and commits the JSON back; a null baseline bootstraps (the fence starts at the first master push — the seed metrics are null); missing EVAL data is a hard error, never a green pass. The ratchet commit carries the marker message the job-level `if` matches, which breaks the self-trigger loop. Verification: `scripts/test-ab-drift-ratchet.sh` — **8/8 assertions**, including the doc's required negative test (a deliberate 10 % regression is caught), plus ci.yml YAML validation and a sanity run against the real local redis XML (bootstrap path). No production code change in this phase.
+
+### REFERENCES
+
+- `network/ftp/doc/REQUIREMENTS.md` — the P2-9 entry (module-scoped).
+- `network/ftp/doc/USAGE.md` — the branch-status line (current state).
+- `doc/plans/opt_2/WIP.md` — Phase 9 log, decision O2-17, phase table row 9.
+- `.github/ci/ab-drift-baseline.json` · `scripts/ab-drift-ratchet.sh` · `scripts/test-ab-drift-ratchet.sh` — the ratchet, its baseline seed, and its negative test.
