@@ -1028,6 +1028,23 @@ A local `mvn -T 1C clean install` (18 parallel forks) failed `iot/upnp` 1/526: `
 - `:lego-flow-upnp:test --tests "*SsdpE2ETest" --tests "*SsdpServiceBranchE2ETest"` — 2 consecutive runs, 22/22 (12+4+6), 0 skipped (gates pass — multicast available), 0 failures.
 - `:lego-flow-upnp:test` full module — 526/0.
 
+## 2026-12-16: SSDP E2E window recovery — drive the reliable group-delivery NOTIFY leg (CI 134593700627 starved the 90 s latch)
+
+### Background
+CI run 134593700627 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the discovery latch `await(90, SECONDS)` returned false after the FULL budget (STARTED 12:15:54.737 → FAILED 12:17:24.731) while the sibling tests of the same class discovered in ~200 ms. The previous entry's 30 s → 90 s scale change widened the budget but not the recovery: inside the window, after the start-time NOTIFYs and the t≈5 s early refresh (`SSDP_MAX_AGE = 1800` → refresh interval `max(30, 1800/2) = 900 s`), the ONLY remaining in-window path is the control point's M-SEARCH re-scan (10 s), answered with a 200 OK that is an UNSOLICITED UNICAST to (hostIp, 1900) — on the same host, the kernel delivers that unicast to ONE of the co-located :1900 sockets (probed on macOS; on Linux with SO_REUSEPORT the receive side hashes the tuple), so a window in which every group NOTIFY is dropped and the unicast lands on the device-side socket starves for the ENTIRE budget regardless of latch scale. Scaling the latch again would only turn a 90 s starve into a 300 s starve — the fix is structural: feed the window on the RELIABLE group-delivery NOTIFY leg (group delivery reaches EVERY joined :1900 socket; the sibling tests' ~200 ms discoveries are this leg working).
+
+### Changes
+- **`MediaServerDevice.reAdvertise()`** (new public seam): re-sends the NOTIFY ssdp:alive for every advertised identity — the group-delivery leg only; the identities stay registered for M-SEARCH answers (UDA §1.5.2). Idempotent; a no-op while stopped or without an injected `SsdpService`. The half-max-age refresh (900 s) stays spec-correct for a real device; the seam is for tighter cadences (a network change, a test discovery window).
+- **`MediaServerDeviceSsdpE2ETest`**: a 5 s periodic `device.reAdvertise()` for the whole rig (daemon executor, shut down first in teardown; ticks after `stop()` are no-ops via the running gate) — discovery no longer depends on the start-time NOTIFYs surviving.
+- **`ControlPointSsdpE2ETest`**: `announce()` now returns a 5 s periodic re-announce handle for its USN — the suite's device core has NO registered identities (it cannot answer M-SEARCH), so the periodic is its ONLY in-window recovery. The handle is cancelled before every phase that asserts the device is GONE: `udnMismatch...` (before `removeDevice`), `notifyByebye...` (before `sendByebye`), and `fetchFailure...` (before `refresh()` — with a bounded re-clear-until-stable drain, since an in-flight re-announce's failure record lands a few ms BEHIND the datagram, after the clear).
+- **`SsdpServiceBranchE2ETest`**: per-test 5 s `periodicAnnounce()` for the two discovery-latch tests (gated on `isConnected`); the byebye test cancels the periodic + a 100 ms stabilization before `sendByebye` — its re-cache path is a bare datagram (no HTTP fetch), so a late alive could land under the `doesNotContainKey` assertion.
+- The 90 s latches / 120 s class backstops (previous entry, D-38/D-39) are UNCHANGED — with the driven recovery they bound a genuinely broken multicast environment instead of a delivery-hashing lottery.
+
+### Verification
+- E2E classes — 22/22, 0 skipped, 0 failures; ×3 `--rerun` stress green.
+- `:lego-flow-upnp:test` full module — 526/0, 0 skipped.
+- Full local `mvn -T 1C clean install` (the 18-fork regime that first starved a discovery) — BUILD SUCCESS 5:46, upnp 526/0, zero failing modules.
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

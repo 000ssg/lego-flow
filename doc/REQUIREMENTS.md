@@ -7217,3 +7217,18 @@ Local `mvn -T 1C clean install` (18 forks) failed `iot/upnp` 1/526: `MediaServer
 
 - `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 entry (mechanism, the scale change, verification).
 - `AGENTS.md` — the D-38 bullet (the upnp 90 s clause) and `iot/upnp/AGENTS.md` (L3 E2E lines).
+
+## 2026-12-16: upnp SSDP E2E structural fix — drive the reliable group-delivery NOTIFY leg (CI 134593700627)
+
+### Summary
+CI run 134593700627 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the 90 s discovery latch starved for its FULL budget (the previous day's 30 s → 90 s scale change was insufficient). Root cause: inside the window, after the start-time NOTIFYs and the t≈5 s early refresh, the only remaining recovery is the control point's M-SEARCH re-scan, whose 200 OK answer is an unsolicited unicast to (hostIp, 1900) on the SAME host — the kernel delivers it to ONE of the co-located :1900 sockets (SO_REUSEPORT receive-side hashing on Linux; probed on macOS), so a window with every group NOTIFY dropped and the unicast on the device-side socket starves for the ENTIRE budget regardless of latch scale (scaling would only make the starve longer). Fix (structural, not another scale): a new `MediaServerDevice.reAdvertise()` seam re-sends the reliable group-delivery NOTIFYs on demand, and all three `:1900` L3 E2E suites drive a 5 s periodic re-announce inside their discovery windows (handles cancelled before byebye/removal/refresh assertions; an in-flight re-announce is drained where its landing window is tight). The 90 s latches / 120 s backstops stay — they now bound a broken environment, not a hashing lottery.
+
+### Verification
+- E2E classes 22/22 + ×3 stress green; upnp full module 526/0.
+- Full local `mvn -T 1C clean install` (the 18-fork regime) — BUILD SUCCESS 5:46, upnp 526/0, zero failing modules.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 structural-fix entry (mechanism, the seam, the per-suite drives, verification).
+- `AGENTS.md` — the D-38 bullet (the upnp structural-fix clause) and `iot/upnp/AGENTS.md` (L3 E2E lines).
+- `iot/upnp/doc/ARCHITECTURE.md` — `MediaServerDevice` lifecycle (the `reAdvertise()` seam).

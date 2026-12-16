@@ -18,6 +18,9 @@ import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,10 +52,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * construction, unicast target) is covered at L1 by
  * {@code SsdpServiceTest.ManagedCore} (recording sink).
  *
- * <p>D-38/D-39 scale: the delivery latches run 90 s — the 30 s scale
- * flaked under the local 18-fork `mvn -T 1C` regime (see
- * {@code MediaServerDeviceSsdpE2ETest}); the 120 s class backstop
- * outlasts a single stall regime per D-39.
+ * <p>Window recovery is driven, not left to luck: the discovery latches
+ * run alongside a 5 s periodic re-announce ({@link #periodicAnnounce()}),
+ * so they are fed by the RELIABLE group-delivery NOTIFY leg — the
+ * three start-time datagrams plus a dropped early refresh would
+ * otherwise leave the window without any group-delivered recovery until
+ * the 900 s half-max-age refresh (this rig's receiver issues no
+ * M-SEARCH whose 200 OK could recover it — and that leg is an
+ * unsolicited unicast to (hostIp, 1900) the kernel delivers to ONE of
+ * the co-located :1900 sockets anyway; see above). CI run
+ * 134593700627 starved the 90 s latch this way in the sibling suite,
+ * and the 30 s scale starved under the local 18-fork `mvn -T 1C`
+ * regime. The 90 s latches / 120 s class backstop (D-38/D-39) then
+ * bound a genuinely broken multicast environment.
  *
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, endpoints torn down BEFORE the rig. Skipped
@@ -77,6 +89,7 @@ class SsdpServiceBranchE2ETest {
     private SelectableChannelManager manager;
     private SsdpServiceService device;
     private SsdpServiceService receiver;
+    private ScheduledExecutorService announcer;
 
     @BeforeEach
     void startRig() throws SocketException {
@@ -109,10 +122,41 @@ class SsdpServiceBranchE2ETest {
             // group join may be refused in a restricted network namespace.
             Assumptions.assumeTrue(false, "SSDP E2E unavailable — " + e);
         }
+
+        // Window recovery executor (see the class javadoc); the periodic
+        // tasks are per-test — discovery latches start them explicitly.
+        announcer = Executors.newSingleThreadScheduledExecutor(r -> {
+            var t = new Thread(r, "e2e-ssdp-announcer");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    /**
+     * The window's group-delivery recovery: re-announces this test's
+     * identity every 5 s while the device endpoint is connected. Cancel
+     * the returned handle before any byebye/removal assertion so a late
+     * re-announce cannot re-cache the device under the assertion.
+     */
+    private ScheduledFuture<?> periodicAnnounce() {
+        return announcer.scheduleAtFixedRate(() -> {
+            if (!device.isConnected()) {
+                return;
+            }
+            try {
+                device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
+            } catch (Exception ignored) {
+                // rig teardown — the latch outcome is already decided
+            }
+        }, 5, 5, TimeUnit.SECONDS);
     }
 
     @AfterEach
     void stopRig() {
+        if (announcer != null) {
+            announcer.shutdownNow();
+            announcer = null;
+        }
         // Endpoints before the rig: their disconnects unregister channels
         // on the still-running manager.
         if (device != null) {
@@ -167,10 +211,12 @@ class SsdpServiceBranchE2ETest {
 
         // UDA refresh semantics: three immediate advertises are three
         // distinct datagrams (no TCP-style coalescing) — per-datagram loss
-        // is normal, the latch waits for the first that arrives.
+        // is normal, the latch waits for the first that arrives. The 5 s
+        // periodic keeps the window fed if the immediate ones drop.
         for (int i = 0; i < 3; i++) {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
+        periodicAnnounce();
 
         assertThat(discovered.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:alive must reach the receiver through the manager")
@@ -227,6 +273,7 @@ class SsdpServiceBranchE2ETest {
         for (int i = 0; i < 3; i++) {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
+        var announce = periodicAnnounce();
         assertThat(discovered.await(90, TimeUnit.SECONDS)).isTrue();
 
         var lost = new CountDownLatch(1);
@@ -235,6 +282,11 @@ class SsdpServiceBranchE2ETest {
                 lost.countDown();
             }
         });
+        // Stop the recovery before the byebye, then let an in-flight
+        // re-announce (a datagram behind the cancel) land, so a late
+        // alive cannot re-cache the device under the assertion below.
+        announce.cancel(false);
+        Thread.sleep(100);
         device.core().sendByebye(nt, usn);
 
         assertThat(lost.await(90, TimeUnit.SECONDS))

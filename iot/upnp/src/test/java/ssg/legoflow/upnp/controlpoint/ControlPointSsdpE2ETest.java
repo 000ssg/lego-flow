@@ -18,6 +18,9 @@ import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,10 +50,19 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  * test's javadoc). Group delivery (NOTIFY, byebye, M-SEARCH) reaches
  * every joined :1900 socket and IS asserted.
  *
- * <p>D-38/D-39 scale: the discovery/added/removed latches run 90 s —
- * the 30 s scale flaked under the local 18-fork `mvn -T 1C` regime
- * (see {@code MediaServerDeviceSsdpE2ETest}); the 120 s class backstop
- * outlasts a single stall regime per D-39.
+ * <p>Window recovery is driven, not left to luck: {@link #announce}
+ * re-sends the USN every 5 s, so the discovery latches are fed by the
+ * RELIABLE group-delivery NOTIFY leg. The other in-window leg — the
+ * control point's M-SEARCH re-scan answered with a 200 OK — is an
+ * unsolicited unicast to (hostIp, 1900) on the same host, and the
+ * kernel delivers it to ONE of the co-located :1900 sockets (probed on
+ * macOS; on Linux with SO_REUSEPORT the receive side hashes the
+ * tuple): a window in which every group NOTIFY is dropped and the
+ * unicast lands on the device-side socket starves for the FULL latch
+ * budget — CI run 134593700627 starved the 90 s latch this way (in the
+ * sibling suite), and the 30 s scale starved under the local 18-fork
+ * `mvn -T 1C` regime. The 90 s latches / 120 s class backstop
+ * (D-38/D-39) then bound a genuinely broken multicast environment.
  */
 @Timeout(120)
 class ControlPointSsdpE2ETest {
@@ -65,6 +77,7 @@ class ControlPointSsdpE2ETest {
     private SsdpService device;
     private ControlPoint cp;
     private HttpServer server;
+    private ScheduledExecutorService announcer;
 
     @BeforeEach
     void startRig() throws IOException {
@@ -89,6 +102,14 @@ class ControlPointSsdpE2ETest {
         device = new SsdpService(iface);
         device.start();
 
+        // Window recovery (see the class javadoc): re-announces the
+        // per-test USNs every 5 s on the reliable group-delivery leg.
+        announcer = Executors.newSingleThreadScheduledExecutor(r -> {
+            var t = new Thread(r, "e2e-cp-announcer");
+            t.setDaemon(true);
+            return t;
+        });
+
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             var bytes = descriptionFor(exchange.getRequestURI().getPath())
@@ -108,6 +129,10 @@ class ControlPointSsdpE2ETest {
 
     @AfterEach
     void stopRig() {
+        if (announcer != null) {
+            announcer.shutdownNow();
+            announcer = null;
+        }
         if (cp != null) {
             try { cp.close(); } catch (Exception ignored) {}
         }
@@ -125,12 +150,32 @@ class ControlPointSsdpE2ETest {
         return "uuid:cp-e2e-" + suffix + "-" + id + "::" + nt;
     }
 
-    /** Three advertises — per-datagram loss is normal, the latch waits for the first. */
-    private void announce(String path, String usn) throws IOException {
+    /**
+     * Three immediate advertises (per-datagram loss is normal — the
+     * latch waits for the first that arrives) plus a 5 s periodic
+     * re-announce of the same USN (the window's group-delivery recovery
+     * — see the class javadoc). Returns the periodic handle: cancel it
+     * before any phase that asserts the device is GONE (byebye /
+     * removal / refresh), so a late re-announce cannot re-register the
+     * device under the assertion.
+     */
+    private ScheduledFuture<?> announce(String path, String usn) throws IOException {
         var loc = location(path);
         for (int i = 0; i < 3; i++) {
             device.advertise(loc, nt, usn, SERVER_ID, MAX_AGE);
         }
+        return reannounce(loc, usn);
+    }
+
+    /** The 5 s periodic re-announce of an already-announced USN. */
+    private ScheduledFuture<?> reannounce(String loc, String usn) {
+        return announcer.scheduleAtFixedRate(() -> {
+            try {
+                device.advertise(loc, nt, usn, SERVER_ID, MAX_AGE);
+            } catch (IOException ignored) {
+                // rig teardown — the latch outcome is already decided
+            }
+        }, 5, 5, TimeUnit.SECONDS);
     }
 
     private CountDownLatch awaitUdn(String udn) {
@@ -174,7 +219,9 @@ class ControlPointSsdpE2ETest {
         // A renderer announces every service USN — same UDN, extra datagrams.
         announce("/renderer.xml", usn("renderer"));
         var serviceUsn = udn + "::urn:schemas-upnp-org:service:AVTransport:1";
-        device.advertise(location("/renderer.xml"), nt, serviceUsn, SERVER_ID, MAX_AGE);
+        // The service USN rides the same 5 s recovery — a lone datagram
+        // for it would leave the AVTransport classification unrecoverable.
+        announce("/renderer.xml", serviceUsn);
 
         assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         var renderers = cp.discoverMediaRenderers();
@@ -264,12 +311,16 @@ class ControlPointSsdpE2ETest {
         var ssdpUdn = "uuid:cp-e2e-ssdp-" + id;
         var descUdn = "uuid:cp-e2e-desc-" + id;
         var latch = awaitUdn(descUdn);
-        announce("/alias.xml", usn("ssdp"));
+        var announceTask = announce("/alias.xml", usn("ssdp"));
 
         assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         // The proxy is cached under BOTH UDNs but deduplicated in getDevices.
         assertThat(cp.getDevices()).hasSize(1);
         assertThat(cp.getDevices().getFirst().getUdn()).isEqualTo(descUdn);
+
+        // Stop the recovery before the removal phase — a late re-announce
+        // would re-register the device under the assertions below.
+        announceTask.cancel(false);
 
         var removed = new CountDownLatch(1);
         cp.addDeviceListener(new DeviceListener() {
@@ -298,6 +349,9 @@ class ControlPointSsdpE2ETest {
         for (int i = 0; i < 3; i++) {
             device.advertise(loc, nt, usn, SERVER_ID, MAX_AGE);
         }
+        // The window's group-delivery recovery: re-announce the dead-port
+        // USN so a dropped immediate datagram cannot starve the record.
+        var reannounceTask = reannounce(loc, usn);
 
         // The fetch runs on a virtual thread — poll the failure record.
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
@@ -313,7 +367,17 @@ class ControlPointSsdpE2ETest {
         assertThat(failed.errorMessage()).isNotNull();
         assertThat(failed.responseText()).isNull(); // the HTTP leg itself failed
 
+        // Stop the recovery before the refresh phase: a re-announce
+        // already in flight would re-record the failure AFTER the clear
+        // (the record lands a few ms behind the datagram — the fetch
+        // must fail first), so re-clear until the record stays gone.
+        reannounceTask.cancel(false);
         cp.refresh(); // clears failed + pending so a retry is possible
+        long drain = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (!cp.getFailedDevices().isEmpty() && System.nanoTime() < drain) {
+            cp.refresh();
+            Thread.sleep(50);
+        }
         assertThat(cp.getFailedDevices()).isEmpty();
         assertThat(cp.isRunning()).isTrue();
     }
@@ -327,9 +391,12 @@ class ControlPointSsdpE2ETest {
         var ssdpUdn = "uuid:cp-e2e-bye-" + id;
         var udn = "uuid:cp-e2e-server-" + id; // the UDN the proxy carries
         var addedLatch = awaitUdn(udn);
-        announce("/server.xml", usn("bye"));
+        var announceTask = announce("/server.xml", usn("bye"));
         assertThat(addedLatch.await(90, TimeUnit.SECONDS)).isTrue();
         assertThat(cp.getDevices()).hasSize(1);
+        // Stop the recovery before the byebye — a late re-announce would
+        // re-register the device under the removal assertions below.
+        announceTask.cancel(false);
 
         var removed = new CountDownLatch(1);
         cp.addDeviceListener(new DeviceListener() {

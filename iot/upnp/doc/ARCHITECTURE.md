@@ -129,6 +129,7 @@ Both directions are implemented: the client side is `GenaSubscriber` (SUBSCRIBE/
 
 ### Device Host and Discovery Lifecycle
 - `start()` brings up the device HTTP host (description, SCPD documents, content bytes, control + event endpoints) and, with an injected `SsdpService`, advertises the rootdevice (USN=UDN), the device type, and each service over SSDP (1800 s max-age); without one it runs host-only in local mode (WARN log) so the in-process proxies and demos are unchanged
+- `reAdvertise()` re-sends the NOTIFY ssdp:alive for every advertised identity (the reliable group-delivery leg; the identities stay registered for M-SEARCH answers) — a seam for a tighter re-announcement cadence than the half-max-age refresh scheduled by `SsdpService.registerDevice` (900 s at the 1800 s max-age); a no-op while stopped or without an injected `SsdpService`
 - `stop()` sends BYE-BYE per advertised identity, stops the host, closes the event servers
 - Library changes (add/remove content) publish a `SystemUpdateID` GENA event to ContentDirectory subscribers
 

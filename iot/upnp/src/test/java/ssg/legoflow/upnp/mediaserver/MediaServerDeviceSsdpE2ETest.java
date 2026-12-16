@@ -24,6 +24,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.*;
 
@@ -40,17 +42,21 @@ import static org.assertj.core.api.Assertions.*;
  * gate as {@code ControlPointSsdpE2ETest}. The device UDN is unique per
  * run so a LAN's real UPnP stack cannot answer for it.
  *
- * <p>D-38/D-39 scale: the discovery and delivery latches run 90 s
- * (the 30 s scale flaked under the local 18-fork `mvn -T 1C` regime —
- * one discovery latch starved for the full 30 s although ~4 rescan
- * opportunities — M-SEARCH every 10 s plus the one-shot at start —
- * fired, and the sibling tests discovered in ~200 ms: a transient
- * anomaly window wider than one stall regime), with the 120 s class
- * backstop per D-39. Per-datagram multicast loss is the documented
- * flake source: the device re-advertises a few seconds after start
- * (early refresh) and answers M-SEARCH (registered identities), and
- * the control point re-scans periodically — discovery no longer
- * depends on one datagram.
+ * <p>Window recovery is driven, not left to luck: the test re-advertises
+ * the device every 5 s ({@code MediaServerDevice.reAdvertise()} — a
+ * normal UPnP action, a real device re-announces periodically), so the
+ * discovery latch is fed by the RELIABLE group-delivery NOTIFY leg. The
+ * other in-window leg — the control point's M-SEARCH re-scan answered
+ * with a 200 OK — is an unsolicited unicast to (hostIp, 1900) on the
+ * same host, and the kernel delivers it to ONE of the co-located
+ * :1900 sockets (probed on macOS; on Linux with SO_REUSEPORT the
+ * receive side hashes the tuple): a window in which every group NOTIFY
+ * is dropped and the unicast lands on the device-side socket starves
+ * for the FULL latch budget — CI run 134593700627 starved the 90 s
+ * latch this way, and the 30 s scale starved under the local 18-fork
+ * `mvn -T 1C` regime. The 90 s latch / 120 s class backstop (D-38/D-39)
+ * then bounds a genuinely broken multicast environment instead of a
+ * delivery-hashing lottery.
  */
 @Timeout(120)
 class MediaServerDeviceSsdpE2ETest {
@@ -63,6 +69,7 @@ class MediaServerDeviceSsdpE2ETest {
     private SsdpService ssdp;
     private MediaServerDevice device;
     private ControlPoint controlPoint;
+    private ScheduledExecutorService announcer;
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -92,8 +99,7 @@ class MediaServerDeviceSsdpE2ETest {
 
         // The control point must join the multicast group BEFORE the device
         // announces: the initial NOTIFY is fire-and-forget, so announcing
-        // first loses the datagram (the device's early re-advertisement a
-        // few seconds later is the in-window recovery for it).
+        // first loses the datagram.
         controlPoint = new ControlPoint(iface);
         controlPoint.start();
 
@@ -105,10 +111,25 @@ class MediaServerDeviceSsdpE2ETest {
         item.setProtocolInfo(DlnaProtocolInfo.httpGet("audio/mpeg", "MP3"));
         device.addContent(item, PAYLOAD);
         device.start();
+
+        // Window recovery, driven by the device (see the class javadoc):
+        // the reliable group-delivery NOTIFY leg every 5 s, so discovery
+        // does not depend on the start-time NOTIFYs surviving or on the
+        // same-host M-SEARCH 200-OK unicast landing on this socket.
+        announcer = Executors.newSingleThreadScheduledExecutor(r -> {
+            var t = new Thread(r, "e2e-upnp-announcer");
+            t.setDaemon(true);
+            return t;
+        });
+        announcer.scheduleAtFixedRate(device::reAdvertise, 5, 5, TimeUnit.SECONDS);
     }
 
     @AfterEach
     void stopRig() {
+        if (announcer != null) {
+            announcer.shutdownNow();
+            announcer = null;
+        }
         if (controlPoint != null) {
             try {
                 controlPoint.close();
