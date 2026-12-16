@@ -189,6 +189,19 @@ None to the adapter — `SmtpTransportStreamAdapter` keeps the baseline `receive
 
 See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
 
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake)
+
+### Background
+A local `mvn -T 1C clean install` (full parallel load) failed `SmtpTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`: the wall-clock measurement of the zero-length `read()` came back **149 ms** against the 100 ms ceiling. The adapter's zero-length path is a constant return (`len == 0 → 0`) that cannot block — the 149 ms is JVM scheduling/GC load from 10+ parallel forks, not adapter behavior (isolated run: 5/5 green).
+
+### Changes
+- **`SmtpTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — the "zero-length read must not block" ceiling raised 100 ms → 1 s (a wall-clock sanity ceiling, not a latency contract): 1 s stays 5x below the 5 s transport attempt a genuine blocking regression would exhibit (no peer data — the read waits out the full `receiveWithTimeout` before failing). The same change went to the four sibling copies (mysql, imap, redis, postgresql — see their entries).
+
+### Verification
+- `SmtpTransportStreamAdapterTest` — 5/5 (isolated and full-class runs, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
 ---
 
-**Last Updated**: 2026-12-15
+**Last Updated**: 2026-12-16

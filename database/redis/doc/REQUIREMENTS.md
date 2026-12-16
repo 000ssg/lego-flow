@@ -311,6 +311,19 @@ See WIP.md Phase 11, D-27, and the redis measurement table.
 
 ---
 
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake, preemptive)
+
+### Background
+The same 100 ms wall-clock ceiling in `RedisTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately` is load-sensitive: under a full local `mvn -T 1C clean install` the sibling copies measured 149 ms (smtp) and 119 ms (mysql) against the same ceiling. The adapter's zero-length path is a constant return that cannot block — the measurements are JVM load, not adapter behavior.
+
+### Changes
+- **`RedisTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — ceiling raised 100 ms → 1 s preemptively (still 5x below the 5 s transport attempt a genuine blocking regression would exhibit). Sibling copies: smtp, mysql (the observed failures), imap, postgresql.
+
+### Verification
+- `RedisTransportStreamAdapterTest` — 5/5 (full-class run, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)

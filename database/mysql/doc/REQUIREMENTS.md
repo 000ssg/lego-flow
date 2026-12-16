@@ -218,6 +218,19 @@ See WIP.md Phase 9, D-25, and the mysql measurement table.
 
 ---
 
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake)
+
+### Background
+A local `mvn -T 1C clean install` (full parallel load) failed `MysqlTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`: the wall-clock measurement of the zero-length `read()` came back **119 ms** against the 100 ms ceiling. The adapter's zero-length path is a constant return that cannot block — the 119 ms is JVM load from 10+ parallel forks, not adapter behavior (isolated run: 5/5 green).
+
+### Changes
+- **`MysqlTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — ceiling raised 100 ms → 1 s (still 5x below the 5 s transport attempt a genuine blocking regression would exhibit). Sibling copies changed in the same commit: smtp (the 149 ms observation), imap, redis, postgresql.
+
+### Verification
+- `MysqlTransportStreamAdapterTest` — 5/5 (isolated and full-class runs, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)

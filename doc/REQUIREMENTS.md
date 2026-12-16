@@ -7163,3 +7163,16 @@ The labelled PR run 134111499609 (run-windows + run-macos) failed in four distin
 - `network/dns/doc/REQUIREMENTS.md` — the 2026-12-16 entry (bind-retry backoff, CI dynamic-port widen).
 - `demos/doc/REQUIREMENTS.md` — the 2026-12-16 entry (demo test gates).
 - `.github/workflows/ci.yml` — windows job: dynamic-port step; ubuntu part job: heap-dump upload. `build.gradle.kts` — the CI heap cap.
+
+## 2026-12-16: Stream-adapter zero-length-read assertion — the 100 ms ceiling is a load flake; raised to 1 s in all five copies
+
+### Summary
+A local `mvn -T 1C clean install` (one fork per core, full E2E load) failed two of the five D-41 stream-adapter suites on the same assertion — `zeroLengthReadReturnsZeroImmediately`: "zero-length read must not block", wall-clock < 100 ms (smtp 149 ms, mysql 119 ms). The adapter's zero-length path is a constant return (`len == 0 → 0`) that cannot block; the measured window brackets a trivial call under 10+ parallel-fork load — a wall-clock sanity ceiling set below the machine's loaded variance, not a product regression (isolated runs: 5/5 green on both modules). The ceiling was raised 100 ms → 1 s in all five copies (smtp, mysql, imap, redis, postgresql): 1 s stays 5x below the 5 s transport attempt a genuine blocking regression would exhibit (no peer data — the read waits out the full `receiveWithTimeout` before failing), so the assertion keeps its regression-catching role, and the value assertion (`isZero`) catches the actual contract violation regardless. Context from the same run: the smtp/imap/ftp fork "crashes" (exit 143) were the user's interrupt SIGTERMing the three long E2E anchors still running (each 02:01+ at the interrupt) — an artifact of the interrupt, not a failure; the un-scheduled SKIPPED modules were the parallel builder stopping new work after the first failure.
+
+### Verification
+- All five `*TransportStreamAdapterTest` classes — 26/0 (full-class runs, 2026-12-16), including the two that failed under load.
+
+### REFERENCES
+
+- `email/smtp/doc/REQUIREMENTS.md` · `database/mysql/doc/REQUIREMENTS.md` — the 2026-12-16 entries (the two observed failures).
+- `email/imap/doc/REQUIREMENTS.md` · `database/redis/doc/REQUIREMENTS.md` · `database/postgresql/doc/REQUIREMENTS.md` — the 2026-12-16 entries (preemptive copies).
