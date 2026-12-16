@@ -7192,3 +7192,15 @@ The root `README.md` was audited instruction-by-instruction (every command, badg
 
 - `benchmarks/doc/REQUIREMENTS.md` — the module-scoped entry (jar-name fix).
 - `AGENTS.md` — project overview counts (16,121 / 59 leaves).
+
+## 2026-12-16: CI run 134509043768 — MqttBrokerTest retain race (part a, single failure)
+
+### Summary
+The run's part a job failed 1/363: `MqttBrokerTest.testRetainedMessageCleared` (expected 1, was 0, ~300 ms) — a new subscriber received the stale retained message. The test's publishes are QoS 0 (no ack): the client's future completes on the write, while the broker applies the retain removal on its own session thread, and `handleSubscribe`'s retained delivery is synchronous before SUBACK — so the fixed sleeps after the subscribe cannot cover the window (part c, the other red grep hit, was a FALSE POSITIVE — gRPC status-code test names; part c was BUILD SUCCESSFUL). Fix (test-side only — the broker is spec-compliant): `MqttBrokerTest` now waits, bounded, for the broker-side retain state (`awaitRetainPresent`/`awaitRetainRemoved` over `RetainStore.get`) before subscribing; `testRetainMessage` carried the same window in reverse and got the mirror wait.
+
+### Verification
+- mqtt 363/0; `MqttBrokerTest` 15 consecutive `--rerun` iterations green.
+
+### REFERENCES
+
+- `messaging/mqtt/doc/REQUIREMENTS.md` — the 2026-12-16 entry (root cause, the fix, the stress run).

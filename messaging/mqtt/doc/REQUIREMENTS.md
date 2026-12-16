@@ -179,6 +179,20 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 
 ---
 
+## 2026-12-16: MqttBrokerTest retain race — QoS 0 write-vs-apply window made deterministic (CI run 134509043768)
+
+### Background
+CI run 134509043768 (part a) failed 1/363: `MqttBrokerTest.testRetainedMessageCleared:255` — "expected: 1L but was: 0L" in ~300 ms: the new subscriber received the stale retained message. Root cause is a TEST-SIDE race, not a broker bug: the test's publishes are QoS 0 (no ack) — the client's publish future completes on the client-side write, while the broker applies the retain (de)registration on its own session thread (the in-memory transport still crosses the thread via its delivery queue). `MqttBroker.handleSubscribe`'s retained delivery is synchronous before SUBACK, so the fixed 50/200 ms sleeps AFTER the subscribe cannot cover the window; under the part-a load regime (4 workers + the JaCoCo-instrumented run) the subscribe was processed before the removal, and the subscriber correctly (per spec) received the stale retained message. `testRetainMessage` carried the same window in reverse (subscribe processed before the put → the subscriber receives nothing → `received` empty).
+
+### Changes
+- **`MqttBrokerTest`** — new bounded waits `awaitRetainPresent(topic)` / `awaitRetainRemoved(topic)` poll `broker.getRetainStore().get(topic)` (5 s deadline, 5 ms tick) before the test subscribes, so each retain test asserts the broker-side state it tests rather than cross-thread timing. Broker behavior unchanged — it is spec-compliant (a QoS 0 publisher gets no ordering guarantee; a subscriber arriving before the removal receives the retained message).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — 363 tests, 0 failures.
+- `MqttBrokerTest` stress — 15 consecutive `--rerun` iterations, 15/15 green (result XML: 15 tests, 0 failures, 0 skipped).
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
