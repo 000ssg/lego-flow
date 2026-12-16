@@ -40,17 +40,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * picks up the router's own TP-LINK alive broadcasts — the parser is
  * exercised against real wire traffic for free.)
  *
- * <p>Why the M-SEARCH test asserts REQUEST delivery (not the full
- * response round trip): the response is a UNSOLICITED UNICAST to
- * (hostIp, 1900) — and on macOS (probed directly with a two-socket
- * REUSEPORT/REUSEADDR harness) the kernel delivers a local unicast to
- * port 1900 to ONE of the co-located :1900 sockets, not to both. A
- * same-host response round trip is therefore a kernel-delivery property,
- * not a branch property, and cannot be asserted deterministically at L3.
- * Group delivery (M-SEARCH egress, NOTIFY, byebye) reaches EVERY joined
- * :1900 socket and IS asserted here. The 200 OK response logic (matching,
- * construction, unicast target) is covered at L1 by
- * {@code SsdpServiceTest.ManagedCore} (recording sink).
+ * <p>The M-SEARCH test asserts BOTH legs — request delivery (group
+ * delivery reaches every joined :1900 socket, deterministic) and the
+ * full same-host 200 OK response round trip. The round trip is
+ * deterministic because {@code SsdpService.search()} sends the request
+ * with an EPHEMERAL source port and receives the answers on that same
+ * transient collector channel: the unsolicited unicast lands on
+ * (hostIp, &lt;ephemeral&gt;) — the single socket bound to that port —
+ * instead of (hostIp, 1900), where the kernel (SO_REUSEPORT
+ * receive-side hashing on Linux; probed on macOS with a two-socket
+ * REUSEPORT/REUSEADDR harness) delivers a local unicast to ONE of the
+ * co-located :1900 sockets, and on a machine where the hash picks the
+ * wrong socket the same-host search leg is dead for the whole run (CI
+ * 134593700627 / 134701147783 — discovery starved the full latch budget
+ * while the periodic re-scan fired). The 200 OK construction/matching
+ * logic stays covered at L1 by {@code SsdpServiceTest.ManagedCore}
+ * (recording sink).
  *
  * <p>Window recovery is driven, not left to luck: the discovery latches
  * run alongside a 5 s periodic re-announce ({@link #periodicAnnounce()}),
@@ -58,9 +63,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * three start-time datagrams plus a dropped early refresh would
  * otherwise leave the window without any group-delivered recovery until
  * the 900 s half-max-age refresh (this rig's receiver issues no
- * M-SEARCH whose 200 OK could recover it — and that leg is an
- * unsolicited unicast to (hostIp, 1900) the kernel delivers to ONE of
- * the co-located :1900 sockets anyway; see above). CI run
+ * periodic M-SEARCH whose 200 OK could recover it). CI run
  * 134593700627 starved the 90 s latch this way in the sibling suite,
  * and the 30 s scale starved under the local 18-fork `mvn -T 1C`
  * regime. The 90 s latches / 120 s class backstop (D-38/D-39) then
@@ -226,12 +229,10 @@ class SsdpServiceBranchE2ETest {
     }
 
     @Test
-    void testMsearchRequestReachesServiceBranchDevice() throws Exception {
-        // The M-SEARCH multicast egress leg: the request sent through the
-        // receiver's manager-driven channel must arrive at the device
-        // through the device's manager-driven channel (group delivery —
-        // deterministic; see the class javadoc for why the response leg
-        // is asserted at L1 instead).
+    void testMsearchRoundTripSameHost() throws Exception {
+        // The M-SEARCH request leg: group delivery reaches the device's
+        // manager-driven channel (deterministic). The device's registered
+        // identity makes it answer with a 200 OK.
         var received = new CountDownLatch(1);
         var stSeen = new AtomicReference<String>();
         device.core().addListener(e -> {
@@ -242,15 +243,22 @@ class SsdpServiceBranchE2ETest {
             }
         });
 
-        var future = receiver.core().search(nt, 2);
-        assertThat(future.get(15, TimeUnit.SECONDS))
-                .as("search() must complete within the MX wait, bounded")
-                .isNotNull();
+        // The response leg: the 200 OK unicast lands on the receiver's
+        // ephemeral response collector — deterministically, on this
+        // co-located :1900 topology (see the class javadoc).
+        var responses = receiver.core().search(nt, 2).get(15, TimeUnit.SECONDS);
 
         assertThat(received.await(90, TimeUnit.SECONDS))
                 .describedAs("the M-SEARCH must reach the device through the manager datapath")
                 .isTrue();
         assertThat(stSeen.get()).isEqualTo(nt);
+        assertThat(responses)
+                .describedAs("the 200 OK answer must round-trip same-host")
+                .hasSize(1);
+        assertThat(responses.getFirst().location().orElse(""))
+                .describedAs("the answer must carry the registered identity's LOCATION")
+                .isEqualTo(LOCATION);
+        assertThat(responses.getFirst().usn().orElse("")).isEqualTo(usn);
     }
 
     @Test

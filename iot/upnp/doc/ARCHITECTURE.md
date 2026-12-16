@@ -65,14 +65,23 @@ graph LR
   blocking-receives straight into the core — zero thread hops — vs
   selector → drain task → `onDatagram`) with latency metrics tied; SSDP
   steady state is low-rate, so the unified branch is the default.
-- **Kernel constraint** (probed, macOS/Darwin 25.6): a local unicast to
-  (hostIp, 1900) is delivered to ONE of the co-located :1900 sockets;
-  group delivery reaches EVERY joined :1900 socket. A same-host
-  M-SEARCH *response* round trip is therefore a kernel-delivery
-  property, not a branch property — the L3 E2E asserts the
-  deterministic request leg and the two-services-per-host bind
-  contract; the 200 OK response logic is covered at L1 (recording
-  sink).
+- **Deterministic same-host M-SEARCH response**: a local unicast to
+  (hostIp, 1900) is delivered to ONE of the co-located :1900 sockets
+  (SO_REUSEPORT receive-side hashing on Linux; probed on macOS/Darwin
+  25.6), and the legacy M-SEARCH egress (hostIp, 1900) makes the reply's
+  4-tuple machine-constant — on a machine whose hash picks the wrong
+  socket the same-host search leg is dead. `SsdpService.search()`
+  therefore sends with an EPHEMERAL source port (RFC 6331 does not fix
+  the source port) and receives the 200 OK answers on a transient
+  collector socket bound to that port, where the unicast lands on the
+  SINGLE bound socket. The collector is pinned to the egress interface
+  but never joined to the group (macOS delivers stray group traffic to
+  unjoined wildcard sockets — the receiver filters to
+  `M_SEARCH_RESPONSE`); its receive loop is `Selector.select(bounded)`
+  because JDK 25 / Darwin 25.6 ignores `SO_TIMEOUT` on a quiet
+  `DatagramChannel.receive`. The L3 branch E2E asserts the full
+  request+response round trip; the 200 OK match/construction logic is
+  also covered at L1 (recording sink).
 - **Multi-interface** — socket branch: `MultiInterfaceSsdpService`
   aggregates per-interface cores; service branch: N single-interface
   `SsdpServiceService` instances on the same manager.

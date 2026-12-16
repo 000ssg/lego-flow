@@ -310,6 +310,17 @@ The same 100 ms wall-clock ceiling in `PgTransportStreamAdapterTest.zeroLengthRe
 
 - REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
 
+## 2026-12-16: session-teardown latch 30 s → 90 s, class backstop 120 s → 180 s (CI run 134701147783, macos full suite)
+
+### Background
+CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETest.testSessionDisconnectRemovesClientState:204` — "Expecting value to be true but was false" after exactly **30.02 s** (15:36:31.912→15:37:01.931): the `sessionDisconnected` latch (the server's `onDisconnected` listener) starved its full 30 s budget on the weakest machine running the whole suite. The dispatch chain the latch waits for is client close → FIN → server EOF dispatch → the session vthread's finally → the listener — a whole-JVM stall longer than 30 s outlasted the budget (the D-38 documented stall regime "can exceed 30 s" meeting the full-suite load; the D-39 db/mail 90 s precedent is the sanctioned scale step).
+
+### Changes
+- **`PgServiceBranchE2ETest`** — the session-teardown latch rides the **90 s** scale (was 30 s); the class backstop `@Timeout(120)` → `@Timeout(180)` — the teardown test's worst-case sum is the 30 s setup poll + 90 s latch + 30 s unlist poll (150 s) and the backstop must outlast it. The 500 ms negative-test budget stays fast (the fail-fast contract).
+
+### Verification
+- `./gradlew :lego-flow-postgresql:test --rerun` — 337 tests, 0 failures locally (macOS).
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)

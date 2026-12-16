@@ -68,6 +68,19 @@ public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuff
     // ldap demo's identical detector).
     private static final long CONNECT_WAIT_MS = 30_000;
 
+    /** One-shot TCP exchange attempts: a failure BEFORE a full response
+     *  (bare EOF — the server closed on its read/flush deadline with
+     *  nothing on the wire; a mid-message truncation; a read or connect
+     *  timeout) means the exchange produced nothing, so a fresh connection
+     *  is safe to try — a DNS query is a pure read (idempotent) and the
+     *  server has consumed nothing of ours it could double-answer. Bounded
+     *  retries ride the 90 s server budget (D-38/D-39 scale, run
+     *  134701147783: the 3000-exchange loop failed once with a bare EOF
+     *  inside a ~3-min whole-machine stall window where the client's query
+     *  write was starved past the server's read deadline — the retry, a
+     *  few 90 s budgets later, finds a recovered selector). */
+    private static final int TCP_EXCHANGE_ATTEMPTS = 3;
+
     private final String host;
     private final int port;
     private final Duration timeout;
@@ -186,55 +199,67 @@ public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuff
             throw new IllegalStateException("ChannelManager not configured — TCP fallback unavailable");
         }
 
-        var socketChannel = SocketChannel.open();
-        socketChannel.configureBlocking(false);
-        var dataChannel = new TcpDataChannel(socketChannel);
-        var pipeline = new PipelineByteTransport(dataChannel);
-        var svc = new TcpFallbackService(
-                "dns-" + getDescriptor().name() + "-tcp-" + tcpFallbackIds.incrementAndGet());
-        var latch = new CountDownLatch(1);
-        // DNS-over-TCP is one request/response per connection and the server
-        // closes after the response — a clean EOF, not an error. The handler
-        // therefore latches EOF (buffered response bytes stay deliverable;
-        // the reader then gets -1 immediately) instead of closing the
-        // transport, which would discard them and make the blocked reader
-        // wait out the full query timeout (observed: "Stream read timed out
-        // after 5000 ms" with the 996-byte response already in the ring).
-        var tcpHandler = new ChannelHandler() {
-            @Override
-            public void onConnect(DataChannel channel) { latch.countDown(); }
-            @Override
-            public void onRead(DataChannel channel, ByteBuffer data) {
-                if (data != null && data.hasRemaining()) pipeline.onRead(channel, data);
-            }
-            @Override
-            public void onWrite(DataChannel channel) { pipeline.onWrite(channel); }
-            @Override
-            public void onDisconnect(DataChannel channel) { pipeline.markEof(); }
-            @Override
-            public void onError(DataChannel channel, Throwable cause) { pipeline.markEof(); }
-        };
-        try {
-            mgr.registerChannel(svc, dataChannel, tcpHandler);
-            socketChannel.connect(server);
-            if (!latch.await(CONNECT_WAIT_MS, TimeUnit.MILLISECONDS)) {
-                throw new SocketTimeoutException("DNS TCP fallback connect timeout: " + host + ":" + port);
-            }
-            var streams = new ByteTransportStreamAdapter(pipeline, timeout.toMillis());
+        var queryBytes = DnsCodec.encode(query);
+        IOException last = null;
+        for (int attempt = 1; attempt <= TCP_EXCHANGE_ATTEMPTS; attempt++) {
+            // A fresh connection per attempt — the previous one's channel
+            // and transport are closed in the finally below.
+            var socketChannel = SocketChannel.open();
+            socketChannel.configureBlocking(false);
+            var dataChannel = new TcpDataChannel(socketChannel);
+            var pipeline = new PipelineByteTransport(dataChannel);
+            var svc = new TcpFallbackService(
+                    "dns-" + getDescriptor().name() + "-tcp-" + tcpFallbackIds.incrementAndGet());
+            var latch = new CountDownLatch(1);
+            // DNS-over-TCP is one request/response per connection and the server
+            // closes after the response — a clean EOF, not an error. The handler
+            // therefore latches EOF (buffered response bytes stay deliverable;
+            // the reader then gets -1 immediately) instead of closing the
+            // transport, which would discard them and make the blocked reader
+            // wait out the full query timeout (observed: "Stream read timed out
+            // after 5000 ms" with the 996-byte response already in the ring).
+            var tcpHandler = new ChannelHandler() {
+                @Override
+                public void onConnect(DataChannel channel) { latch.countDown(); }
+                @Override
+                public void onRead(DataChannel channel, ByteBuffer data) {
+                    if (data != null && data.hasRemaining()) pipeline.onRead(channel, data);
+                }
+                @Override
+                public void onWrite(DataChannel channel) { pipeline.onWrite(channel); }
+                @Override
+                public void onDisconnect(DataChannel channel) { pipeline.markEof(); }
+                @Override
+                public void onError(DataChannel channel, Throwable cause) { pipeline.markEof(); }
+            };
             try {
-                return DnsCodec.decode(DnsTcpFraming.exchange(
-                        streams.getInputStream(), streams.getOutputStream(),
-                        DnsCodec.encode(query)));
+                mgr.registerChannel(svc, dataChannel, tcpHandler);
+                socketChannel.connect(server);
+                if (!latch.await(CONNECT_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                    throw new SocketTimeoutException("DNS TCP fallback connect timeout: " + host + ":" + port);
+                }
+                var streams = new ByteTransportStreamAdapter(pipeline, timeout.toMillis());
+                try {
+                    return DnsCodec.decode(DnsTcpFraming.exchange(
+                            streams.getInputStream(), streams.getOutputStream(), queryBytes));
+                } finally {
+                    streams.close();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("DNS TCP fallback interrupted", e);
+            } catch (IOException e) {
+                // No full response was produced — the exchange is retryable
+                // (see TCP_EXCHANGE_ATTEMPTS).
+                last = e;
             } finally {
-                streams.close();
+                try { pipeline.close(); } catch (Exception ignored) {}
+                try { socketChannel.close(); } catch (Exception ignored) {}
+                try { mgr.unregisterChannel(svc); } catch (Exception ignored) {}
             }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("DNS TCP fallback interrupted", e);
-        } finally {
-            try { pipeline.close(); } catch (Exception ignored) {}
-            try { mgr.unregisterChannel(svc); } catch (Exception ignored) {}
         }
+        throw new IOException("DNS TCP fallback failed after " + TCP_EXCHANGE_ATTEMPTS
+                + " attempts: " + last.getMessage(), last);
     }
 
     /** Called by the channel handler when a response datagram arrives. */

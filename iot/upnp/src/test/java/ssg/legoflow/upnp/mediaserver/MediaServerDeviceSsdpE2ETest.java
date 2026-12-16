@@ -46,17 +46,19 @@ import static org.assertj.core.api.Assertions.*;
  * the device every 5 s ({@code MediaServerDevice.reAdvertise()} — a
  * normal UPnP action, a real device re-announces periodically), so the
  * discovery latch is fed by the RELIABLE group-delivery NOTIFY leg. The
- * other in-window leg — the control point's M-SEARCH re-scan answered
- * with a 200 OK — is an unsolicited unicast to (hostIp, 1900) on the
- * same host, and the kernel delivers it to ONE of the co-located
- * :1900 sockets (probed on macOS; on Linux with SO_REUSEPORT the
- * receive side hashes the tuple): a window in which every group NOTIFY
- * is dropped and the unicast lands on the device-side socket starves
- * for the FULL latch budget — CI run 134593700627 starved the 90 s
- * latch this way, and the 30 s scale starved under the local 18-fork
- * `mvn -T 1C` regime. The 90 s latch / 120 s class backstop (D-38/D-39)
- * then bounds a genuinely broken multicast environment instead of a
- * delivery-hashing lottery.
+ * other in-window leg is the control point's M-SEARCH re-scan — and its
+ * 200 OK answer lands DETERMINISTICALLY: {@code SsdpService.search()}
+ * sends with an EPHEMERAL source port and receives the answers on the
+ * transient socket bound to that port (previously the same-host unicast
+ * to (hostIp, 1900) was delivered by the kernel to ONE of the co-located
+ * :1900 sockets, and on a machine whose SO_REUSEPORT hash picked the
+ * wrong socket the search leg was dead for the whole run — CI
+ * 134593700627 / 134701147783). When EVERY group NOTIFY is dropped (a
+ * whole-machine multicast blackout — run 134701147783 starved the 90 s
+ * latch with the 5 s re-announce firing throughout) the 90 s latch /
+ * 120 s class backstop (D-38/D-39) bounds the broken environment, and
+ * the starved failure carries the CP message-log state as its
+ * diagnostic (see {@link #expectLatch}).
  */
 @Timeout(120)
 class MediaServerDeviceSsdpE2ETest {
@@ -101,6 +103,7 @@ class MediaServerDeviceSsdpE2ETest {
         // announces: the initial NOTIFY is fire-and-forget, so announcing
         // first loses the datagram.
         controlPoint = new ControlPoint(iface);
+        controlPoint.getMessageLog().setEnabled(true); // starve diagnostics
         controlPoint.start();
 
         device = new MediaServerDevice("E2E-Server-" + id);
@@ -170,6 +173,33 @@ class MediaServerDeviceSsdpE2ETest {
         return latch;
     }
 
+    /**
+     * Awaits the discovery/byebye latch on the 90 s scale and, on
+     * starvation, fails with the CP message-log state as the diagnostic:
+     * ZERO received "NOTIFY alive" entries mean the group-delivery leg
+     * never reached the CP (the environment's multicast is dead — e.g. a
+     * CI runner's veth blackout; run 134701147783 starved this way with
+     * the 5 s re-announce firing throughout), while at least one means
+     * NOTIFYs arrived and the description fetch/classify pipeline failed
+     * to register the device. The M-SEARCH arm count is the state of the
+     * CP's own periodic re-scan.
+     */
+    private void expectLatch(CountDownLatch latch, String what) throws InterruptedException {
+        if (latch.await(90, TimeUnit.SECONDS)) {
+            return;
+        }
+        var entries = controlPoint.getMessageLog().getEntries();
+        long notifies = entries.stream()
+                .filter(e -> e.summary().startsWith("NOTIFY alive")).count();
+        long searches = entries.stream()
+                .filter(e -> e.summary().contains("M-SEARCH")).count();
+        var leg = notifies == 0
+                ? "the group-delivery NOTIFY leg never reached the CP (environment multicast dead — e.g. a CI runner veth blackout; the 5 s re-announce fired throughout the window)"
+                : "NOTIFYs reached the CP but the description fetch/classify pipeline never registered the device";
+        throw new AssertionError(what + " — the 90 s latch starved; CP message log: "
+                + notifies + " NOTIFY alive(s), " + searches + " M-SEARCH arm(s) — " + leg);
+    }
+
     private MediaServerProxy discoveredServer() throws InterruptedException {
         var servers = controlPoint.discoverMediaServers();
         return servers.stream()
@@ -182,9 +212,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void discoveryBrowseAndContentBytesRoundTrip() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        assertThat(latch.await(90, TimeUnit.SECONDS))
-                .describedAs("SSDP NOTIFY → ControlPoint description fetch → proxy must land")
-                .isTrue();
+        expectLatch(latch, "SSDP NOTIFY → ControlPoint description fetch → proxy must land");
 
         var proxy = discoveredServer();
         assertThat(proxy.getFriendlyName()).isEqualTo("E2E-Server-" + id);
@@ -212,7 +240,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void scpddocumentServedOverTheDeviceHost() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
+        expectLatch(latch, "the device must be discovered (SCPD round trip)");
 
         var scpdUrl = URI.create(device.getBaseUrl() + "/contentDirectory/scpd.xml");
         var response = client.send(HttpRequest.newBuilder(scpdUrl).GET().build(),
@@ -228,7 +256,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void genaSubscribePublishNotifyRoundTrip() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
+        expectLatch(latch, "the device must be discovered (GENA round trip)");
 
         // The event URL comes from the description the ControlPoint fetched
         var eventUrl = extractEventSubUrl();
@@ -266,14 +294,12 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void deviceStopSendsByebyeAndControlPointForgetsIt() throws Exception {
         var added = awaitUdn(device.getUdn());
-        assertThat(added.await(90, TimeUnit.SECONDS)).isTrue();
+        expectLatch(added, "the device must be discovered (byebye)");
         assertThat(discoveredServer().getUdn()).isEqualTo(device.getUdn());
 
         var removed = awaitUdn(device.getUdn());
         device.stop();
-        assertThat(removed.await(90, TimeUnit.SECONDS))
-                .describedAs("SSDP BYE-BYE → ControlPoint must forget the device")
-                .isTrue();
+        expectLatch(removed, "SSDP BYE-BYE → ControlPoint must forget the device");
         assertThat(device.isRunning()).isFalse();
     }
 

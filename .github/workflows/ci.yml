@@ -142,7 +142,7 @@ jobs:
                 exit 0
               fi
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "compile-attempt-$attempt.log" 2>/dev/null || grep -qE "status code 429|Too Many Requests|HTTP 429" "resolve-attempt-$attempt.log" 2>/dev/null; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "compile-attempt-$attempt.log" 2>/dev/null || grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "resolve-attempt-$attempt.log" 2>/dev/null; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -285,7 +285,18 @@ jobs:
       # RETRY GUARDS (added after CI run 127964976985 hung 47+ minutes):
       #  - retry ONLY on the exact rate-limit signature. The previous trigger
       #    also matched the generic "Could not resolve", so ANY dependency or
-      #    test failure silently re-ran the whole build up to 3 times.
+      #    test failure silently re-ran the whole build up to 3 times. The
+      #    signature set is the bare 429 PLUS the version-range resolution
+      #    transient: a throttled maven-metadata.xml fetch makes Gradle
+      #    report "Could not find any matches for <group>:<artifact>:<range>
+      #    as no versions of <group>:<artifact> are available" with NO 429
+      #    anywhere in the log (run 134701147783: the messaging-only job
+      #    failed compiling acl on bcutil-jdk18on:[1.80,1.81) while the
+      #    same commit resolved fine on every other job in the same run —
+      #    a resolution transient, not a repository state). A genuinely
+      #    missing artifact would fail identically on every job and the
+      #    bounded retries (5 attempts, 40 m deadline) then fail the run
+      #    with the attempt logs — the cost of one false-positive cycle.
       #  - hard wall-clock deadline around the loop: the step can never run
       #    forever, regardless of what Gradle does.
       #  - on failure the attempt logs are uploaded so the hung/failed step
@@ -353,7 +364,7 @@ jobs:
               exit 0
             fi
             kill $watchpid 2>/dev/null || true
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "build-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -503,7 +514,7 @@ jobs:
               exit 0
             fi
             kill $watchpid 2>/dev/null || true
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "build-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -597,7 +608,7 @@ jobs:
             if ./gradlew :lego-flow-ssh:test -PskipInteropTests=true -PenableCoverage=${COVERAGE} --no-daemon 2>&1 | tee ssh-attempt-$attempt.log; then
               exit 0
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "ssh-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "ssh-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -730,7 +741,7 @@ jobs:
             if ./gradlew :lego-flow-redis:test --rerun -PrunTransportEval -PskipInteropTests=true --tests "*TransportEvaluationTest*" --no-daemon 2>&1 | tee ab-drift-attempt-$attempt.log; then
               exit 0
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "ab-drift-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "ab-drift-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -1014,7 +1025,7 @@ jobs:
             if ./gradlew -PskipInteropTests=true --parallel --continue --no-daemon --max-workers=$workers --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
               exit 0
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "build-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1

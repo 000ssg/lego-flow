@@ -259,6 +259,20 @@ The windows test job of CI run 134111499609 (a labelled PR run under `--parallel
 
 ---
 
+## 2026-12-16: one-shot TCP exchange — 90 s server read/flush scale + bounded client retries (CI run 134701147783 bare EOF)
+
+### Background
+CI run 134701147783 failed part c 1/518 (dns): `DnsOneShotTcpConnectRaceTest.oneShotTcpLoopStaysGreen` — `java.io.IOException: Connection closed before message length` at `DnsTcpFraming.read:50` (the client's first length byte read returned -1) inside the 3000-exchange one-shot TCP loop, inside the same ~3-min whole-machine stall window that starved the upnp SSDP discoveries on the same agent (the two failures' windows overlap at 15:32→15:35; the CI log carries no server-side log lines — the test JVM's logback output is not visible in the job log — so the exact server path is reasoned from the code: either the client's query write was starved in its outbound queue past the 30 s server read deadline — the server closed with nothing on the wire — or the response was still queued when the D-12 flush-before-close expired and `close()` discarded it. Both paths produce exactly the observed bare EOF; the D-12 javadoc records the same symptom at the earlier 5 s budget).
+
+### Changes
+- **`DnsServerService`** — the one-shot TCP per-connection read/flush budget (the D-12 flush-before-close rides the same constant) raised 30 s → 90 s, the D-38/D-39 heavy-regime scale (the db/mail precedent): the SERVER read must outlast the CLIENT's legitimate worst case — the query bytes stuck in the client's outbound queue past a selector-drain starvation — and the flush must outlast the writable-event drain starving. A vanished peer still fails fast at both (the read deadline; the drain's write failing and latching the transport closed).
+- **`DnsClientService.queryTcp`** — the one-shot TCP exchange now retries up to **3 attempts** on any pre-response `IOException` (bare EOF, mid-message truncation, read/connect timeout): a DNS query is a pure read (idempotent), and an exchange that failed before a full response produced nothing the server could double-answer. Each attempt is a fresh connection/transport/registration; the interrupt path rethrows unchanged.
+
+### Verification
+- `./gradlew :lego-flow-dns:test --rerun` — 520 tests, 0 failures (incl. `DnsOneShotTcpConnectRaceTest` 1/0); no test pins the old single-attempt failure timing (the failure-path suites run against live loopback servers).
+
+---
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)

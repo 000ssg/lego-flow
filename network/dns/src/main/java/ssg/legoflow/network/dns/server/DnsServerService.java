@@ -54,17 +54,23 @@ import org.slf4j.LoggerFactory;
  */
 public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuffer> {
 
-    /** One-shot TCP flush-before-close budget (D-12): the response must be
-     *  on the wire before {@code close()} clears the outbound queue. Rides
-     *  the 30 s policy scale (D-38): under full parallel-suite load the
-     *  writable-event drain task can be starved for seconds (the whole-JVM
-     *  stall regime), and a 5 s budget failed in exactly that regime
-     *  (observed: the client received a bare EOF — "Connection closed
-     *  before message length" — because the response was still queued when
-     *  the flush expired and the close discarded it). A vanished peer does
-     *  NOT hold this budget: the drain's write fails fast, latches the
-     *  transport closed, and the flush returns false at its open check. */
-    private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 30_000;
+    /** One-shot TCP read/flush budget: the SERVER read must outlast the
+     *  CLIENT's legitimate worst case (the query bytes stuck in the
+     *  client's outbound queue past a selector-drain starvation), and the
+     *  flush-before-close (D-12) must outlast the writable-event drain
+     *  starving — both ride the 90 s E2E scale (D-38/D-39, the db/mail
+     *  precedent): under full parallel-suite load the drain tasks can be
+     *  starved for the documented whole-JVM stall regime, and a 30 s
+     *  budget failed in exactly that regime — run 134701147783's 3000-
+     *  exchange one-shot loop failed with a bare EOF ("Connection closed
+     *  before message length") inside a ~3-min whole-machine stall window
+     *  where the client's query write was starved past the 30 s server
+     *  read deadline. A vanished peer does NOT hold either budget: the
+     *  read fails at its deadline and the drain's write fails fast,
+     *  latching the transport closed so the flush returns false at its
+     *  open check. The client pairs this with bounded exchange retries
+     *  ({@code DnsClientService}). */
+    private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 90_000;
     private static final Logger LOG = LoggerFactory.getLogger(DnsServerService.class);
 
     private final String bindHost;
@@ -277,7 +283,8 @@ public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuff
 
         public Builder(String h, int p) { this.host = h; this.port = p; }
         public Builder name(String n) { this.name = n; return this; }
-        /** Per-connection TCP read timeout (default 5 s). */
+        /** Per-connection TCP read/flush timeout (default 90 s, the 90 s
+         *  E2E scale — see {@code DEFAULT_TCP_READ_TIMEOUT_MS}). */
         public Builder timeout(Duration t) { this.tcpReadTimeout = t; return this; }
         public Builder handler(DnsHandler h) { this.dnsHandler = h; return this; }
         public Builder zones(AuthoritativeZone... zs) {

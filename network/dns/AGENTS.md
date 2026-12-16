@@ -18,8 +18,8 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 - `AuthoritativeZone` — zone with SOA, record storage indexed by name+type, wildcard lookup, CNAME chasing
 - `ZoneFile` — BIND-format zone file parser ($ORIGIN, $TTL, multi-line parentheses)
 - `DnsClient` — UDP-first client with TCP fallback on truncation; sync + async
-- `DnsClientService` — DP/DF/service branch client: manager-driven bound UDP channel + TC→TCP fallback over `PipelineByteTransport`
-- `DnsServerService` — DP/DF/service branch server: manager-driven bound UDP + accept path, per-connection `PipelineByteTransport` into the shared `DnsServer` core
+- `DnsClientService` — DP/DF/service branch client: manager-driven bound UDP channel + TC→TCP fallback over `PipelineByteTransport`; the one-shot TCP exchange retries up to 3 attempts on any pre-response failure (idempotent DNS read — a bare EOF, a truncation, or a read/connect timeout produced nothing to re-deliver)
+- `DnsServerService` — DP/DF/service branch server: manager-driven bound UDP + accept path, per-connection `PipelineByteTransport` into the shared `DnsServer` core; the one-shot TCP read/flush budget rides the 90 s scale (it must outlast the client's legitimate write-delivery worst case — the D-38 client-outlasts-server rule)
 - `DnsLookup` — high-level convenience: resolveA, resolveAAAA, lookupMx, lookupSrv, lookupTxt, reverseLookup
 - `DnsResolver` — resolver interface with `StubResolver` (forwarding+caching) and `RecursiveResolver` (iterative from root hints)
 - `DnsCache` — TTL-based cache with ConcurrentHashMap, automatic expiry, TTL adjustment on read
@@ -77,6 +77,19 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
   legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
   loopback traffic loses response datagrams on that platform (WIP.md D-13b).
+- **One-shot TCP rides the 90 s scale + bounded retries** (run
+  134701147783): the 3000-exchange one-shot loop failed with a bare EOF
+  ("Connection closed before message length") inside a ~3-min
+  whole-machine stall window where the client's query write was starved
+  in its outbound queue past the 30 s server read deadline (and, in the
+  sibling path, the response was still queued when the flush-before-close
+  expired and `close()` discarded it). The service-branch server's
+  per-connection read/flush budget is 90 s (D-38/D-39, the db/mail
+  precedent — a client-side detector must outlast the server's legitimate
+  per-exchange worst case, here the client's write delivery), and the
+  client retries the one-shot exchange up to 3 attempts — a DNS query is a
+  pure read, and an exchange that failed before a full response consumed
+  nothing the server could double-answer.
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`
