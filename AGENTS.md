@@ -20,9 +20,9 @@ This document describes the development practices, patterns, and conventions use
 
 **Lego Flow** is a composable data processing framework for Java built on JDK 25. It provides layered abstractions for building data-driven services: composable blocks (DP/DF), service orchestration, HTTP protocol, web services, and messaging protocol support.
 
-- **Total Tests**: 16065
+- **Total Tests**: 16,121
 - **Categories**: 9 (web, iot, auth, messaging, rpc, database, email, network, media)
-- **Leaf Modules**: 42 (blocks, service + 40 protocol leaf modules)
+- **Leaf Modules**: 59 (blocks, service, acl, cluster-coordination + 55 protocol leaf modules)
 - **JDK**: 25
 
 ---

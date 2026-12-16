@@ -93,3 +93,11 @@
 | Tests added | 21 interop tests (total: 8,603) |
 
 ---
+
+## 2026-12-16: README jar-name sync — 0.1.0-SNAPSHOT → 0.2.0-SNAPSHOT
+
+### Summary
+`benchmarks/README.md` instructed running the JAR built under the retired 0.1.0-SNAPSHOT coordinate (8 references); the build produces `lego-flow-benchmarks-0.2.0-SNAPSHOT` (root POM version — the module's own AGENTS.md already referenced 0.2.0). All 8 references updated. (Found by the root README.md instruction audit — see the top `doc/REQUIREMENTS.md` 2026-12-16 entry, which also refreshed the root README's benchmark category table to list all 17 benchmark classes by package.)
+
+### Verification
+- `grep -c "0.1.0-SNAPSHOT" benchmarks/README.md` → 0; the jar filename matches the Maven artifactId + version.
