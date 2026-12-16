@@ -7204,3 +7204,16 @@ The run's part a job failed 1/363: `MqttBrokerTest.testRetainedMessageCleared` (
 ### REFERENCES
 
 - `messaging/mqtt/doc/REQUIREMENTS.md` — the 2026-12-16 entry (root cause, the fix, the stress run).
+
+## 2026-12-16: upnp SSDP L3 E2E discovery latches 30 s → 90 s — the local 18-fork `mvn -T 1C` regime starved a discovery for its full budget
+
+### Summary
+Local `mvn -T 1C clean install` (18 forks) failed `iot/upnp` 1/526: `MediaServerDeviceSsdpE2ETest.scpddocumentServedOverTheDeviceHost` — discovery latch false after 30.03 s, siblings discovered in ~200 ms in the same class. The 30 s window held ~4 discovery opportunities (M-SEARCH every 10 s + one-shot + early refresh) and the description fetch inside the path is bounded at 5 s, so the whole 30 s starved on a transient anomaly, not a broken fork or a slow fetch — the D-38 flake list's `ssdp` regime under a heavier load than the ten CI runs. Fix per the D-39 shape (the db/mail 90 s latch precedent): the positive-path discovery/delivery latches of all three `:1900` real-multicast L3 E2E suites raised 30 s → 90 s (`MediaServerDeviceSsdpE2ETest` 6, `ControlPointSsdpE2ETest` 10, `SsdpServiceBranchE2ETest` 4), class backstops → 120 s. Fast-fail budgets and the 5 s fetch bound untouched; the demos `DlnaDiscoveryDemoTest` stays at 30 s (never flaked; its latches are demo production code).
+
+### Verification
+- E2E classes ×2 — 22/22, 0 skipped, 0 failures. upnp full module — 526/0.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 entry (mechanism, the scale change, verification).
+- `AGENTS.md` — the D-38 bullet (the upnp 90 s clause) and `iot/upnp/AGENTS.md` (L3 E2E lines).

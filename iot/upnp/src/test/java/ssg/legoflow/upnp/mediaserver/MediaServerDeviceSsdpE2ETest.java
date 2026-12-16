@@ -40,12 +40,17 @@ import static org.assertj.core.api.Assertions.*;
  * gate as {@code ControlPointSsdpE2ETest}. The device UDN is unique per
  * run so a LAN's real UPnP stack cannot answer for it.
  *
- * <p>D-38 scale: the discovery latch and the GENA delivery poll run 30 s
- * (the documented whole-JVM stall regime); the class backstop is 120 s.
- * Per-datagram multicast loss is the documented flake source: the device
- * re-advertises a few seconds after start (early refresh) and answers
- * M-SEARCH (registered identities), and the control point re-scans
- * periodically — discovery no longer depends on one datagram.
+ * <p>D-38/D-39 scale: the discovery and delivery latches run 90 s
+ * (the 30 s scale flaked under the local 18-fork `mvn -T 1C` regime —
+ * one discovery latch starved for the full 30 s although ~4 rescan
+ * opportunities — M-SEARCH every 10 s plus the one-shot at start —
+ * fired, and the sibling tests discovered in ~200 ms: a transient
+ * anomaly window wider than one stall regime), with the 120 s class
+ * backstop per D-39. Per-datagram multicast loss is the documented
+ * flake source: the device re-advertises a few seconds after start
+ * (early refresh) and answers M-SEARCH (registered identities), and
+ * the control point re-scans periodically — discovery no longer
+ * depends on one datagram.
  */
 @Timeout(120)
 class MediaServerDeviceSsdpE2ETest {
@@ -156,7 +161,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void discoveryBrowseAndContentBytesRoundTrip() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        assertThat(latch.await(30, TimeUnit.SECONDS))
+        assertThat(latch.await(90, TimeUnit.SECONDS))
                 .describedAs("SSDP NOTIFY → ControlPoint description fetch → proxy must land")
                 .isTrue();
 
@@ -186,7 +191,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void scpddocumentServedOverTheDeviceHost() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
 
         var scpdUrl = URI.create(device.getBaseUrl() + "/contentDirectory/scpd.xml");
         var response = client.send(HttpRequest.newBuilder(scpdUrl).GET().build(),
@@ -202,7 +207,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void genaSubscribePublishNotifyRoundTrip() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
 
         // The event URL comes from the description the ControlPoint fetched
         var eventUrl = extractEventSubUrl();
@@ -225,7 +230,7 @@ class MediaServerDeviceSsdpE2ETest {
             // A library change on the device must arrive as a NOTIFY
             var item = new ContentItem("2", "0", "Second Track", ContentItemType.AUDIO_ITEM);
             device.addContent(item, "second".getBytes(StandardCharsets.UTF_8));
-            assertThat(eventLatch.await(30, TimeUnit.SECONDS))
+            assertThat(eventLatch.await(90, TimeUnit.SECONDS))
                     .describedAs("device GENA publish → subscriber NOTIFY must arrive")
                     .isTrue();
 
@@ -240,12 +245,12 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void deviceStopSendsByebyeAndControlPointForgetsIt() throws Exception {
         var added = awaitUdn(device.getUdn());
-        assertThat(added.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(added.await(90, TimeUnit.SECONDS)).isTrue();
         assertThat(discoveredServer().getUdn()).isEqualTo(device.getUdn());
 
         var removed = awaitUdn(device.getUdn());
         device.stop();
-        assertThat(removed.await(30, TimeUnit.SECONDS))
+        assertThat(removed.await(90, TimeUnit.SECONDS))
                 .describedAs("SSDP BYE-BYE → ControlPoint must forget the device")
                 .isTrue();
         assertThat(device.isRunning()).isFalse();

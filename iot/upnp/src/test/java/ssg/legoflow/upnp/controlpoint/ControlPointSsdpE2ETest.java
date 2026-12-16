@@ -46,8 +46,13 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  * :1900 sockets (a kernel property, not a branch property — see that
  * test's javadoc). Group delivery (NOTIFY, byebye, M-SEARCH) reaches
  * every joined :1900 socket and IS asserted.
+ *
+ * <p>D-38/D-39 scale: the discovery/added/removed latches run 90 s —
+ * the 30 s scale flaked under the local 18-fork `mvn -T 1C` regime
+ * (see {@code MediaServerDeviceSsdpE2ETest}); the 120 s class backstop
+ * outlasts a single stall regime per D-39.
  */
-@Timeout(90)
+@Timeout(120)
 class ControlPointSsdpE2ETest {
 
     private static final String SERVER_ID = "LegoFlow/0.2";
@@ -150,7 +155,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/server.xml", usn("server"));
 
-        assertThat(latch.await(30, TimeUnit.SECONDS))
+        assertThat(latch.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY alive → description fetch → proxy must land")
                 .isTrue();
         var servers = cp.discoverMediaServers();
@@ -171,7 +176,7 @@ class ControlPointSsdpE2ETest {
         var serviceUsn = udn + "::urn:schemas-upnp-org:service:AVTransport:1";
         device.advertise(location("/renderer.xml"), nt, serviceUsn, SERVER_ID, MAX_AGE);
 
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         var renderers = cp.discoverMediaRenderers();
         assertThat(renderers)
                 .as("duplicate USNs for one UDN must register the proxy once")
@@ -188,7 +193,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/server-avt.xml", usn("savt"));
 
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         assertThat(cp.discoverMediaServers()).hasSize(1);
         var renderers = cp.discoverMediaRenderers();
         assertThat(renderers).hasSize(1);
@@ -201,7 +206,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/generic-cd.xml", usn("gcd"));
 
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         assertThat(cp.discoverMediaServers()).hasSize(1);
         assertThat(cp.discoverMediaRenderers()).isEmpty();
         assertThat(cp.getDevices()).hasSize(1);
@@ -213,7 +218,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/generic-avt.xml", usn("gavt"));
 
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         assertThat(cp.discoverMediaRenderers()).hasSize(1);
         assertThat(cp.discoverMediaServers()).isEmpty();
         assertThat(cp.getDevices()).hasSize(1);
@@ -242,7 +247,7 @@ class ControlPointSsdpE2ETest {
         });
         announce("/embedded.xml", usn("parent"));
 
-        assertThat(latch.await(30, TimeUnit.SECONDS))
+        assertThat(latch.await(90, TimeUnit.SECONDS))
                 .describedAs("parent + child-1 must both register")
                 .isTrue();
         var udns = cp.getDevices().stream().map(DeviceProxy::getUdn).toList();
@@ -261,7 +266,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(descUdn);
         announce("/alias.xml", usn("ssdp"));
 
-        assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(90, TimeUnit.SECONDS)).isTrue();
         // The proxy is cached under BOTH UDNs but deduplicated in getDevices.
         assertThat(cp.getDevices()).hasSize(1);
         assertThat(cp.getDevices().getFirst().getUdn()).isEqualTo(descUdn);
@@ -323,7 +328,7 @@ class ControlPointSsdpE2ETest {
         var udn = "uuid:cp-e2e-server-" + id; // the UDN the proxy carries
         var addedLatch = awaitUdn(udn);
         announce("/server.xml", usn("bye"));
-        assertThat(addedLatch.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(addedLatch.await(90, TimeUnit.SECONDS)).isTrue();
         assertThat(cp.getDevices()).hasSize(1);
 
         var removed = new CountDownLatch(1);
@@ -338,7 +343,7 @@ class ControlPointSsdpE2ETest {
             }
         });
         device.sendByebye(nt, usn("bye")); // USN → ssdpUdn → alias removal
-        assertThat(removed.await(30, TimeUnit.SECONDS))
+        assertThat(removed.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY byebye must remove the device and notify")
                 .isTrue();
         assertThat(cp.getDevices()).isEmpty();
@@ -375,7 +380,7 @@ class ControlPointSsdpE2ETest {
                 seen.countDown();
             }
         });
-        assertThat(seen.await(30, TimeUnit.SECONDS))
+        assertThat(seen.await(90, TimeUnit.SECONDS))
                 .describedAs("initial M-SEARCH + a periodic rescan must both arrive")
                 .isTrue();
     }

@@ -49,6 +49,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * construction, unicast target) is covered at L1 by
  * {@code SsdpServiceTest.ManagedCore} (recording sink).
  *
+ * <p>D-38/D-39 scale: the delivery latches run 90 s — the 30 s scale
+ * flaked under the local 18-fork `mvn -T 1C` regime (see
+ * {@code MediaServerDeviceSsdpE2ETest}); the 120 s class backstop
+ * outlasts a single stall regime per D-39.
+ *
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, endpoints torn down BEFORE the rig. Skipped
  * (not failed) where the environment cannot run it: no multicast-capable
@@ -56,7 +61,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * UPnP/Control-Center stack (the graceful pattern of
  * {@code SsdpServiceGroupTest}).
  */
-@Timeout(90)
+@Timeout(120)
 class SsdpServiceBranchE2ETest {
 
     private static final String SERVER_ID = "LegoFlow/0.2";
@@ -167,7 +172,7 @@ class SsdpServiceBranchE2ETest {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
 
-        assertThat(discovered.await(30, TimeUnit.SECONDS))
+        assertThat(discovered.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:alive must reach the receiver through the manager")
                 .isTrue();
         assertThat(locationSeen.get()).isEqualTo(LOCATION);
@@ -196,7 +201,7 @@ class SsdpServiceBranchE2ETest {
                 .as("search() must complete within the MX wait, bounded")
                 .isNotNull();
 
-        assertThat(received.await(30, TimeUnit.SECONDS))
+        assertThat(received.await(90, TimeUnit.SECONDS))
                 .describedAs("the M-SEARCH must reach the device through the manager datapath")
                 .isTrue();
         assertThat(stSeen.get()).isEqualTo(nt);
@@ -222,7 +227,7 @@ class SsdpServiceBranchE2ETest {
         for (int i = 0; i < 3; i++) {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
-        assertThat(discovered.await(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(discovered.await(90, TimeUnit.SECONDS)).isTrue();
 
         var lost = new CountDownLatch(1);
         receiver.core().addListener(e -> {
@@ -232,7 +237,7 @@ class SsdpServiceBranchE2ETest {
         });
         device.core().sendByebye(nt, usn);
 
-        assertThat(lost.await(30, TimeUnit.SECONDS))
+        assertThat(lost.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:byebye must remove the cached device")
                 .isTrue();
         assertThat(receiver.core().getDeviceCache()).doesNotContainKey(usn);

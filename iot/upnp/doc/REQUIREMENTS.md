@@ -1015,6 +1015,19 @@ CI run 134111499609 (a labelled PR run — the first in which the upnp L3 suites
 - `:lego-flow-upnp:test --tests "*SsdpE2ETest" --tests "*SsdpServiceBranchE2ETest" --tests "*TransportEvaluationTest"` — 24/0 locally (macOS, multicast available: the gates pass and the resilient REUSEPORT path carries the two/three-socket rigs; 0 skipped). `:demos:test --tests "*DlnaDiscoveryDemoTest"` — 1/0.
 - The windows/macOS agents cannot be reproduced locally; the skip conditions are the exact mechanisms observed in run 134111499609 (setOption UOE, NoRouteToHost on send) — the egress-probe pattern is the same one that turned run 130410383915's macOS regime into skips.
 
+## 2026-12-16: SSDP L3 E2E discovery latches 30 s → 90 s (D-39 shape) — local 18-fork `mvn -T 1C` regime starved a discovery for its full budget
+
+### Background
+A local `mvn -T 1C clean install` (18 parallel forks) failed `iot/upnp` 1/526: `MediaServerDeviceSsdpE2ETest.scpddocumentServedOverTheDeviceHost` — the UDN discovery latch `await(30, SECONDS)` returned false after **30.03 s** while the sibling tests of the same class each discovered in ~200 ms (class total 30.20 s). The failure log rules out a broken fork (the siblings ran fine in the same class) and a single slow fetch (the ControlPoint's description fetch is bounded at 5 s — it is a bounded read inside the discovery path, not a budget consumer). Within the 30 s window the test had ~4 discovery opportunities (one-shot M-SEARCH at start + the 10 s periodic re-scan, plus the device's early-refresh NOTIFY and M-SEARCH answers); all of them lost/delayed for one full budget in that one instance — a transient anomaly window wider than the documented whole-JVM stall regime the 30 s scale was sized for. This is the D-38 flake list's `ssdp` regime meeting a heavier load than the ten CI runs (18 local forks vs 4 CI workers) — the D-39 precedent (db/mail 90 s latch over the contained 30 s reads) is the documented remedy.
+
+### Changes
+- **`MediaServerDeviceSsdpE2ETest`** (6 latches: 3 discovery, GENA delivery, added/removed), **`ControlPointSsdpE2ETest`** (10 latches), **`SsdpServiceBranchE2ETest`** (4 latches) — the positive-path discovery/delivery latches raised 30 s → 90 s; class backstops `@Timeout(90)` → `@Timeout(120)` (ControlPoint, SsdpServiceBranch; MediaServer was already 120 s). All three suites run the same `:1900` real-multicast regime, so the scale follows the class, per D-38's "follow the scale" rule. Fast-fail negative budgets and the 5 s description-fetch bound are untouched. The demos `DlnaDiscoveryDemoTest` is left at the 30 s scale — it never flaked (SKIPPED in the failing run; 1/0 in the green run) and its latches live in demo production code.
+- Class headers + `iot/upnp/AGENTS.md` (L3 E2E lines) + root `AGENTS.md` D-38 bullet carry the new scale.
+
+### Verification
+- `:lego-flow-upnp:test --tests "*SsdpE2ETest" --tests "*SsdpServiceBranchE2ETest"` — 2 consecutive runs, 22/22 (12+4+6), 0 skipped (gates pass — multicast available), 0 failures.
+- `:lego-flow-upnp:test` full module — 526/0.
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
