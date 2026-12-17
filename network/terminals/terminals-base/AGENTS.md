@@ -63,7 +63,7 @@ CSI parameters use `-1` as an internal sentinel for "not specified". When parame
 - Test boundary conditions (row 1, row max, col 1, col max)
 - Test scroll region boundaries
 
-## Test Counts
+## Test Suites
 
 - `TerminalConfigTest` — config builder, defaults
 - `ScreenTest` — 2D buffer, scroll, insert/delete
@@ -78,5 +78,3 @@ CSI parameters use `-1` as an internal sentinel for "not specified". When parame
 - `TerminalEventTest` — display/cursor/title event callbacks
 - `TerminalFactoryTest` — registry and terminal instance creation
 - `TerminalsBaseCoverageTest` — value-object contracts (TermAttr/Character/Cursor equals/hashCode/toString/clone), KeyTranslator keypad + control-key tables, small accessor branches
-
-Total tests: 176

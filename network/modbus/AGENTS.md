@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device communication. It provides both client and server implementations, built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -92,4 +91,3 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 - Service-branch unit suites: `ModbusClientServiceTest` / `ModbusServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
 - L3 E2E: `ModbusServiceBranchE2ETest` — service client ↔ service server over loopback, all 9 FCs, exception propagation, bounded connect failure (manager rig: `SelectableChannelManager` on `DefaultServiceContext`, clients torn down BEFORE the rig)
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-23, asserts correctness/sanity only, never an A/B ordering
-- Test count: 131 (15 files)

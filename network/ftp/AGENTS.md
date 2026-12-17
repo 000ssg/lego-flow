@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `ftp` module implements FTP (RFC 959) and FTPS (RFC 4217) protocols from scratch. It provides both client and server implementations with pluggable filesystems, TLS security, and active/passive data connections.
@@ -101,4 +100,3 @@ Demo applications (client, server, FTPS, file transfer, virtual FS, `DemoFtpAll`
   dies mid-transfer fails the transfer with `SocketTimeoutException` instead
   of pinning the thread in an unbounded native read (JUnit's same-thread
   `@Timeout` cannot interrupt a native read). Contract: `DataConnectionReadTimeoutTest`.
-- Test count: 548 (31 files)

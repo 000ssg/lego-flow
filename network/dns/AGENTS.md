@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with extensions for DNSSEC (RFC 4033-4035), DNS-over-HTTPS (RFC 8484), and DNS-over-TLS (RFC 7858). It provides a complete DNS stack: wire-format codec, authoritative server, recursive and stub resolvers, a high-level lookup client, and four transport implementations (UDP, TCP, DoH, DoT).
@@ -77,13 +76,10 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
   legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
   loopback traffic loses response datagrams on that platform (WIP.md D-13b).
-- **One-shot TCP rides the 90 s scale + bounded retries** (run
-  134701147783): the 3000-exchange one-shot loop failed with a bare EOF
-  ("Connection closed before message length") inside a ~3-min
-  whole-machine stall window where the client's query write was starved
-  in its outbound queue past the 30 s server read deadline (and, in the
-  sibling path, the response was still queued when the flush-before-close
-  expired and `close()` discarded it). The service-branch server's
+- **One-shot TCP rides the 90 s scale + bounded retries**: a
+  whole-machine stall can starve the client's query write past the server
+  read deadline (a bare EOF mid-exchange), and a queued response can be
+  discarded by the flush-before-close. The service-branch server's
   per-connection read/flush budget is 90 s (D-38/D-39, the db/mail
   precedent — a client-side detector must outlast the server's legitimate
   per-exchange worst case, here the client's write delivery), and the
@@ -120,9 +116,8 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   parallel load another socket can take the port in the gap. `start()`
   retries the whole pair up to 5 times with a fresh kernel-assigned port
   and a growing backoff between attempts (100/250/500/1000 ms — `bindBackoff`;
-  run 134111499609: three IMMEDIATE retries collided in a row on the windows
-  agent under parallel load — the contention window outlives an immediate
-  re-bind), and the service branch's `DnsServerService.doConnect()` retry
+  the contention window outlives an immediate re-bind, so the backoff must
+  beat it), and the service branch's `DnsServerService.doConnect()` retry
   loop carries the same schedule (the method is package-shared); the
   vthreads start only after BOTH binds succeeded, and a final failure rolls
   back the state (running flag + executor) so `start()` can be retried.
@@ -136,17 +131,15 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   emits greppable `EVAL dns <branch> <metric> <value> <unit>` lines; it
   asserts correctness + sanity only, never an A/B ordering — the numbers in
   `doc/plans/enforce_dpdf/WIP.md` are the decision evidence.
-- **D-41 contract suites** — 77 tests in 10 suites, all
-  against self-started loopback servers or hand-rolled spec data:
-  `DnsCodecWireRoundTripTest` (17 — DNSKEY/RRSIG/DS/NSEC/NSEC3/NSEC3PARAM/
+- **D-41 contract suites** — the wire-contract pins, all against
+  self-started loopback servers or hand-rolled spec data:
+  `DnsCodecWireRoundTripTest` (DNSKEY/RRSIG/DS/NSEC/NSEC3/NSEC3PARAM/
   CAA/NAPTR/OPT/ANY round-trips, canonical lowercase encoding, pointer +
-  truncation guards), `DnssecValidatorCryptoTest` (8 — verification
+  truncation guards), `DnssecValidatorCryptoTest` (verification
   against signatures the test HAND-ROLLS per RFC 4035 §6.2, independent
-  of the validator's construction), `DnssecValidatorEdgeTest` (5),
-  `RecursiveResolverWireTest` (8), `DnsLookupE2ETest` (7),
-  `ZoneFileParseContentTest` (15 — parsed zone content; well-formed SOA
-  lines must be accepted), `AuthoritativeZoneEdgeTest` (6),
-  `RDataEqualityTest` (4), `DnsServerRobustnessTest` (6 — contested-port
-  rollback, SERVFAIL paths, TC→TCP fallback), `UdpTransportStrayDatagramTest`
-  (1). Module line-coverage floor 0.83 (CI mode).
-- Test count: 519 (53 files)
+  of the validator's construction), `DnssecValidatorEdgeTest`,
+  `RecursiveResolverWireTest`, `DnsLookupE2ETest`,
+  `ZoneFileParseContentTest` (parsed zone content; well-formed SOA
+  lines must be accepted), `AuthoritativeZoneEdgeTest`,
+  `RDataEqualityTest`, `DnsServerRobustnessTest` (contested-port
+  rollback, SERVFAIL paths, TC→TCP fallback), `UdpTransportStrayDatagramTest`.

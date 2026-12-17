@@ -75,7 +75,7 @@ ssg.legoflow.network.cluster.core/
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ + Mockito
-- **116 tests passing** (plus the 9-test `ClusterMembershipContractTest` SPI contract base — abstract, not extended by any concrete test yet)
+- `ClusterMembershipContractTest` — the SPI contract base (abstract, not extended by any concrete test yet)
 - Tests use `InMemoryClusterTransport` for transport-agnostic verification
 
 ## Dependencies

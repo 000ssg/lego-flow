@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 3) per RFC 3411-3418. It provides agent (server) and manager (client) implementations with USM security and VACM access control, built on the shared `network/common` BER/ASN.1 codec, the `service` module for lifecycle management, and `blocks` for data processing primitives.
@@ -115,4 +114,3 @@ The `snmp` module implements SNMPv3 (Simple Network Management Protocol version 
 - Service-branch E2E: `SnmpServiceBranchE2ETest` -- service manager <-> service agent over loopback UDP, full operation surface, trap delivery to the auxiliary listener channel, bounded failure on a non-responding agent
 - Transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) -- A/B evidence harness for the keep-both decision (WIP.md D-22), rerunnable
 - All tests use loopback transport (no external SNMP agent required)
-- Test count: 325 (27 test files)

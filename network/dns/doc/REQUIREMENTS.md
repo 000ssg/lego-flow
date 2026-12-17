@@ -281,3 +281,7 @@ CI run 134701147783 failed part c 1/518 (dns): `DnsOneShotTcpConnectRaceTest.one
 ---
 
 **Last Updated**: 2026-12-16
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count; the two CI-run IDs in the one-shot-TCP 90 s-scale and bind-backoff lines, now general stall/contention statements; per-suite counts in the D-41 contract-suite bullet; the module line-coverage-floor line); the count lives in the `README.md` Tests badge, run history in this document.

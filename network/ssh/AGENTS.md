@@ -134,27 +134,27 @@ Both branches share the identical protocol core (`SshTransport` +
   (`windowManager().setRemoteWindow(…)` — what CHANNEL_OPEN_CONFIRMATION
   carries); with the zero initial remote window `sendData` blocks on the
   30 s window deadline and fails silently through the LOG.warn arm.
-- **D-41 contract suites** — 90 tests in 10 suites:
-  `SshTransportCodecCipherModesTest` (17 — one wire-layout pin per
+- **D-41 contract suites** — the wire-contract pins, all against
+  self-started loopback servers or hand-rolled spec data:
+  `SshTransportCodecCipherModesTest` (one wire-layout pin per
   cipher/MAC mode: legacy CTR+HMAC [length encrypted, MAC over cleartext],
   ETM [length clear, MAC over seq‖len‖ct], AES-GCM [length clear as AAD],
   ChaCha20-Poly1305 [length field ciphertext], no-cipher KEX phase,
-  strict-KEX fixed size + 8 error arms), `ScpClientE2ETest` (7 — pins the
+  strict-KEX fixed size + error arms), `ScpClientE2ETest` (pins the
   SCP wire contract: D/E directory sink, RAW error byte before
   `String.trim()`, combined-flag dispatch),
-  `AgentForwardingChannelE2ETest` (7), `EcdhExchangeHashTest` (8 —
-  P-256/384/521 exchange hashes recomputed independently inside the test
-  per the FREEZE-F4 layout), `SshDisconnectReasonTest` (3),
-  `SshCipherDefaultsTest` (4), `PublicKeyAuthTest` (3 — RFC 4252 §7 sign
+  `AgentForwardingChannelE2ETest`, `EcdhExchangeHashTest` (P-256/384/521
+  exchange hashes recomputed independently inside the test
+  per the FREEZE-F4 layout), `SshDisconnectReasonTest`,
+  `SshCipherDefaultsTest`, `PublicKeyAuthTest` (RFC 4252 §7 sign
   data verified with JCA against an independently rebuilt buffer),
-  `AuthBannerWireTest` (3), `BaseCtrEdgeTest` (6),
-  `ChaCha20Poly1305EdgeTest` (9 — RFC 8439 §2.3.2 block golden vector).
-  Module line-coverage floor 0.81 (CI mode).
-- Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest` (30 tests), which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
-- Test count: 940 across 99 test classes (`./gradlew :lego-flow-ssh:test` —
+  `AuthBannerWireTest`, `BaseCtrEdgeTest`,
+  `ChaCha20Poly1305EdgeTest` (RFC 8439 §2.3.2 block golden vector).
+- Unit tests use loopback or in-memory constructs (no external SSH server required); the single exception is `SshOpenSshClientInteropTest`, which is assumption-gated on a live OpenSSH sshd (`interop.sshd.port`, default 2222) and skipped when absent
+- Gradle project: the suite runs as `./gradlew :lego-flow-ssh:test` —
   the Gradle project is `lego-flow-ssh`, mapped to `network/ssh` in
   settings.gradle.kts; `:network:ssh` is a Maven-style path that does not
-  resolve in Gradle). Includes the service-branch E2E tests and the
+  resolve in Gradle. It includes the service-branch E2E tests and the
   `transport-eval`-tagged A/B harness (`TransportEvaluationTest`).
 - **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
   per-exchange `EXCHANGE_DEADLINE_MS` is 60 s, not a rate limit: a healthy

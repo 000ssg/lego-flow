@@ -303,3 +303,7 @@ The manager's accept path is not ordered with the first read (enforce_dpdf WIP D
 - `./gradlew :lego-flow-amqp:test --rerun` — 446 tests, 0 failures. D-16 battery: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363 — 0 failures.
 
 See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

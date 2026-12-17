@@ -206,3 +206,7 @@
 | Files created/modified | 4 |
 | Lines added/removed | +340 / -0 |
 | Tests added | 1 (total: 295) |
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

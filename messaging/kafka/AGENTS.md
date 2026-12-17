@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `kafka` module implements the Apache Kafka wire protocol (binary protocol over TCP). It provides a single-node broker (with multi-broker simulation), producer, consumer, and admin client — all JDK-only with no external dependencies beyond SLF4J. The implementation covers 37 Kafka API types, v2 record batch format with CRC32C and GZIP compression, consumer group coordination with range/sticky/cooperative rebalance, idempotent production, full transaction support (including consumer-in-transaction), SASL authentication (PLAIN + SCRAM-SHA-256), dynamic configuration, log compaction, and pluggable storage (in-memory or memory-mapped file persistence).
@@ -154,7 +153,6 @@ Demo applications (`SimpleProducerConsumerDemo`, `AdminClientDemo`, `Transaction
 
 ## Testing Practices
 
-- Unit tests per package (test files): auth 3, broker 8, broker/storage 3, client 5, codec 41, common 5, record 1, service 1, transport 1
 - Codec tests: encode -> decode round-trip for all 37 API types
 - Broker tests: topic CRUD, produce/fetch, consumer group lifecycle, config management, replica management, multi-broker cluster
 - Auth tests: credential store, PLAIN mechanism, SCRAM-SHA-256 multi-step exchange
@@ -164,7 +162,6 @@ Demo applications (`SimpleProducerConsumerDemo`, `AdminClientDemo`, `Transaction
 - Admin client tests: topic CRUD, group management, config describe/alter, partition creation, record deletion
 - Demo tests for the demo applications live in the `demos` module (produce/consume, admin, transactional scenarios)
 - All tests use ephemeral ports (port=0) and loopback transport (no external broker required)
-- Test count: 1321 across 162 test classes (includes the codec wire-format coverage suites)
 
 ## Dependencies
 

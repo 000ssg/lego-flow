@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER codec for all protocol operations, DN parsing (RFC 4514), search filter parsing (RFC 4515), a stream-based client core, and the service-branch client/server with pluggable directory backend. The module runs on the service channel pipeline only (decision D-21, `doc/plans/enforce_dpdf/WIP.md`).
@@ -65,7 +64,6 @@ All LDAP messages use APPLICATION-tagged BER structures as defined in the RFC 45
 - Filter BER codec round-trips: `LdapFilterCodecRoundTripTest` — all 9 filter types through `LdapFilterCodec` (tags 0-9, optional-component variants) + malformed-input rejection branches
 - In-memory backend: `InMemoryDirectoryBackendTest` — full operation surface: bind (anonymous/simple/success/failure), search (all scopes, types-only, size limit, every filter kind, attribute filtering), compare, add/delete negative results, modify (add/merge, delete-all/delete-value, replace/replace-to-empty), modifyDN (with/without newSuperior, root parent), extended (unsupported)
 - Message round-trips: `LdapCodecMessageRoundTripTest` — full `LdapCodec.encodeToBytes` → `decode` round-trip for every operation incl. optional-component variants (SASL with/without credentials, extend/intermediate with/without name+value, bind response with/without server SASL creds), message with controls, and the stateful stream API (`decodeStream` byte-by-byte reassembly, multiple messages per feed, `hasBufferedData`, `tryDecode` partial data)
-- Test count: 262 (23 test files)
 
 ### Equality semantics
 

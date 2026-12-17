@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `nats` module implements the NATS protocol (core pub/sub + JetStream persistent streaming) for cloud-native messaging. It provides both server and client implementations, with subject-based routing, wildcard matching, queue groups, request/reply, headers, and JetStream streams/consumers.
@@ -82,7 +81,7 @@ Key: Value\r\n
 ## Testing Practices
 
 - Unit tests for protocol codec: encode -> decode round-trip for all 12 operations
-- Subject matching tests: wildcard correctness with edge cases (18 tests)
+- Subject matching tests: wildcard correctness with edge cases
 - SubscriptionRegistry tests: exact + wildcard registration and matching
 - Server integration tests: multi-client pub/sub, queue groups, authentication
 - JetStream tests: stream CRUD, consumer lifecycle, pull subscription fetch/ack, retention enforcement
@@ -91,5 +90,4 @@ Key: Value\r\n
 - Queue group tests: round-robin distribution, member add/remove
 - Demo functional tests: PubSub, RequestReply, QueueGroup, JetStream
 - All tests use loopback transport (no external NATS server required)
-- Test count: 346
 

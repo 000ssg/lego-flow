@@ -121,3 +121,7 @@ The enforce_dpdf D-20 A/B verdict (keep both branches; service-branch p99 0.30 â
 - Scoping decision, logged in the opt_2 effort context; no code or test change.
 
 See doc/plans/opt_2/WIP.md (Phase 9, O2-17).
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` â€” volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

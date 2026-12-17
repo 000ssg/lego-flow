@@ -30,4 +30,3 @@ Example: feeding `"a\xFF\xFFb"` produces two `onData` events: `[97]` and `[255, 
 - Test SB...SE subnegotiation
 - Test connection send/receive
 
-Test count: 60 (5 test files)

@@ -151,3 +151,7 @@ delta justifies it; provide layered tests for both transport branches.
   reader)
 - `DemoLdapAllTest` 1/1 green; shared-code regression: service 381,
   ssh 872, dns 442, syslog 154, ftp 542, ldap 181 — all green
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

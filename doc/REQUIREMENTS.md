@@ -7288,3 +7288,17 @@ The `protocol-tests` job (3 profiles: web-only = blocks+service+http, messaging-
 
 ### Verification
 - ci.yml YAML-valid; job graph intact (9 jobs, no dangling `needs`); no live references remain (the append-only history docs keep their citations as evidence).
+
+## 2026-12-17: docs — re-scope the messaging + network module AGENTS.md files (Documentation Scoping convention, continued)
+
+### Summary
+The root "Documentation Scoping" tier (added in the 2026-12-17 scoping-convention entry) is applied to the messaging + network module AGENTS.md files: volatile per-commit info — test counts, per-suite counts, per-package counts, CI-run narratives, module coverage-floor lines — is removed; the test count lives in each module README's Tests badge (the `network/telnet/telnet-gateway` badge is synced 100 → 104, matching the suite) and run history lives in each module's doc/REQUIREMENTS.md. Tactical invariants, budget policy (D-38/D-39 30 s/90 s scale), seams and pointers to doc/ARCHITECTURE.md stay. The A/B "Why both" numbers in `network/syslog` and `network/telnet/telnet-gateway` now point at their module doc/ARCHITECTURE.md evidence sections instead of restating measurements.
+
+### Verification
+- Repo-wide scan of the module AGENTS.md files for the volatile patterns (test counts, per-suite counts, CI-run IDs, dates, "as of") — 0 hits in messaging + network (the root AGENTS.md CI-policy bullets D-33…D-54 are standing policy and stay).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- messaging/amqp, messaging/kafka, messaging/mqtt, messaging/nats, messaging/stomp, messaging/wamp, messaging/xmpp — one-line entries in each doc/REQUIREMENTS.md.
+- network/cluster/core, network/cluster/discovery, network/common, network/dns, network/ftp, network/ldap, network/modbus, network/snmp, network/ssh, network/syslog, network/telnet/telnet-base, network/telnet/telnet-gateway, network/telnet/telnet-negotiation, network/terminals/terminals-base — one-line entries in each doc/REQUIREMENTS.md.

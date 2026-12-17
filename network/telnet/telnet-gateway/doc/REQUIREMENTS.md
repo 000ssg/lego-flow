@@ -158,3 +158,7 @@ reflected in the count. AGENTS.md refreshed to the run-verified number.
 ### Verification
 
 - `network/telnet/telnet-gateway` suite green; per-class test-results sum to 104.
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the 'Why both' A/B number now points to doc/ARCHITECTURE.md (D-24); README Tests badge 100 → 104 (the badge is the count's home); run history in this document.

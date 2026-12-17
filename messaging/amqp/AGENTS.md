@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `amqp` module implements AMQP 1.0 (ISO 19464 / OASIS) messaging protocol. It provides both container (server) and client implementations, built on the `service` module for TCP transport and `blocks` for data processing primitives. The architecture is transport-agnostic: an invariant core handles all protocol logic through the `ByteTransport` SPI, with pipeline and in-memory adapters.
@@ -96,7 +95,6 @@ The container's `handleConnection(ByteTransport)` method is public, allowing dir
 - Transport tests: InMemoryTransport pair connectivity
 - Descriptor tests: all descriptor constants match spec values
 - All tests use InMemoryTransport or loopback TCP (no external broker required)
-- Test count: 446 (28 files)
 
 ### Codec invariants
 

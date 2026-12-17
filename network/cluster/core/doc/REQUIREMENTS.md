@@ -57,3 +57,7 @@
 | Files created/modified | ~25 |
 | Lines added/removed | +1200 / -0 |
 | Tests added | ~12 (total: ~12) |
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the 116-tests line reworded to name the contract base; the count lives in the `README.md` Tests badge, run history in this document.

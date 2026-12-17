@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscribe messaging. It provides both broker and client implementations, built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -85,7 +84,6 @@ This pattern is common across Lego Flow protocol codecs that operate over TCP by
 - QoS downgrade tests: broker delivers at min(pub QoS, subscriber max QoS)
 - Keep-alive timeout tests: broker disconnects silent clients after 1.5x interval
 - All tests use loopback transport (no external broker required)
-- Test count: 363
 
 ### MQTT-Specific Testing
 

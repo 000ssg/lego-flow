@@ -79,3 +79,7 @@
 | Modules modified | demos/pom.xml |
 
 ---
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count, incl. the '130 tests (12 files)' line); the count lives in the `README.md` Tests badge, run history in this document.

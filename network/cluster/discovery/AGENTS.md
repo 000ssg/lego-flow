@@ -82,7 +82,6 @@ ssg.legoflow.network.cluster.dns/
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **130 tests** (12 files)
 - Integration test (`DnsSdDiscoveryIntegrationTest`) validates end-to-end discovery flow
 - Packet codec tests validate RFC 1035 compliance
 - **Unicast wire-path suite** (`MdnsUnicastWireCoverageTest`, Linux-gated

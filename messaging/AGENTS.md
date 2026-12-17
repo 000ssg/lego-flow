@@ -37,18 +37,6 @@ lego-flow (root)
       -> lego-flow-wamp (messaging/wamp/pom.xml)
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| kafka | 68 |
-| amqp | 28 |
-| stomp | 24 |
-| nats | 32 |
-| mqtt | 41 |
-| xmpp | 36 |
-| wamp | 32 |
-
 ## Build Commands
 
 ```bash
