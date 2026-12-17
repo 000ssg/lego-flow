@@ -1075,6 +1075,22 @@ CI run 135085157416 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubsc
 - Both E2E suites (`MediaServerDeviceSsdpE2ETest` + `ControlPointSsdpE2ETest`, 16 tests) — 3 consecutive clean runs, 16/0 each, 0 skipped.
 - `ControlPointFailedRetryTest` — 3/3.
 
+## 2026-12-17: documentation re-scope — AGENTS.md strategic/tactical only; README.md carries the actualized overall info
+
+### Background
+The module's AGENTS.md had accumulated per-commit/volatile content — a total test count, per-suite counts, and per-run rationale with CI run numbers — duplicating what doc/ARCHITECTURE.md (design rationale) and this document (run history) already own, contrary to the new root documentation scoping convention (root AGENTS.md, Documentation Scoping).
+
+### Flake-fix lesson (the five E2E fixes of 2026-12-16/17)
+The five consecutive fixes (SO_REUSEPORT best-effort + full environment gates → discovery latches 30 s → 90 s → driven 5 s periodic re-announce → deterministic M-SEARCH response path → time-bounded failed-fetch backoff) cycled because each patched a SYMPTOM of an environmental coupling (real multicast + shared CI LAN + whole-JVM stalls + SO_REUSEPORT receive hashing + 5 s fetch timeout + unbounded negative cache) rather than the coupling itself. The convergence point: the pipeline logic is unit-drivable through the package-private `handleSsdpEvent` seam (`ControlPointFailedRetryTest` — no real multicast), and the L3 E2E suites stay thin (generous budgets, driven recovery, unique-per-run identities, rig-specific starve diagnostics). Forward rule (root AGENTS.md, Flake-Fix Discipline): the same module flaking more than twice in a short window means the test's environmental assumptions are wrong — stop patching and redesign the isolation before the next fix.
+
+### Changes
+- `AGENTS.md` — removed the test count, per-suite counts, and CI run narratives (kept: key interfaces, invariants, budget policy, suite names + the invariants they pin); the Transport Branches and Testing Practices bullets are trimmed to tactical content with pointers to doc/ARCHITECTURE.md for the rationale.
+- `README.md` — Tests badge 523 → 529 (the badge is the count's home per the new convention); the Unrecognized-devices feature line states the time-bounded retry.
+- `doc/ARCHITECTURE.md` — Failed Device Tracking: the CI run number is removed, the rationale stays distilled (both legs alive, the UDN parked); the transport-branch A/B rationale is unchanged (it was already the evidence home).
+
+### Verification
+- Docs-only change; `:lego-flow-upnp:test` unchanged (529/0 — the badge matches the suite).
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

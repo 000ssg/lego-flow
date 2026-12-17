@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-523-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-529-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 UPnP/DLNA module for the Lego Flow framework, providing device discovery, media sharing, and playback control on local networks.
@@ -40,7 +40,7 @@ SSDP (UDP multicast discovery)
 - **Media support info** — status line displaying which library/framework provides playback support for current media type (shown in Swing StatusBar and web UI footer)
 - **XML sanitizer** — character-level scanner for HTML void elements in device/DIDL-Lite XML (handles quoted attributes, case-insensitive tags)
 - **UPnP message logging** — centralized protocol message capture (SSDP, HTTP, SOAP) with enable/disable toggle, live UI in both Swing and React apps
-- **Unrecognized devices** — devices that fail discovery are tracked and displayed with error details and raw response text
+- **Unrecognized devices** — devices that fail discovery are tracked and displayed with error details and raw response text; a failed fetch is retried after a time-bounded backoff (a transient failure self-heals on the next SSDP event, `refresh()` lifts the backoff immediately)
 - **Version-agnostic device matching** — recognizes MediaServer/MediaRenderer at any UPnP version (:1, :2, :3) via prefix matching
 - **Atomic device deduplication** — prevents duplicate discovery of the same device across concurrent virtual threads using atomic pending-fetch guards
 - **Dual API** — sync + async (CompletableFuture), procedural + functional styles

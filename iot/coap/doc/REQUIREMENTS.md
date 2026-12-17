@@ -266,6 +266,16 @@ could park past the deadline.
 
 ---
 
+## 2026-12-17: docs — mermaid node label quoting (doc/ARCHITECTURE.md)
+
+### Changes
+- `doc/ARCHITECTURE.md` — the transport-branch diagram's `CORE[shared protocol core:<br/>…]` label is quoted (`CORE["shared protocol core:<br/>…"]`) — an unquoted colon in a node label breaks GitHub's mermaid rendering.
+
+### Verification
+- Repo-wide mermaid scan (unquoted special-char node labels across all mermaid blocks) — 0 remaining.
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections

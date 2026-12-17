@@ -170,7 +170,7 @@ graph LR
     SCH2 --> SINK
     U1 --> SINK
     U2 --> SINK
-    SINK --> CORE[shared protocol core:<br/>CoapClient.onDatagram / onDatagram dispatch<br/>CoapServer.handleMessage / sendResponse /<br/>observe notifications / separate responses]
+    SINK --> CORE["shared protocol core:<br/>CoapClient.onDatagram / onDatagram dispatch<br/>CoapServer.handleMessage / sendResponse /<br/>observe notifications / separate responses"]
     CORE --> SCH
     CORE --> U1
     CORE --> U2

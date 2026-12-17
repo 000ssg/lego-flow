@@ -12,7 +12,7 @@ This document describes the development practices, patterns, and conventions use
 | SSH cycling prevention | [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md) | Before touching SSH protocol code |
 | Service patterns | [service/AGENTS.md](service/AGENTS.md) | Service layer work |
 | Protocol module template | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | New protocol module |
-| Module-specific notes | `<module>/AGENTS.md` (symlinked as `<module>/CLAUDE.md`) | Before touching that module — every module has one; they carry only module-specific details (key interfaces, package breakdown, protocol conventions, test counts) and reference this file for everything else |
+| Module-specific notes | `<module>/AGENTS.md` (symlinked as `<module>/CLAUDE.md`) | Before touching that module — every module has one; they carry only module-specific strategic/tactical details (key interfaces, package breakdown, protocol conventions, tactical invariants) and reference this file for everything else. Volatile per-commit info (test counts, CI-run narratives) never goes there — the test count lives in the module `README.md` badge, run history in `doc/REQUIREMENTS.md` (see Documentation Scoping) |
 
 ---
 
@@ -170,12 +170,19 @@ module/
 
 Every module MUST have all files. New modules without these are **non-compliant**.
 
+### Documentation Scoping (what each doc may hold)
+
+- **AGENTS.md / CLAUDE.md** — strategic + important tactical only: module purpose, key interfaces, package breakdown, module-specific conventions/invariants, test *patterns*, load-tolerance budget *policy*, and 1–2 line tactical implications of recent fixes (with a pointer to ARCHITECTURE.md). **Never**: test counts (total or per-suite), CI run IDs / per-run narratives, dates, "as of", branch references, iteration stories.
+- **README.md** — current overall info that MAY depend on commit: overview, features, quick-start, badges. The `Tests` shield is the home of the test count — update it when the count changes.
+- **doc/ARCHITECTURE.md** — design decisions + distilled rationale (mechanism + invariant, e.g. "the negative cache is time-bounded so one transient failure cannot park an identity permanently"). No run-by-run narrative, no dates.
+- **doc/REQUIREMENTS.md** — append-only history: per-commit entries, CI run numbers, iteration sequences, the "why it took N iterations" record.
+
 ### Documentation Format Rules
 - **README.md**: Must include shields (Java, Maven, License, Tests, Version). Mermaid or text diagrams only — no ASCII art.
 - **doc/ARCHITECTURE.md**: Mermaid diagrams (graph TD, LR, sequenceDiagram) — no ASCII art
 - **doc/COMPLIANCE.md**: RFC sections → status → test ref
 - **doc/REQUIREMENTS.md**: Commit-based entries (append-only, historical)
-- **AGENTS.md**: References root AGENTS.md with relative link
+- **AGENTS.md**: References root AGENTS.md with a relative link; carries no volatile per-commit info (see Documentation Scoping)
 
 ---
 
@@ -219,6 +226,37 @@ Guardrails, now mandatory for protocol work:
    captured reference bytes.
 
 Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md)
+
+---
+
+## Flake-Fix Discipline (upnp lesson)
+
+The upnp E2E flake took five consecutive fixes in two days because each fix
+patched a SYMPTOM of an environmental coupling instead of the coupling
+itself (real multicast + shared CI LAN + whole-JVM stalls + SO_REUSEPORT
+receive hashing + a 5 s fetch timeout + an unbounded negative cache — a
+combinatorial failure space where each symptom pointed at a different
+member). Guardrails, now mandatory for flaky E2E / service-branch tests:
+
+1. **Classify before fixing** — environmental coupling (the test depends on
+   a property of the machine/LAN) vs protocol defect vs undersized budget.
+   Only the third gets a budget change; the first two get structural fixes.
+2. **Fix the coupling, not the symptom** — make the logic under test
+   unit-drivable (a package-private injection seam — e.g.
+   `ControlPoint.handleSsdpEvent` driven by `ControlPointFailedRetryTest`
+   with no real multicast), and keep the L3 E2E THIN: generous budgets,
+   driven recovery, unique-per-run identities, rig-specific diagnostics on
+   starve.
+3. **Evidence gate** — same as the Protocol Fix Discipline: a fix is applied
+   only after the failure mechanism is demonstrated in the log/diagnostic,
+   never inferred from the symptom alone.
+4. **Trigger rule** — the same module flaking more than twice in a short
+   window means the test's environmental assumptions are wrong: stop
+   patching and redesign the test's isolation before the next fix.
+
+Case history: `iot/upnp/doc/REQUIREMENTS.md` (the five-fix sequence and
+root cause). General cycling analysis:
+[interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md)
 
 ---
 

@@ -170,3 +170,11 @@ The manager's accept path is not ordered with the first read (enforce_dpdf WIP D
 - `./gradlew :lego-flow-ssh:test --rerun` — 940 tests, 0 failures (33 skips = OpenSSH interop, no local sshd). D-16 battery: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363 — 0 failures.
 
 See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".
+
+## 2026-12-17: docs — mermaid node label quoting (doc/ARCHITECTURE.md)
+
+### Changes
+- `doc/ARCHITECTURE.md` — the transport-branch diagram's `P[Protocol core: KEX, auth, connection, channels]` label is quoted (`P["Protocol core: …"]`) — an unquoted colon in a node label breaks GitHub's mermaid rendering.
+
+### Verification
+- Repo-wide mermaid scan (unquoted special-char node labels across all mermaid blocks) — 0 remaining.

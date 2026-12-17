@@ -50,12 +50,12 @@ variants (see [README — Dual API Design](../README.md#dual-api-design)).
 ```mermaid
 graph TD
     A[What am I building?] --> B{Protocol inside a<br/>data pipeline?}
-    B -- yes --> C[Tier 1: DP/DF + Service<br/>statistics, state, scoped values]
+    B -- yes --> C["Tier 1: DP/DF + Service<br/>statistics, state, scoped values"]
     B -- no --> D{Direct protocol<br/>control needed?}
     D -- yes --> E{Performance-critical<br/>high-rate loopback path?}
     E -- "yes, and the module's WIP.md shows keep-both" --> F[Tier 2 socket branch<br/>measured alternative]
     E -- "no, or service-only module" --> G[Tier 2 service branch<br/>canonical]
-    D -- no --> H[Tier 3: in-memory transport<br/>tests / prototypes / embedded]
+    D -- no --> H["Tier 3: in-memory transport<br/>tests / prototypes / embedded"]
 ```
 
 Rules of thumb:

@@ -86,7 +86,7 @@ graph LR
         C3 --> C4[ByteTransportStreamAdapter<br/>blocking stream view]
         C4 --> C5[SshTransport in/out streams]
     end
-    S2 --> P[Protocol core: KEX, auth, connection, channels]
+    S2 --> P["Protocol core: KEX, auth, connection, channels"]
     C5 --> P
 ```
 

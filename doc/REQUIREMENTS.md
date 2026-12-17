@@ -7262,6 +7262,25 @@ CI run 135085157416 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubsc
 - `AGENTS.md` — the D-38 bullet (the third upnp structural fix; the rig-specific starve diagnostic).
 - `iot/upnp/AGENTS.md`, `iot/upnp/doc/ARCHITECTURE.md` (module line + Failed Device Tracking section).
 
+## 2026-12-17: docs — documentation scoping convention (AGENTS.md strategic/tactical; README.md actualized) + mermaid render fixes + flake-fix discipline
+
+### Summary
+Module AGENTS.md files had accumulated per-commit/volatile content (test counts, per-suite counts, CI-run narratives) while the README test-count badges went stale — the scoping had never been written down. The root AGENTS.md now codifies it (new Documentation Scoping section under Standard Module Structure + the sub-doc table row): AGENTS.md/CLAUDE.md = strategic + important tactical only (never test counts, CI run IDs, dates, iteration stories); README.md = current overall info that MAY depend on commit, the `Tests` shield being the home of the count; doc/ARCHITECTURE.md = distilled design rationale (no run-by-run narrative); doc/REQUIREMENTS.md = append-only history (the home of run numbers and iteration sequences). A "Flake-Fix Discipline" section (the upnp lesson) joins the Protocol Fix Discipline: classify environmental coupling vs protocol vs budget before fixing; fix the coupling (unit-drivable seams, thin + generous + diagnostic-rich L3 E2E) instead of the symptom; the evidence gate; and the trigger rule — the same module flaking more than twice in a short window means the test's environmental assumptions are wrong, so stop patching and redesign the isolation before the next fix.
+
+`iot/upnp` is the model re-scope: AGENTS.md re-scoped (test count, per-suite counts and CI-run narratives out; interfaces, invariants and budget policy in, with pointers to doc/ARCHITECTURE.md), README badge 523 → 529, the Failed Device Tracking rationale in doc/ARCHITECTURE.md distilled (run number removed), and the five-fix flake lesson (why the 2026-12-16/17 E2E fixes cycled: per-symptom patching against a combinatorial environmental failure space) recorded in its doc/REQUIREMENTS.md. Mermaid labels with unquoted colons/parens (the GitHub render breakers) are fixed in `doc/USAGE.md` (two decision-tree nodes), `doc/REVIEW_2026-12-13.md` (the ssh-tests node; the stale `protocol-tests` node of the removed job dropped from the "Current shape" graph while there), `interop-tests/doc/ARCHITECTURE.md` (four Docker cylinder nodes), `network/ssh/doc/ARCHITECTURE.md`, and `iot/coap/doc/ARCHITECTURE.md`; a repo-wide scan of all mermaid blocks (unquoted `:`/`(`/`)`/`<`/`#` in node labels, scanner self-tested against the known breakers) finds no remaining cases.
+
+### Verification
+- Mermaid scans — 0 remaining unquoted special-char node labels (visual render confirmation requires GitHub).
+- `:lego-flow-upnp:test` — docs-only change; the test task restored FROM-CACHE (code identical to the verified 529/0 run; the 529 badge now matches).
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the doc re-scope + the five-fix flake lesson (AGENTS.md / README.md / doc/ARCHITECTURE.md).
+- `network/ssh/doc/REQUIREMENTS.md` — mermaid label quoting.
+- `iot/coap/doc/REQUIREMENTS.md` — mermaid label quoting.
+- `interop-tests/doc/REQUIREMENTS.md` — mermaid cylinder label quoting.
+- `AGENTS.md` — Documentation Scoping section, the Flake-Fix Discipline section, the sub-doc table row.
+
 ## 2026-12-17: CI — remove the redundant `protocol-tests` matrix job (web-only / messaging-only / auth-only)
 
 ### Summary

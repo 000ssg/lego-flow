@@ -16,10 +16,10 @@ graph TD
     end
 
     subgraph "Docker Services"
-        NGINX[(nginx:alpine :8080)]
-        MOSQUITTO[(eclipse-mosquitto :1883)]
-        REDIS[(redis:7-alpine :6379)]
-        POSTGRES[(postgres:17-alpine :5432)]
+        NGINX[("nginx:alpine :8080")]
+        MOSQUITTO[("eclipse-mosquitto :1883")]
+        REDIS[("redis:7-alpine :6379")]
+        POSTGRES[("postgres:17-alpine :5432")]
     end
 
     HTTP_TEST --> NGINX

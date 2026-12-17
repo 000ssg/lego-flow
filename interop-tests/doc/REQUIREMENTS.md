@@ -142,3 +142,11 @@
 - `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh` — 13/13 PASS
 - `SshOpenSShInteropTest` 21/21 + `SshAesGcmInteropTest` 1/1 against live docker OpenSSH 8.9p1
 - `./gradlew :interop-tests:compileTestJava -PskipInteropTests=false` — compiles; unflagged build skips the module
+
+## 2026-12-17: docs — mermaid cylinder label quoting (doc/ARCHITECTURE.md)
+
+### Changes
+- `doc/ARCHITECTURE.md` — the four Docker service cylinder nodes in the interop diagram are quoted (`NGINX[("nginx:alpine :8080")]` and MOSQUITTO/REDIS/POSTGRES) — unquoted colons/parens in cylinder labels break GitHub's mermaid rendering.
+
+### Verification
+- Repo-wide mermaid scan (unquoted special-char node labels across all mermaid blocks) — 0 remaining.
