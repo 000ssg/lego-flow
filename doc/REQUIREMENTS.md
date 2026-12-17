@@ -7247,3 +7247,25 @@ CI run 134701147783 failed in four independent mechanisms. (1) **upnp part c 2/5
 - `network/dns/doc/REQUIREMENTS.md` — the 2026-12-16 one-shot TCP entry (the 90 s scale, the bounded retries).
 - `database/postgresql/doc/REQUIREMENTS.md` — the 2026-12-16 teardown-latch entry (90 s latch, 180 s backstop).
 - `AGENTS.md` — the D-38 bullet (the two upnp structural fixes, the dns one-shot scale, the pg teardown clause) and the D-35 bullet (the disguised-429 signature); `.github/workflows/ci.yml` (the retry wrapper + RETRY GUARDS note); `iot/upnp/AGENTS.md`, `network/dns/AGENTS.md`, `database/postgresql/AGENTS.md` (module lines).
+
+## 2026-12-17: upnp ControlPoint failed-fetch backoff — a transient fetch failure no longer parks a UDN unregistrable for the whole run (CI 135085157416)
+
+### Summary
+CI run 135085157416 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the 90 s discovery latch starved while the starve diagnostic showed BOTH transport legs alive (4 NOTIFY alives, 46 M-SEARCH arms — all real-LAN devices'; the diagnostic did not filter to the rig). Root cause in the description pipeline: one transient `fetchAndRegisterDevice` failure (a whole-machine stall outlasting the 5 s wall-clock fetch timeout — the documented stall regime) records a `FailedDevice`, and both event guards skip on `failedDeviceCache.containsKey(udn)` while the periodic re-scan is a pure `searchAll()` that never clears the cache (a full `refresh()` would race in-flight fetches) — so the UDN is structurally unregistrable until a manual refresh (the tests never call one). Fix: the negative cache is TIME-BOUNDED — `FAILED_RETRY_AFTER` (30 s, the D-38 scale) keyed on `FailedDevice.timestamp`; inside the backoff the 5 s re-announce / 10 s re-scan cadence does not storm a dead device, and after it elapses the next SSDP event retries the fetch (success removes the record); `refresh()` lifts the backoff immediately. New `ControlPointFailedRetryTest` (3) drives `handleSsdpEvent` directly (the package-private test-injection seam) with the fetch over loopback HTTP against a dead port / a self-started server. The `expectLatch` starve diagnostic is now RIG-SPECIFIC in both L3 E2E suites (per rig UDN: leg counts + fetch attempts + the rig's `FailedDevice` record with errorMessage @ location; `MediaServerDeviceSsdpE2ETest` gains an `expectByebyeLatch` for the removal latch).
+
+### Verification
+- upnp full module — 529/0, 0 skipped (UPnP-active LAN). Both E2E suites (16 tests) — 3 consecutive 16/0 runs. `ControlPointFailedRetryTest` 3/3.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-17 entry (mechanism, the backoff, the diagnostics, verification).
+- `AGENTS.md` — the D-38 bullet (the third upnp structural fix; the rig-specific starve diagnostic).
+- `iot/upnp/AGENTS.md`, `iot/upnp/doc/ARCHITECTURE.md` (module line + Failed Device Tracking section).
+
+## 2026-12-17: CI — remove the redundant `protocol-tests` matrix job (web-only / messaging-only / auth-only)
+
+### Summary
+The `protocol-tests` job (3 profiles: web-only = blocks+service+http, messaging-only = +mqtt, auth-only = +gssapi+5 http-auth modules) is 100% redundant post build-once/build-split: every profile is a strict subset of the `build-split` parts (mqtt in part a, the rest in part c), whose full suites cover it — the job's `--rerun-tasks` re-executes those same suites on 3 EXTRA always-on runners, each with its own Maven Central 429 retry window, adding runner cost and flake surface for zero additional coverage (the redundancy was proven live by the 134701147783 messaging-only red — the acl compile failure the part-c run already surfaced). Nothing `needs:` the job and it uploads no coverage exec files. Removed from `.github/workflows/ci.yml` (sections renumbered); live references updated in `AGENTS.md` (D-35 retry-wrapper list, the ssh-tests bullet), `network/ssh/AGENTS.md`, and `doc/ARCHITECTURE.md` (job table + mermaid graph; the stale `coverage-exec-data` single-artifact description corrected to the D-51 per-uploader scheme while there).
+
+### Verification
+- ci.yml YAML-valid; job graph intact (9 jobs, no dangling `needs`); no live references remain (the append-only history docs keep their citations as evidence).

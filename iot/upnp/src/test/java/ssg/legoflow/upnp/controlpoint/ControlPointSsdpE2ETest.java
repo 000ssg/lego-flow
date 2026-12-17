@@ -228,20 +228,61 @@ class ControlPointSsdpE2ETest {
      * M-SEARCH arm count is the state of the CP's own periodic re-scan.
      * The message log is enabled in {@link #startRig} for this purpose.
      */
-    private void expectLatch(CountDownLatch latch, String what) throws InterruptedException {
+    /**
+     * Awaits the discovery latch on the 90 s scale and, on starvation,
+     * fails with the RIG-SPECIFIC CP message-log state as the diagnostic
+     * (CI 135085157416: the earlier whole-log counts were all real-LAN
+     * devices' and proved nothing about the rig). Per rig UDN: ZERO
+     * "NOTIFY alive" entries mean the group-delivery leg never delivered
+     * the rig to the CP (environment multicast dead or the rig's egress
+     * starved — the 5 s re-announce fired throughout the window; the rig
+     * device core has no registered identities, so it has no M-SEARCH
+     * response leg); otherwise a recorded {@code FailedDevice} for the
+     * rig UDN means the description fetch itself failed (a transient
+     * stall outlasting the 5 s fetch timeout — the negative cache then
+     * suppresses retries until its 30 s backoff elapses); with no failed
+     * record, zero "GET description" attempts mean a guard blocked the
+     * pipeline. The LAN-wide counts stay as context.
+     *
+     * @param announcedUdn the UDN part of the announced USN (in the
+     *                     rig's USNs and the negative-cache key — for
+     *                     the UDN-mismatch rig that is the SSDP UDN, not
+     *                     the description UDN the latch awaits)
+     */
+    private void expectLatch(CountDownLatch latch, String what, String announcedUdn)
+            throws InterruptedException {
         if (latch.await(90, TimeUnit.SECONDS)) {
             return;
         }
         var entries = cp.getMessageLog().getEntries();
-        long notifies = entries.stream()
+        long rigNotifies = entries.stream()
+                .filter(e -> e.summary().startsWith("NOTIFY alive") && e.summary().contains(announcedUdn))
+                .count();
+        long fetchAttempts = entries.stream()
+                .filter(e -> e.summary().startsWith("GET description"))
+                .count();
+        long allNotifies = entries.stream()
                 .filter(e -> e.summary().startsWith("NOTIFY alive")).count();
-        long searches = entries.stream()
+        long allSearches = entries.stream()
                 .filter(e -> e.summary().contains("M-SEARCH")).count();
-        var leg = notifies == 0
-                ? "the group-delivery NOTIFY leg never reached the CP (environment multicast dead — e.g. a CI runner veth blackout; the 5 s re-announce fired throughout the window)"
-                : "NOTIFYs reached the CP but the description fetch/classify pipeline never registered the device";
-        throw new AssertionError(what + " — the 90 s latch starved; CP message log: "
-                + notifies + " NOTIFY alive(s), " + searches + " M-SEARCH arm(s) — " + leg);
+        var failed = cp.getFailedDevices().stream()
+                .filter(f -> f.udn().equals(announcedUdn))
+                .findFirst().orElse(null);
+
+        String leg;
+        if (rigNotifies == 0) {
+            leg = "the group-delivery NOTIFY leg never delivered the RIG to the CP (environment multicast dead or the rig's egress starved — the 5 s re-announce fired throughout the window; the rig core has no M-SEARCH response leg)";
+        } else if (failed != null) {
+            leg = "the rig's description fetch FAILED — \"" + failed.errorMessage() + "\" @ "
+                    + failed.location() + " (a transient failure parked the UDN in the negative cache — retry backoff 30 s; CI 135085157416)";
+        } else if (fetchAttempts == 0) {
+            leg = "the leg delivered the rig but no description fetch was ever attempted (a guard blocked the pipeline)";
+        } else {
+            leg = "the description fetch ran but the device never registered (fetch/classify/notify stage)";
+        }
+        throw new AssertionError(what + " — the 90 s latch starved; rig UDN " + announcedUdn + ": "
+                + rigNotifies + " NOTIFY alive(s), " + fetchAttempts + " description fetch attempt(s) — " + leg
+                + " (LAN-wide: " + allNotifies + " NOTIFY alive(s), " + allSearches + " M-SEARCH arm(s))");
     }
 
     @Test
@@ -250,7 +291,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/server.xml", usn("server"));
 
-        expectLatch(latch, "NOTIFY alive → description fetch → proxy must land");
+        expectLatch(latch, "NOTIFY alive → description fetch → proxy must land", udn);
         var servers = rigDevices(udn, cp::discoverMediaServers);
         assertThat(servers).hasSize(1);
         var proxy = servers.getFirst();
@@ -271,7 +312,7 @@ class ControlPointSsdpE2ETest {
         // for it would leave the AVTransport classification unrecoverable.
         announce("/renderer.xml", serviceUsn);
 
-        expectLatch(latch, "both service USNs must register the UDN once");
+        expectLatch(latch, "both service USNs must register the UDN once", udn);
         var renderers = rigDevices(udn, cp::discoverMediaRenderers);
         assertThat(renderers)
                 .as("duplicate USNs for one UDN must register the proxy once")
@@ -288,7 +329,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/server-avt.xml", usn("savt"));
 
-        expectLatch(latch, "the server + its secondary renderer must register");
+        expectLatch(latch, "the server + its secondary renderer must register", udn);
         assertThat(rigDevices(udn, cp::discoverMediaServers)).hasSize(1);
         var renderers = rigDevices(udn, cp::discoverMediaRenderers);
         assertThat(renderers).hasSize(1);
@@ -301,7 +342,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/generic-cd.xml", usn("gcd"));
 
-        expectLatch(latch, "the generic device must register as a server");
+        expectLatch(latch, "the generic device must register as a server", udn);
         assertThat(rigDevices(udn, cp::discoverMediaServers)).hasSize(1);
         assertThat(rigDevices(udn, cp::discoverMediaRenderers)).isEmpty();
         assertThat(rigDevices(udn, cp::getDevices)).hasSize(1);
@@ -313,7 +354,7 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(udn);
         announce("/generic-avt.xml", usn("gavt"));
 
-        expectLatch(latch, "the generic device must register as a renderer");
+        expectLatch(latch, "the generic device must register as a renderer", udn);
         assertThat(rigDevices(udn, cp::discoverMediaRenderers)).hasSize(1);
         assertThat(rigDevices(udn, cp::discoverMediaServers)).isEmpty();
         assertThat(rigDevices(udn, cp::getDevices)).hasSize(1);
@@ -342,7 +383,7 @@ class ControlPointSsdpE2ETest {
         });
         announce("/embedded.xml", usn("parent"));
 
-        expectLatch(latch, "parent + child-1 must both register");
+        expectLatch(latch, "parent + child-1 must both register", parentUdn);
         var udns = cp.getDevices().stream().map(DeviceProxy::getUdn).toList();
         assertThat(udns).contains(parentUdn, childUdn);
         // The child whose UDN equals the parent's is skipped (already
@@ -359,7 +400,9 @@ class ControlPointSsdpE2ETest {
         var latch = awaitUdn(descUdn);
         var announceTask = announce("/alias.xml", usn("ssdp"));
 
-        expectLatch(latch, "the aliased device must register under the description UDN");
+        // The rig's announced USN carries the SSDP UDN — the diagnostic
+        // filters on it (the description UDN is what the latch awaits).
+        expectLatch(latch, "the aliased device must register under the description UDN", ssdpUdn);
         // The proxy is cached under BOTH UDNs but deduplicated in getDevices.
         var rig = rigDevices(descUdn, cp::getDevices);
         assertThat(rig).hasSize(1);
@@ -444,7 +487,9 @@ class ControlPointSsdpE2ETest {
         var udn = "uuid:cp-e2e-server-" + id; // the UDN the proxy carries
         var addedLatch = awaitUdn(udn);
         var announceTask = announce("/server.xml", usn("bye"));
-        expectLatch(addedLatch, "the device must be discovered (byebye)");
+        // The rig's announced USN carries the SSDP UDN — the diagnostic
+        // filters on it (the description UDN is what the latch awaits).
+        expectLatch(addedLatch, "the device must be discovered (byebye)", ssdpUdn);
         assertThat(rigDevices(udn, cp::getDevices)).hasSize(1);
         // Stop the recovery before the byebye — a late re-announce would
         // re-register the device under the removal assertions below.

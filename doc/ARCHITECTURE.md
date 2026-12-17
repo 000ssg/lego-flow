@@ -564,7 +564,6 @@ graph LR
     build_once --> split_b["Test b<br/>imap anchor"]
     build_once --> split_c["Test c<br/>ftp + the rest"]
     build_once --> ssh_tests["SSH Suite<br/>dedicated job"]
-    build_once --> proto["Protocol Tests<br/>web / messaging / auth"]
     build_once --> macos["Test macOS<br/>run-macos label"]
     build_once --> windows["Test Windows<br/>run-windows label"]
     split_a --> gate["Coverage Gate<br/>per-module floors"]
@@ -582,7 +581,6 @@ graph LR
 | `build-once` | ubuntu-24.04 | Always — downloads all dependencies, compiles every module (`classes testClasses` + serialized `resolveTestRuntime`), primes the OS-agnostic warm cache (`modules-2` + `build-cache-1` + wrapper) and the JaCoCo agent jar |
 | `build-split` (a/b/c) | ubuntu-24.04 × 3 | Always — the full non-SSH suite as three disjoint parts, sized anchor-first on measured module wall (part wall = max(anchor, rest/workers)): a = smtp anchor, b = imap anchor, c = ftp + the remaining modules. Each part: RAM-clamped `--max-workers`, 429 exponential-backoff retry, 45-min hang watchdog |
 | `ssh-tests` | ubuntu-24.04 | Always — `:lego-flow-ssh:test` only (a duration outlier that stalls past its deadlines under full-graph `--parallel` load) |
-| `protocol-tests` | ubuntu-24.04 × 3 | Always — profiles `web-only` (blocks, service, http), `messaging-only` (+ mqtt), `auth-only` (+ gssapi, http-auth/*) |
 | `build-macos` / `build-windows` | macos-latest / windows-latest | On demand — `run-macos` / `run-windows` PR labels; single jobs (no split — the wall saving does not pay for an extra always-on runner on an on-demand platform) |
 | `coverage-gate` | ubuntu-24.04 | Push to `master`/`productize`, or PR with `run-coverage` — report-only tasks over the `test.exec` files the test jobs upload (see Coverage Gate) |
 | `interoperability-tests` | ubuntu-24.04 (Docker) | PR with `run-interop` — groups `interop-messaging-core` / `interop-kafka` / `interop-wamp`, per-group compose file, `failIfNoTests` guard |
@@ -592,7 +590,7 @@ The ubuntu suite's per-part worker count is capped by the runner's physical RAM 
 
 ### Coverage Gate
 
-The standard JaCoCo plugin attaches only with `-PenableCoverage=true` (normal PR builds pay zero instrumentation cost); the test jobs then upload their per-module `test.exec` files under one `coverage-exec-data` artifact (upload-artifact v6 merges same-named artifacts from all parts — disjoint module sets, so the merge is a union). The gate downloads it, restores `classes` FROM-CACHE, and runs report-only tasks: per-module LINE floor (80 % default, ratchet floors for the modules below 80 %, aggregate floor 80 %; `demos` out of scope; `-PcoverageFloorOverride` overrides all floors). Raising a module's floor lives in `build.gradle.kts` `coverageFloors` once its coverage climbs.
+The standard JaCoCo plugin attaches only with `-PenableCoverage=true` (normal PR builds pay zero instrumentation cost); the test jobs then upload their per-module `test.exec` files under ONE artifact PER UPLOADER (`coverage-exec-{a,b,c,ssh}` — upload-artifact v6 does NOT merge same-named multi-job uploads). The gate downloads the `coverage-exec-*` pattern (`merge-multiple: true`), restores `classes` FROM-CACHE, and runs report-only tasks: per-module LINE floor (80 % default, ratchet floors for the modules below 80 %, aggregate floor 80 %; `demos` out of scope; `-PcoverageFloorOverride` overrides all floors). Raising a module's floor lives in `build.gradle.kts` `coverageFloors` once its coverage climbs.
 
 ### Interoperability Test Infrastructure
 

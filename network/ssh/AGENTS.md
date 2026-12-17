@@ -164,10 +164,9 @@ Both branches share the identical protocol core (`SshTransport` +
   exchange. Never "tighten" it back toward the round-trip latency.
 - **The suite runs outside the per-platform CI matrix** (D-33): excluded
   from the matrix (`-x :lego-flow-ssh:test`) and run per-PR in the
-  dedicated `ssh-tests` job (single ubuntu runner, the shape of the
-  `protocol-tests` jobs — no full-graph load, in parallel with the matrix
-  so it adds no wall time). No separate schedule; cross-platform ssh is
-  covered by the opt-in `ssh-interop` job.
+  dedicated `ssh-tests` job (single ubuntu runner — no full-graph load, in
+  parallel with the matrix so it adds no wall time). No separate schedule;
+  cross-platform ssh is covered by the opt-in `ssh-interop` job.
 
 ## Interop Scope
 

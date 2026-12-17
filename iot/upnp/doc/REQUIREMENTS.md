@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: May 2026
-- **Tests**: 526
+- **Tests**: 529
 - **Dependencies**: service (UDP), http (server), web-services (XML endpoints)
 - **Standards**: UPnP Device Architecture 1.0/2.0, DLNA Guidelines
 
@@ -1058,6 +1058,22 @@ CI run 134701147783 failed part c 2/524 (upnp), both in `MediaServerDeviceSsdpE2
 
 ### Verification
 - `:lego-flow-upnp:test --rerun` — 526/0, 0 skipped (×5 consecutive runs this round, incl. the pre-fix 3-failure baseline: 2 search hangs → fixed by the Selector loop, 1 LAN size → fixed by the UDN filters).
+
+## 2026-12-17: time-bounded failed-device retry backoff in ControlPoint (CI 135085157416 — both transport legs alive, the device unregistrable for the whole run)
+
+### Background
+CI run 135085157416 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the discovery latch starved its FULL 90 s budget while the previous entry's starve diagnostic fired with "4 NOTIFY alive(s), 46 M-SEARCH arm(s) — NOTIFYs reached the CP but the description fetch/classify pipeline never registered the device". Both transport legs are demonstrably alive (NOTIFYs delivered; the 46 M-SEARCH arms ≈ the CP's own ~9 re-scans + real CI-LAN control-point searches), so the failure is INSIDE the description pipeline. The code path: one transient `fetchAndRegisterDevice` failure (a whole-machine stall outlasting the 5 s wall-clock description-fetch timeout — the documented 30 s–3 min stall regime on these runners) records `failedDeviceCache.put(udn, FailedDevice(…, timestamp))`; BOTH event guards (`handleDeviceDiscovered`, `handleSearchResponse`) skip on `failedDeviceCache.containsKey(udn)`, and the periodic re-scan is deliberately a pure `searchAll()` (a full `refresh()` would race in-flight fetches) that never clears the cache — so every later 5 s re-announce and M-SEARCH response for that UDN early-returns and the UDN is structurally unregistrable until a manual `refresh()` (the tests never call one). The deterministic M-SEARCH response path (previous entry) makes the trap more reachable: real UPnP stacks on the LAN are now RELIABLY discovered and their description fetches share the same 5 s budget over the real network. A second gap the run exposed: the diagnostic's 4/46 counts are WHOLE-LOG — they are all real-LAN devices' (the rig's USN is filtered nowhere) and prove nothing about the rig.
+
+### Changes
+- **`ControlPoint`** — the negative cache is time-bounded: `FAILED_RETRY_AFTER` (30 s, the D-38 scale) + `isFetchCoolingDown(udn)` (a failure record exists AND `now − FailedDevice.timestamp < backoff`); both event guards replace `failedDeviceCache.containsKey(udn)` with it. A genuinely dead device is still not re-fetched on every 5 s re-announce / 10 s re-scan (the retry storm), and a transient failure self-heals within the E2E 90 s discovery latch (the next SSDP event after the backoff retries the fetch; success removes the record via the existing `failedDeviceCache.remove`); `refresh()` keeps its immediate full clear. `failedRetryAfter()` is the package-private test seam; `handleSsdpEvent` became package-private so the unit tests drive the event pipeline directly (test-injection seam — the E2E suites exercise the real multicast path). `FailedDevice` is unchanged (the `timestamp` field predates this fix).
+- **`ControlPointFailedRetryTest`** (new, 3): a failed fetch is NOT retried inside the backoff (two further driven events add no second "GET description" entry); the next event after the backoff retries and registers (fetch count 2, record cleared); `refresh()` lifts the backoff immediately. Drives `handleSsdpEvent` with `DeviceDiscovered` records; the fetch runs over loopback HTTP against a dead port (failure) or a self-started `HttpServer` (success).
+- **`expectLatch` diagnostics, both L3 E2E suites** — now RIG-SPECIFIC: per rig UDN, "NOTIFY alive" entries containing it (the media suite additionally counts "M-SEARCH response" entries containing it — its device core HAS registered identities and answers the re-scan), total "GET description" attempts, and — the smoking gun — the rig's `FailedDevice` record (errorMessage @ location) from `getFailedDevices()`. Diagnosis branches: no leg delivered the rig (environment multicast dead / rig egress starved) → the rig's fetch FAILED (the 135085157416 mode, with the exact error) → a leg delivered it but a guard blocked the fetch → the fetch ran but classify/notify never registered. The LAN-wide counts stay as context. `MediaServerDeviceSsdpE2ETest` gains a separate `expectByebyeLatch` for the removal latch (rig-specific "NOTIFY byebye" counts — the discovery diagnostic was misdirected at a removal starve). The UDN-mismatch / byebye rigs filter on the ANNOUNCED UDN (the USN's UDN part — the negative-cache key), which is the SSDP UDN, not the description UDN the latch awaits.
+- `iot/upnp/AGENTS.md` (ControlPoint bullet, both L3 E2E bullets, the new unit-test bullet, test count 526 → 529), `iot/upnp/doc/ARCHITECTURE.md` (Failed Device Tracking section), root `AGENTS.md` D-38 bullet (TWO → THREE structural fixes; the starve diagnostic is now rig-specific).
+
+### Verification
+- `:lego-flow-upnp:test` full module — 529/0, 0 skipped (local, UPnP-active LAN — the deterministic search path exercises real-device fetches for free).
+- Both E2E suites (`MediaServerDeviceSsdpE2ETest` + `ControlPointSsdpE2ETest`, 16 tests) — 3 consecutive clean runs, 16/0 each, 0 skipped.
+- `ControlPointFailedRetryTest` — 3/3.
 
 ## Document Maintenance
 

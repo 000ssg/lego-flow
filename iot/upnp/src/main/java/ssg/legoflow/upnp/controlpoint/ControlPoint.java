@@ -85,6 +85,25 @@ public class ControlPoint implements AutoCloseable {
      * @since 0.2.0
      */
     static final long RESCAN_PERIOD_SECONDS = 10;
+
+    /**
+     * Backoff before a UDN whose description fetch FAILED may be fetched
+     * again from a subsequent SSDP event (NOTIFY alive / M-SEARCH 200 OK).
+     * The negative cache (failedDeviceCache) must suppress a re-fetch
+     * storm against a genuinely dead device — every 5 s re-announce and
+     * 10 s re-scan would otherwise burn a fetch attempt — but it must not
+     * hold a UDN unregistrable for the whole run: the periodic re-scan is
+     * deliberately a pure searchAll (a full refresh() would race in-flight
+     * fetches) and never clears the cache, so pre-D-38 one transient
+     * failure (a whole-machine stall outlasting the 5 s fetch timeout)
+     * parked the UDN forever — CI 135085157416: the 90 s discovery latch
+     * starved with BOTH transport legs demonstrably alive (NOTIFYs
+     * received, M-SEARCH answers logged) yet the device never registered.
+     * 30 s (the D-38 scale) bounds the retry storm while self-healing
+     * within the E2E 90 s discovery latch.
+     * @since 0.2.0
+     */
+    static final Duration FAILED_RETRY_AFTER = Duration.ofSeconds(30);
     private volatile ScheduledExecutorService rescanScheduler;
     private volatile ScheduledFuture<?> rescanTask;
 
@@ -506,9 +525,12 @@ public class ControlPoint implements AutoCloseable {
      * <p>Device description fetches are dispatched to virtual threads so that
      * this callback returns immediately without blocking the SSDP receiver.
      *
+     * <p>Package-private: the unit tests drive the event pipeline directly
+     * (test-injection seam; the E2E suites exercise the real multicast path).
+     *
      * @param event the SSDP event to process
      */
-    private void handleSsdpEvent(SsdpEvent event) {
+    void handleSsdpEvent(SsdpEvent event) {
         switch (event) {
             case SsdpEvent.DeviceDiscovered discovered -> {
                 messageLog.logIncoming("SSDP", "NOTIFY alive: " + discovered.usn(),
@@ -557,9 +579,10 @@ public class ControlPoint implements AutoCloseable {
             return;
         }
 
-        // Skip if we already know this device (success, failure, or in-flight fetch)
-        if (deviceCache.containsKey(udn) || failedDeviceCache.containsKey(udn)) {
-            LOG.trace("Device already cached: UDN={}", udn);
+        // Skip if we already know this device (success, or a failed fetch
+        // still inside its retry backoff — see isFetchCoolingDown)
+        if (deviceCache.containsKey(udn) || isFetchCoolingDown(udn)) {
+            LOG.trace("Device already cached or cooling down: UDN={}", udn);
             return;
         }
 
@@ -586,7 +609,7 @@ public class ControlPoint implements AutoCloseable {
         }
 
         var udn = extractUdn(usn);
-        if (udn == null || deviceCache.containsKey(udn) || failedDeviceCache.containsKey(udn)) {
+        if (udn == null || deviceCache.containsKey(udn) || isFetchCoolingDown(udn)) {
             return;
         }
 
@@ -612,6 +635,35 @@ public class ControlPoint implements AutoCloseable {
             removeDevice(udn);
             LOG.debug("Device lost: UDN={}", udn);
         }
+    }
+
+    /**
+     * True while the UDN's last FAILED description fetch is inside the
+     * retry backoff ({@link #FAILED_RETRY_AFTER}): the negative cache
+     * suppresses a re-fetch storm against a dead device, but a transient
+     * failure must not hold the UDN unregistrable for the whole run (CI
+     * 135085157416 — see the constant's javadoc). A manual
+     * {@link #refresh()} lifts the backoff immediately (it clears the
+     * whole cache).
+     *
+     * @param udn the extracted UDN
+     * @return true if a retry of the failed fetch would be suppressed now
+     */
+    private boolean isFetchCoolingDown(String udn) {
+        var failed = failedDeviceCache.get(udn);
+        if (failed == null) {
+            return false;
+        }
+        return System.currentTimeMillis() - failed.timestamp()
+                < failedRetryAfter().toMillis();
+    }
+
+    /**
+     * The failed-fetch retry backoff; the package-private override is
+     * the unit-test seam (a test rig shrinks it to zero).
+     */
+    Duration failedRetryAfter() {
+        return FAILED_RETRY_AFTER;
     }
 
     // -----------------------------------------------------------------------

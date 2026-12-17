@@ -57,8 +57,11 @@ import static org.assertj.core.api.Assertions.*;
  * whole-machine multicast blackout — run 134701147783 starved the 90 s
  * latch with the 5 s re-announce firing throughout) the 90 s latch /
  * 120 s class backstop (D-38/D-39) bounds the broken environment, and
- * the starved failure carries the CP message-log state as its
- * diagnostic (see {@link #expectLatch}).
+ * the starved failure carries the RIG-SPECIFIC CP message-log state as
+ * its diagnostic (NOTIFY alive / M-SEARCH response / description-fetch
+ * counts for the rig UDN + the rig's FailedDevice record — CI
+ * 135085157416: the whole-log counts were all real-LAN devices' and
+ * proved nothing about the rig; see {@link #expectLatch}).
  */
 @Timeout(120)
 class MediaServerDeviceSsdpE2ETest {
@@ -175,29 +178,88 @@ class MediaServerDeviceSsdpE2ETest {
 
     /**
      * Awaits the discovery/byebye latch on the 90 s scale and, on
-     * starvation, fails with the CP message-log state as the diagnostic:
-     * ZERO received "NOTIFY alive" entries mean the group-delivery leg
-     * never reached the CP (the environment's multicast is dead — e.g. a
-     * CI runner's veth blackout; run 134701147783 starved this way with
-     * the 5 s re-announce firing throughout), while at least one means
-     * NOTIFYs arrived and the description fetch/classify pipeline failed
-     * to register the device. The M-SEARCH arm count is the state of the
-     * CP's own periodic re-scan.
+     * starvation, fails with the RIG-SPECIFIC CP message-log state as the
+     * diagnostic (CI 135085157416: the earlier whole-log counts — 4 NOTIFY
+     * alive(s), 46 M-SEARCH arm(s) — were all real-LAN devices' and proved
+     * nothing about the rig). Per rig UDN: ZERO "NOTIFY alive" AND ZERO
+     * "M-SEARCH response" entries mean neither transport leg delivered the
+     * rig to the CP (environment multicast dead or the rig's egress
+     * starved — run 134701147783); otherwise a recorded
+     * {@code FailedDevice} for the rig UDN means the description fetch
+     * itself failed (a transient stall outlasting the 5 s fetch timeout —
+     * the negative cache then suppresses retries until its 30 s backoff
+     * elapses); with no failed record, zero "GET description" attempts
+     * mean a guard blocked the pipeline, and attempts without registration
+     * mean the classify/notify stage. The LAN-wide counts stay as context.
+     *
+     * @param announcedUdn the UDN part of the announced USN (in the
+     *                     rig's USNs and the negative-cache key)
      */
-    private void expectLatch(CountDownLatch latch, String what) throws InterruptedException {
+    private void expectLatch(CountDownLatch latch, String what, String announcedUdn)
+            throws InterruptedException {
         if (latch.await(90, TimeUnit.SECONDS)) {
             return;
         }
         var entries = controlPoint.getMessageLog().getEntries();
-        long notifies = entries.stream()
+        long rigNotifies = entries.stream()
+                .filter(e -> e.summary().startsWith("NOTIFY alive") && e.summary().contains(announcedUdn))
+                .count();
+        long rigSearchResponses = entries.stream()
+                .filter(e -> e.summary().startsWith("M-SEARCH response") && e.summary().contains(announcedUdn))
+                .count();
+        long fetchAttempts = entries.stream()
+                .filter(e -> e.summary().startsWith("GET description"))
+                .count();
+        long allNotifies = entries.stream()
                 .filter(e -> e.summary().startsWith("NOTIFY alive")).count();
-        long searches = entries.stream()
+        long allSearches = entries.stream()
                 .filter(e -> e.summary().contains("M-SEARCH")).count();
-        var leg = notifies == 0
-                ? "the group-delivery NOTIFY leg never reached the CP (environment multicast dead — e.g. a CI runner veth blackout; the 5 s re-announce fired throughout the window)"
-                : "NOTIFYs reached the CP but the description fetch/classify pipeline never registered the device";
-        throw new AssertionError(what + " — the 90 s latch starved; CP message log: "
-                + notifies + " NOTIFY alive(s), " + searches + " M-SEARCH arm(s) — " + leg);
+        var failed = controlPoint.getFailedDevices().stream()
+                .filter(f -> f.udn().equals(announcedUdn))
+                .findFirst().orElse(null);
+
+        String leg;
+        if (rigNotifies == 0 && rigSearchResponses == 0) {
+            leg = "neither transport leg delivered the RIG to the CP (environment multicast dead or the rig's egress starved — the 5 s re-announce / 10 s re-scan fired throughout the window)";
+        } else if (failed != null) {
+            leg = "the rig's description fetch FAILED — \"" + failed.errorMessage() + "\" @ "
+                    + failed.location() + " (a transient failure parked the UDN in the negative cache — retry backoff 30 s; CI 135085157416)";
+        } else if (fetchAttempts == 0) {
+            leg = "the legs delivered the rig but no description fetch was ever attempted (a guard blocked the pipeline)";
+        } else {
+            leg = "the description fetch ran but the device never registered (fetch/classify/notify stage)";
+        }
+        throw new AssertionError(what + " — the 90 s latch starved; rig UDN " + announcedUdn + ": "
+                + rigNotifies + " NOTIFY alive(s), " + rigSearchResponses + " M-SEARCH response(s), "
+                + fetchAttempts + " description fetch attempt(s) — " + leg
+                + " (LAN-wide: " + allNotifies + " NOTIFY alive(s), " + allSearches + " M-SEARCH arm(s))");
+    }
+
+    /**
+     * Awaits the byebye/removal latch on the 90 s scale and, on
+     * starvation, fails with the rig-specific CP message-log state: a
+     * starved removal latch on an already-registered device means the
+     * byebye NOTIFY never reached the CP (group egress dead or the byebye
+     * datagram dropped — the same environment class as a discovery
+     * starve), or reached it but the removal path did not fire.
+     */
+    private void expectByebyeLatch(CountDownLatch latch, String what, String announcedUdn)
+            throws InterruptedException {
+        if (latch.await(90, TimeUnit.SECONDS)) {
+            return;
+        }
+        var entries = controlPoint.getMessageLog().getEntries();
+        long rigByeByes = entries.stream()
+                .filter(e -> e.summary().startsWith("NOTIFY byebye") && e.summary().contains(announcedUdn))
+                .count();
+        long allByeByes = entries.stream()
+                .filter(e -> e.summary().startsWith("NOTIFY byebye")).count();
+        var leg = rigByeByes == 0
+                ? "the rig's byebye NOTIFY never reached the CP (group egress dead or the byebye datagram dropped — the device was registered before this window)"
+                : "the rig's byebye NOTIFY reached the CP but the device was not removed (removal path)";
+        throw new AssertionError(what + " — the 90 s latch starved; rig UDN " + announcedUdn + ": "
+                + rigByeByes + " NOTIFY byebye(s) — " + leg
+                + " (LAN-wide: " + allByeByes + " NOTIFY byebye(s))");
     }
 
     private MediaServerProxy discoveredServer() throws InterruptedException {
@@ -212,7 +274,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void discoveryBrowseAndContentBytesRoundTrip() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        expectLatch(latch, "SSDP NOTIFY → ControlPoint description fetch → proxy must land");
+        expectLatch(latch, "SSDP NOTIFY → ControlPoint description fetch → proxy must land", device.getUdn());
 
         var proxy = discoveredServer();
         assertThat(proxy.getFriendlyName()).isEqualTo("E2E-Server-" + id);
@@ -240,7 +302,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void scpddocumentServedOverTheDeviceHost() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        expectLatch(latch, "the device must be discovered (SCPD round trip)");
+        expectLatch(latch, "the device must be discovered (SCPD round trip)", device.getUdn());
 
         var scpdUrl = URI.create(device.getBaseUrl() + "/contentDirectory/scpd.xml");
         var response = client.send(HttpRequest.newBuilder(scpdUrl).GET().build(),
@@ -256,7 +318,7 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void genaSubscribePublishNotifyRoundTrip() throws Exception {
         var latch = awaitUdn(device.getUdn());
-        expectLatch(latch, "the device must be discovered (GENA round trip)");
+        expectLatch(latch, "the device must be discovered (GENA round trip)", device.getUdn());
 
         // The event URL comes from the description the ControlPoint fetched
         var eventUrl = extractEventSubUrl();
@@ -294,12 +356,12 @@ class MediaServerDeviceSsdpE2ETest {
     @Test
     void deviceStopSendsByebyeAndControlPointForgetsIt() throws Exception {
         var added = awaitUdn(device.getUdn());
-        expectLatch(added, "the device must be discovered (byebye)");
+        expectLatch(added, "the device must be discovered (byebye)", device.getUdn());
         assertThat(discoveredServer().getUdn()).isEqualTo(device.getUdn());
 
         var removed = awaitUdn(device.getUdn());
         device.stop();
-        expectLatch(removed, "SSDP BYE-BYE → ControlPoint must forget the device");
+        expectByebyeLatch(removed, "SSDP BYE-BYE → ControlPoint must forget the device", device.getUdn());
         assertThat(device.isRunning()).isFalse();
     }
 

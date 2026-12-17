@@ -497,8 +497,9 @@ Both methods are wrapped in individual try-catch blocks so an exception in one d
 Devices that fail during discovery (XML parsing errors, missing required fields, malformed descriptions) are tracked in a `failedDeviceCache` rather than silently discarded:
 
 - **`ControlPoint.FailedDevice`** record stores: UDN, location URL, error message, raw response text, and timestamp
-- Failed devices are skipped on subsequent SSDP announcements to avoid repeated failures
-- `refresh()` clears the failed device cache, allowing retry
+- Failed devices are skipped on subsequent SSDP announcements while their failure is inside the retry backoff (`FAILED_RETRY_AFTER`, 30 s) — this suppresses a re-fetch storm against a genuinely dead device (every 5 s re-announce / 10 s re-scan would otherwise each burn a fetch attempt), and a successful retry removes the record
+- The backoff is time-bounded by design: the periodic M-SEARCH re-scan is a pure `searchAll` (a full `refresh()` would race in-flight description fetches) and never clears the cache, so an unbounded negative entry made one transient failure (a whole-machine stall outlasting the 5 s description-fetch timeout) park the UDN unregistrable for the whole run — CI 135085157416: both transport legs demonstrably alive (NOTIFYs received, M-SEARCH answers logged) yet the device never registered. After the backoff elapses, the next SSDP event for that UDN retries the fetch
+- `refresh()` clears the failed device cache immediately, lifting the backoff
 - `getFailedDevices()` exposes the list for UI display
 
 ### UI Integration
