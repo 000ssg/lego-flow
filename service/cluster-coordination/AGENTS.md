@@ -80,8 +80,7 @@ ssg.legoflow.service.cluster.coordination/
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ + Mockito + Testcontainers
-- **168 tests passing**
-- `EtcdClientIntegrationTest` — 11 tests (failover, connection lifecycle) with testcontainers
+- `EtcdClientIntegrationTest` — failover, connection lifecycle (testcontainers)
 - Raft tests validate election semantics without external dependencies
 - In-memory store used for unit tests (no real etcd required)
 

@@ -147,3 +147,7 @@ reference-identity test.
   methods at this point)
 
 See doc/plans/opt_2/WIP.md (Phase 6, O2-14, B-1 Phase-6 rows, B-3 row 6).
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

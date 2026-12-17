@@ -15,3 +15,7 @@ Append-only history.
 - AclDomainBuilder: fluent API
 - TestDomain: pre-built with 4 roles, 4 groups, 9 users, ACL rules, CA-signed certs
 - Comprehensive tests: model, resolution, ACL rules, certs, SSL handshake, config loaders
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (the per-suite '24 tests' count in the D-41 config-loader contract-suite bullet); the count lives in the `README.md` Tests badge, run history in this document.

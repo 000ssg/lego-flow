@@ -679,3 +679,7 @@ future change). No code change in this phase.
   full-suite canary runs in opt_2 Phase F
 
 See doc/plans/opt_2/WIP.md (Phase 8, O2-16, B-1 Ssl rows).
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (the '475 tests passing' line; per-suite counts in the channel-package D-41 contract-suite bullet; the regression-suite counts); the count lives in the `README.md` Tests badge, run history in this document.

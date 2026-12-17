@@ -67,3 +67,7 @@
 - connection=26: preface validation, settings negotiation, PING/PONG, GOAWAY, settings acknowledgement
 - server=16: end-to-end request/response, server push, H2c upgrade, concurrent requests
 - demo=21: functional tests for SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgradeDemo, FlowControlDemo
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count, incl. the per-package breakdown); the count lives in the `README.md` Tests badge, run history in this document.

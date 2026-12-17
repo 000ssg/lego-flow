@@ -298,3 +298,7 @@ CI run 134111499609 (the first labelled PR run on the windows/macOS agents) fail
 - `:demos:test --tests "*DlnaDiscoveryDemoTest"` — 1/0 locally (macOS, multicast available — the gates pass and the full composite runs).
 
 - REFERENCES: `iot/upnp/doc/REQUIREMENTS.md` (2026-12-16 entry) — the production SO_REUSEPORT resilience + the `SsdpMulticastEnv` helper this gate mirrors.
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (the CI-run ID in the UPnP composite environment-gate line); run history in this document.

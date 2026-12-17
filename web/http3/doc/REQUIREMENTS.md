@@ -126,3 +126,7 @@
 - server=24: end-to-end request/response over QUIC, server push, 0-RTT early data, concurrent requests
 - client=18: multiplexed requests, session resumption, connection migration, error handling
 - demo=18: functional tests for SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, MigrationDemo, ServerPushDemo
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count, incl. the per-package breakdown); the count lives in the `README.md` Tests badge, run history in this document.

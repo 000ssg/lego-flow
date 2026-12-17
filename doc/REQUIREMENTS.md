@@ -7315,3 +7315,16 @@ The root "Documentation Scoping" tier is applied to the database / iot-coap / em
 ### REFERENCES
 
 - database/mysql, database/postgresql, database/redis, iot/coap, email/common, email/imap, email/smtp, media/common, media/rtp, media/rtsp, media/sip, rpc/graphql, rpc/grpc — one-line entries in each doc/REQUIREMENTS.md.
+
+## 2026-12-17: docs — re-scope the web, auth, service, acl, blocks, demos + interop-tests module AGENTS.md files (Documentation Scoping convention, complete)
+
+### Summary
+The root "Documentation Scoping" tier is applied to the remaining module AGENTS.md files, completing the all-modules sweep (73 module AGENTS.md files): volatile per-commit info — test counts (incl. the `web`/`auth` category "Test Counts" tables and the "N tests passing" lines), per-suite counts, CI-run narratives — is removed; the test count lives in each module README's Tests badge and run history in each module's doc/REQUIREMENTS.md. Specifics: `service` drops the per-suite counts in the channel-package D-41 contract-suite bullet and the "475 tests passing" line (the suite coverage descriptions stay); `web/http2` + `web/http3` drop the per-package breakdowns; `demos` + `interop-tests` drop CI-run IDs from their standing gate/rule lines.
+
+### Verification
+- Repo-wide scan of ALL module AGENTS.md files for the volatile patterns (test counts, per-suite/per-package counts, CI-run IDs, dates, "as of", branch refs) — 0 hits (the root AGENTS.md CI-policy bullets D-33…D-54 are standing policy and stay).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- web/http, web/http2, web/http3, web/http-proxy, web/web-services, acl, blocks, demos, interop-tests, service, service/cluster-coordination — one-line entries in each doc/REQUIREMENTS.md.

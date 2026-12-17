@@ -36,17 +36,6 @@ lego-flow (root)
           -> lego-flow-http-auth-spnego
 ```
 
-## Test Counts
-
-| Module | Tests |
-|--------|-------|
-| gssapi | 154 |
-| http-auth/core | 134 |
-| http-auth/basic-digest | 87 |
-| http-auth/oauth | 205 |
-| http-auth/sso | 151 |
-| http-auth/spnego | 70 |
-
 ## Build Commands
 
 ```bash

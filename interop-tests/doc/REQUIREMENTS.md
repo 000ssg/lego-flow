@@ -150,3 +150,7 @@
 
 ### Verification
 - Repo-wide mermaid scan (unquoted special-char node labels across all mermaid blocks) — 0 remaining.
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (the CI-run ID parenthetical in the dependency-mirror rule); run history in this document.

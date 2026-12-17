@@ -111,5 +111,4 @@ Demo applications (servers, clients, multi-component, `DemoHttpAll`) live in the
 
 - **Framework**: JUnit 5 + AssertJ
 - **No Mockito**: use `DefaultContext` from blocks for test contexts
-- **606 tests passing**
 - Test demos progress from simplest to complex, covering common and specific usage variants

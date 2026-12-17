@@ -27,7 +27,6 @@ correctly with production-grade servers and clients.
   `interop-tests/pom.xml` — same lego modules, same external reference
   implementations (MINA sshd 2.14, amqp-client, proton-j, bcprov). Adding an
   interop test against a new protocol requires updating **both** files.
-  (A stale Gradle list is exactly what broke CI run 127880780880.)
 - The module has no `build.gradle.kts` of its own; its configuration lives
   in the root build script.
 - No COMPLIANCE.md — tests validate interoperability, not spec compliance.
