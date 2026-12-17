@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `rtp` module implements RTP (Real-time Transport Protocol) and RTCP (RTP Control Protocol) as defined in RFC 3550. It provides packet encoding/decoding, session management with SSRC tracking, adaptive jitter buffering, and UDP transport with paired RTP/RTCP ports. Built on the `service` module for UDP transport and `blocks` for data processing primitives.
@@ -83,4 +82,3 @@ The `rtp` module implements RTP (Real-time Transport Protocol) and RTCP (RTP Con
 - RTCP interval calculator tests: deterministic and randomized interval computation, EWMA update
 - Participant tests: send/receive statistics tracking, jitter update
 - Transport tests: bind, send/receive, close lifecycle
-- Test count: 108

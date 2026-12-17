@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `mysql` module implements the MySQL client/server wire protocol. It provides both a TCP server (with in-memory database) and a client that can connect to any MySQL-compatible server. Built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -108,4 +107,3 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
 - Service-branch unit suites: `MysqlClientServiceTest` / `MysqlServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
 - L3 E2E: `MysqlServiceBranchE2ETest` — service client ↔ service server over loopback (query, ping/statistics, prepared statements, aggregates, concurrent sessions, session teardown, bounded auth + connect failure); manager rig torn down with clients BEFORE the rig
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-25, asserts correctness/sanity only, never an A/B ordering
-- Test count: 356 (32 files)

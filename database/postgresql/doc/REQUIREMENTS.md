@@ -329,3 +329,7 @@ CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETe
 ---
 
 **Last Updated**: 2026-12-07
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count; the CI-run ID in the D-38/D-39 session-teardown-latch line, now a general whole-JVM-stall statement); the count lives in the `README.md` Tests badge, run history in this document.

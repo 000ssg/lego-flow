@@ -332,3 +332,7 @@ The same 100 ms wall-clock ceiling in `RedisTransportStreamAdapterTest.zeroLengt
 ---
 
 **Last Updated**: 2026-12-07
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count; per-suite counts in the D-41 contract-suite bullet); the count lives in the `README.md` Tests badge, run history in this document.

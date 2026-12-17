@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `imap` module implements IMAP4rev2 (RFC 9051) for email mailbox access. It provides both server and client implementations with extensions for IDLE (RFC 2177), CONDSTORE (RFC 7162), NAMESPACE (RFC 2342), SORT/THREAD (RFC 5256), MOVE (RFC 6851), and LIST-EXTENDED (RFC 5258). Built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -95,4 +94,3 @@ THREAD=REFERENCES MOVE LIST-EXTENDED LITERAL+ UNSELECT
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-29, asserts correctness/sanity only, never an A/B ordering
 - All tests use loopback transport (no external IMAP server required)
 - All tests use JUnit 5 + AssertJ
-- Test count: 484 (36 files)

@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `grpc` module implements the gRPC protocol (HTTP/2 + protobuf wire format) with runtime descriptor-based encoding. No external dependencies, no `.proto` code generation -- all message and service descriptors are built programmatically at runtime.
@@ -82,4 +81,3 @@ All 17 gRPC status codes are in `GrpcStatus`: OK (0), CANCELLED (1), UNKNOWN (2)
 - Client tests: channel, stub, call options, request/response encoding, trailer processing
 - Demo tests: end-to-end for Calculator (unary), FileDownload (server streaming), Upload (client streaming), Chat (bidi streaming)
 - All tests use loopback transport (no external server required)
-- Test count: 380

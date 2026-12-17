@@ -188,3 +188,7 @@ The D-49 fix moved the post-teardown connected-state poll 30 s → 90 s on the b
 - `:lego-flow-graphql:cleanTest :lego-flow-graphql:test` — 320/0 locally (22 files).
 - The racy E2E class re-run 10× (cleanTest + filtered test each iteration) — 0 failures.
 - The next CI run's part c confirms under the heaviest regime.
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

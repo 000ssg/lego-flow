@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `smtp` module implements the Simple Mail Transfer Protocol (RFC 5321) with ESMTP extensions. It provides both client and server implementations with SASL authentication, STARTTLS, pipelining, chunked transfer (BDAT), and Delivery Status Notifications (DSN). Built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -96,4 +95,3 @@ Auto-selection priority: CRAM-MD5 > PLAIN > LOGIN (based on server EHLO capabili
 - L3 E2E: `SmtpServiceBranchE2ETest` — service client ↔ service server over loopback (send round trip + store verification, EHLO extension negotiation asserting STARTTLS absent on the service branch, chunked BDAT send, AUTH round trip + bounded AUTH failure against a second rejecting server, concurrent sessions, session teardown via the onDisconnected listener, bounded connect failure); manager rig torn down with clients BEFORE the rig
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-28, asserts correctness/sanity only, never an A/B ordering
 - All tests use loopback transport (no external SMTP server required)
-- Test count: 478 (33 files)

@@ -7302,3 +7302,16 @@ The root "Documentation Scoping" tier (added in the 2026-12-17 scoping-conventio
 
 - messaging/amqp, messaging/kafka, messaging/mqtt, messaging/nats, messaging/stomp, messaging/wamp, messaging/xmpp — one-line entries in each doc/REQUIREMENTS.md.
 - network/cluster/core, network/cluster/discovery, network/common, network/dns, network/ftp, network/ldap, network/modbus, network/snmp, network/ssh, network/syslog, network/telnet/telnet-base, network/telnet/telnet-gateway, network/telnet/telnet-negotiation, network/terminals/terminals-base — one-line entries in each doc/REQUIREMENTS.md.
+
+## 2026-12-17: docs — re-scope the database, iot/coap, email, media + rpc module AGENTS.md files (Documentation Scoping convention, continued)
+
+### Summary
+The root "Documentation Scoping" tier is applied to the database / iot-coap / email / media / rpc module AGENTS.md files: volatile per-commit info — test counts (incl. the category-parent "Test Counts" tables), per-suite counts, CI-run narratives — is removed; the test count lives in each module README's Tests badge and run history in each module's doc/REQUIREMENTS.md. Specifics: `database/postgresql` drops the CI-run ID from the D-38/D-39 session-teardown-latch line (now a general whole-JVM-stall statement); `database/redis` drops the per-suite counts in the D-41 contract-suite bullet (the coverage descriptions stay); `iot/coap`'s "Why both" A/B measurement numbers now point at doc/ARCHITECTURE.md, Transport Branches (D-30).
+
+### Verification
+- Repo-wide scan of the module AGENTS.md files for the volatile patterns — 0 hits in these categories (the root AGENTS.md CI-policy bullets stay).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- database/mysql, database/postgresql, database/redis, iot/coap, email/common, email/imap, email/smtp, media/common, media/rtp, media/rtsp, media/sip, rpc/graphql, rpc/grpc — one-line entries in each doc/REQUIREMENTS.md.

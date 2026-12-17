@@ -29,14 +29,6 @@ lego-flow (root)
       -> lego-flow-imap (email/imap/pom.xml)
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| common | 22 |
-| smtp | 33 |
-| imap | 36 |
-
 ## Build Commands
 
 ```bash

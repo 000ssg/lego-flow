@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `rtsp` module implements RTSP 2.0 (RFC 7826) from scratch. It provides protocol codec, server, client, and interleaved binary transport (RTP-over-TCP) for real-time media streaming control.
@@ -48,7 +47,6 @@ This follows the same accumulator pattern as `Http2FrameCodec`, `SipCodec`, and 
 - Interleaved tests: frame encode/decode, transport operations
 - Demo functional tests (in the top-level `demos` module): `StreamingServerDemoTest`, `DemoRtspAllTest`
 - Stream-oriented codec feed: `RtspCodecStreamTest` — TCP reassembly (partial headers, partial bodies, pipelined messages in one feed, buffered-data detection) and the decode error branches (invalid request line, empty/invalid status line, declared-but-absent body)
-- Test count: 262 (22 files)
 
 ## Dependencies
 - media-common (shared SDP parser)
