@@ -159,3 +159,8 @@ delta justifies it; provide layered tests for both transport branches.
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` — `LdapClient` has no extended-operation method (the javadoc overclaim was left in the code, noted in the sweep report); the filter bullet says all 10 filter types. `README.md` — dropped "extended" from the client feature line.
+
+## 2026-12-18: code — javadoc overclaim corrected (no behavior change)
+
+- `LdapClient.java` — the class javadoc no longer claims "extended operations" (the client core has no such method); it now names the real operation surface (bind, search incl. paged, compare, add, delete, modify, modify DN) and notes the `ExtendedRequest`/`ExtendedResponse` protocol records exist in the codec without a client-core method.
+- Verification: `:lego-flow-ldap:compileJava` + `compileTestJava` clean (javadoc-only change, no behavior change).

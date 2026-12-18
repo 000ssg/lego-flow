@@ -205,3 +205,9 @@ CI run 134509043768 (part a) failed 1/363: `MqttBrokerTest.testRetainedMessageCl
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` / `README.md` / `doc/ARCHITECTURE.md` — the auto-reconnect claims removed (the client never reconnects: connection loss fires `MqttCallback.onConnectionLost`; reconnect is caller-driven — the javadoc overclaim was left in the code, noted in the sweep report); the retained message store (`RetainStore`) is broker-side, the `topic` package line now names the shared-subscription registry; keep-alive is one PINGREQ per interval; the broker quick start uses the real `MqttBroker(MqttBrokerConfig.defaults())` ctor.
+
+## 2026-12-18: code — javadoc overclaims corrected (no behavior change)
+
+- `package-info.java` — "client with automatic reconnect" reworded: connection loss fires `MqttCallback.onConnectionLost`, reconnection is caller-driven. The package declaration also corrected from `ssg.legoflow.mqtt` to `ssg.legoflow.messaging.mqtt` to match the source directory (javac was lenient; the declaration was wrong).
+- `MqttCallback.java` — the `onReconnected` javadoc no longer claims the client invokes it ("Called when the client has successfully reconnected" — it never does); the method is documented as reserved for callers managing reconnection externally.
+- Verification: `:lego-flow-mqtt:compileJava` + `compileTestJava` clean (javadoc-only change, no behavior change).

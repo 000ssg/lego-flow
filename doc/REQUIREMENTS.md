@@ -7341,3 +7341,15 @@ Every remaining module's AGENTS.md / README.md / doc/ARCHITECTURE.md was verifie
 ### REFERENCES
 
 - acl, benchmarks, blocks, database/mysql, database/postgresql, database/redis, demos, email/imap, email/smtp, interop-tests, iot/coap, iot/upnp, media/rtp, messaging/amqp, messaging/kafka, messaging/mqtt, messaging/nats, messaging/stomp, network/cluster/core, network/cluster/discovery, network/common, network/dns, network/ftp, network/ldap, network/modbus, network/ssh, network/syslog, network/telnet/telnet-base, network/telnet/telnet-gateway, network/telnet/telnet-negotiation, network/terminals/ansi, network/terminals/terminals-base, network/terminals/tn3270, network/terminals/tn5250, network/terminals/vt100, network/terminals/vt200, network/terminals/vt400, network/terminals/vt500, network/terminals/vt52, network/terminals/xterm, rpc/graphql, rpc/grpc, service, service/cluster-coordination, web/http, web/web-services, auth/gssapi, auth/http-auth, auth/http-auth/basic-digest, auth/http-auth/core, auth/http-auth/oauth, auth/http-auth/spnego, auth/http-auth/sso — one entry each in the module's doc/REQUIREMENTS.md.
+
+## 2026-12-18: code — fix the three javadoc overclaims left by the doc-verification sweep
+
+### Summary
+The 2026-12-18 doc-vs-code sweep had left three code-side javadoc overclaims (docs now describe the code; the code comments claimed more than the code does). Now fixed: `messaging/mqtt` `package-info.java` ("client with automatic reconnect" → caller-driven; the file's package declaration `ssg.legoflow.mqtt` also corrected to `ssg.legoflow.messaging.mqtt` to match its source directory), `MqttCallback.onReconnected` (never invoked by the module's client — javadoc now says so), and `network/ldap` `LdapClient` (no extended-operation method — the javadoc names the real operation surface instead). Javadoc-only; no behavior change.
+
+### Verification
+- `:lego-flow-mqtt:compileJava` / `:lego-flow-ldap:compileJava` + both `compileTestJava` — clean.
+
+### REFERENCES
+
+- messaging/mqtt, network/ldap — one entry each in the module's doc/REQUIREMENTS.md.
