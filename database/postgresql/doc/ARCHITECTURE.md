@@ -280,7 +280,7 @@ graph LR
 
 ## Type System
 
-The `PgType` enum maps 22 PostgreSQL type names to their OIDs with size information:
+The `PgType` enum maps 23 PostgreSQL type names to their OIDs with size information:
 
 | Category | Types |
 |----------|-------|

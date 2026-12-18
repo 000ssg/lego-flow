@@ -81,3 +81,7 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count; the per-suite count in the `EtcdClientIntegrationTest` line); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `README.md` / `AGENTS.md` / `doc/ARCHITECTURE.md` — the etcd primitive set restated as an SPI-level IN-MEMORY simulation of the etcd API surface (not a "full client for etcd's HTTP API"): the store is a `ConcurrentHashMap` returning completed futures; `EtcdClient` exposes no primitive factories (each is a separate class constructed with client/store); no endpoint failover / leader detection / auto-reconnect; `EtcdLock` is `lock()`/`unlock()` over a leased CAS key (no revkeys, no extend method); `EtcdElection.campaign(int ttlSeconds)`; `EtcdWatcher` is a fixed-rate revision poll with `onEvent(Consumer<WatchEvent>)` + `start()` (no reconnection); `RaftLeaderElection` is term-based via CAS with implicit voting (no vote request/response methods, no synchronized methods); `EtcdConfig` has no TLS field; the unused testcontainers claim removed; the raft classes indented under `raft/` in the package trees; `RaftLogEntry` types = NORMAL, NOOP, CONFIG_CHANGE. All four README quick-start snippets rewritten to the real API.

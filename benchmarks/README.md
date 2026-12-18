@@ -54,6 +54,20 @@ java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar ".*CodecSeri
 - **Tests**: HTTP vs RESP codec serialization/deserialization, roundtrip comparisons
 - **Purpose**: Compares wire-format encoding performance across different protocol codecs
 
+### Comparison Family (`comparison/*ComparisonBenchmark`)
+- CoapComparisonBenchmark, DnsComparisonBenchmark, HttpComparisonBenchmark, MqttComparisonBenchmark, RedisComparisonBenchmark, SmtpComparisonBenchmark
+- **Purpose**: standalone protocol operation vs the same operation through the service pipeline
+
+### Service Layer (`service/*Benchmark`)
+- ServiceCompositionBenchmark, TransportHandoffBenchmark, PipelineOverheadBenchmark, SelectWakeupBenchmark, SslFilterBenchmark
+- **Purpose**: service-module transport/pipeline mechanisms (write-drain handoff, select-wakeup tick cost, TLS filter tax, composition overhead)
+
+### Blocks Overhead (`blocks/DpDfOverheadBenchmark`)
+- **Purpose**: DP/DF framework overhead vs raw operations
+
+### Buffer Pooling (`BufferPoolingBenchmark`)
+- **Purpose**: send-copy buffer pooling (allocation traffic per send)
+
 ## Verifying Results
 
 ### Maven path
@@ -99,10 +113,7 @@ Compare scores across commits by examining the Score column. Lower µs values ar
 
 ## CI Integration
 
-Benchmarks are excluded from the install/deploy lifecycle. They run as non-blocking
-CI gates that warn on regression without failing the build.
-
-### Viewing Results in CI
-
-Benchmark results are published as artifacts in GitHub Actions runs under the
-`benchmarks` artifact name. Compare results across builds to track performance trends.
+Benchmarks are excluded from the standard build on both systems: `mvn`
+commands use `-pl '!benchmarks'` and the CI release workflows exclude
+`:benchmarks:test`. There is no dedicated CI job — run benchmarks locally
+and record the numbers alongside the change they measure.

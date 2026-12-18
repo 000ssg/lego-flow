@@ -29,3 +29,7 @@
 - 17 test classes, 175 tests total
 - OAuth providers use singleton pattern (INSTANCE) except Microsoft (configurable tenant)
 - Apple provider has null userInfoEndpoint (user info in ID token)
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the test-count lines removed; the count lives in the `README.md` Tests badge.

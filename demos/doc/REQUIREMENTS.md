@@ -302,3 +302,7 @@ CI run 134111499609 (the first labelled PR run on the windows/macOS agents) fail
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (the CI-run ID in the UPnP composite environment-gate line); run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the RTSP composite note: `SdpWriter` lives in `media/common` (`ssg.legoflow.media.common.codec`), not `media/rtsp`.

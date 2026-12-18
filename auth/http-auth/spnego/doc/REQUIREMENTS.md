@@ -26,3 +26,7 @@
 - 2 test classes, 29 tests total
 - Delegates GSS-API context establishment to the shared gssapi module
 - Uses GssContextWrapper (AutoCloseable) for proper resource cleanup
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the test-count lines removed; the count lives in the `README.md` Tests badge.

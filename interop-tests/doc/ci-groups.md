@@ -61,7 +61,7 @@ skipped, never failed.
 
 | Combination | How to run | What it needs |
 |-------------|-----------|---------------|
-| MINA client ↔ OpenSSH (21 tests) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshOpenSShInteropTest"` | Docker OpenSSH on `interop.sshd.port` (default 2222): `docker compose -f interop-tests/docker-compose.core.yml up -d sshd` |
+| MINA client ↔ OpenSSH (21 tests) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshOpenSShInteropTest"` | Docker OpenSSH on `interop.sshd.port` (default 2222): `docker compose -f interop-tests/docker-compose.ssh.yml up -d` |
 | MINA client → OpenSSH, aes128-gcm forced (1 test) | `./gradlew :interop-tests:test -PskipInteropTests=false --tests "*SshAesGcmInteropTest"` | same as above |
 | lego client ↔ lego server (in-process) | part of the normal build: `./gradlew :lego-flow-ssh:test` | nothing (in-process) |
 | OpenSSH CLI ↔ lego server, full cipher/kex matrix (48 cells) | `interop-tests/scripts/ssh-interop.sh` | Docker OpenSSH + local `ssh`/`ssh-keygen` |

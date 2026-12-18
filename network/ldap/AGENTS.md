@@ -15,7 +15,7 @@ The `ldap` module implements LDAP v3 (RFC 4511) from scratch. It provides BER co
 - `LdapMessage` — top-level message: messageId + protocolOp + controls
 - `DnParser` / `DistinguishedName` — RFC 4514 DN parsing
 - `FilterParser` / `SearchFilter` — RFC 4515 search filter parsing
-- `LdapClient` — stream-based client core (`fromStreams`), with bind, search, modify, add, delete, compare, extended
+- `LdapClient` — stream-based client core (`fromStreams`), with bind, search, modify, add, delete, compare (the `ExtendedRequest`/`ExtendedResponse` protocol records exist, but the client core exposes no extended-operation method)
 - `LdapClientService` — service-branch client on the manager pipeline (bounded connect timeout, read timeout)
 - `LdapService` — service-branch server on the manager's selector (pluggable `DirectoryBackend`)
 - `LdapRequestDispatcher` — transport-agnostic server core shared by the service handler
@@ -61,7 +61,7 @@ All LDAP messages use APPLICATION-tagged BER structures as defined in the RFC 45
 - Protocol tests: LdapMessage construction, result codes
 - Client-server integration: `LdapServiceBranchE2ETest` — service client ↔ service server over loopback, full operation surface + negative results + bounded connect failure
 - Transport L2: `InMemoryLdapTransportTest` — the real four-queue pair (D-5), incl. multi-chunk ordering regression
-- Filter BER codec round-trips: `LdapFilterCodecRoundTripTest` — all 9 filter types through `LdapFilterCodec` (tags 0-9, optional-component variants) + malformed-input rejection branches
+- Filter BER codec round-trips: `LdapFilterCodecRoundTripTest` — all 10 filter types through `LdapFilterCodec` (tags 0-9, optional-component variants) + malformed-input rejection branches
 - In-memory backend: `InMemoryDirectoryBackendTest` — full operation surface: bind (anonymous/simple/success/failure), search (all scopes, types-only, size limit, every filter kind, attribute filtering), compare, add/delete negative results, modify (add/merge, delete-all/delete-value, replace/replace-to-empty), modifyDN (with/without newSuperior, root parent), extended (unsupported)
 - Message round-trips: `LdapCodecMessageRoundTripTest` — full `LdapCodec.encodeToBytes` → `decode` round-trip for every operation incl. optional-component variants (SASL with/without credentials, extend/intermediate with/without name+value, bind response with/without server SASL creds), message with controls, and the stateful stream API (`decodeStream` byte-by-byte reassembly, multiple messages per feed, `hasBufferedData`, `tryDecode` partial data)
 

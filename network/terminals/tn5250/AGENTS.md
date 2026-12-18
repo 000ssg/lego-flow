@@ -20,4 +20,3 @@ Single flat package `ssg.legoflow.network.terminals.tn5250` — all three classe
 
 - Unit tests only, in-memory (no network — the TN5250 Telnet option / gateway layer is out of scope here)
 - `TN5250TerminalTest`, `TN5250ScreenTest`, `TN5250FieldAttrTest`
-- Total tests: 75

@@ -24,3 +24,7 @@
 ---
 
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` / `doc/ARCHITECTURE.md` — all "function key support (PF1–PF3, PL1–PL6)" claims removed; `VT200Terminal` intercepts only the SGR 52/55 video-reverse sequences.

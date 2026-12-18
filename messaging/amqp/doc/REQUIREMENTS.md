@@ -307,3 +307,7 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the `AmqpEventListener` bullet reworded to the real API: `latchOnFirst(latch, event)` for single-connection tests; ID-specific tests filter by `connectionId` in a custom listener (this listener has no ID-based latch factories, unlike stomp/mqtt). Verified against `AmqpEventListener.java`.

@@ -8,55 +8,59 @@ The **interop-tests** module validates Lego Flow protocol implementations agains
 
 ```mermaid
 graph TD
-    subgraph "Interop Test Clients"
-        HTTP_TEST[HttpNginxInteropTest<br/>SocketChannel + HttpProtocolCodec]
-        MQTT_TEST[MqttMosquittoInteropTest<br/>MqttClient → Mosquitto]
-        REDIS_TEST[RedisInteropTest<br/>RedisClient → Redis]
-        PG_TEST[PostgresqlInteropTest<br/>PgClient → PostgreSQL]
+    subgraph "Interop Test Clients (one package per protocol)"
+        CORE_T["MQTT, STOMP, AMQP<br/>(interop-messaging-core)"]
+        KAFKA_T["Kafka (interop-kafka)"]
+        WAMP_T["WAMP (interop-wamp)"]
+        SSH_T["SSH (interop-ssh — 4 CI cells)"]
+        REST_T["All remaining protocols<br/>(interop-rest — local only)"]
     end
 
-    subgraph "Docker Services"
-        NGINX[("nginx:alpine :8080")]
-        MOSQUITTO[("eclipse-mosquitto :1883")]
-        REDIS[("redis:7-alpine :6379")]
-        POSTGRES[("postgres:17-alpine :5432")]
+    subgraph "Reference Services"
+        C1[("artemis + rabbitmq + mosquitto<br/>docker-compose.core.yml")]
+        C2[("cp-kafka<br/>docker-compose.kafka.yml")]
+        C3[("crossbar<br/>docker-compose.wamp.yml")]
+        C4[("OpenSSH 8.9p1 :2222<br/>docker/sshd")]
+        REST_S[("local servers via system properties<br/>(e.g. nginx :8080)")]
     end
 
-    HTTP_TEST --> NGINX
-    MQTT_TEST --> MOSQUITTO
-    REDIS_TEST --> REDIS
-    PG_TEST --> POSTGRES
+    CORE_T --> C1
+    KAFKA_T --> C2
+    WAMP_T --> C3
+    SSH_T --> C4
+    REST_T -.-> REST_S
 ```
 
 ## Docker Compose Infrastructure
 
-### Service Configuration
+Reference services are split into **per-group compose files** — each file
+contains exactly that group's services, so groups never share containers and
+can run on the same host without port conflicts:
 
-| Service | Image | Port | Health Check | Purpose |
-|---------|-------|------|-------------|---------|
-| nginx | `nginx:alpine` | 8080 → 80 | `curl -f http://localhost:80/` | HTTP/1.1 reference server with custom endpoints |
-| mosquitto | `eclipse-mosquitto:latest` | 1883 → 1883 | `pgrep mosquitto` | MQTT v3.1.1/v5.0 broker, anonymous auth |
-| redis | `redis:7-alpine` | 6379 → 6379 | `redis-cli ping` | Redis in-memory store, no persistence |
-| postgresql | `postgres:17-alpine` | 5432 → 5432 | `pg_isready -U legoflow` | PostgreSQL database with test schema |
+| Compose file | Group | Services |
+|--------------|-------|----------|
+| `docker-compose.core.yml` | `interop-messaging-core` | artemis (AMQP, 5675/8161), rabbitmq (STOMP/AMQP, 5672/61613/15672), mosquitto (MQTT, 1883) |
+| `docker-compose.kafka.yml` | `interop-kafka` | kafka (KRaft, 9092) |
+| `docker-compose.wamp.yml` | `interop-wamp` | crossbar (WAMP router, 8081) |
+| `docker-compose.ssh.yml` | `interop-ssh` (cell 1 + local MINA↔OpenSSH) | OpenSSH sshd 8.9p1 (2222), built from `docker/sshd` |
 
-### Custom Nginx Endpoints
-
-```
-GET  /health       → 200 OK (JSON status)
-GET  /api/data     → 200 OK (JSON with "lego-flow-interop" content)
-POST /echo         → 200 OK (reflects HTTP method and URI)
-GET  /             → 200 OK (HTML page)
-```
+The `interop-rest` group (nginx, redis, postgres, nats, xmpp, openldap,
+smtp, ftp, telnet, dns, ...) has no compose file — its reference servers
+are provisioned separately for local runs and addressed via system
+properties (`interop.<name>.host`/`.port`, defaults in
+`interop-tests/pom.xml` and the root `build.gradle.kts`). The full group
+strategy, CI job mapping, and the SSH cell table live in
+[ci-groups.md](ci-groups.md).
 
 ## Data Flow
 
-1. **Docker Compose** starts all services with health checks
+1. **Docker Compose** starts the group's services (each compose file carries its own health checks)
 2. **JUnit @BeforeAll** establishes TCP connections to target services
 3. **Test methods** execute protocol operations using Lego Flow client libraries
 4. **AssertJ assertions** verify responses against expected values
 5. **@AfterAll** closes connections and cleans up test artifacts
 
-### HTTP Test Flow (SocketChannel-based)
+### HTTP Test Flow (SocketChannel-based, `HttpNginxInteropTest` — local-only nginx reference)
 ```mermaid
 sequenceDiagram
     participant T as HttpNginxInteropTest
@@ -75,7 +79,7 @@ sequenceDiagram
     T->>T: Assert HttpResponse.status == OK
 ```
 
-### Database Test Flow (PgClient-based)
+### Database Test Flow (PgClient-based, local-only postgres reference)
 ```mermaid
 sequenceDiagram
     participant T as PostgresqlInteropTest
@@ -132,8 +136,12 @@ tasks.withType<Test> {
 
 ## CI Integration
 
-In GitHub Actions:
-- Services defined as `services:` in workflow YAML
-- Health checks wait for container readiness before test execution
-- Environment variables passed to Maven via workflow `env:` block
-- Test results uploaded as JUnit XML artifacts
+In GitHub Actions (`.github/workflows/ci.yml`, enabled by the `run-interop`
+PR label):
+- `interoperability-tests` — matrix over the `interop-messaging-core`,
+  `interop-kafka`, and `interop-wamp` groups; each job starts ONLY its
+  group's per-group compose file, health-checks it, and tears it down after
+- `ssh-interop` — the four SSH cells (OpenSSH container for cell 1,
+  in-process for cells 2-4)
+- `interop-rest` has no CI job — local-only
+- Details: [ci-groups.md](ci-groups.md)

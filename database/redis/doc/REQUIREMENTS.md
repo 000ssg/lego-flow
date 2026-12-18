@@ -336,3 +336,9 @@ The same 100 ms wall-clock ceiling in `RedisTransportStreamAdapterTest.zeroLengt
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count; per-suite counts in the D-41 contract-suite bullet); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep + A/B pointer
+
+- `README.md` — the package tree corrected: `server/impl/` (with `HyperLogLogCommands`, `GeoCommands`), plus the missing `codec` (RedisCodec) and `channel` (RedisChannelHandler) lines.
+- `AGENTS.md` — the package table gained the `codec` and `channel` rows; the "Why both" A/B numbers moved to a pointer at doc/ARCHITECTURE.md.
+- `doc/ARCHITECTURE.md` — the A/B evidence bullet added (Transport Branches).

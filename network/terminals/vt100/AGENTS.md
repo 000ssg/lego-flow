@@ -33,11 +33,10 @@ VT100 terminal emulator. Extends AbstractTerminal with VT100-specific CSI sequen
 | Mode | Name | Effect |
 |------|------|--------|
 | 1 | DECCM | Application cursor keys |
-| 4 | DECSLM | Smooth scroll |
 | 5 | DECSCNM | Reverse video |
 | 6 | DECORM | Origin mode |
 | 7 | DECAWM | Auto-wrap |
-| 40 | DECCOLM | Smooth scroll with wrap |
+| 40 | DECCOLM | 80-column mode (clear screen, reset cursor) |
 
 ## Testing
 
@@ -47,4 +46,3 @@ VT100 terminal emulator. Extends AbstractTerminal with VT100-specific CSI sequen
 - Test scroll region changes
 - Test cursor save/restore
 
-Total tests: 71

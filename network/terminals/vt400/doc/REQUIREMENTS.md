@@ -24,3 +24,7 @@
 ---
 
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` / `doc/ARCHITECTURE.md` — "2-window" → "4-window" (`VT400Terminal.windowCount = 4`, clamped 1..4).

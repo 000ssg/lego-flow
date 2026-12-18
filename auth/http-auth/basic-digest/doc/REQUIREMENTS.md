@@ -24,3 +24,7 @@
 - 6 test classes, 73 tests total
 - computeDigestResponse() and hash() exposed as static utility methods
 - parseDigestParams() handles both quoted and unquoted values
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `README.md` — the quick start uses the real constructor `new BasicAuthScheme(userStore)` (the only ctor takes a `BasicUserStore`). `AGENTS.md` — the test-count lines removed.

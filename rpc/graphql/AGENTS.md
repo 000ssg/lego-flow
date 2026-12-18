@@ -29,7 +29,7 @@ The `graphql` module implements a GraphQL query language engine for the Lego Flo
 | Package | Purpose |
 |---------|---------|
 | `schema` | Type system: `GraphQLSchema`, `GraphQLType` (sealed, 8 permits), `ObjectType`, `InterfaceType`, `UnionType`, `EnumType`, `ScalarType`, `InputObjectType`, `ListType`, `NonNullType`, `FieldDefinition`, `ArgumentDefinition`, `Directive` |
-| `language` | Query language: `GraphQLLexer` (tokenizer), `GraphQLParser` (recursive descent), AST nodes (`Document`, `OperationDefinition`, `SelectionSet`, `Field`, `FragmentDefinition`, `FragmentSpread`, `InlineFragment`, `Value`, `VariableDefinition`, `Token`) |
+| `language` | Query language: `GraphQLLexer` (tokenizer), `GraphQLParser` (recursive descent), AST nodes (`Document`, `OperationDefinition`, `SelectionSet`, `Selection` (sealed: `Field`, `FragmentSpread`, `InlineFragment`), `FragmentDefinition`, `Value`, `VariableDefinition`, `Token`) |
 | `execution` | Execution engine: `ExecutionEngine` (validate + execute), `ExecutionContext` (per-execution state), `ExecutionResult` (data + errors), `DataFetcher<T>` (resolver SPI), `DataFetchingEnvironment`, `SubscriptionPublisher<T>` |
 | `validation` | Query validation: `QueryValidator` (default rules), `ValidationRule` (functional interface), `ValidationError` (record) |
 | `introspection` | Introspection system: `IntrospectionResolver` (field/type resolvers), `IntrospectionTypes` (8 introspection types: `__Schema`, `__Type`, `__Field`, `__InputValue`, `__EnumValue`, `__Directive`, `__TypeKind`, `__DirectiveLocation`) |

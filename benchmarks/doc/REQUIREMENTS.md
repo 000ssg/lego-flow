@@ -101,3 +101,8 @@
 
 ### Verification
 - `grep -c "0.1.0-SNAPSHOT" benchmarks/README.md` → 0; the jar filename matches the Maven artifactId + version.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the "Maven-only" note replaced: BOTH builds exist (Maven reactor module + the `:benchmarks:runBenchmarks` JavaExec task in the root build script; standard `mvn` commands exclude via `-pl '!benchmarks'`); the "non-blocking CI gates" claim removed (no dedicated CI job); the JMH convention corrected to warmup 3×2 s / measurement 5×3 s.
+- `README.md` — the Benchmark Suite section gained the comparison / service / blocks / buffer-pooling families (17 classes in 9 packages, not 4); the CI Integration section rewritten (no `benchmarks` artifact upload exists in the pipeline).

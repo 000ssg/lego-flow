@@ -251,3 +251,8 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — `HttpFeatureSet` is a mutable collection (extended in place via `add()`/`remove()`, which return `this`); the Feature Categories table gained HTTP2/HTTP3 (the enum has 13 values incl. CLUSTER); "SSL as DataFilter" restated to `SslFilter extends AbstractDataFilter<ByteBuffer>`; the Dual API bullet dropped the nonexistent async procedural wrapper (sync-only in this module — async wrappers live in dependent modules).
+- `doc/ARCHITECTURE.md` — the category enumeration now lists STATIC, HTTP2, HTTP3, CLUSTER.

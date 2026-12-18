@@ -13,15 +13,14 @@ The `upnp` module implements UPnP Device Architecture (UDA) and DLNA guidelines 
 
 - `ControlPoint` — orchestrates discovery, description, invocation, and event subscription; the failed-device negative cache is TIME-BOUNDED — a failed description fetch may be retried once its 30 s backoff (`FAILED_RETRY_AFTER`) has elapsed, because the periodic re-scan is a pure searchAll and never clears the cache, so an unbounded negative entry would park a transiently-failed UDN unregistrable permanently (mechanism: doc/ARCHITECTURE.md, Failed Device Tracking); a manual `refresh()` clears it immediately
 - `ContentDirectory` — Browse/Search with DIDL-Lite XML responses
-- `AVTransport` — playback control with state machine
+- `AvTransport` — playback control with state machine (the UPnP AVTransport service)
 - `RenderingControl` — volume and mute control
-- `SsdpDiscovery` — multicast M-SEARCH and NOTIFY handling (single and multi-interface)
 - `MultiInterfaceSsdpService` — aggregates SSDP discovery across multiple network interfaces
 - `SsdpService` — the branch-agnostic SSDP core (device cache, registered device identities, the M-SEARCH → 200 OK responder, max-age expiry maintenance); the `SsdpDatagramSink` seam makes it branch-neutral; `forManagedChannel` is the unstarted service-branch factory; `search()` sends with an EPHEMERAL source port and collects the 200 OK answers on a transient collector socket (the deterministic same-host response path — the answers land on the single bound socket, not in the SO_REUSEPORT delivery lottery of the co-located :1900 sockets; doc/ARCHITECTURE.md, SSDP Transport Branches)
 - `SsdpServiceService` — DP/DF/service-branch SSDP endpoint: manager-driven `MulticastDataChannel` on fixed wildcard:1900 (SO_REUSEADDR + SO_REUSEPORT where the platform exposes the option — the Windows JDK does not: a single service binds with SO_REUSEADDR alone), group join per interface, sink = `UdpDataChannel::sendTo`, `SsdpChannelHandler` reused
 - `SsdpChannelHandler` — the shared `DatagramHandler` (both branches): decodes UTF-8, parses `SsdpMessage`, feeds `SsdpService.processMessage()`
-- `SoapClient` / `SoapEndpoint` — SOAP action invocation
-- `GenaSubscription` — event subscription lifecycle
+- `SoapClient` — client-side SOAP action invocation (envelope build, fault parse); the server-side SOAP dispatch lives in `UpnpDeviceHttpServer`
+- `GenaSubscriber` — client-side GENA subscription lifecycle (SUBSCRIBE/UNSUBSCRIBE/renewal, callback HTTP server for NOTIFY delivery); `EventSubscription` is the active-subscription record (SID, callback/eventSub URLs, expiry)
 - `GenaEventServer` — server-side GENA: per-service-endpoint SUBSCRIBE/UNSUBSCRIBE handling (SID issue/renew, 412 on unknown SID) + HTTP NOTIFY delivery with per-subscription monotonic SEQ
 - `UpnpDeviceHttpServer` — the device-side HTTP host: static GET resources (description, SCPD, content bytes), SOAP control dispatch with UPnP fault mapping, raw GENA verb routing; the host behind `MediaServerDevice`/`MediaRendererDevice`
 
@@ -77,7 +76,7 @@ Demo applications (`SimpleMediaServerDemo`, `SimpleMediaRendererDemo`, `MediaCon
 ### State Machine (AVTransport)
 - States: `NO_MEDIA_PRESENT`, `STOPPED`, `PLAYING`, `PAUSED_PLAYBACK`, `TRANSITIONING`
 - Transitions: SetAVTransportURI -> STOPPED, Play -> PLAYING, Pause -> PAUSED_PLAYBACK, Stop -> STOPPED
-- `TransportState` is a sealed interface with pattern matching
+- `TransportState` is an enum of the AVTransport states
 
 ## Testing Practices
 

@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-519-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-520-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 DNS protocol module for the Lego Flow framework, providing a complete Domain Name System implementation with authoritative server, resolvers, and client.
@@ -110,7 +110,7 @@ DnsMessage response = doh.send(DnsMessage.query("example.com", RecordType.A));
     - protocol/ — Wire format: DnsMessage, DnsHeader, DnsName, DnsCodec, DnsRecord,
 |                         DnsQuestion, RecordType, RecordClass, OpCode, ResponseCode
     - rdata/ — Typed RDATA: sealed RData interface + 19 record type implementations
-    - dnssec/ — DNSSEC utilities: DnssecValidator, TypeBitMaps
+    - rdata/dnssec/ — DNSSEC utilities: DnssecValidator, TypeBitMaps
     - server/ — DNS server: DnsServer (UDP+TCP), DnsHandler, AuthoritativeZone, ZoneFile
     - resolver/ — Resolvers: DnsResolver interface, StubResolver, RecursiveResolver, DnsCache
     - client/ — Client: DnsClient (UDP+TCP, sync+async), DnsLookup (high-level convenience)

@@ -57,7 +57,7 @@ The `rtp` module implements RTP (Real-time Transport Protocol) and RTCP (RTP Con
 - Average packet size tracked via EWMA (1/16 weight)
 
 ### Jitter Buffer
-- `TreeMap<Integer, RtpPacket>` with sequence-number comparator handling 16-bit wrap-around
+- Fixed-capacity circular buffer (`RtpPacket[]` + parallel `int[]` sequence array) with wrap-around-aware duplicate/late checks (`seqCompare`: `(a - b) & 0xFFFF` < 0x8000)
 - `ReentrantLock` for thread safety (concurrent producer, single consumer)
 - Insert results: ACCEPTED, DUPLICATE, LATE
 - Adaptive delay via EWMA (alpha = 1/16 per RFC 3550 A.8)
@@ -65,7 +65,7 @@ The `rtp` module implements RTP (Real-time Transport Protocol) and RTCP (RTP Con
 
 ### Transport
 - Even RTP port + odd RTCP port (RTP + 1) per RFC 3550 Section 11
-- Non-blocking `DatagramChannel` for both channels
+- Blocking `DatagramChannel` for both channels (never reconfigured non-blocking) — the receive loop parks blocking I/O on a virtual thread
 - Maximum UDP datagram size: 1500 bytes
 - `RtpReceiver` runs on a virtual thread via `Thread.ofVirtual()`
 

@@ -138,3 +138,9 @@ Total tests: 165
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the '## Test Counts' section renamed '## Test Suites' (total line removed); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — `TerminalConfig` field list corrected (tab stops are per-terminal `BitSet` state in `AbstractTerminal`, not config); `foreground()`/`background()` clamp to 0..15; the escape parser state list rewritten to the real enum (`GROUND`, `ESC`, `CSI`, `DCS`/`OSC`/`APC`/`PM`, `ST_ESCAPE`, `ESC_SEQUENCE`, `ESC_CHARSET`); the sentinel convention — sentinels resolve to 0 BEFORE `CSIParams` is constructed, so `get(index, default)` applies the default only for out-of-range indices.
+- `README.md` — the config line drops "tab stops"; the quick-start event sample rewritten to the real `TerminalEvent` records (`CursorEvent`, `LineEvent`, `ClearEvent`); the VT200/VT400/VT500 tree lines corrected.
+- `doc/ARCHITECTURE.md` — `prevAttr()` removed (not in the code); the Screen class diagram uses `getGrid()` + the five `(int count)` methods; the parser stateDiagram rewritten to the 10 real states with verified transitions; "CopyOnWriteArrayList" → `Collections.synchronizedList` (`AbstractTerminal`).

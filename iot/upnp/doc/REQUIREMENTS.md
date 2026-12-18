@@ -1095,3 +1095,8 @@ The five consecutive fixes (SO_REUSEPORT best-effort + full environment gates �
 
 - This document is append-only for commit sections
 - Requirements updated with each feature addition
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the Key Interfaces `TransportState` bullet corrected: it is an ENUM of the AVTransport states (not a state-machine class).
+- `README.md` — "30+ profiles" → "24 profiles" (`DlnaMediaFormat` has 24 constants).

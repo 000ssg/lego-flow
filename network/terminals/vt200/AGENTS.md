@@ -4,7 +4,7 @@
 
 ## Module Purpose
 
-VT200 terminal emulator. Extends VT100 with video reverse (SGR 52/55) and function key support.
+VT200 terminal emulator. Extends VT100 with video reverse (SGR 52/55).
 
 ## Key Class
 
@@ -15,4 +15,3 @@ VT200 terminal emulator. Extends VT100 with video reverse (SGR 52/55) and functi
 - Test video reverse toggle
 - Test inheritance of VT100 features
 
-Total tests: 31

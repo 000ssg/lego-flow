@@ -31,6 +31,7 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 | Package | Purpose |
 |---------|---------|
 | `transport` | Transport layer: version exchange, binary packet codec, message types, sealed packet hierarchy |
+| `transport.spi` | Byte-level transport SPI (marker over the service `ByteTransport`); implemented by `InMemorySshTransport` and `PipelineSshTransport` |
 | `kex` | Key exchange: DH Group14 (SHA-256), DH Group16 (SHA-512), ECDH P-256/384/521, Curve25519 |
 | `cipher` | Encryption: AES-128/192/256-CTR, AES-128/256-GCM, ChaCha20-Poly1305, CipherFactory |
 | `mac` | Message authentication: HMAC-SHA2-256/512, ETM variants, MacFactory |
@@ -45,6 +46,7 @@ The `ssh` module implements the SSH-2 protocol (RFC 4251-4256) for secure remote
 | `server.service` | Service-branch server: SshServerService, SshServerServiceHandler |
 | `sftp` | SFTP subsystem: packet types, codec, file attributes, client, server |
 | `scp` | SCP protocol: file upload/download, directory upload |
+| `service` | Legacy service-branch client: SshService, SshChannelHandler |
 
 Demo applications (simple connect, terminal, port forwarding, SFTP, SCP, server, `DemoSshAll`) live in the top-level `demos` module (`ssg.legoflow.ssh.demo`), not in this module.
 
@@ -107,7 +109,7 @@ Both branches share the identical protocol core (`SshTransport` +
 - Default max packet size: 32 KB
 - AtomicLong for window counters; ReentrantLock/Condition for blocking remote-window waits (signaled by WINDOW_ADJUST)
 - Outgoing CHANNEL_DATA is fragmented to the peer's max packet size (from CHANNEL_OPEN_CONFIRMATION)
-- Auto-adjust when local window falls below half initial size
+- Auto-adjust when local window falls below a quarter (25%) of initial size
 
 ### Sealed Interface Pattern
 - `SshPacket` -- sealed interface with 31 inner record implementations (all in transport package)

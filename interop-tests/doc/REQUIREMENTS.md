@@ -154,3 +154,9 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (the CI-run ID parenthetical in the dependency-mirror rule); run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `README.md` — the 48-cell matrix script path corrected to `interop-tests/scripts/ssh-interop.sh`.
+- `doc/ci-groups.md` — the local OpenSSH container comes from `docker-compose.ssh.yml` (the `docker-compose.core.yml` file has no `sshd` service).
+- `doc/ARCHITECTURE.md` — the Docker infrastructure rewritten to the current per-group compose layout (core = artemis/rabbitmq/mosquitto, kafka, wamp = crossbar, ssh = `docker/sshd` on 2222); the stale nginx/redis/postgres compose table + "Custom Nginx Endpoints" removed (the interop-rest group runs local-only against system-property-addressed servers); the CI Integration section now matches the `run-interop`-gated jobs.

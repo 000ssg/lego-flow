@@ -21,7 +21,7 @@ Service abstraction for handling HTTP requests — extends the service module's 
 Pluggable unit of HTTP functionality. Each feature belongs to an `HttpFeatureCategory` and can be independently enabled/disabled.
 
 ### HttpFeatureSet
-Immutable collection of features assembled for a specific use case. Created via `HttpFeatureRegistry` or standard profiles.
+Mutable collection of features assembled for a specific use case (extended in place via `add()`/`remove()`, which return `this`). Created via `HttpFeatureRegistry` or standard profiles.
 
 ### HttpRouter
 Request routing to handlers based on path, method, and content type.
@@ -43,6 +43,8 @@ Server and client implementations built on the service framework with configurab
 | SECURITY       | SSL/TLS, HSTS (RFC 6797)                     |
 | WEBSOCKET      | WebSocket upgrade (RFC 6455)                  |
 | STATIC         | Static file serving, directory listings       |
+| HTTP2          | Feature category for HTTP/2-related features  |
+| HTTP3          | Feature category for HTTP/3-related features  |
 | CLUSTER        | Sticky sessions, cache coherence              |
 
 ## Standard Profiles
@@ -58,7 +60,7 @@ Server and client implementations built on the service framework with configurab
 
 ## Key Design Decisions
 
-- **SSL as DataFilter<byte[]>** — SSL/TLS is implemented as a `DataFilter<byte[]>` from the blocks framework, composable with other filters in the pipeline
+- **SSL as DataFilter<ByteBuffer>** — SSL/TLS is implemented as `SslFilter extends AbstractDataFilter<ByteBuffer>` from the blocks framework, composable with other filters in the pipeline
 - **HSTS (RFC 6797)** — Strict-Transport-Security header support for enforcing HTTPS connections
 - **Feature pluggability** — features can be independently added, removed, or replaced without modifying core logic
 
@@ -80,8 +82,7 @@ This matches the `Http2FrameCodec` pattern from the http2 module. Streaming entr
 
 ## Dual API Convention
 
-- **Sync procedural**: `httpService.handle(ctx, request)` returns `HttpResponse`
-- **Async procedural**: `asyncHttpService.handle(ctx, request)` returns `CompletableFuture<HttpResponse>`
+- **Sync procedural**: `handle(ctx, request)` returns `HttpResponse` (`HttpRequestHandler` / `HttpService` — sync-only in this module; async wrappers live in dependent modules, e.g. web-services `AsyncWebService`)
 - **Functional**: lambda-friendly builders and pipeline composition
 
 ## Package Structure

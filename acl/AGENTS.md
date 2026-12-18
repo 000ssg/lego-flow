@@ -10,6 +10,8 @@
 - `ssg.legoflow.acl.cert` — Certificate generation (CertificateFactory, DomainCerts)
 - `ssg.legoflow.acl.config` — Configuration loaders (Properties, JSON, YAML, XML)
 - `ssg.legoflow.acl.ssl` — SSL/TLS utilities (SslContexts)
+- `ssg.legoflow.acl.key` — SSH key generation (SshKeyGenerator, SshKeyPair)
+- `ssg.legoflow.acl.sasl` — SASL/protocol auth helpers (SaslUtilities)
 - `ssg.legoflow.acl` — Builder, TestDomain
 
 ## Model Invariants

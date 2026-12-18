@@ -172,13 +172,13 @@ Terminal modules register their types with `TerminalFactory` in a static initial
 | BINARY | 0 | RFC 856 | `BinaryHandler` |
 | ECHO | 1 | RFC 857 | Gateway echo control |
 | SUPPRESS_GO_AHEAD | 3 | RFC 858 | Gateway suppress control |
-| STATUS | 5 | RFC 859 | Negotiated but not processed |
-| TIMING_MARK | 6 | RFC 860 | Negotiated but not processed |
+| STATUS | 5 | RFC 859 | Rejected by the default negotiator (DONT/WONT) |
+| TIMING_MARK | 6 | RFC 860 | Rejected by the default negotiator (DONT/WONT) |
 | LINEMODE | 34 | RFC 1143 | `LinemodeHandler` |
 | TTYPE | 24 | RFC 1091 | `TTYPEHandler` |
 | NAWS | 31 | RFC 1073 | `NAWSHandler` |
-| TERMINAL_SPEED | 32 | RFC 1079 | `SpeedHandler` |
-| NEW_ENV | 252 | RFC 1408 | `NewEnvHandler` |
+| TERMINAL_SPEED | 42 | RFC 1079 | `SpeedHandler` |
+| NEW_ENV | 39 | RFC 1408 | `NewEnvHandler` |
 
 ## Transport Branches
 
@@ -186,7 +186,7 @@ Both branches share one core; only the byte path differs (D-24):
 
 | Branch | Client | Server | Byte path |
 |--------|--------|--------|-----------|
-| Direct socket (high-rate) | `TelnetClient` (reader thread) | `TelnetServer` (virtual thread per session) | `java.net.Socket` streams; feed+flush into the shared `TelnetConnection` / `TelnetGateway` |
+| Direct socket (high-rate) | `TelnetClient` (reader thread) | `TelnetServer` (platform thread per session) | `java.net.Socket` streams; feed+flush into the shared `TelnetConnection` / `TelnetGateway` |
 | DP/DF/service (unified default) | `TelnetClientService` | `TelnetServerService` | `TcpDataChannel` / `ServerDataChannel` → `PipelineByteTransport` → the same shared core (the manager's selector drives the channel; per-client `TelnetGateway` on the server) |
 
 The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md) (D-24).

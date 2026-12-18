@@ -17,7 +17,7 @@ graph TD
 ```
 
 ### Transport Layer (`transport`)
-- `SshVersion`: Version string exchange (SSH-2.0-legoflow_0.1)
+- `SshVersion`: Version string exchange (SSH-2.0-legoflow_1.0)
 - `SshMessageType`: Enum with all message type codes (1-100)
 - `SshPacket`: Sealed interface with 31 inner record types for exhaustive pattern matching
 - `SshTransportCodec`: Binary packet encoding/decoding with string, binary, name-list, boolean, uint32 helpers. Padding alignment follows the negotiated cipher: non-AEAD uses the RFC 4253 `(4 + packet_length) % block_size == 0` rule; AEAD ciphers align `packet_length` itself to the block size (OpenSSH `packet.c`: `need = packlen` when AAD is present), i.e. `packet_length % 16 == 0` for AES-GCM. Legacy (length-encrypted) packets are sized by `headerPacketLength(firstBlock)`: a throwaway probe cipher initialized from the LIVE decode cipher's current counter position (`BaseCtr.currentIv()`), not the base IV — from the second packet on the peer's counter has already advanced
@@ -61,7 +61,7 @@ graph TD
 - `DirectTcpIpChannel` / `ForwardedTcpIpChannel`: Port forwarding
 
 ### SFTP (`sftp`)
-- `SftpPacket`: Sealed interface with 25 record types
+- `SftpPacket`: Sealed interface with 27 record types
 - `SftpCodec`: Full encode/decode with switch expression pattern matching
 - `SftpClient`: High-level operations (open, read, write, stat, mkdir, etc.)
 - `SftpServer`: Filesystem-backed handler using RandomAccessFile and NIO
@@ -123,7 +123,7 @@ tag `transport-eval`) live in `doc/plans/enforce_dpdf/WIP.md`.
 - `WindowManager`: AtomicLong for window counters; ReentrantLock/Condition for blocking remote-window waits
 - `SshConnection`: ConcurrentHashMap for channel registry
 - `SshServer`: AtomicBoolean for running state, AtomicInteger for connection count, virtual thread per connection
-- `AuthContext`: ReentrantLock for failure counting
+- `AuthContext`: ConcurrentHashMap with atomic merge for per-user failure counting
 
 ## Extension Points
 

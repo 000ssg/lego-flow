@@ -14,7 +14,7 @@ XTERM terminal emulator with modern terminal extensions.
 - **256-color palette** (SGR 38;5;n / 48;5;n)
 - **True color RGB** (SGR 38;2;r;g;b / 48;2;r;g;b)
 - Mouse tracking modes (DECSET 1000–1006, 1015–1016)
-- Bracketed paste mode (DECSET 2024)
+- Bracketed paste mode (DECSET 2004)
 - Synchronized output mode (DECSET 2026)
 - Focus event tracking (DECSET 1004)
 - Underline styles (SGR 4:0–4:5)

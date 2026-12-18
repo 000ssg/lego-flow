@@ -16,7 +16,7 @@ The `cluster-discovery` module implements zero-configuration service discovery u
 Main entry point implementing `ClusterMembership`. Combines an `MdnsResponder` (for announcing) and a `DnsSdBrowser` (for discovering peers). Maps discovered `DnsSdServiceRecord` instances to `ClusterNode` objects.
 
 ### MdnsResponder
-Handles mDNS announcement, probe, and goodbye messages. Implements the three-phase announcement sequence (probe → announce → periodic refresh) per RFC 6762. Uses `MdnsPacketCodec` for binary DNS packet encoding/decoding.
+Sends the initial announcement (the RFC 6762 pair, 250 ms apart) and answers unicast/multicast queries; sends goodbye on stop. Probing is delegated to `MdnsConflictResolver`. Uses `MdnsPacketCodec` for binary DNS packet encoding/decoding.
 
 ### DnsSdBrowser
 Sends multicast DNS queries and collects responses. Maintains a cache of discovered services with TTL tracking, refreshing entries before expiry and removing stale entries.
@@ -25,7 +25,7 @@ Sends multicast DNS queries and collects responses. Maintains a cache of discove
 Binary DNS packet encoder/decoder following RFC 1035 wire format. Handles name compression (0xC0 pointers), label encoding, and RR format.
 
 ### MdnsConflictResolver
-Handles name conflicts following RFC 6762 §5 step-down procedure for ASCII names. Appends `-local`, `-local-2`, etc. when conflicts are detected.
+Handles name conflicts per RFC 6762 §5: probes name availability, and on conflict appends a random 4-hex-digit suffix (`name-<hex>`) until the probed name is conflict-free.
 
 ### MdnsInterfaceManager
 Manages multicast socket binding per network interface, enabling cross-subnet discovery.
@@ -36,7 +36,7 @@ Manages multicast socket binding per network interface, enabling cross-subnet di
 - Multicast address: `224.0.0.251`
 - UDP port: `5353`
 - Cache-flushing bit: top bit of TTL (0x8000_0000)
-- Name conflicts: ASCII step-down procedure
+- Name conflicts: probe, then random 4-hex suffix on conflict
 
 ### Service Naming
 - Instance FQDN: `Instance.type.domain` (e.g., `node-1._legoflow._tcp.local`)
@@ -53,7 +53,7 @@ Manages multicast socket binding per network interface, enabling cross-subnet di
 
 - **Per-interface binding** — Supports multiple network interfaces via `MdnsInterfaceManager`
 - **Cached records** — Browser caches discovered services with TTL tracking
-- **Conflict resolution** — Follows RFC 6762 §5 step-down procedure
+- **Conflict resolution** — RFC 6762 §5: probe the name, then a random 4-hex suffix on conflict
 - **Transport independence** — Uses raw `MulticastSocket`, independent of `ClusterTransport` SPI
 - **Event mapping** — DNS-SD events (appeared, vanished) mapped to `ClusterEvent` hierarchy
 
@@ -72,7 +72,7 @@ ssg.legoflow.network.cluster.dns/
   DnsSdBrowser           — Multicast DNS service browser
   DnsSdServiceRecord     — Discovered service record
   DnsSdRecordBuilder     — Builds DNS records for registration
-  MdnsResponder          — mDNS responder (announce, probe, goodbye)
+  MdnsResponder          — mDNS responder (announce, query response, goodbye)
   MdnsQuerier            — Multicast DNS querier
   MdnsPacketCodec        — Binary DNS packet encoder/decoder
   MdnsConflictResolver   — Name conflict resolution

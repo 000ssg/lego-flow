@@ -13,6 +13,7 @@ This document describes the development practices, patterns, and conventions use
 | Service patterns | [service/AGENTS.md](service/AGENTS.md) | Service layer work |
 | Protocol module template | [messaging/amqp/AGENTS.md](messaging/amqp/AGENTS.md) | New protocol module |
 | Module-specific notes | `<module>/AGENTS.md` (symlinked as `<module>/CLAUDE.md`) | Before touching that module — every module has one; they carry only module-specific strategic/tactical details (key interfaces, package breakdown, protocol conventions, tactical invariants) and reference this file for everything else. Volatile per-commit info (test counts, CI-run narratives) never goes there — the test count lives in the module `README.md` badge, run history in `doc/REQUIREMENTS.md` (see Documentation Scoping) |
+| Documentation principles | [doc/DOCUMENTATION_PRINCIPLES.md](doc/DOCUMENTATION_PRINCIPLES.md) | New module, docs review — the reusable tiering/ownership/formatting/verification rule set this guide's scoping sections instantiate |
 
 ---
 
@@ -20,7 +21,6 @@ This document describes the development practices, patterns, and conventions use
 
 **Lego Flow** is a composable data processing framework for Java built on JDK 25. It provides layered abstractions for building data-driven services: composable blocks (DP/DF), service orchestration, HTTP protocol, web services, and messaging protocol support.
 
-- **Total Tests**: 16,121
 - **Categories**: 9 (web, iot, auth, messaging, rpc, database, email, network, media)
 - **Leaf Modules**: 59 (blocks, service, acl, cluster-coordination + 55 protocol leaf modules)
 - **JDK**: 25
@@ -168,7 +168,7 @@ module/
   src/test/java/
 ```
 
-Every module MUST have all files. New modules without these are **non-compliant**.
+Every module MUST have all files. New modules without these are **non-compliant** — the complete rule set (tiers, ownership, formatting, new-module checklist, verification discipline) is [doc/DOCUMENTATION_PRINCIPLES.md](doc/DOCUMENTATION_PRINCIPLES.md).
 
 ### Documentation Scoping (what each doc may hold)
 
@@ -176,6 +176,8 @@ Every module MUST have all files. New modules without these are **non-compliant*
 - **README.md** — current overall info that MAY depend on commit: overview, features, quick-start, badges. The `Tests` shield is the home of the test count — update it when the count changes.
 - **doc/ARCHITECTURE.md** — design decisions + distilled rationale (mechanism + invariant, e.g. "the negative cache is time-bounded so one transient failure cannot park an identity permanently"). No run-by-run narrative, no dates.
 - **doc/REQUIREMENTS.md** — append-only history: per-commit entries, CI run numbers, iteration sequences, the "why it took N iterations" record.
+
+> The project-agnostic form of these rules — reusable as the documentation basis for other projects — is [doc/DOCUMENTATION_PRINCIPLES.md](doc/DOCUMENTATION_PRINCIPLES.md).
 
 ### Documentation Format Rules
 - **README.md**: Must include shields (Java, Maven, License, Tests, Version). Mermaid or text diagrams only — no ASCII art.

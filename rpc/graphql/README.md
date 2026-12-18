@@ -134,9 +134,9 @@ wsHandler.registerSubscription(session, subscriptionId, publisher);
 |                         InputObjectType, ListType, NonNullType, FieldDefinition,
 |                         ArgumentDefinition, Directive
     - language/ — Query language: GraphQLLexer, GraphQLParser, AST nodes
-|                         (Document, OperationDefinition, SelectionSet, Field,
-|                         FragmentDefinition, FragmentSpread, InlineFragment, Value,
-|                         VariableDefinition, Token, GraphQLSyntaxException)
+|                         (Document, OperationDefinition, SelectionSet, Selection
+|                         (sealed: Field, FragmentSpread, InlineFragment), FragmentDefinition,
+|                         Value, VariableDefinition, Token, GraphQLSyntaxException)
     - execution/ — Execution: ExecutionEngine, ExecutionContext, ExecutionResult,
 |                         DataFetcher, DataFetchingEnvironment, SubscriptionPublisher
     - validation/ — Validation: QueryValidator, ValidationRule, ValidationError
@@ -159,6 +159,8 @@ The demo applications and demo schemas live in the top-level `demos` module (`ss
 ## Dependencies
 
 This module depends on:
+- `lego-flow-blocks` -- core DP/DF data processing framework
+- `lego-flow-service` -- service lifecycle, scoped contexts
 - `lego-flow-http` -- HTTP protocol for transport layer (HttpRequestHandler, HttpRequest, HttpResponse, WebSocketSession)
 
 ---

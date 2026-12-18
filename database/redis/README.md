@@ -178,8 +178,10 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
 - ssg.legoflow.database.redis/
     - protocol/ — RESP wire protocol: RespType (15 types), RespCodec, RespParser, RespVersion
     - command/ — Command framework: RedisCommand enum, CommandArgs, CommandHandler, CommandRegistry
+    - codec/ — RedisCodec: RESP command array encode/decode
+    - channel/ — RedisChannelHandler: channel handler for protocol messages (forwarding + error routing)
     - server/ — Server core: RedisServer, ClientConnection, Database, KeyExpiration, PubSubManager, StreamStore, TransactionExecutor
-    - impl/ — Command handlers: StringCommands, ListCommands, SetCommands, SortedSetCommands, HashCommands, KeyCommands, PubSubCommands, StreamCommands, TransactionCommands, ServerCommands
+    - server/impl/ — Command handlers: StringCommands, ListCommands, SetCommands, SortedSetCommands, HashCommands, KeyCommands, PubSubCommands, StreamCommands, TransactionCommands, ServerCommands, HyperLogLogCommands, GeoCommands
     - client/ — Client library: RedisClient, RedisPipeline, RedisSubscriber, ClusterClient
     - cluster/ — Cluster support: HashSlot (CRC16), ClusterInfo (topology, redirects)
     - service/ — Service-branch client and server: RedisClientService + RedisClientChannelHandler, RedisServerService + RedisServerChannelHandler

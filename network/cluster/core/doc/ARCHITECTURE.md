@@ -15,7 +15,7 @@ The `ClusterMembership` interface is the primary extension point. Implementation
 
 ### ClusterNode
 
-An immutable record describing a single cluster member: unique ID, host, port, role, status, and metadata. Status transitions follow a defined lifecycle: `ACTIVE → SUSPECT → FAILED` (failure detection) and `FAILED → ACTIVE` (recovery).
+An immutable class (builder-based) describing a single cluster member: unique ID, host, port, role, status, and metadata. Status transitions follow a defined lifecycle: `ACTIVE → SUSPECT → FAILED` (failure detection) and `FAILED → ACTIVE` (recovery).
 
 ### ClusterEvent Model
 
@@ -38,9 +38,9 @@ The `ConsistentHashRing` implements the Ketama algorithm: each physical node map
 
 ```
 ssg.legoflow.network.cluster.core/
-  ClusterNode              — Immutable node descriptor (record)
+  ClusterNode              — Immutable node descriptor (builder-based class)
   ClusterNodeStatus        — Lifecycle status enum (ACTIVE, SUSPECT, FAILED, LEAVING)
-  ClusterRole              — Node role enum (PRIMARY, REPLICA, BOTH)
+  ClusterRole              — Node role enum (SERVER, CLIENT, BOTH)
   ClusterConfig            — Runtime configuration (heartbeat interval, failure threshold, timeouts)
   ClusterStatus            — Snapshot of cluster state (members + leader)
   ClusterMembership        — SPI for membership management
@@ -53,7 +53,7 @@ ssg.legoflow.network.cluster.core/
     ConsistentHashRing     — Ketama-style consistent hash ring
     ConsistentHasher       — SPI for consistent hashing
     HashFunction           — SPI for hash computation
-    MurmurHash3            — MurmurHash3 128-bit implementation
+    MurmurHash3            — MurmurHash3 32-bit implementation
     KetamaNodeAddress      — Virtual node address with hash precomputation
 ```
 
@@ -76,6 +76,6 @@ sequenceDiagram
 ## Design Decisions
 
 - **Transport abstraction** — `ClusterTransport` decouples clustering logic from networking. Any transport (TCP, UDP, NATS, etc.) can be plugged in.
-- **Health checking** — `ClusterHealthChecker` is pluggable; default implementation uses simple TCP probes.
+- **Health checking** — `ClusterHealthChecker` is pluggable; `simple(...)` factory (built-in default reports always-healthy until a protocol-specific checker is supplied).
 - **Thread safety** — All state uses concurrent collections. Heartbeats and health checks run on a `ScheduledExecutorService`.
 - **Leader tracking** — The manager tracks a leader node but does not implement election itself; leader is set via `setLeader()` by coordination protocols (e.g., etcd, Raft).

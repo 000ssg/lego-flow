@@ -201,3 +201,7 @@ CI run 134509043768 (part a) failed 1/363: `MqttBrokerTest.testRetainedMessageCl
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` / `doc/ARCHITECTURE.md` — the auto-reconnect claims removed (the client never reconnects: connection loss fires `MqttCallback.onConnectionLost`; reconnect is caller-driven — the javadoc overclaim was left in the code, noted in the sweep report); the retained message store (`RetainStore`) is broker-side, the `topic` package line now names the shared-subscription registry; keep-alive is one PINGREQ per interval; the broker quick start uses the real `MqttBroker(MqttBrokerConfig.defaults())` ctor.

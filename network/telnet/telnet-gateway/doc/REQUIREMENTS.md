@@ -162,3 +162,7 @@ reflected in the count. AGENTS.md refreshed to the run-verified number.
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the 'Why both' A/B number now points to doc/ARCHITECTURE.md (D-24); README Tests badge 100 → 104 (the badge is the count's home); run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` / `doc/ARCHITECTURE.md` — sessions run on PLATFORM threads (`new Thread` in `TelnetServer`), not virtual threads; the option table corrected to `TelnetOption` values (TERMINAL_SPEED = 42, NEW_ENV = 39); STATUS/TIMING_MARK are rejected (DONT/WONT) by the default negotiator, not "negotiated but not processed"; NAWS fires `ResizeEvent(cols, rows)` — the terminal itself is not resized (no resize API).

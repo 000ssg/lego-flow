@@ -284,3 +284,7 @@ could park past the deadline.
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the 'Why both' A/B measurement numbers now point to doc/ARCHITECTURE.md, Transport Branches (D-30); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `doc/ARCHITECTURE.md` — Reliability section rewritten to the real code: initial timeout = the configured ACK_TIMEOUT (default 2 s) with NO random factor; up to `maxRetransmit` (default 4) retransmissions; total span ≈ 62 s at defaults (no separate span cap); the dedup window is `deduplicationWindow` (default 120 s); NSTART (RFC 7252 §4.8) is NOT implemented (unbounded `pendingRequests`, no rate limit).

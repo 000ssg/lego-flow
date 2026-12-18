@@ -123,7 +123,7 @@ path (decision D-21, `doc/plans/enforce_dpdf/WIP.md`).
     - dn/ — Distinguished name parsing per RFC 4514
     - filter/ — Search filter sealed hierarchy and parser per RFC 4515
     - control/ — LDAP controls (paged results, sort)
-    - client/ — LdapClient stream-based core (bind, search, modify, add, delete, compare, extended)
+    - client/ — LdapClient stream-based core (bind, search, modify, add, delete, compare)
     - server/ — LdapRequestDispatcher, directory backend interface, in-memory backend
     - service/ — LdapClientService / LdapService and their channel handlers
     - transport/ — LdapTransport SPI, PipelineLdapTransport, InMemoryLdapTransport

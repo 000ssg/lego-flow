@@ -13,8 +13,10 @@ stateDiagram-v2
     DATA --> ESCAPE : ESC (0x1B)
     ESCAPE --> DATA : command letter
     ESCAPE --> Y_ADDR : Y
+    ESCAPE --> HASH : '#'
     Y_ADDR --> Y_ADDR : row byte
     Y_ADDR --> DATA : col byte
+    HASH --> DATA : digit
 ```
 
 ## Cursor Addressing

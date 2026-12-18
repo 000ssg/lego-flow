@@ -361,6 +361,13 @@ graph TD
   view.
 - **TLS gap (R-4)** — no TLS in the protocol path in either branch; redis
   TLS is a transport concern wrapped out of band in the real world.
+- **Evidence**: the OLTP-polling A/B (`TransportEvaluationTest`, tag
+  `transport-eval`) measured the socket branch ≈1.63× (client) / ≈1.59×
+  (server) better in every run of every metric — synchronous
+  request/response with zero thread hops vs selector → ring →
+  parked-reader wake per exchange. Decision and per-run table:
+  [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+  (D-27).
 
 ## Thread Safety Model
 

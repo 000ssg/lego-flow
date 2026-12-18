@@ -182,3 +182,7 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count; the per-suite '18 tests' count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `doc/ARCHITECTURE.md` — writes go through the `ByteTransport` SPI (`transport.send`), not a "synchronized block on BufferedWriter".

@@ -270,6 +270,14 @@ graph TD
   `InMemorySmtpTransport` (in-memory pair); `SmtpTransportStreamAdapter`
   is the bounded stream view. The socket branch needs no wrapper: nothing
   in it consumes the SPI.
+- **Evidence**: the full-send A/B (`TransportEvaluationTest`, tag
+  `transport-eval`) measured the socket branch ≈2.21× (client) / ≈2.04×
+  (server) better in every run of every metric — a full send is ≥4 command
+  round trips plus a multi-line EHLO reply, so the service branch's
+  per-round-trip handoff cost (selector → ring → parked-reader wake) is
+  multiplied per exchange. Decision and per-run table:
+  [doc/plans/enforce_dpdf/WIP.md](../../../doc/plans/enforce_dpdf/WIP.md)
+  (D-28).
 
 ## Thread Safety
 

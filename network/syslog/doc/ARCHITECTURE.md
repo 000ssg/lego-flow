@@ -207,9 +207,9 @@ graph TD
   resource deltas ≈ 0 — past the keep-both threshold, so both branches
   stay: socket = high-rate alternative, service = the unified,
   bounded-on-both-ways default. Measured numbers: WIP.md Phase 3.5.
-- **TLS** — currently the socket branch's route (RFC 5425); the
-  service branch picks it up in 3.7 as a shared TLS DF on the byte
-  pipeline (WIP.md R-4).
+- **TLS** (RFC 5425) — both branches: the service branch's
+  `Builder.ssl(SSLContext)` swaps the pipeline for the shared
+  `SslPipelineByteTransport` TLS DF on the byte pipeline (R-4 closed).
 
 ## RFC 5424 Message Structure
 

@@ -9,7 +9,7 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 ## Key Classes
 
 - `TelnetGateway` — protocol ↔ terminal bridge: IAC stripping inbound, IAC escaping outbound, option handlers, sealed `GatewayEvent` hierarchy (shared core, both branches)
-- `TelnetClient` / `TelnetServer` — socket branch (reader thread / virtual thread per session)
+- `TelnetClient` / `TelnetServer` — socket branch (platform reader thread / platform thread per session)
 - `TelnetClientService` — DP/DF/service-branch client: `TcpDataChannel` → `PipelineByteTransport` → own `TelnetConnection` (bounded connect, default 5 s; bounded read, default 30 s)
 - `TelnetServerService` — DP/DF/service-branch server: `ServerDataChannel` registered with the manager, per-client `ClientState` = transport + per-client `TelnetGateway` over a fresh `TerminalFactory` terminal
 

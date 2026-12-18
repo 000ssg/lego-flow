@@ -182,3 +182,9 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count; per-suite counts in the D-41 contract-suite bullet; the Gradle-project path line; the module line-coverage-floor line); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `doc/ARCHITECTURE.md` — the version string is `SSH-2.0-legoflow_1.0`; the SFTP packet permits 27 record types; auth failure counting is a `ConcurrentHashMap` with atomic merge (not a ReentrantLock).
+- `AGENTS.md` — the window-adjust threshold is a quarter (25%) of the window; the package table gained the `transport.spi` and `service` rows.
+- `README.md` — the `lego-flow-gssapi` dependency + the `service/` package line added to the module tree.

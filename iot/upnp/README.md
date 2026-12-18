@@ -31,7 +31,7 @@ SSDP (UDP multicast discovery)
 - **AVTransport** — Play, Pause, Stop, Seek, SetAVTransportURI; full state machine (STOPPED, PLAYING, PAUSED_PLAYBACK, TRANSITIONING)
 - **RenderingControl** — GetVolume, SetVolume, GetMute, SetMute per channel (Master, LF, RF)
 - **DIDL-Lite XML** — parsing and generation of media metadata (title, artist, album, genre, resolution, protocolInfo)
-- **DLNA profiles** — media format profiles (DLNA.ORG_PN) and protocol info negotiation; 30+ profiles including MP3, FLAC, WAV, WMA, OGG, AAC, AVC HD, MPEG-TS, AVI, WMV
+- **DLNA profiles** — media format profiles (DLNA.ORG_PN) and protocol info negotiation; 24 profiles including MP3, FLAC, WAV, WMA, OGG, AAC, AVC HD, MPEG-TS, AVI, WMV
 - **Complex devices** — smart TV support with both MediaServer and MediaRenderer services in a single device; embedded device registration
 - **Device-side HTTP host** — the `MediaServerDevice`/`MediaRendererDevice` serve their own description, SCPD documents, content bytes, SOAP control endpoints (with UPnP fault mapping), and GENA event endpoints over a real HTTP host (`UpnpDeviceHttpServer`); with an injected `SsdpService` they advertise themselves over SSDP (rootdevice + device type + each service) and send BYE-BYE on stop — a device on this LAN is discoverable and fully controllable by any UPnP control point
 - **Streaming media proxy** — HTTP reverse proxy for DLNA content to browser; uses InputStream piping (no full-file buffering) with Range request forwarding (206 Partial Content) and DLNA transfer mode headers

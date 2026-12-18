@@ -155,3 +155,7 @@ delta justifies it; provide layered tests for both transport branches.
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — `LdapClient` has no extended-operation method (the javadoc overclaim was left in the code, noted in the sweep report); the filter bullet says all 10 filter types. `README.md` — dropped "extended" from the client feature line.

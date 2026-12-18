@@ -77,6 +77,7 @@ ssh/
     server/        -- SSH server API with virtual threads
     sftp/          -- SFTP v3 subsystem (client + server)
     scp/           -- SCP file transfer (client + server)
+    service/       -- Legacy service-branch client (SshService, SshChannelHandler)
 ```
 
 Demo applications (connect, terminal, port forwarding, SFTP, SCP, server) live in the top-level `demos` module (`ssg.legoflow.ssh.demo`), including `DemoSshAll`.
@@ -95,6 +96,7 @@ Demo applications (connect, terminal, port forwarding, SFTP, SCP, server) live i
 
 - `lego-flow-blocks` -- Core data processing framework
 - `lego-flow-service` -- Service framework for TCP transport
+- `lego-flow-gssapi` -- GSSAPI/Kerberos support for gssapi-with-mic
 - SLF4J -- Logging facade
 - JDK 25 standard crypto libraries (no third-party crypto)
 

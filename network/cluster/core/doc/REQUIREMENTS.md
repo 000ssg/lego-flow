@@ -61,3 +61,7 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the 116-tests line reworded to name the contract base; the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `README.md` / `AGENTS.md` / `doc/ARCHITECTURE.md` — `ClusterRole` is `SERVER`/`CLIENT`/`BOTH` (not PRIMARY/REPLICA); the manager quick start uses the real 4-arg `ClusterManager` ctor over `ClusterNode.builder()...build()` + `addListener` + `start()`; the hashing quick start uses `new ConsistentHashRing(160, new MurmurHash3())` (32-bit MurmurHash3, builder-based `ClusterNode`); `ClusterHealthChecker.simple(interval, timeout)` is the always-healthy default.

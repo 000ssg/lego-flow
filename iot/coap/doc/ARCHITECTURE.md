@@ -138,19 +138,18 @@ The `/.well-known/core` resource returns CoRE Link Format (RFC 6690):
 ## Reliability and Congestion Control
 
 ### Retransmission
-- CON messages retransmitted with exponential backoff
-- Initial timeout: ACK_TIMEOUT (2 seconds) * random factor (1.0-1.5)
-- Doubled on each retransmission up to MAX_RETRANSMIT (4) attempts
-- Total span: MAX_TRANSMIT_SPAN (~45 seconds)
+- CON messages retransmitted with exponential backoff (doubled on each attempt)
+- Initial timeout: the configured ACK_TIMEOUT (default 2 s), no random factor applied
+- Up to `maxRetransmit` (default 4) retransmissions
+- Total span: ackTimeout × (1 + 2 + 4 + 8 + 16) ≈ 62 s at defaults (no separate span cap)
 
 ### Deduplication
-- Received Message IDs cached for EXCHANGE_LIFETIME (247 seconds)
+- Received Message IDs cached for the deduplication window (`deduplicationWindow`, default 120 s)
 - Duplicate CON messages receive the same cached ACK
 - Prevents duplicate processing of retransmitted requests
 
 ### Congestion Control
-- NSTART (1): maximum concurrent outstanding interactions per endpoint
-- Limits the rate of new CON messages to any single endpoint
+- NSTART (RFC 7252 §4.8) is NOT implemented — the client's `pendingRequests` is an unbounded `ConcurrentHashMap` and there is no rate limit on new CON messages to a single endpoint
 
 ## Transport Branches (D-30)
 

@@ -209,3 +209,7 @@ A local `mvn -T 1C clean install` (full parallel load) failed `SmtpTransportStre
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — A/B pointer re-scope
+
+- `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer. `doc/ARCHITECTURE.md` — the A/B evidence bullet added (Transport Branches, D-28).

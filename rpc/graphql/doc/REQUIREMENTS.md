@@ -192,3 +192,8 @@ The D-49 fix moved the post-teardown connected-state poll 30 s → 90 s on the b
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the language package row gained `Selection` (sealed: `Field`, `FragmentSpread`, `InlineFragment`).
+- `README.md` — the package listing gained `Selection`; the Dependencies section lists all three lego deps (`lego-flow-blocks`, `lego-flow-service`, `lego-flow-http`).

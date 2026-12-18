@@ -131,12 +131,12 @@ For `UdpDataChannel`, `dispatchKey()` instead:
 1. Calls `receiveDatagram()` directly on the `UdpDataChannel` to get the datagram data and sender address (`DatagramPacketInfo`)
 2. Invokes `ChannelPipeline.fireDatagram(channel, packetInfo)` to dispatch the datagram to all `DatagramHandler` instances in the pipeline
 
-`ChannelPipeline.fireDatagram(DataChannel, DatagramPacketInfo)` iterates all handlers, invoking `onReceive()` on each `DatagramHandler` in the chain. This preserves the sender address metadata that would be lost if the datagram were read as raw bytes through the TCP-oriented `fireRead()` path.
+`ChannelPipeline.fireDatagram(DataChannel, DatagramPacketInfo)` iterates all handlers, invoking `onDatagram()` on each `DatagramHandler` in the chain (non-datagram handlers are skipped). This preserves the sender address metadata that would be lost if the datagram were read as raw bytes through the TCP-oriented `fireRead()` path.
 
 ### ByteBuffer Stream Contract (DP/DF Pipeline)
 The transport layer (`ProcessingThread` + `SelectableChannelManager`) and the codec layer have a clear contract for handling TCP byte streams:
 
-- **Transport does NOT accumulate**: `ProcessingThread.processReadable()` passes a single `read()` worth of data to the pipeline via `ChannelPipeline.fireRead`. It never buffers or coalesces reads across selector wake-ups.
+- **Transport hands chunks, carries only the handler's remainder**: `SelectableChannelManager.dispatchKey()` reads INLINE on the selector thread into the persistent per-channel buffer; any bytes the pipeline did not consume stay in that buffer and are flushed first on the next cycle (the backpressure gate). `ProcessingThread.processReadable()` (the ServiceGroup-only path) does the same with its per-instance buffer — it reads up to the full buffer and holds the unconsumed tail. Protocol-unit accumulation lives in the codec layer.
 - **Codecs DO accumulate**: Codecs in the pipeline (e.g. `Http2FrameCodec`, `RtspCodec`, `SipCodec`, `LdapCodec`) are stateful stream transformers. Each maintains an internal `ByteBuffer` accumulator, combines incoming chunks with previously buffered partial data, extracts complete protocol units, and saves the remainder.
 - **Partial data is normal**: A single `read()` may deliver a fragment of a message, exactly one message, or multiple messages. This is a normal TCP condition, not an error.
 
@@ -167,14 +167,11 @@ graph TD
     Dispatch --> Readable["key.isReadable()"]
     Dispatch --> Writable["key.isWritable()"]
     Dispatch --> Connectable["key.isConnectable()"]
-    Readable --> ReadPool["processingPool.submit<br/>(ProcessingThread::processReadable)"]
-    ReadPool --> ReadCh["channel.read(buffer)"]
-    ReadCh --> FireRead["ChannelPipeline.fireRead<br/>(channel, readOnlyBuffer)"]
+    Readable --> ReadCh["channel.read into the persistent per-channel buffer<br/>(inline on the selector thread)"]
+    ReadCh --> FireRead["ChannelPipeline.fireRead(channel, buffer)<br/>(unconsumed remainder stays — backpressure)"]
     FireRead --> Handlers1["handler1.onRead → handler2.onRead → ..."]
-    Writable --> WritePool["processingPool.submit<br/>(ProcessingThread::processWritable)"]
-    WritePool --> FireWrite["ChannelPipeline.fireWrite(channel)"]
-    Connectable --> ConnPool["connectionPool.submit<br/>(ProcessingThread::processConnectable)"]
-    ConnPool --> FireConn["ChannelPipeline.fireConnect(channel)"]
+    Writable --> FireWrite["ChannelPipeline.fireWrite(channel)<br/>(inline non-blocking drain)"]
+    Connectable --> FireConn["finish connect + ChannelPipeline.fireConnect(channel)<br/>(inline)"]
 ```
 
 ## Dual API Approach
@@ -240,12 +237,12 @@ All scopes use ConcurrentHashMap for thread-safe attribute storage. Each scope h
 | `service` | Service, AsyncService, ServiceState, ServiceContext |
 | `service.user` | ServiceUser, AccessControl |
 | `service.scope` | SiteScope, ApplicationScope, SessionScope, RequestScope |
-| `service.manager` | ServicesManager, AbstractServicesManager, SelectableChannelManager, AsyncServicesManager, ConnectionThread, ProcessingThread, ServiceGroup, ServiceGroupStatistics |
-| `service.channel` | DataChannel, ChannelHandler, ChannelPipeline |
-| `service.channel.udp` | UdpDataChannel, DatagramHandler, MulticastDataChannel, MulticastConfig, DatagramPacketInfo, UdpChannelManager |
+| `service.manager` | ServicesManager, AbstractServicesManager, SelectableChannelManager, UdpChannelManager, AsyncServicesManager, ConnectionThread, ProcessingThread, ServiceGroup, ServiceGroupStatistics |
+| `service.channel` | DataChannel, ChannelHandler, ChannelPipeline, UdpDataChannel, DatagramHandler, MulticastDataChannel, MulticastConfig, DatagramPacketInfo |
 | `service.filter` | ContextPropagationFilter |
 | `service.functional` | ServicePipeline, AsyncServicePipeline, ServiceBuilder, ServiceComposer |
-| `service.demo.*` | Procedural, functional, and combined demos |
+| `service.util` | BufferPool |
+| `service.passthrough` | Pass-through connection infrastructure (BufferUtils, WireCaptureInterceptor, …) |
 
 ## UDP Transport
 
@@ -253,40 +250,40 @@ The service module provides UDP-based communication alongside the existing TCP/N
 
 ### UdpDataChannel
 
-Implements `DataChannel` for UDP datagrams, wrapping a `java.nio.channels.DatagramChannel`. Provides `send(ByteBuffer, SocketAddress)` and `receive(ByteBuffer)` in addition to the standard `read`/`write` from `DataChannel`. Unlike TCP channels, each read/write operates on a complete datagram rather than a byte stream.
+Implements `DataChannel` for UDP datagrams, wrapping a `java.nio.channels.DatagramChannel`. Provides `sendTo(ByteBuffer, SocketAddress)` and `receiveDatagram()` (returns the `DatagramPacketInfo`) in addition to the standard `read`/`write` from `DataChannel` (unconnected `read` discards the sender address — use `receiveDatagram()` to keep it; `write` requires connected mode, use `sendTo()` for unconnected UDP). Unlike TCP channels, each datagram operation operates on a complete datagram rather than a byte stream.
 
 ### DatagramHandler
 
 Event callback interface for datagram I/O events, analogous to `ChannelHandler` for TCP:
-- `onReceive(channel, data, packetInfo)` — called when a datagram is received, with metadata about source address
-- `onSend(channel, packetInfo)` — called after a datagram is sent
+- `onDatagram(channel, packet)` — called when a datagram is received (the `DatagramPacketInfo` carries sender, payload, timestamp)
+- `onSendComplete(channel, target)` — called after a datagram has been sent to `target`
 - `onError(channel, cause)` — called on I/O errors
 
 ### MulticastDataChannel
 
 Extends `UdpDataChannel` with multicast group management:
-- `joinGroup(InetAddress group)` / `leaveGroup(InetAddress group)` — multicast membership
-- Configurable via `MulticastConfig` (group address, network interface, TTL)
+- `joinGroup(MulticastConfig)` / `leaveGroup(MulticastConfig)` — multicast membership (join requires a bound socket)
+- `MulticastConfig(networkInterface, group, ttl, loopback)` — the membership key
 - Supports multiple simultaneous group memberships
 
 ### MulticastConfig
 
-Configuration record for multicast settings:
+Configuration record for multicast settings `(networkInterface, group, ttl, loopback)`:
 - Group address (multicast IP)
 - Network interface selection
-- Time-to-live (TTL) for outgoing datagrams
-- Loopback disable option
+- Time-to-live (TTL) for outgoing datagrams (1-255)
+- Loopback option (whether multicast packets loop back to the sender)
 
 ### DatagramPacketInfo
 
-Metadata record carrying source and destination address/port for each datagram. Passed to `DatagramHandler.onReceive` to identify the sender without parsing the datagram payload.
+Metadata record `(sender, data, timestamp)` — the datagram's sender address, its payload buffer, and the receive timestamp (nanoseconds). Passed to `DatagramHandler.onDatagram` to identify the sender without parsing the datagram payload.
 
 ### UdpChannelManager
 
-Manages UDP channels with virtual-thread receive loops:
-- One virtual thread per registered `UdpDataChannel` running a receive loop
-- Dispatches received datagrams to registered `DatagramHandler` instances
-- Analogous to `SelectableChannelManager` for TCP, but uses blocking receive on virtual threads instead of NIO Selector (UDP does not benefit from selector-based multiplexing in the same way as TCP)
+Selector-driven UDP channel manager extending `SelectableChannelManager`:
+- On each OP_READ, drains the channel's queued datagrams on a dedicated `datagramPool` of virtual threads, invoking `onDatagram` on `DatagramHandler` instances (other handlers get `onRead` with the payload)
+- `registerUdpChannel(service, channel)` / `bindAndRegister(service, address)` are the registration entry points; the event loop starts via the inherited `startEventLoop()` + `startAll()`
+- `processUdpRead` preserves datagram order within one drain task (a re-queued task per packet would let deliveries interleave)
 
 ### ServiceGroup Multi-Selector I/O
 ```mermaid

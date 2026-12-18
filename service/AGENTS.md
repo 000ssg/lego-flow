@@ -37,7 +37,7 @@ Multi-selector I/O event loop. Distributes channels across N+1 selectors (1 conn
 
 The service module defines a clear contract between the transport layer and protocol codecs:
 
-- `ProcessingThread` passes a single `read()` worth of data to the pipeline. It does **not** accumulate bytes across reads.
+- The transport hands chunks to the pipeline and carries only the handler's unconsumed remainder: `SelectableChannelManager.dispatchKey()` reads INLINE on the selector thread into the persistent per-channel buffer and flushes the previous cycle's remainder first (the backpressure gate); `ProcessingThread.processReadable()` (the ServiceGroup-only path) does the same with its per-instance buffer.
 - Codecs in the pipeline (`Http2FrameCodec`, `RtspCodec`, `SipCodec`, `LdapCodec`, etc.) maintain internal `ByteBuffer` accumulators. They combine each incoming chunk with buffered partial data, extract complete protocol units, and save the remainder.
 - Partial data in a single read is normal, not an error.
 

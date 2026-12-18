@@ -31,7 +31,7 @@ MQTT Client / Broker (application layer)
 - **Retained messages** — last message per topic stored and delivered to new subscribers
 - **Last Will and Testament** — automatic message on ungraceful disconnect
 - **Broker** — topic tree routing, session persistence, subscription management, client registry
-- **Client** — auto-reconnect, keep-alive (PINGREQ/PINGRESP), inflight message tracking
+- **Client** — keep-alive (PINGREQ/PINGRESP), inflight message tracking
 - **Packet codec** — all 15 MQTT control packet types (CONNECT, CONNACK, PUBLISH, PUBACK, PUBREC, PUBREL, PUBCOMP, SUBSCRIBE, SUBACK, UNSUBSCRIBE, UNSUBACK, PINGREQ, PINGRESP, DISCONNECT, AUTH)
 - **Dual API** — sync + async (CompletableFuture), procedural + functional styles
 
@@ -40,22 +40,18 @@ MQTT Client / Broker (application layer)
 ### Start a broker
 
 ```java
-var broker = MqttBroker.builder()
-    .port(1883)
-    .maxConnections(1000)
-    .build();
+var broker = new MqttBroker(MqttBrokerConfig.defaults());
 broker.start();
 ```
 
 ### Connect a client and subscribe
 
 ```java
-var client = MqttClient.builder()
-    .host("localhost").port(1883)
-    .clientId("sensor-01")
-    .cleanSession(true)
-    .build();
-client.connect();
+// Service-layer TCP client: the service opens the socket, runs the MQTT
+// handshake, and exposes the connected core client
+var clientService = MqttClientService.builder("localhost", 1883).build();
+clientService.connect(ctx);
+var client = clientService.getClient();
 client.subscribe("home/temperature", QoS.AT_LEAST_ONCE, msg ->
     System.out.println("Temperature: " + msg.payloadAsString()));
 ```
@@ -69,14 +65,12 @@ client.publish("home/temperature", "22.5".getBytes(), QoS.AT_LEAST_ONCE, false);
 ### Retained message and last will
 
 ```java
-var client = MqttClient.builder()
-    .host("localhost").port(1883)
+// The will is part of the client config (sent in CONNECT)
+var config = MqttClientConfig.defaults()
     .clientId("thermostat")
-    .willTopic("home/thermostat/status")
-    .willPayload("offline".getBytes())
-    .willQos(QoS.AT_LEAST_ONCE)
-    .willRetain(true)
+    .will(new WillMessage("home/thermostat/status", "offline".getBytes(), QoS.AT_LEAST_ONCE, true))
     .build();
+var client = new MqttClient(config, transport); // transport: pipeline (service) or in-memory pair
 client.connect();
 client.publish("home/thermostat/status", "online".getBytes(), QoS.AT_LEAST_ONCE, true);
 ```

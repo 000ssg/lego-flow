@@ -12,7 +12,7 @@ A pluggable unit of HTTP functionality. Each feature implements request/response
 
 ### HttpFeatureCategory
 
-Enumeration of feature categories: CORE, TRANSFER, CONTENT, CACHING, CONNECTION, ENTITY, METADATA, SECURITY, WEBSOCKET, STATIC. Categories provide logical grouping and enable selective composition.
+Enumeration of feature categories: CORE, TRANSFER, CONTENT, CACHING, CONNECTION, ENTITY, METADATA, SECURITY, WEBSOCKET, STATIC, HTTP2, HTTP3, CLUSTER. Categories provide logical grouping and enable selective composition.
 
 ### HttpFeatureSet
 

@@ -333,3 +333,8 @@ CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETe
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count; the CI-run ID in the D-38/D-39 session-teardown-latch line, now a general whole-JVM-stall statement); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep + A/B pointer
+
+- `README.md` / `doc/ARCHITECTURE.md` — "22" → "23 PostgreSQL Type OIDs/names" (`PgType` has 23 constants incl. `char`); `char` added to the README type list.
+- `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer at doc/ARCHITECTURE.md, Transport Branches.

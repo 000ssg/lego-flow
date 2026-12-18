@@ -83,3 +83,7 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count, incl. the '130 tests (12 files)' line); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` — `MdnsResponder` is the initial RFC 6762 announcement pair (250 ms) + query responses + goodbye; probing is delegated to `MdnsConflictResolver` (probe + random 4-hex suffix); the browser quick start uses the real API (`addListener`, `start()`, `new DnsSdBrowser("_legoflow._tcp", "local", null)`, `services()`).
