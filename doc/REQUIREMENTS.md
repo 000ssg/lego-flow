@@ -7353,3 +7353,17 @@ The 2026-12-18 doc-vs-code sweep had left three code-side javadoc overclaims (do
 ### REFERENCES
 
 - messaging/mqtt, network/ldap — one entry each in the module's doc/REQUIREMENTS.md.
+
+## 2026-12-19: code+docs — deterministic branch-coverage lift of all 14 modules ≤ 82.2 % + Coverage Gate variance policy (D-55)
+
+### Summary
+CI 135790202944 failed the Coverage Gate on run-to-run measurement variance (`:lego-flow-service 80.8 % < floor 81 %` on byte-identical code where 135283030509 had passed at `81.2 %`) — the mechanism is structural: real-socket E2E tests with wall-clock deadlines cross the TIMEOUT branch instead of the SUCCESS branch under CI load, so the covered-line set shifts between runs. Owner directive: raise ACTUAL coverage for all 14 modules ≤ 82.2 % above 82 % (keeping the 80 % threshold), prefer deterministic pin tests that extend the existing test classes, and make the non-determinism mentioned and trackable. All 14 modules were lifted with deterministic tests only (new test files only where the branch had zero module coverage — the three service pin classes and the first legacy-`SshService` E2E class; **no SSH production code changed** — the frozen F1–F13 registry stays untouched, per the owner warning; the one production diff anywhere is the spnego `stripRealm` visibility seam): coap 80.70→87.29, service 80.75→83.15, spnego 80.95→84.13, ssh 81.42→83.29, http2 81.53→88.43, mysql 81.85→85.31, upnp 82.61→84.22 (the baseline lift absorbs the multicast E2E variance band), wamp 81.79→85.15, http3 81.89→89.32, stomp 85.11→86.63, graphql 82.08→85.51, mqtt 82.15→83.37, xmpp 82.09→85.11, terminals-base 82.19→95.03. Root AGENTS.md carries the new CI policy bullet D-55 (variance mechanism, pin-test convention, gate-flip diagnosis: add pin tests, never lower a floor, never widen a budget). The zero-headroom floors were re-verified against the post-lift measurements — the lifts themselves created +0.9…+15 % headroom over every affected floor, so NO floor values changed (follow-up: ratchet from the next CI measurement, the D-52 precedent); the watched thin-headroom modules outside the 14 (rtsp, acl, ldap, imap) are left as-is (lowering would violate the ratchet).
+
+### Verification
+- Per module: `./gradlew :lego-flow-<mod>:test --rerun :lego-flow-<mod>:jacocoTestReport -PenableCoverage=true` — all 14 modules green, 0 failures.
+- Floors: `build.gradle.kts` `coverageFloors` checked against the post-lift measurements — minimum headroom is service +2.15 %; no entry modified.
+
+### REFERENCES
+
+- doc/plans/coverage/WIP_COVERAGE.md — the effort ledger (worklist, execution log, floor verification).
+- iot/coap, service, auth/http-auth/spnego, network/ssh, web/http2, database/mysql, iot/upnp, messaging/wamp, web/http3, messaging/stomp, rpc/graphql, messaging/mqtt, messaging/xmpp, network/terminals/terminals-base — the "Deterministic branch-coverage lift" entry in each module's doc/REQUIREMENTS.md.

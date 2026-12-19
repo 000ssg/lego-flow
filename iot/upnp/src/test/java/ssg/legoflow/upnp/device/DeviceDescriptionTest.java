@@ -260,4 +260,129 @@ class DeviceDescriptionTest {
         assertThat(xml).contains("<friendlyName>Sub Device</friendlyName>");
         assertThat(xml).contains("<UDN>uuid:sub-1</UDN>");
     }
+
+    @Test
+    void shouldRejectXmlWithoutDeviceElement() {
+        assertThatThrownBy(() -> DeviceDescription.parseXml(
+                "<root><specVersion><major>1</major></specVersion></root>"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("No <device> element found");
+    }
+
+    @Test
+    void shouldRejectMalformedXml() {
+        assertThatThrownBy(() -> DeviceDescription.parseXml("<root><device>"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Failed to parse device description XML");
+    }
+
+    @Test
+    void shouldFallbackFriendlyNameToDeviceType() {
+        var xml = """
+                <?xml version="1.0"?>
+                <root xmlns="urn:schemas-upnp-org:device-1-0">
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+                <UDN>uuid:noname-1</UDN>
+                </device>
+                </root>
+                """;
+        var parsed = DeviceDescription.parseXml(xml);
+        assertThat(parsed.friendlyName())
+                .isEqualTo("urn:schemas-upnp-org:device:MediaRenderer:1");
+    }
+
+    @Test
+    void shouldSkipServiceWithMissingFields() {
+        var xml = """
+                <?xml version="1.0"?>
+                <root xmlns="urn:schemas-upnp-org:device-1-0">
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+                <friendlyName>S</friendlyName>
+                <UDN>uuid:s-1</UDN>
+                <serviceList>
+                <service>
+                <serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType>
+                <serviceId>urn:upnp-org:serviceId:ContentDirectory</serviceId>
+                <SCPDURL>/cds.xml</SCPDURL>
+                </service>
+                </serviceList>
+                </device>
+                </root>
+                """;
+        var parsed = DeviceDescription.parseXml(xml);
+        // controlURL/eventSubURL missing → service skipped, not a crash
+        assertThat(parsed.services()).isEmpty();
+    }
+
+    @Test
+    void shouldSkipMalformedIcon() {
+        var xml = """
+                <?xml version="1.0"?>
+                <root xmlns="urn:schemas-upnp-org:device-1-0">
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+                <friendlyName>S</friendlyName>
+                <UDN>uuid:icon-1</UDN>
+                <iconList>
+                <icon>
+                <mimetype>image/png</mimetype>
+                <width>oops</width>
+                <height>48</height>
+                <depth>24</depth>
+                <url>/icon.png</url>
+                </icon>
+                </iconList>
+                </device>
+                </root>
+                """;
+        var parsed = DeviceDescription.parseXml(xml);
+        assertThat(parsed.icons()).isEmpty();
+    }
+
+    @Test
+    void shouldParseEmbeddedDevicesAndSkipMalformedOnes() {
+        var xml = """
+                <?xml version="1.0"?>
+                <root xmlns="urn:schemas-upnp-org:device-1-0">
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+                <friendlyName>Parent</friendlyName>
+                <UDN>uuid:parent-1</UDN>
+                <deviceList>
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:ContentDirectory:1</deviceType>
+                <friendlyName>Child</friendlyName>
+                <UDN>uuid:child-1</UDN>
+                </device>
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:Broken:1</deviceType>
+                </device>
+                </deviceList>
+                </device>
+                </root>
+                """;
+        var parsed = DeviceDescription.parseXml(xml);
+        // the child without a UDN is skipped, the valid one kept
+        assertThat(parsed.embeddedDevices()).hasSize(1);
+        assertThat(parsed.embeddedDevices().getFirst().udn()).isEqualTo("uuid:child-1");
+    }
+
+    @Test
+    void shouldParseDescriptionWithoutDeviceNamespace() {
+        // no xmlns at all → namespace-aware lookup empty → tag-name fallback
+        var xml = """
+                <?xml version="1.0"?>
+                <root>
+                <device>
+                <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+                <friendlyName>Plain</friendlyName>
+                <UDN>uuid:plain-1</UDN>
+                </device>
+                </root>
+                """;
+        var parsed = DeviceDescription.parseXml(xml);
+        assertThat(parsed.friendlyName()).isEqualTo("Plain");
+    }
 }

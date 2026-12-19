@@ -1100,3 +1100,42 @@ The five consecutive fixes (SO_REUSEPORT best-effort + full environment gates �
 
 - `AGENTS.md` — the Key Interfaces `TransportState` bullet corrected: it is an ENUM of the AVTransport states (not a state-machine class).
 - `README.md` — "30+ profiles" → "24 profiles" (`DlnaMediaFormat` has 24 constants).
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.61% → 84.22%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom.
+upnp is the module with the widest variance band (81.7–82.6 local/CI) because
+its SSDP E2E classes (`SsdpServiceBranchE2ETest`, `ControlPointSsdpE2ETest`,
+`MediaServerDeviceSsdpE2ETest`) cover lines that only exist in good-multicast
+runs. Per the Flake-Fix Discipline the fix is to LIFT THE BASELINE with
+deterministic tests so the E2E variance no longer crosses the floor — the
+pure-logic lines below were never E2E-only, they were simply untested:
+
+- `device/DeviceDescriptionTest` +7 — parseXml error arms (no `<device>`
+  element, malformed XML), the friendlyName→deviceType fallback, the
+  missing-fields service skip, the malformed-icon skip, embedded-device
+  parse + malformed-embedded skip, and the no-namespace tag-name fallback.
+- `soap/SoapMessageTest` +9 — the namespace-fallback arms of parseRequest
+  (no-namespace action → "" service type; unused xmlns:* attribute; no
+  SOAP namespace → findSoapBody local-name fallback), the no-action /
+  malformed-XML rejections, parseResponse no-response-element rejection,
+  fault parsing with/without UPnP detail, and the standalone parseFault
+  entry (with fault / no fault / malformed).
+  Gotchas: `extractNamespaceFromAttributes` returns `""` (not null) when no
+  xmlns attribute matches; a parsed request's values are in `arguments()`
+  (a SoapMessage's `outputArguments()` is the response-side map).
+- `mediaserver/DidlLiteParserTest` +3 — the public `serializeItem` entry
+  (container + item with protocolInfo/size/duration), the res-attribute
+  skip arms (invalid protocolInfo/size/duration/resource URL), and the
+  no-namespace `getElementsByTagName("item")` fallback.
+- `dlna/DlnaHeadersTest` +1 — the DlnaFlags varargs toHexString (incl. the
+  empty-set arm), fromHexString round-trip + invalid-input rejections, the
+  bitMask accessor, and interactiveFlags.
+
+**Result**: 549 tests (was 529), 0 failures; line coverage 82.61% → 84.22%
+(3549/4214) on a single local run. The good-run baseline moved +1.6%, so a
+bad-multicast run (worst observed ≈ −1.5%) now lands ≈ 82.7% instead of
+81.7% — the E2E variance still exists but no longer approaches the floor.
+
+README Tests badge: 529 → 549.

@@ -30,3 +30,24 @@
 ## 2026-12-18: docs — volatile-content removal
 
 - `AGENTS.md` — the test-count lines removed; the count lives in the `README.md` Tests badge.
+
+## 2026-12-18: Deterministic branch-coverage lift — 80.95% → 84.13%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance; root AGENTS.md D-55): lift every module ≤ 82.2% above 82%
+with ≥ 0.5% headroom, by DETERMINISTIC tests only. The only in-scope uncovered
+lines were the pure realm-stripping contract of `NegotiateAuthScheme.stripRealm`
+(both arms) — the KDC-bound GSS exchange stays uncovered (no KDC in the test
+environment, module policy).
+
+- `NegotiateAuthScheme` (PRODUCTION, visibility only) — `stripRealm` made
+  package-private (was private) with a javadoc note naming its single production
+  caller (the success branch of `authenticate`); no behavior change.
+- `NegotiateAuthSchemeCoverageTest` +1 — `testStripRealmBothArms`: realm stripped
+  (`user@EXAMPLE.COM` → `user`), no `@` returned unchanged, and the
+  `atIndex > 0` guard arm (`@EXAMPLE.COM` unchanged).
+
+**Result**: 71 tests (was 70), 0 failures; line coverage 80.95% → 84.13%
+(53/63) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 70 → 71.

@@ -689,3 +689,38 @@ See doc/plans/opt_2/WIP.md (Phase 8, O2-16, B-1 Ssl rows).
 - `README.md` — Tests badge synced to 475; the `UdpChannelManager` bullet restated (selector-driven subclass of `SelectableChannelManager`, datagram dispatch on a virtual-thread pool — not per-channel receive loops); the UDP echo quick start rewritten to the real API (`bindAndRegister`, `DatagramHandler.onDatagram`, `startEventLoop()`/`startAll()`); the multicast quick start corrected (`MulticastConfig(networkInterface, group, ttl, loopback)`, `joinGroup(MulticastConfig)` on a bound channel); the API table corrected (`sendTo`/`receiveDatagram`, `DatagramPacketInfo` = sender/payload/timestamp).
 - `doc/ARCHITECTURE.md` — `fireDatagram` invokes `onDatagram()` (non-datagram handlers skipped); the ByteBuffer Stream Contract restated (inline `dispatchKey` read into the persistent per-channel buffer with the unconsumed remainder as the backpressure gate; `ProcessingThread` is the ServiceGroup-only path); the NIO data-flow mermaid redrawn as inline read/fireWrite on the selector thread; the package map corrected (no `service.channel.udp` — the UDP classes are in `service.channel`, `UdpChannelManager` in `service.manager`; `service.util` + `service.passthrough` added; the nonexistent `service.demo` line removed); the UDP Transport section corrected (`UdpDataChannel` `sendTo`/`receiveDatagram`, `DatagramHandler.onDatagram`/`onSendComplete`, `MulticastDataChannel` `joinGroup(MulticastConfig)`, `UdpChannelManager` selector-driven dispatch).
 - `AGENTS.md` — the ByteBuffer Stream Contract bullet restated to match (the old "does NOT accumulate" claim contradicted both `dispatchKey` and `ProcessingThread`'s own javadoc).
+
+## 2026-12-18: Deterministic branch-coverage lift — 80.75% → 83.15%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance — this module was the flip: `81.2 %` → `80.8 % < floor 81 %`
+on byte-identical code; root AGENTS.md D-55). The timing-flipping branches live
+in `SelectableChannelManager` (the module's largest hotspot, 142 missed lines;
+`registerServerChannel` was 16/0 in-module — only other modules' E2E ever drive
+it). Fixed with three NEW deterministic classes (12 tests) — the owner directive
+prefers extending existing test classes; a new class is justified where the
+branch has zero module coverage:
+
+- `SelectableChannelManagerServerChannelTest` (5) — the
+  `registerServerChannel`/accept/EOF/unregister lifecycle + `updateChannelOps`
+  + closed-channel register rollback.
+- `SelectableChannelManagerErrorBranchTest` (5) — connect-refusal DISCONNECT
+  arm, RST read-error arm (the handler consumes so the backpressure gate
+  allows the re-read that throws), writable-cycle backpressure retry, the
+  `ClosedSelectorException` loop-exit arm, the UDP unregister arm.
+- `SelectableChannelManagerTeardownTest` (2) — manager `close()` with
+  registered-but-ununregistered auxiliary + auxiliary-server channels (the
+  loops the existing auxiliary suite never executed).
+
+Gotchas pinned: `TcpDataChannel.isOpen()` requires `isConnected()`; non-blocking
+`connect()` returns false (pending) on this platform and a single
+`finishConnect()` may not complete it → connect in blocking mode, then
+`configureBlocking(false)`; `register()` on a CLOSED selector throws
+`ClosedSelectorException` (a RuntimeException, NOT caught by the
+`catch (IOException)` rollback — documented, not chased; the rollback arm is
+pinned via a closed SOCKET channel instead).
+
+**Result**: 487 tests (was 475), 0 failures; line coverage 80.75% → 83.15%
+(2285/2748) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 475 → 487.

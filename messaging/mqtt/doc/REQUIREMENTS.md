@@ -211,3 +211,30 @@ CI run 134509043768 (part a) failed 1/363: `MqttBrokerTest.testRetainedMessageCl
 - `package-info.java` — "client with automatic reconnect" reworded: connection loss fires `MqttCallback.onConnectionLost`, reconnection is caller-driven. The package declaration also corrected from `ssg.legoflow.mqtt` to `ssg.legoflow.messaging.mqtt` to match the source directory (javac was lenient; the declaration was wrong).
 - `MqttCallback.java` — the `onReconnected` javadoc no longer claims the client invokes it ("Called when the client has successfully reconnected" — it never does); the method is documented as reserved for callers managing reconnection externally.
 - Verification: `:lego-flow-mqtt:compileJava` + `compileTestJava` clean (javadoc-only change, no behavior change).
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.15% → 83.37%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — three new methods in the existing `MqttCodecTest`
+(the module's uncovered lines were pure codec/stream logic, not E2E timing).
+
+- `testUnsubAckRoundTrip` — the UNSUBACK encode/decode arms were untested:
+  MQTT 5.0 (one reason code per topic, V5_0 property branch) and MQTT 3.1.1
+  (packet id only).
+- `testAuthRoundTrip` — the AUTH encode/decode arms (MQTT 5.0-only packet).
+- `testDecodeAll_multiplePacketsAndPartialAccumulation` — the entire
+  stream-oriented path was untested: two complete packets in one read, the
+  < 2-byte remainder break arm, the `BufferUnderflowException` partial-packet
+  catch arm (≥ 2 bytes but incomplete), and the accumulator
+  save/recombine/`hasBufferedData` lifecycle.
+  Gotchas (all test-side): the `decodeAll` input buffers must be in FLIPPED
+  state (the codec reads `remaining()`, so a post-`put` buffer hands over zero
+  bytes); and sequential streaming halves must be copied by ABSOLUTE index
+  (`fresh.get(i)`) — reads through `duplicate()` do not advance the original,
+  which silently re-serialized byte 0 into the second half.
+
+**Result**: 366 tests (was 363), 0 failures; line coverage 82.15% → 83.37%
+(1840/2207) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 363 → 366.

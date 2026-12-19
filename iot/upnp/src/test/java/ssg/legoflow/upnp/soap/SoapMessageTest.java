@@ -323,4 +323,154 @@ class SoapMessageTest {
         assertThat(parsed.serviceType()).isEqualTo("urn:schemas-upnp-org:service:ContentDirectory:1");
         assertThat(parsed.arguments()).containsEntry("ObjectID", "0");
     }
+
+    @Test
+    void shouldParseRequestWithoutNamespace() {
+        // action element outside any namespace → the xmlns-attribute fallback
+        var xml = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <s:Body>
+                <Browse>
+                <ObjectID>0</ObjectID>
+                </Browse>
+                </s:Body>
+                </s:Envelope>
+                """;
+        var parsed = SoapMessage.parseRequest(xml);
+        assertThat(parsed.actionName()).isEqualTo("Browse");
+        // no namespace and no xmlns attribute → the fallback yields ""
+        assertThat(parsed.serviceType()).isEmpty();
+    }
+
+    @Test
+    void shouldParseRequestWithUnusedXmlnsAttribute() {
+        // an xmlns:* attribute that does not declare the element's namespace
+        var xml = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <s:Body>
+                <Browse xmlns:u2="urn:schemas-upnp-org:service:ContentDirectory:1">
+                <ObjectID>1</ObjectID>
+                </Browse>
+                </s:Body>
+                </s:Envelope>
+                """;
+        var parsed = SoapMessage.parseRequest(xml);
+        assertThat(parsed.serviceType())
+                .isEqualTo("urn:schemas-upnp-org:service:ContentDirectory:1");
+    }
+
+    @Test
+    void shouldParseRequestWithoutSoapNamespace() {
+        // no xmlns:s → findSoapBody's local-name fallback
+        var xml = """
+                <?xml version="1.0"?>
+                <Envelope><Body>
+                <Browse xmlns="urn:schemas-upnp-org:service:ContentDirectory:1">
+                <ObjectID>0</ObjectID>
+                </Browse>
+                </Body></Envelope>
+                """;
+        var parsed = SoapMessage.parseRequest(xml);
+        assertThat(parsed.actionName()).isEqualTo("Browse");
+        assertThat(parsed.serviceType())
+                .isEqualTo("urn:schemas-upnp-org:service:ContentDirectory:1");
+        assertThat(parsed.arguments()).containsEntry("ObjectID", "0");
+    }
+
+    @Test
+    void shouldRejectRequestWithoutActionElement() {
+        var xml = """
+                <?xml version="1.0"?>
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <s:Body></s:Body>
+                </s:Envelope>
+                """;
+        assertThatThrownBy(() -> SoapMessage.parseRequest(xml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("no action element");
+    }
+
+    @Test
+    void shouldRejectMalformedRequestXml() {
+        assertThatThrownBy(() -> SoapMessage.parseRequest("<s:Envelope><s:Body>"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Failed to parse SOAP request");
+    }
+
+    @Test
+    void shouldRejectResponseWithoutResponseElement() {
+        var xml = """
+                <?xml version="1.0"?>
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <s:Body></s:Body>
+                </s:Envelope>
+                """;
+        assertThatThrownBy(() -> SoapMessage.parseResponse(xml))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("no response element");
+    }
+
+    @Test
+    void shouldParseFaultWithUpnpError() {
+        var xml = """
+                <?xml version="1.0"?>
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <s:Body>
+                <s:Fault>
+                <faultcode>s:Client</faultcode>
+                <faultstring>UPnPError</faultstring>
+                <detail>
+                <UPnPError xmlns="urn:schemas-upnp-org:control">
+                <errorCode>702</errorCode>
+                <errorDescription>Invalid Args</errorDescription>
+                </UPnPError>
+                </detail>
+                </s:Fault>
+                </s:Body>
+                </s:Envelope>
+                """;
+        var response = SoapMessage.parseResponse(xml);
+        assertThat(response.success()).isFalse();
+        assertThat(response.fault().errorCode()).isEqualTo(702);
+        assertThat(response.fault().errorDescription()).isEqualTo("Invalid Args");
+    }
+
+    @Test
+    void shouldParseFaultWithoutUpnpDetail() {
+        var xml = """
+                <?xml version="1.0"?>
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <s:Body>
+                <s:Fault>
+                <faultcode>s:Client</faultcode>
+                <faultstring>plain</faultstring>
+                </s:Fault>
+                </s:Body>
+                </s:Envelope>
+                """;
+        var response = SoapMessage.parseResponse(xml);
+        assertThat(response.fault().errorCode()).isZero();
+        assertThat(response.fault().errorDescription()).isEqualTo("Unknown error");
+    }
+
+    @Test
+    void shouldParseStandaloneFaultXml() {
+        // the standalone parseFault entry: with and without a Fault element
+        var withFault = """
+                <s:Fault xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                <detail><UPnPError><errorCode>402</errorCode></UPnPError></detail>
+                </s:Fault>
+                """;
+        var parsed = SoapMessage.parseFault(withFault);
+        assertThat(parsed.fault().errorCode()).isEqualTo(402);
+
+        var noFault = "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"></s:Envelope>";
+        var noFaultResponse = SoapMessage.parseFault(noFault);
+        assertThat(noFaultResponse.fault().errorDescription()).isEqualTo("Unknown error");
+
+        var broken = SoapMessage.parseFault("<not-closed");
+        assertThat(broken.fault().errorDescription()).startsWith("Failed to parse fault");
+    }
 }

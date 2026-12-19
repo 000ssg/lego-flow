@@ -144,3 +144,36 @@ Total tests: 165
 - `AGENTS.md` — `TerminalConfig` field list corrected (tab stops are per-terminal `BitSet` state in `AbstractTerminal`, not config); `foreground()`/`background()` clamp to 0..15; the escape parser state list rewritten to the real enum (`GROUND`, `ESC`, `CSI`, `DCS`/`OSC`/`APC`/`PM`, `ST_ESCAPE`, `ESC_SEQUENCE`, `ESC_CHARSET`); the sentinel convention — sentinels resolve to 0 BEFORE `CSIParams` is constructed, so `get(index, default)` applies the default only for out-of-range indices.
 - `README.md` — the config line drops "tab stops"; the quick-start event sample rewritten to the real `TerminalEvent` records (`CursorEvent`, `LineEvent`, `ClearEvent`); the VT200/VT400/VT500 tree lines corrected.
 - `doc/ARCHITECTURE.md` — `prevAttr()` removed (not in the code); the Screen class diagram uses `getGrid()` + the five `(int count)` methods; the parser stateDiagram rewritten to the 10 real states with verified transitions; "CopyOnWriteArrayList" → `Collections.synchronizedList` (`AbstractTerminal`).
+
+## 2026-12-18: Deterministic branch-coverage lift — 82.19% → 95.03%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance; root AGENTS.md D-55): lift every module ≤ 82.2% above 82%
+with ≥ 0.5% headroom, by DETERMINISTIC tests only — new test methods added to
+three EXISTING classes (no new files; the owner directive prefers extending
+existing test classes). The hotspots were all zero-coverage pure-logic branches
+the per-class suites never drove:
+
+- `EscapeParserTest` +5 — DCS/APC/PM strings; ESC # hash + ESC ( / ESC )
+  charset; CSI leading-separator / intermediate-byte / ESC-in-CSI /
+  unknown-byte-in-CSI edges; string-state control-discard + ST-abandonment
+  with the deferred-termination semantics (an abandoned string stays buffered
+  until a later ST flushes it).
+- `AbstractTerminalTest` +9 — ESC D/M/E/H single-byte, ESC no-ops, SO/SI,
+  TBC modes 0/1/2/3 via the `tabStops()` seam, SS2/SS3, the
+  `output()`/`readOutput()`/`hasOutput()` buffer incl. `reset()`-clearing.
+- `DisplayModelTest` +6 — `eraseDisplay` modes 1+2, `cursorHome` ± origin mode,
+  `eraseLine` modes 0+1.
+
+Per-class after: EscapeParser 100 %, AbstractTerminal 94.9 %, DisplayModel
+96.9 %. Gotchas pinned: (1) an edit embedding a raw control byte writes a
+literal control character into the .java source — the new feeds were
+normalized to unicode-escape form; (2) a one-character feed typo (`ESC [ H`
+CUP instead of `ESC H` HTS) silently routes the byte through the CSI arm —
+confirmed with a standalone javac+java repro inside the target package before
+trusting the suite.
+
+**Result**: 194 tests (was 176), 0 failures; line coverage 82.19% → 95.03%
+(918/966) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 176 → 194.

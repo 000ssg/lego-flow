@@ -1,6 +1,8 @@
 package ssg.legoflow.coap.client;
 
 import ssg.legoflow.coap.protocol.CoapCode;
+import ssg.legoflow.coap.protocol.CoapOption;
+import ssg.legoflow.coap.protocol.CoapType;
 import ssg.legoflow.coap.protocol.ContentFormat;
 import ssg.legoflow.coap.resource.CoapExchange;
 import ssg.legoflow.coap.resource.CoapResource;
@@ -165,5 +167,42 @@ class CoapClientTest {
         var tempClient = new CoapClient("localhost", server.getPort());
         tempClient.close();
         // Should not throw or hang
+    }
+
+    @Test
+    void testPostPutDeleteAsync() throws Exception {
+        var post = client.postAsync("/sensors/temp",
+                "new data".getBytes(StandardCharsets.UTF_8), ContentFormat.TEXT_PLAIN.value())
+                .get(10, TimeUnit.SECONDS);
+        assertThat(post.isSuccess()).isTrue();
+
+        var put = client.putAsync("/sensors/temp",
+                "42".getBytes(StandardCharsets.UTF_8), ContentFormat.TEXT_PLAIN.value())
+                .get(10, TimeUnit.SECONDS);
+        assertThat(put.isSuccess()).isTrue();
+        assertThat(resourceValue.get()).isEqualTo("42");
+
+        var delete = client.deleteAsync("/sensors/temp").get(10, TimeUnit.SECONDS);
+        assertThat(delete.isSuccess()).isTrue();
+    }
+
+    @Test
+    void testResponseOptionAccessors() {
+        var options = java.util.List.of(
+                CoapOption.contentFormat(ContentFormat.APPLICATION_JSON.value()),
+                CoapOption.etag(new byte[]{7, 8}),
+                CoapOption.locationPath("sensors"),
+                CoapOption.locationPath("temp"));
+        var response = new CoapResponse(
+                CoapCode.CONTENT, "data".getBytes(StandardCharsets.UTF_8), options, CoapType.ACKNOWLEDGEMENT);
+
+        assertThat(response.getContentFormat()).isEqualTo(50);
+        assertThat(response.getETag()).containsExactly(7, 8);
+        assertThat(response.getLocationPath()).isEqualTo("/sensors/temp");
+
+        var bare = new CoapResponse(CoapCode.CHANGED, new byte[0], java.util.List.of(), CoapType.ACKNOWLEDGEMENT);
+        assertThat(bare.getContentFormat()).isEqualTo(-1);
+        assertThat(bare.getETag()).isNull();
+        assertThat(bare.getLocationPath()).isEmpty();
     }
 }

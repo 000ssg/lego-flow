@@ -197,3 +197,49 @@ The D-49 fix moved the post-teardown connected-state poll 30 s → 90 s on the b
 
 - `AGENTS.md` — the language package row gained `Selection` (sealed: `Field`, `FragmentSpread`, `InlineFragment`).
 - `README.md` — the package listing gained `Selection`; the Dependencies section lists all three lego deps (`lego-flow-blocks`, `lego-flow-service`, `lego-flow-http`).
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.08% → 85.51% (coverage-variance effort)
+
+Background: the CI Coverage Gate failed on run-to-run measurement variance
+(CI run 135790202944); owner directive — raise the ACTUAL coverage of every
+module below 82.2% above 82% with deterministic tests, no production-code
+changes. The graphql floor is 0.82 — zero headroom — so this module is the
+most exposed of the 14. Local baseline: 82.08% (2084/2539 lines).
+
+Changes (test-only — 14 new test methods across FOUR existing classes; the
+suite is now 334 tests, 0 failures):
+
+- `SchemaTypesTest` +3 — every `ScalarType` serialize/parseLiteral arm:
+  Int (Integer/Long/other Number/String±/non-Number→null), Float
+  (Double/Float/Integer/String±/non-Number), parseFloatLiteral's full
+  arm set (Double/Float/Integer/Long/BigDecimal/String±/other→null),
+  parseBooleanLiteral ±, the STRING/ID literal lambdas (String pass,
+  Number→String, other→null), and scalar equals/hashCode (by name).
+- `ExecutionEngineTest` +2 — `DataFetchingEnvironment` accessor suite
+  (all seven accessors + getArgument ± + the null-map → empty-map
+  constructor arms) and the `SubscriptionPublisher` lifecycle
+  (consumer subscribe/unsubscribe runnable, `Flow.Subscriber` subscribe,
+  subscriberCount, publish delivery, isClosed, close).
+- `GraphQLLanguageTest` +4 — `Field.toString()` all arms (alias +
+  multi-argument + sub-selection; plain leaf), `OperationDefinition
+  .toString()` named + anonymous, `GraphQLSyntaxException` line/column
+  accessors + the cause constructor, and `Value.ObjectValue.toJava()`/
+  `toString()` via a parsed input-object argument.
+- `GraphQLHttpHandlerTest` +5 — the handler's REAL request paths (the
+  existing tests were smoke-only and never executed a query):
+  POST application/json (success + the variables-object arm),
+  POST application/graphql body, GET with URL-encoded query + variables,
+  and the 500 error arm (a non-string `query` in the JSON body raises a
+  ClassCastException inside `handle()` — the catch converts it to a 500
+  `errors` response). `GraphQLHttpHandler` was 58% before (the success
+  path, the graphql content-type arm, and the GET variables arm were
+  all unexecuted); after the additions only the remaining partials are
+  uncovered.
+
+Verification: `./gradlew :lego-flow-graphql:test --rerun
+:lego-flow-graphql:jacocoTestReport -PenableCoverage=true` — 334 tests,
+0 failures; line coverage 2084 → 2171 of 2539 (**82.08% → 85.51%**,
++87 lines). All new tests are pure in-memory logic — no sockets, no
+wall-clock deadlines — so the covered-line set is identical on every
+run (the module's CI Δ ok→fail was 0, consistent with no timing surface
+in these paths).

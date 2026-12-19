@@ -86,4 +86,27 @@ class StompCodecTest {
         StompMessage decoded = StompCodec.decode(encoded);
         assertEquals('p', decoded.getBody()[0]);
     }
+
+    @Test
+    void testDecodeCrlfHeaders() {
+        byte[] data = "CONNECT\r\nhost: x\r\n\r\nbody".getBytes(StandardCharsets.UTF_8);
+        StompMessage decoded = StompCodec.decode(data);
+
+        assertEquals("CONNECT", decoded.getCommand());
+        assertEquals("x", decoded.getHeaders().get("host"));
+        // CRLF fallback arm: headerEnd points at the first CRLF of the CRLF-CRLF
+        // separator and the slice starts at headerEnd + 2 — the second CRLF is
+        // kept as a body prefix. Pre-existing behavior, pinned as-is.
+        assertEquals("\r\nbody", new String(decoded.getBody(), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void testDecodeCommandOnly() {
+        byte[] data = "PING".getBytes(StandardCharsets.UTF_8);
+        StompMessage decoded = StompCodec.decode(data);
+
+        assertEquals("PING", decoded.getCommand());
+        assertTrue(decoded.getHeaders().isEmpty());
+        assertTrue(decoded.getBody().length == 0);
+    }
 }

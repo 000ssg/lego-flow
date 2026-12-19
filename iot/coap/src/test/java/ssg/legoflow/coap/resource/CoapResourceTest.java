@@ -2,6 +2,7 @@ package ssg.legoflow.coap.resource;
 
 import ssg.legoflow.coap.protocol.CoapCode;
 import ssg.legoflow.coap.protocol.CoapMessage;
+import ssg.legoflow.coap.protocol.CoapOption;
 import ssg.legoflow.coap.protocol.CoapType;
 import ssg.legoflow.coap.protocol.ContentFormat;
 import org.junit.jupiter.api.Test;
@@ -120,5 +121,73 @@ class CoapResourceTest {
         assertThat(linkFormat).contains("</sensors/temp>");
         assertThat(linkFormat).contains("rt=\"temperature\"");
         assertThat(linkFormat).contains("obs");
+    }
+
+    @Test
+    void testDefaultPostPutDeleteReturnMethodNotAllowed() {
+        var resource = new CoapResource("test", "/test");
+        var request = CoapMessage.builder()
+                .type(CoapType.CONFIRMABLE)
+                .code(CoapCode.POST)
+                .messageId(1)
+                .build();
+
+        var postExchange = new CoapExchange(request, new InetSocketAddress(5683));
+        resource.handlePost(postExchange);
+        assertThat(postExchange.getResponse().code()).isEqualTo(CoapCode.METHOD_NOT_ALLOWED);
+
+        var putExchange = new CoapExchange(request, new InetSocketAddress(5683));
+        resource.handlePut(putExchange);
+        assertThat(putExchange.getResponse().code()).isEqualTo(CoapCode.METHOD_NOT_ALLOWED);
+
+        var deleteExchange = new CoapExchange(request, new InetSocketAddress(5683));
+        resource.handleDelete(deleteExchange);
+        assertThat(deleteExchange.getResponse().code()).isEqualTo(CoapCode.METHOD_NOT_ALLOWED);
+    }
+
+    @Test
+    void testChildrenMapAndToString() {
+        var parent = new CoapResource("sensors", "/sensors");
+        var child = new CoapResource("temp", "/sensors/temp");
+        parent.addChild(child);
+
+        assertThat(parent.children()).containsKey("temp");
+        assertThat(parent.toString()).contains("/sensors");
+    }
+
+    @Test
+    void testExchangeAccessorsAndRespondOverloads() {
+        var request = CoapMessage.builder()
+                .type(CoapType.CONFIRMABLE)
+                .code(CoapCode.GET)
+                .messageId(7)
+                .option(CoapOption.uriQuery("a=1"))
+                .option(CoapOption.uriQuery("b"))
+                .build();
+        var source = new InetSocketAddress(5684);
+        var exchange = new CoapExchange(request, source);
+
+        assertThat(exchange.getSource()).isEqualTo(source);
+        assertThat(exchange.getRequestOptions()).hasSize(2);
+        assertThat(exchange.getQueryParameters()).containsEntry("a", "1").containsEntry("b", "");
+
+        // respond(payload) → 2.05 Content
+        exchange.respond("payload".getBytes(StandardCharsets.UTF_8));
+        assertThat(exchange.getResponse().code()).isEqualTo(CoapCode.CONTENT);
+        assertThat(new String(exchange.getResponse().payload(), StandardCharsets.UTF_8)).isEqualTo("payload");
+
+        // respond(payload, contentFormat) → 2.05 Content + Content-Format option
+        var exchange2 = new CoapExchange(request, new InetSocketAddress(5685));
+        exchange2.respond("p".getBytes(StandardCharsets.UTF_8), ContentFormat.APPLICATION_JSON.value());
+        assertThat(exchange2.getResponse().code()).isEqualTo(CoapCode.CONTENT);
+        assertThat(exchange2.getResponse().getOption(CoapOption.CONTENT_FORMAT)).isNotNull();
+
+        // no Uri-Query options → empty parameter map
+        var plain = CoapMessage.builder()
+                .type(CoapType.CONFIRMABLE)
+                .code(CoapCode.GET)
+                .messageId(8)
+                .build();
+        assertThat(new CoapExchange(plain, new InetSocketAddress(5686)).getQueryParameters()).isEmpty();
     }
 }

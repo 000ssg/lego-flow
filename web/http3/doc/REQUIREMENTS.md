@@ -130,3 +130,73 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count, incl. the per-package breakdown); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: Deterministic branch-coverage lift — 81.89% → 89.32% (coverage-variance effort)
+
+Background: the CI Coverage Gate failed on run-to-run measurement variance
+(CI run 135790202944); owner directive — raise the ACTUAL coverage of every
+module below 82.2% above 82% with deterministic tests, no production-code
+changes. Local baseline: 81.89% (1764/2154 lines).
+
+Changes (test-only — 34 new test methods + 1 new test class + 1 new test
+helper; the suite is now 405 tests, 0 failures):
+
+- `Http3ErrorCodeTest` (new class, 4 methods; one is `@ParameterizedTest`
+  over all 20 `Http3ErrorCode` values) — the enum was at 0%: `fromCode`
+  round-trip, the fixed error-code values (0x100/0x110/0x200/0x202),
+  code distinctness, and the unknown-code IAE arm. Now 29/29 lines.
+- `quic/Http3TestSsl` (new test helper) — embedded self-signed EC P-256
+  key/cert (CN=lego-flow-test, same key material as the service module's
+  `TestSsl` fixture) + a permissive `X509ExtendedTrustManager` (JDK 25
+  `java.net.Socket` overloads, verified via javap) + a TLSv1.3 server
+  `SSLContext` (`KeyStore.setKeyEntry` — JDK 25 removed the
+  `setKey(String, Key, Certificate[])` overload). In-memory loopback only.
+- `QuicTlsEngineTest` +4 — the full two-engine TLS 1.3 handshake driven
+  in-memory (both engines COMPLETED, ALPN `h3`, protocol TLSv1.3, cipher
+  suite non-blank); `beginHandshake` after `close()` → `QuicTlsException` +
+  `HandshakeState.FAILED`; produce/consume after `close()` degrade to
+  no-throw no-ops with the state NOT advanced (`close()` is terminal but
+  not throwing — documented as observed contract).
+- `InMemoryHttp3TransportTest` +3 — the http3 transport pair
+  (`InMemoryHttp3Transport.createPair()`: four direction-specific deques);
+  the file previously exercised only the generic `InMemoryTransport`.
+  Now 11/11 lines.
+- `Http3FrameCodecTest` +4 — the `filter()` data-filter entry in both
+  ENCODE and DECODE modes, the decode accumulator across two chunks
+  (partial varint buffered, `hasBufferedData()` true→false), and the
+  truncated-payload IAE arm. Now 59/59 lines.
+- `QuicPacketCodecTest` +11 — `filter()` both modes, null-payload stream
+  frame round-trip, PADDING and CRYPTO frames, the 2/3/4-byte
+  packet-number arms (the 4-byte arm writes a 32-bit `int` — round-trip
+  values must fit in 32 bits), the varint-too-large IAE, and two
+  hand-crafted long-header decodes with a 4-byte and a 12-byte DCID
+  (first byte = 0x80 long | 0x40 fixed | type<<4 | pnLen-1; INITIAL = 0xC0).
+  Now 179/184 (the residual lines are the unreachable default arms).
+- `QuicLossDetectionTest` +2 — RTT smoothing with a second sample that
+  exceeds minRtt + ackDelay (the ACK-delay subtraction + 7/8 + 3/4 update;
+  sleeps are lower-bound stimuli, not synchronization), and the RFC 9002
+  §6.1.2 TIME-threshold loss detection (two ≥15 ms RTT samples arm it; an
+  aged packet within 3 of the largest acked is lost by the time threshold
+  while a fresh one is not — the packet threshold deliberately does not
+  reach it, and packets above the largest acked are ignored per the code
+  contract). Now 92/93 lines.
+- `QpackDecoderTest` +6 — Insert With Dynamic Name Reference + Duplicate,
+  the out-of-range Duplicate IAE, header blocks with post-base indexed /
+  dynamic-name-reference / literal-name field lines, the unknown field-line
+  skip, the plain (non-Huffman) literal string arm, and the Required
+  Insert Count fallback (encoded 300 ≥ 2×maxEntries 256 → the wrapping
+  decode throws → the decoder treats the encoded value directly).
+  Two drafted tests were dropped after verification against the code:
+  the "unknown instruction skip" (all five instruction prefixes cover every
+  byte — the else branch is dead code) and the "drain non-empty"
+  (`drainDecoderInstructions()`' buffer is never appended to — its
+  non-empty branch is unreachable via the public API). Note for the
+  maintainers: those two unreachable branches are candidates for deletion.
+  Now 120/124 lines.
+
+Verification: `./gradlew :lego-flow-http3:test --rerun
+:lego-flow-http3:jacocoTestReport -PenableCoverage=true` — 405 tests,
+0 failures; line coverage 1764 → 1924 of 2154 (**81.89% → 89.32%**,
++160 lines). All new tests are deterministic (no wall-clock deadlines, no
+latch waits; the two loss-detection sleeps are lower-bound stimuli whose
+margins are sized against the RTT estimates they produce).

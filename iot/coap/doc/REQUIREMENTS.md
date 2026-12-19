@@ -288,3 +288,34 @@ could park past the deadline.
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `doc/ARCHITECTURE.md` — Reliability section rewritten to the real code: initial timeout = the configured ACK_TIMEOUT (default 2 s) with NO random factor; up to `maxRetransmit` (default 4) retransmissions; total span ≈ 62 s at defaults (no separate span cap); the dedup window is `deduplicationWindow` (default 120 s); NSTART (RFC 7252 §4.8) is NOT implemented (unbounded `pendingRequests`, no rate limit).
+
+## 2026-12-18: Deterministic branch-coverage lift — 80.70% → 87.29%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance; root AGENTS.md D-55): lift every module ≤ 82.2% above 82%
+with ≥ 0.5% headroom, by DETERMINISTIC tests only — 11 new methods in four
+EXISTING classes (no new files; the uncovered lines were pure logic, not E2E timing).
+
+- `BlockTransferTest` +7 — the whole zero-coverage `BlockTransfer` utility:
+  `splitPayload` full/partial/empty, `getBlockPayload` middle/last/out-of-range,
+  `assembleBlocks` with Block2 + Block1 in shuffled order, empty-list IAE,
+  `hasBlock1`/`hasBlock2` + `getBlock1`/`getBlock2` both arms.
+- `CoapOptionTest` +2 — the 8 remaining factory methods
+  (`uriHost`/`uriPort`/`locationQuery`/`proxyUri`/`proxyScheme`/`ifMatch`/`size1`/`size2`)
+  + the equals/hashCode/toString contract.
+- `CoapClientTest` +2 — `CoapResponse` `getContentFormat`/`getETag`/
+  `getLocationPath` present + absent arms; the `postAsync`/`putAsync`/
+  `deleteAsync` wrappers the sync-only suite never called.
+- `CoapResourceTest` +3 — default `handlePost`/`handlePut`/`handleDelete`,
+  `children()` + `toString()`, `CoapExchange` `getSource`/`getRequestOptions`/
+  `getQueryParameters` ± query options + the two payload `respond` overloads.
+
+All pure logic — no sockets, no timing, covered-line set identical on every run.
+`CoapDiscovery` (79/0, real-socket one-shot multicast probe) deliberately left:
+not in the module's E2E path (`CoapServiceBranchE2E` uses the sink seam), so it
+carries no variance risk and the 87 % margin makes it unnecessary.
+
+**Result**: 242 tests (was 228), 0 failures; line coverage 80.70% → 87.29%
+(1325/1518) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 228 → 242.

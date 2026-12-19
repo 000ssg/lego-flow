@@ -190,3 +190,41 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-18: docs — badge sync
 
 - `README.md` — the missing Tests badge added (258).
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.0% → 86.63%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — six new methods across the two codec test classes
+(the module's uncovered lines were pure codec/stream logic, not E2E timing).
+
+- `core/StompCodecTest` +4 — `testDecodeRangeValidation` (the null-data and
+  invalid-range validation arms of `decode(byte[], offset, length, strictNull)`),
+  `testFindFrameEndArms` (every error arm of the public
+  `findFrameEnd(byte[], strictNull)`: frame-incomplete on empty data, the
+  EOL-only frame-end at index 2, the EOL-then-full-frame boundary, the
+  unknown-command rejection, the CRLF header arm, the escaped-colon −1 arm of
+  `findUnescapedColon`, no-newline/missing-header-terminator/unterminated-line
+  arms, invalid content-length, body-shorter-than-content-length, the
+  content-length boundary, and the strict missing-NULL vs non-strict
+  whole-buffer arms), `testDecodeStrictNullBodyArms` (strict
+  `Missing NULL terminator` vs non-strict whole-rest body; a bare EOL decodes
+  as HEARTBEAT even in strict mode), `testUnescapeHeaderValueArms` (`\c` → `:`,
+  `\\` → `\`, `\n`/`\r`, unknown escapes left as-is, plain/null pass-through).
+- `codec/StompCodecTest` +2 — `testDecodeCrlfHeaders` (the CRLF header-terminator
+  fallback arm of the legacy `StompCodec.decode`) and `testDecodeCommandOnly`
+  (the no-header-section branch: command = trimmed text, empty body).
+  Gotchas (all test-side): the CRLF fallback slices at `headerEnd + 2`, which
+  keeps the SECOND CRLF of the `\r\n\r\n` separator as a body prefix (pinned as
+  `"\r\nbody"`, production left as-is); and the STOMP 1.2 colon escape is `\c`
+  — `\:b` is an unknown escape and passes through unchanged.
+
+**Result**: 264 tests (was 258), 0 failures; line coverage 82.0% → 86.63%
+(1309/1511) on a single local run — deterministic, no variance surface.
+
+Also noted (production, untested by design): the legacy `codec/StompCodec`
+buffer-pool helpers `getBufferFromPool`/`returnBufferToPool` are DEAD CODE —
+`encode` inlines the pool logic and never calls them. Flagged as deletion
+candidates for a future cleanup commit (no behavior change expected).
+
+README Tests badge: 258 → 264.

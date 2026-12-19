@@ -1,6 +1,7 @@
 package ssg.legoflow.rpc.graphql.language;
 
 import org.junit.jupiter.api.Test;
+import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 
 class GraphQLLanguageTest {
@@ -98,5 +99,59 @@ class GraphQLLanguageTest {
         String sdl = "fragment F1 on User { name } fragment F2 on Post { title }";
         var doc = GraphQLParser.parse(sdl);
         assertThat(doc.fragmentMap()).hasSize(2);
+    }
+
+    @Test void testFieldToStringArms() {
+        // Alias + multiple arguments + sub-selection
+        var doc = GraphQLParser.parse("query { a: user(id: 1, active: true) { name } }");
+        var field = doc.operations().get(0).selectionSet().fields().get(0);
+        assertThat(field.alias()).isEqualTo("a");
+        assertThat(field.responseName()).isEqualTo("a");
+        var s = field.toString();
+        assertThat(s).startsWith("a: user(");
+        assertThat(s).contains("id:");
+        assertThat(s).contains(", ");
+        assertThat(s).endsWith(" { ... }");
+
+        // Plain leaf field (no alias, no arguments, no sub-selection)
+        var plain = GraphQLParser.parse("query { hello }").operations()
+                .get(0).selectionSet().fields().get(0);
+        assertThat(plain.responseName()).isEqualTo("hello");
+        assertThat(plain.toString()).isEqualTo("hello");
+    }
+
+    @Test void testOperationDefinitionToStringArms() {
+        var named = GraphQLParser.parse("query Foo { a }").operations().get(0);
+        assertThat(named.name()).isEqualTo("Foo");
+        assertThat(named.toString()).isEqualTo("query Foo { ... }");
+
+        var anon = GraphQLParser.parse("{ a }").operations().get(0);
+        assertThat(anon.name()).isNull();
+        assertThat(anon.toString()).isEqualTo("query { ... }");
+    }
+
+    @Test void testSyntaxExceptionAccessorsAndCause() {
+        var ex = catchThrowableOfType(() -> GraphQLParser.parse("{ @@ }"),
+                GraphQLSyntaxException.class);
+        assertThat(ex).isNotNull();
+        assertThat(ex.line()).isGreaterThanOrEqualTo(1);
+        assertThat(ex.column()).isGreaterThanOrEqualTo(0);
+        assertThat(ex.getMessage()).contains("at line");
+
+        var withCause = new GraphQLSyntaxException("wrapped", 3, 7,
+                new IllegalArgumentException("inner"));
+        assertThat(withCause.getCause()).isInstanceOf(IllegalArgumentException.class);
+        assertThat(withCause.line()).isEqualTo(3);
+        assertThat(withCause.column()).isEqualTo(7);
+    }
+
+    @Test void testObjectValueToJavaAndToString() {
+        var doc = GraphQLParser.parse("query { f(x: { a: 1, b: \"s\" }) }");
+        var field = doc.operations().get(0).selectionSet().fields().get(0);
+        var value = field.arguments().get("x");
+        assertThat(value).isInstanceOf(Value.ObjectValue.class);
+        var obj = (Value.ObjectValue) value;
+        assertThat(obj.toJava()).isEqualTo(Map.of("a", 1, "b", "s"));
+        assertThat(obj.toString()).contains("a");
     }
 }

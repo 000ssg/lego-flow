@@ -155,4 +155,57 @@ class QuicLossDetectionTest {
         // Only packets 3, 4 remain (5 was acked, 0-2 lost)
         assertThat(ld.trackedPacketCount(PacketNumberSpace.APPLICATION_DATA)).isEqualTo(2);
     }
+
+    @Test
+    void testRttSmoothingWithSecondSampleAndAckDelay() throws InterruptedException {
+        var ld = new QuicLossDetection();
+        var space = PacketNumberSpace.APPLICATION_DATA;
+
+        // First sample (≥5 ms) seeds smoothed_rtt; the second (≥50 ms)
+        // exceeds minRtt + ackDelay, exercising the ACK-delay subtraction
+        // and the 7/8 + 3/4 smoothing update. Sleeps are lower-bound
+        // stimuli, not synchronization points.
+        ld.onPacketSent(space, 0, true, 10);
+        Thread.sleep(5);
+        ld.onAckReceived(space, 0, Set.of(0L), 0);
+
+        ld.onPacketSent(space, 1, true, 10);
+        Thread.sleep(50);
+        ld.onAckReceived(space, 1, Set.of(1L), 4000);
+
+        assertThat(ld.minRtt()).isPositive();
+        assertThat(ld.smoothedRtt()).isPositive();
+        assertThat(ld.rttVariance()).isPositive();
+        assertThat(ld.latestRtt()).isPositive();
+    }
+
+    @Test
+    void testTimeThresholdLossDetection() throws InterruptedException {
+        var ld = new QuicLossDetection();
+        var space = PacketNumberSpace.APPLICATION_DATA;
+
+        // Two ≥15 ms RTT samples arm the time threshold (RFC 9002 §6.1.2)
+        // and shrink 9/8*max(smoothed, latest) from the 333 ms initial to
+        // tens of ms.
+        ld.onPacketSent(space, 0, true, 10);
+        Thread.sleep(15);
+        ld.onAckReceived(space, 0, Set.of(0L), 0);
+        ld.onPacketSent(space, 1, true, 10);
+        Thread.sleep(15);
+        ld.onAckReceived(space, 1, Set.of(1L), 0);
+
+        // Packet 2 ages past the threshold while packets 3/4 stay fresh;
+        // the final ACK (largest acked 4) runs the detection. Packet 2 is
+        // within 3 of the largest acked, so the TIME threshold — not the
+        // packet threshold — is the deciding arm.
+        ld.onPacketSent(space, 2, true, 10);
+        Thread.sleep(60);
+        ld.onPacketSent(space, 3, true, 10);
+        ld.onPacketSent(space, 4, true, 10);
+
+        var lost = ld.onAckReceived(space, 4, Set.of(4L), 0);
+
+        assertThat(lost).contains(2L);
+        assertThat(lost).doesNotContain(3L);
+    }
 }
