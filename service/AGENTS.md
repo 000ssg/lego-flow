@@ -55,7 +55,14 @@ Protocol cores plug into the service layer through `ByteTransport`:
   side batching by draining the whole ring per wake, 10 ms park slices so
   an interrupted reader exits with the flag preserved; `waitForData`/
   `wakeReader` are the production wait/wake sections the TLS + MQTT
-  subclasses drive).
+  subclasses drive). The ring starts at `BUFFER_SIZE` (64 KB — the SSH
+  worst-case burst) by default, or at a protocol-sized start through
+  `PipelineByteTransport(channel, initialRingCapacity)` (validated
+  `1..MAX_INBOUND`; the double-on-demand growth is unchanged — one-shot
+  connections with a small exchange start at 4 KB so a ~3000-connection
+  loop does not pre-allocate two 64 KB rings per connection; the dns
+  module uses this, `doc/REQUIREMENTS.md` of this module + network/dns
+  carry the OOM the sizing fixed).
   Outbound: `send()` enqueues a pooled copy + re-arms `OP_WRITE`; the
   drain happens in `onWrite` — fired **inline on the selector thread**
   (opt_2 P0-1; the legacy pool-hop shape remains `ProcessingThread.processWritable`).

@@ -41,8 +41,16 @@ import java.util.concurrent.locks.LockSupport;
 public class PipelineByteTransport implements ByteTransport {
 
     private static final Logger LOG = LoggerFactory.getLogger(PipelineByteTransport.class);
-    /** Initial inbound buffer; grows as bursts demand (see {@link #add}). */
-    private static final int BUFFER_SIZE = 65536;
+    /** Default initial inbound ring; grows as bursts demand (see
+     *  {@link #add}). Sized for the worst-case burst of the heaviest
+     *  consumer (the SSH 2×32 KB handoff). Protocols whose bursts are
+     *  smaller pay no penalty — pass a protocol-sized initial ring to
+     *  {@link #PipelineByteTransport(DataChannel, int)}: the ring grows
+     *  on demand either way, so the smaller start only saves the
+     *  pre-allocation multiplied by thousands of short-lived
+     *  connections (64 KB × ~3000 one-shot DNS connections on a 1 g CI
+     *  test worker — run 136373492986). */
+    public static final int BUFFER_SIZE = 65536;
     /** Growth cap: one SSH connection-layer window (2 MB) plus headroom.
      *  A burst past this means a stalled or abusive peer, not a workload. */
     private static final int MAX_INBOUND = 4 * 1024 * 1024;
@@ -56,7 +64,7 @@ public class PipelineByteTransport implements ByteTransport {
     // Inbound buffer (growable, contiguous): data is buffer[start, start+count).
     // One writer ({@link #onRead}/{@link #add}), one reader ({@link #fetch}).
     // Both run under the monitor, so the layout is plain.
-    private byte[] buffer = new byte[BUFFER_SIZE];
+    private byte[] buffer;
     private int start;
     private volatile int count;
     /** Latched at end-of-data (peer closed cleanly, or {@link #close()}).
@@ -104,7 +112,33 @@ public class PipelineByteTransport implements ByteTransport {
     private volatile boolean allOnWire = true;
 
     public PipelineByteTransport(DataChannel channel) {
+        this(channel, BUFFER_SIZE);
+    }
+
+    /**
+     * Creates a transport with a protocol-sized initial inbound ring.
+     *
+     * <p>The growth semantics of {@link #add} are unchanged: a burst past
+     * the initial ring doubles it (up to {@link #MAX_INBOUND}). The
+     * initial size only sets the PRE-ALLOCATION — right-size it to the
+     * protocol's actual burst when the transport is short-lived and
+     * numerous (one-shot connections), so the ×N-connections churn fits
+     * a capped CI test worker (the 64 KB default × ~3000 DNS one-shot
+     * connections OOMed the 1 g worker of run 136373492986; DNS carries
+     * a ~60 B query and a ≤1.5 KB response and starts at 4 KB).
+     *
+     * @param channel             the channel this transport serves
+     * @param initialRingCapacity initial inbound ring size in bytes,
+     *                            {@code 1}..{@link #MAX_INBOUND}
+     */
+    public PipelineByteTransport(DataChannel channel, int initialRingCapacity) {
+        if (initialRingCapacity < 1 || initialRingCapacity > MAX_INBOUND) {
+            throw new IllegalArgumentException(
+                    "initialRingCapacity must be 1.." + MAX_INBOUND + " bytes: "
+                            + initialRingCapacity);
+        }
         this.channel = channel;
+        this.buffer = new byte[initialRingCapacity];
     }
 
     /** Called by the pipeline when data arrives from the channel. */

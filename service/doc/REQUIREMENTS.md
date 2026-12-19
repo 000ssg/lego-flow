@@ -724,3 +724,56 @@ pinned via a closed SOCKET channel instead).
 (2285/2748) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 475 → 487.
+
+## 2026-12-19: SpscHandoff budgets ride the D-38/D-39 load scale + protocol-sized initial ring (CI run 136373492986)
+
+### Background
+CI run 136373492986 (the first coverage-enabled run of the branch — JaCoCo
+attached to every worker, D-53 1 g heap cap) failed `:lego-flow-service:test`:
+`PipelineByteTransportSpscHandoffTest.lockstepHandoff100kIterationsKeepsOrderAndNoLostWake`
+expected 102400000 L but was 102398976 L — exactly one 1024-byte chunk short.
+The class's budgets (5 s consumer wait, 10 s interrupt) presumed a load-free
+micro-suite, but the class runs in the part c `:lego-flow-service:test` worker
+under full-graph `--parallel` load with the documented 5–15 s virtual-thread
+dispatch regime (a 3 min whole-machine stall has been observed, run
+134701147783). Both handoff sides are virtual threads: the 5 s consumer budget
+expired while the producer vthread was mid-stall, and the test read the stall
+as a lost wake. A budget shorter than the regime its worker runs in is a
+load-dependent failure, not a hang detector (D-38/D-39). The handoff code was
+never at fault — the fix is the test's budgets, not the transport.
+
+### Changes
+- **`PipelineByteTransportSpscHandoffTest`** — budgets ride the scale: per-call
+  wait budgets 5 s → 30 s (`WAIT_BUDGET_S`), the lockstep pair 5 s/10 s → 90 s
+  on BOTH sides (`LOCKSTEP_WAIT_BUDGET_S` — the D-39 client-outlasts-server
+  shape: a whole-machine stall burns both budgets at once), the join backstop
+  60 s → 180 s (`JOIN_BUDGET_MS` — the 90/120 s upnp latch/backstop shape
+  applied to the 100k-iteration run). The wake/interrupt latency pins now
+  assert against the BUDGET (`< 25 s` — a lost wake burns the full 30 s and
+  reads as −1/timeout indistinguishably from a real wake) with regime
+  headroom, instead of a µs-scale local number.
+- **`PipelineByteTransport`** — new constructor
+  `PipelineByteTransport(DataChannel, int initialRingCapacity)` (validated
+  `1..MAX_INBOUND`, `IllegalArgumentException` outside): the inbound ring now
+  starts protocol-sized where the workload is small and grows on demand with
+  the unchanged double-on-demand semantics (the dns one-shot connection —
+  ~60 B query, ~1.5 KB response — starts at 4 KB; the network/dns entry of
+  this date carries the OOM that motivated it). The 64 KB default is unchanged
+  (the SSH worst-case burst) — `BUFFER_SIZE` is now public for that
+  documentation.
+- **`PipelineByteTransportRingBufferTest`** — +2 pins in the EXISTING class
+  (owner directive: no new classes where the branch has module coverage):
+  `testSmallInitialRingGrowsOnDemand` (1 KB start, 4 KB burst through the
+  grow path, byte-exact) and `testInitialRingCapacityValidation` (the IAE
+  arms — 0, −1, past the 4 MB cap — plus the valid 1 B / 4 KB constructions).
+
+### Verification
+- `:lego-flow-service:test` clean local run — 489 tests (was 487), 0 failures;
+  line coverage 83.18 % (2289/2752; floor 0.81).
+- `:lego-flow-service:test` under the CI regime (`CI` env + 1 g heap cap +
+  JaCoCo) — green; the one-shot race suite re-run under concurrent 4-suite
+  load, green.
+- Mutation check: removing the capacity guard fails
+  `testInitialRingCapacityValidation` (restored).
+
+README Tests badge: 487 → 489.

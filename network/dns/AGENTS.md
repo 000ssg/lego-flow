@@ -86,6 +86,17 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   client retries the one-shot exchange up to 3 attempts — a DNS query is a
   pure read, and an exchange that failed before a full response consumed
   nothing the server could double-answer.
+- **One-shot per-connection state is budgeted**: the per-connection ring
+  starts at 4 KB on BOTH sides (`DnsServerServiceHandler.TCP_RING_INITIAL`,
+  `DnsClientService.TCP_FALLBACK_RING_INITIAL` — a ~60 B query, the ring
+  grows on demand for a large response), and the server handler closes the
+  accepted socket deterministically in `onDisconnect`/`onError` — the
+  manager's EOF path cancels the selection key but never closes the
+  accepted channel, and relying on the GC cleaner for socket release let
+  ~3000 accepted connections' worth of per-connection state (two 64 KB
+  rings + buffers each) live for the whole run and OOM the 1 g CI worker
+  under the stall regime; the one-shot server owns that socket's lifecycle
+  (`doc/REQUIREMENTS.md`, 2026-12-19).
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`

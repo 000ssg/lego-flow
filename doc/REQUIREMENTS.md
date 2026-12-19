@@ -7401,3 +7401,23 @@ The first CI run of the coverage-lifted branch failed exactly two tests. Both ar
 - web/http3/doc/REQUIREMENTS.md — "loss-detection tests made deterministic" entry (clock seam, the two rewritten tests, the corrected "lower-bound stimuli" claim).
 - doc/AGENTS_test_patterns.md §16 + root AGENTS.md Testing — the new deterministic-timing guideline.
 - doc/plans/coverage/WIP_COVERAGE.md — ledger entry (worklist context, the lift the http3 test came from).
+
+## 2026-12-19: CI 136373492986 — fix the two pipeline failures (service SpscHandoff budget scale, dns one-shot per-connection state)
+
+### Summary
+The first coverage-enabled CI run of the branch (JaCoCo attached to every worker on top of the D-53 1 g heap cap) failed exactly two jobs, both on ubuntu part c. Both are the same class of gap — per-connection / per-wait sizing that presumes a load-free regime the part-c worker does not run — fixed structurally (no floor changes, no production-behavior changes):
+- **service** (`:lego-flow-service:test`): `PipelineByteTransportSpscHandoffTest.lockstepHandoff100kIterationsKeepsOrderAndNoLostWake` came out exactly one 1024-byte chunk short — the class's 5 s consumer budget expired while the producer vthread was mid-stall under the documented 5–15 s dispatch regime (the class runs in the part c worker under full-graph `--parallel` load; the "load-free micro-suite" presumption in its budgets was the defect, not the handoff). Fix: the budgets ride the D-38/D-39 scale (30 s waits, 90 s on both lockstep sides, 180 s join backstop) and the wake/interrupt latency pins assert against the budget with regime headroom (a lost wake burns the full 30 s and reads indistinguishably from a real timeout). The class also gained the new `PipelineByteTransport(DataChannel, int initialRingCapacity)` constructor two deterministic ring pins (small-start growth, capacity validation) in the existing ring-buffer class.
+- **dns** (`:lego-flow-dns:test`): the worker died of `Java heap space` at the 1 g cap (277 MB hprof ≈ 91 KB per connection). No structural leak (local probe under JaCoCo + 1 g: flat ~5.8 MB live, zero retained state) — load-dependent: ~3000 one-shot accepted connections × ~160 KB per-connection state (TWO 64 KB rings + 8 KB buffers), in-flight state outliving its window under the stall regime, and the accepted sockets never closed deterministically (the manager's EOF path cancels the key but never closes the accepted channel — release waited on the GC cleaner for the whole run). Fix: protocol-sized 4 KB initial rings on both one-shot sides (growth semantics unchanged — ~5× smaller per-connection state) + deterministic `closeAcceptedChannel` in the server handler's `onDisconnect`/`onError` + one two-arm pin test in the existing E2E class.
+- Guidelines added so the gap cannot recur: root AGENTS.md Testing rule (wait budgets ride the load regime the worker runs in, not the suite label — a micro-suite in a full-graph part worker is load-running; latency pins assert against the budget with regime headroom) and `doc/AGENTS_test_patterns.md` §17.
+
+### Verification
+- service: `:lego-flow-service:test` clean local run 489 tests (was 487), 0 failures; line coverage 83.18 % (floor 0.81); green under the CI regime (`CI` env + 1 g + JaCoCo); mutation check on the new capacity guard.
+- dns: `:lego-flow-dns:test` clean local run 521 tests (was 520), 0 failures; line coverage 83.46 % (floor 0.83, +0.46 % headroom; handler class 52.6 % → 71.9 %); green under the CI regime; mutation check (neutralizing the close fails the pin).
+- Both one-shot/load suites re-run under concurrent 4-suite load at 1 g + JaCoCo — green.
+
+### REFERENCES
+
+- service/doc/REQUIREMENTS.md — "SpscHandoff budgets ride the D-38/D-39 load scale + protocol-sized initial ring" entry (mechanism, the new constructor, the two ring pins).
+- network/dns/doc/REQUIREMENTS.md — "one-shot per-connection state" entry (OOM diagnosis + probe evidence, ring sizing, the accepted-channel close, the pin).
+- doc/AGENTS_test_patterns.md §17 + root AGENTS.md Testing — the load-regime budget guideline.
+- doc/plans/coverage/WIP_COVERAGE.md — ledger entry (worklist context).

@@ -23,14 +23,39 @@ import static org.assertj.core.api.Assertions.*;
  * <p>The one-writer (selector thread via {@code onRead}) / one-reader
  * (protocol thread via {@code receiveWithTimeout}) discipline is the
  * transport's contract; these tests pin that the new signaling never
- * loses a wake, reorders bytes, or stalls a parked reader. The per-call
- * receive budgets are fast-fail hang detectors for a load-free
- * µs-scale handoff — the D-38 30 s load-tolerance scale does not apply
- * to this micro-suite (no full-graph parallel load behind it).
+ * loses a wake, reorders bytes, or stalls a parked reader.
+ *
+ * <p><b>Budgets ride the D-38/D-39 scale, not a "load-free micro-suite"
+ * presumption.</b> This class runs in the {@code :lego-flow-service:test}
+ * worker inside part c — under full-graph parallel load with the
+ * documented 5–15 s virtual-thread dispatch regime (a 3 min whole-
+ * machine stall has been observed, run 134701147783). Both handoff
+ * sides are virtual threads, so a per-call wait budget shorter than
+ * the regime is a load-dependent failure, not a hang detector: run
+ * 136373492986's 5 s consumer budget expired while the producer
+ * vthread was mid-stall (exactly one 1024-byte chunk short), and the
+ * test read that as a lost wake. The budgets below therefore outlast
+ * the regime (30 s scale; 90 s where a side must outlast the peer's
+ * own 30 s+ budget, the D-39 client-outlasts-server shape), and the
+ * wake-latency pins assert against the BUDGET (a lost wake burns the
+ * full budget) with regime headroom, not against a µs-scale local
+ * number.
  */
 class PipelineByteTransportSpscHandoffTest {
 
-    private static final long JOIN_BUDGET_MS = 60_000;
+    /** D-38 30 s load-tolerance scale: the receive/wake wait budgets
+     *  (a vthread dispatch stall up to the documented 15 s regime must
+     *  not read as a lost wake or a hang). */
+    private static final long WAIT_BUDGET_S = 30;
+    /** D-39 scale: outlasts the PEER's 30 s budget plus the dispatch
+     *  regime (the lockstep consumer waits on the producer's window
+     *  wait and vice versa — a whole-machine stall burns both budgets
+     *  at once, so both sides ride 90 s). */
+    private static final long LOCKSTEP_WAIT_BUDGET_S = 90;
+    /** Class backstop: outlasts a single 90 s stall regime plus the
+     *  run's remaining work (the 90 s / 120 s upnp latch/backstop
+     *  shape, applied to the 100k-iteration run). */
+    private static final long JOIN_BUDGET_MS = 180_000;
 
     /** Write-accepting, read-empty channel: the null selection key makes
      *  {@code registerOps} a no-op (the same rig {@code PipelineTransportTest} runs on). */
@@ -98,8 +123,10 @@ class PipelineByteTransportSpscHandoffTest {
                 for (int i = 0; i < CHUNKS; i++) {
                     // Lockstep: the producer may lead by at most one
                     // chunk, so the consumer is PARKED on most rounds —
-                    // every round is a real park/unpark handoff.
-                    if (!window.tryAcquire(1, 30, TimeUnit.SECONDS)) {
+                    // every round is a real park/unpark handoff. The
+                    // window wait must outlast a whole-machine stall
+                    // (90 s — the consumer's own wait budget, D-39).
+                    if (!window.tryAcquire(1, LOCKSTEP_WAIT_BUDGET_S, TimeUnit.SECONDS)) {
                         throw new AssertionError("window budget exhausted at chunk " + i);
                     }
                     src.clear();
@@ -119,7 +146,11 @@ class PipelineByteTransportSpscHandoffTest {
             try {
                 while (true) {
                     dst.clear();
-                    int n = transport.receiveWithTimeout(dst, 5, TimeUnit.SECONDS);
+                    // 90 s (D-39): must outlast the producer's 90 s
+                    // window wait + the dispatch regime — a 5 s budget
+                    // read a mid-stall producer as EOF (run
+                    // 136373492986: one chunk short).
+                    int n = transport.receiveWithTimeout(dst, LOCKSTEP_WAIT_BUDGET_S, TimeUnit.SECONDS);
                     if (n < 0) break; // EOF after close — all bytes delivered
                     pattern.check(dst);
                     consumed.addAndGet(n);
@@ -171,7 +202,7 @@ class PipelineByteTransportSpscHandoffTest {
             try {
                 while (true) {
                     dst.clear();
-                    int n = transport.receiveWithTimeout(dst, 5, TimeUnit.SECONDS);
+                    int n = transport.receiveWithTimeout(dst, WAIT_BUDGET_S, TimeUnit.SECONDS);
                     if (n < 0) break;
                     pattern.check(dst);
                 }
@@ -207,7 +238,10 @@ class PipelineByteTransportSpscHandoffTest {
             try {
                 while (got < (long) CHUNKS * CHUNK) {
                     dst.clear();
-                    int n = transport.receiveWithTimeout(dst, 5, TimeUnit.SECONDS);
+                    // The consumer parks between the test thread's 10 ms-
+                    // spaced fires — a starved fire (15 s regime) must not
+                    // read as EOF (30 s scale).
+                    int n = transport.receiveWithTimeout(dst, WAIT_BUDGET_S, TimeUnit.SECONDS);
                     if (n < 0) throw new AssertionError("EOF before full stream");
                     pattern.check(dst);
                     got += n;
@@ -253,12 +287,12 @@ class PipelineByteTransportSpscHandoffTest {
             ByteBuffer dst = ByteBuffer.allocate(1024);
             started.countDown();
             try {
-                result.set(transport.receiveWithTimeout(dst, 5, TimeUnit.SECONDS));
+                result.set(transport.receiveWithTimeout(dst, WAIT_BUDGET_S, TimeUnit.SECONDS));
             } catch (Throwable t) {
                 consumerError.set(t);
             }
         });
-        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(started.await(WAIT_BUDGET_S, TimeUnit.SECONDS)).isTrue();
         Thread.sleep(200); // race setup: let the reader park on the empty ring
         long t0 = System.nanoTime();
         wake.accept(transport);
@@ -267,8 +301,12 @@ class PipelineByteTransportSpscHandoffTest {
         assertThat(consumer.isAlive()).as("consumer finished").isFalse();
         assertThat(consumerError.get()).as("consumer").isNull();
         assertThat(result.get()).as("receive result after wake").isEqualTo(-1);
-        assertThat(wakeMs).as("wake must not wait out the 5 s budget")
-                .isLessThan(2000);
+        // The wake must arrive, but its LATENCY legitimately stretches to
+        // the 15 s vthread dispatch regime under full-graph load — assert
+        // against the BUDGET (a lost wake burns the full 30 s and reads as
+        // -1 indistinguishably from a timeout), with regime headroom.
+        assertThat(wakeMs).as("wake must not wait out the 30 s budget")
+                .isLessThan(25_000);
     }
 
     @Test
@@ -285,10 +323,10 @@ class PipelineByteTransportSpscHandoffTest {
         var consumer = Thread.ofVirtual().name("spsc-buffered-eof").start(() -> {
             ByteBuffer dst = ByteBuffer.allocate(1024);
             try {
-                results[0] = transport.receiveWithTimeout(dst, 5, TimeUnit.SECONDS);
+                results[0] = transport.receiveWithTimeout(dst, WAIT_BUDGET_S, TimeUnit.SECONDS);
                 pattern.check(dst);
                 dst.clear(); // a full buffer returns 0 without touching the ring
-                results[1] = transport.receiveWithTimeout(dst, 5, TimeUnit.SECONDS);
+                results[1] = transport.receiveWithTimeout(dst, WAIT_BUDGET_S, TimeUnit.SECONDS);
             } catch (Throwable t) {
                 consumerError.set(t);
             }
@@ -315,13 +353,13 @@ class PipelineByteTransportSpscHandoffTest {
             ByteBuffer dst = ByteBuffer.allocate(1024);
             started.countDown();
             try {
-                transport.receiveWithTimeout(dst, 10, TimeUnit.SECONDS);
+                transport.receiveWithTimeout(dst, WAIT_BUDGET_S, TimeUnit.SECONDS);
                 interruptedAfter.set(Thread.currentThread().isInterrupted());
             } catch (Throwable t) {
                 consumerError.set(t);
             }
         });
-        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(started.await(WAIT_BUDGET_S, TimeUnit.SECONDS)).isTrue();
         Thread.sleep(200); // let the reader park
         long t0 = System.nanoTime();
         consumer.interrupt();
@@ -329,8 +367,13 @@ class PipelineByteTransportSpscHandoffTest {
         long exitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
         assertThat(consumer.isAlive()).as("consumer finished").isFalse();
         assertThat(consumerError.get()).as("consumer").isNull();
-        assertThat(exitMs).as("interrupted wait exits fast, not at the 10 s budget")
-                .isLessThan(2000);
+        // The interrupt must reach the reader within one park slice —
+        // but the slice itself stretches to the 15 s dispatch regime
+        // under full-graph load (parkNanos is a floor, not a ceiling).
+        // Assert against the BUDGET: a lost interrupt burns the full
+        // 30 s and reads indistinguishably from a clean timeout.
+        assertThat(exitMs).as("interrupted wait exits before the 30 s budget")
+                .isLessThan(25_000);
         assertThat(interruptedAfter.get()).as("interrupt flag preserved").isTrue();
     }
 }

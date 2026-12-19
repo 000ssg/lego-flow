@@ -290,3 +290,66 @@ CI run 134701147783 failed part c 1/518 (dns): `DnsOneShotTcpConnectRaceTest.one
 
 - `README.md` — Tests badge synced to 520; the package tree's `dnssec/` corrected to `rdata/dnssec/`.
 - `doc/ARCHITECTURE.md` — the server bind retry is "up to 5 times" (the `DnsServer.bindBackoff` 5-attempt ladder), not 3.
+
+## 2026-12-19: one-shot per-connection state — protocol-sized rings + deterministic accepted-channel close (CI run 136373492986 worker OOM)
+
+### Background
+CI run 136373492986 (the first coverage-enabled run of the branch — JaCoCo on
+every worker, D-53 1 g heap cap) killed the `:lego-flow-dns:test` worker with
+`Java heap space` (277 MB hprof artifact). The one-shot TC→TCP race loop
+creates ~3000 accepted connections per run, and the per-connection state was
+~160 KB+ — TWO 64 KB `PipelineByteTransport` inbound rings (client + server)
+plus the 8 KB manager read buffers plus the channel object graph. There is NO
+structural leak: a local leak probe (3200 exchanges, weak references, live-
+heap sampling, manager-map reflection — under JaCoCo + the 1 g cap) showed a
+flat ~5.8 MB live set, zero retained transports (`transportByChannel` always
+0), and zero open accepted channels. The OOM is load-dependent: under the
+documented 5–15 s vthread dispatch regime (a 3 min whole-machine stall has
+been observed, run 134701147783) the in-flight/late connection state outlives
+its exchange window on a 1 g + JaCoCo worker, and the accepted sockets were
+never closed deterministically — the manager's EOF path cancels the selection
+key and fires `fireDisconnect` but never closes the accepted channel, so the
+sockets stayed open until the GC cleaner ran, parking fds, kernel buffers, and
+the channel object graph for the whole run. 277 MB live ≈ 91 KB per
+connection, the shape above.
+
+### Changes
+- **`DnsServerServiceHandler`** — the per-connection ring now starts at
+  4 KB (`TCP_RING_INITIAL`): the one-shot exchange reads a ~60 B query and the
+  ring grows on demand for a large response, so the 64 KB × ~3000-connection
+  pre-allocation that OOMed the worker is gone (~5× smaller per-connection
+  state; the growth semantics are unchanged).
+- **`DnsServerServiceHandler`** — `onDisconnect`/`onError` now close the
+  accepted socket deterministically (`closeAcceptedChannel`: idempotent — the
+  manager's IOException path may have closed it already — and a failing close
+  is contained at debug level, the map untouched). The one-shot server owns
+  the accepted socket's lifecycle: it must not depend on the GC cleaner for
+  socket release (the 277 MB live-heap shape).
+- **`DnsClientService`** — the TC→TCP fallback ring starts at 4 KB
+  (`TCP_FALLBACK_RING_INITIAL`), the same protocol sizing on the client side.
+- **`DnsServerServiceEndToEndTest`** — +1 pin in the EXISTING class (owner
+  directive: no new class, the branch has module coverage):
+  `onDisconnectClosesAcceptedChannelAndContainsCloseFailure` — a healthy
+  accepted socket is closed by `onDisconnect` (asserted on the real socket's
+  `isOpen()`), and a close that throws is contained with the per-connection
+  transport map intact for the next connection. The JDK 25 `SocketChannel`
+  test double injects the failure through `implCloseSelectableChannel()` —
+  `close()` is final in the SPI base and delegates through the final
+  `implCloseChannel()` to that hook — and implements the full JDK 25 abstract
+  set (gather/scatter included; `NetworkAddress` is gone). The catch arm has
+  no E2E stimulus that reaches it, so it is pinned directly (D-55: the
+  module's floor lives on a stable line set).
+
+### Verification
+- Local leak probe (3200 one-shot exchanges, JaCoCo + 1 g): live heap flat, no
+  retained state — the fix removes the load-dependent surface, not a leak.
+- `:lego-flow-dns:test` clean local run — 521 tests (was 520), 0 failures;
+  line coverage 83.46 % (floor 0.83, +0.46 % headroom);
+  `DnsServerServiceHandler` class coverage 52.6 % → 71.9 %.
+- `:lego-flow-dns:test` under the CI regime (`CI` env + 1 g heap cap +
+  JaCoCo) — green; the one-shot race suite re-run under concurrent 4-suite
+  load, green.
+- Mutation check: neutralizing `closeAcceptedChannel` fails the new pin at
+  the healthy-arm assertion (restored).
+
+README Tests badge: 520 → 521.

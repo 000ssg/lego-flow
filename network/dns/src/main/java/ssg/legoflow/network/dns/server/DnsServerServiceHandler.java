@@ -9,6 +9,7 @@ import ssg.legoflow.service.channel.PipelineByteTransport;
 import ssg.legoflow.service.channel.UdpDataChannel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.io.IOException;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,6 +44,13 @@ import java.util.concurrent.TimeUnit;
 public final class DnsServerServiceHandler implements ChannelHandler, DatagramHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(DnsServerServiceHandler.class);
+
+    /** Initial inbound ring of the per-connection transport (the default
+     *  is 64 KB). The one-shot exchange reads a ~60 B query; the ring
+     *  grows on demand for a large response, so the 4 KB start only
+     *  removes the 64 KB × ~3000-accepted-connection pre-allocation that
+     *  OOMed the 1 g CI test worker (run 136373492986). */
+    private static final int TCP_RING_INITIAL = 4096;
 
     private final DnsServerService service;
     private final ConcurrentHashMap<DataChannel, PipelineByteTransport> transportByChannel =
@@ -87,7 +95,8 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
         // D-16: the first read can dispatch ahead of onConnect (the accept
         // path wakes the selector before fireConnect) — create the transport
         // idempotently so whichever event wins, it exists exactly once.
-        var pipeline = transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new);
+        var pipeline = transportByChannel.computeIfAbsent(
+                channel, c -> new PipelineByteTransport(c, TCP_RING_INITIAL));
         try {
             var streams = new ByteTransportStreamAdapter(
                     pipeline, service.tcpReadTimeout().toMillis());
@@ -127,7 +136,8 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
         // must be BUFFERED, not dropped: create the transport idempotently
         // (opt_2 Phase 3: a dropped first read lost the whole one-shot
         // TCP exchange — "Stream read timed out" + bare client EOF).
-        transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new)
+        transportByChannel.computeIfAbsent(
+                        channel, c -> new PipelineByteTransport(c, TCP_RING_INITIAL))
                 .onRead(channel, data);
     }
 
@@ -145,6 +155,7 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
         if (transport != null) {
             transport.close();
         }
+        closeAcceptedChannel(channel);
     }
 
     @Override
@@ -153,6 +164,30 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
         var transport = transportByChannel.remove(channel);
         if (transport != null) {
             transport.close();
+        }
+        closeAcceptedChannel(channel);
+    }
+
+    /**
+     * Closes the accepted TCP socket the one-shot exchange is finished
+     * with. The manager's EOF path cancels the selection key and fires
+     * {@code fireDisconnect} but never closes the accepted channel — an
+     * unclosed socket stays open until the GC cleaner eventually runs,
+     * so under full-graph CI load the ~3000 accepted sockets of the
+     * one-shot loop parked fds and kernel buffers for the whole run
+     * (the 1 g worker of run 136373492986 died of exactly this
+     * per-connection state). The one-shot server owns the accepted
+     * socket's lifecycle, so it closes it here; the UDP channel never
+     * reaches this (it is not a {@code TcpDataChannel}). Idempotent —
+     * the manager's IOException path may have closed it already.
+     */
+    private void closeAcceptedChannel(DataChannel channel) {
+        if (channel instanceof ssg.legoflow.service.channel.TcpDataChannel tcp && tcp.isOpen()) {
+            try {
+                tcp.close();
+            } catch (IOException e) {
+                LOG.debug("DNS accepted channel close: {}", e.getMessage());
+            }
         }
     }
 }

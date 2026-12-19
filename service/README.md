@@ -3,7 +3,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-487-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-489-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 Service-oriented framework building on the blocks module. Provides service lifecycle management, scoped contexts, user/role-based access control, dual APIs (sync/async + procedural/functional), NIO channel management with a virtual-thread event loop, UDP transport with multicast support, and context propagation across service boundaries.

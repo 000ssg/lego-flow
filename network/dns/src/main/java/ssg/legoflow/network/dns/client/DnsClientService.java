@@ -81,6 +81,15 @@ public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuff
      *  few 90 s budgets later, finds a recovered selector). */
     private static final int TCP_EXCHANGE_ATTEMPTS = 3;
 
+    /** Initial inbound ring of the one-shot TCP fallback transport
+     *  (the default is 64 KB). DNS-over-TCP carries a ~60 B query and a
+     *  ~1.5 KB bulk response (the 60-record truncation workload of
+     *  {@code DnsOneShotTcpConnectRaceTest}); the ring grows on demand
+     *  for a genuinely large response, so the 4 KB start only removes
+     *  the 64 KB × ~3000-connection pre-allocation that OOMed the 1 g
+     *  CI test worker (run 136373492986). */
+    private static final int TCP_FALLBACK_RING_INITIAL = 4096;
+
     private final String host;
     private final int port;
     private final Duration timeout;
@@ -207,7 +216,7 @@ public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuff
             var socketChannel = SocketChannel.open();
             socketChannel.configureBlocking(false);
             var dataChannel = new TcpDataChannel(socketChannel);
-            var pipeline = new PipelineByteTransport(dataChannel);
+            var pipeline = new PipelineByteTransport(dataChannel, TCP_FALLBACK_RING_INITIAL);
             var svc = new TcpFallbackService(
                     "dns-" + getDescriptor().name() + "-tcp-" + tcpFallbackIds.incrementAndGet());
             var latch = new CountDownLatch(1);

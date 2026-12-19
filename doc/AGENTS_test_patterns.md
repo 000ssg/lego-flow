@@ -353,6 +353,42 @@ ratio, or a sleep used as the synchronization itself.
 
 ---
 
+## 17. Wait Budgets Ride the Load Regime, Not the Suite Label
+
+A test's wait budgets must outlast the regime its worker ACTUALLY runs in —
+not a presumed "load-free micro-suite". A vthread-handoff micro-suite inside
+a full-graph part-c worker runs under the documented 5–15 s virtual-thread
+dispatch regime (a 3 min whole-machine stall has been observed, run
+134701147783) plus JaCoCo in coverage runs: a per-call wait budget shorter
+than the regime does not detect a hang, it fails under load. CI
+136373492986: `PipelineByteTransportSpscHandoffTest`'s 5 s consumer budget
+expired while the producer vthread was mid-stall and the test read the stall
+as a lost wake (exactly one 1024-byte chunk short — the handoff code was
+never at fault; the budgets were the defect).
+
+### Correct Pattern ✅: budgets on the scale, latency pins against the budget
+- The D-38 30 s scale applies to every test that waits on a vthread in a
+  full-graph worker — micro-suite or E2E alike. Where one side must
+  outlast the PEER's own budget, the D-39 90 s shape (a lockstep pair: a
+  whole-machine stall burns BOTH budgets at once, so both sides ride 90 s).
+- The class join backstop outlasts a single 90 s stall regime plus the
+  run's remaining work (the 90 s latch / 120 s backstop upnp shape,
+  applied per run size — 180 s for the 100k-iteration run).
+- **Wake/interrupt latency pins assert against the BUDGET with regime
+  headroom, not against a µs-scale local number.** A lost wake or a lost
+  interrupt burns the full budget and reads indistinguishably from a
+  genuine-but-slow wake (`−1` for both, timeout for both) — so the pin
+  asserts `latency < budget − headroom` (e.g. `< 25 s` against a 30 s
+  budget) rather than a "prompt" threshold the regime would break.
+
+- References: `PipelineByteTransportSpscHandoffTest` (service — the scaled
+  budgets + the pin-against-budget shape; the class javadoc carries the
+  run-136373492986 analysis), root AGENTS.md Testing rule, §16 (the
+  sibling rule for timing THRESHOLDS; this §17 is the rule for wait
+  BUDGETS).
+
+---
+
 ## Timeout Guidelines
 
 These are MINIMUMS for unit / in-memory tests. **Service-branch E2E tests
