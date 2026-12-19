@@ -27,13 +27,6 @@ lego-flow (root)
       -> lego-flow-graphql (rpc/graphql/pom.xml)
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| grpc | 32 |
-| graphql | 22 |
-
 ## Build Commands
 
 ```bash

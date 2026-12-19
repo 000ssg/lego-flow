@@ -62,4 +62,3 @@ Async wrapper for `EndpointInvoker` returning `CompletableFuture<HttpResponse>`.
 
 - **JUnit 5**: test framework
 - **AssertJ**: fluent assertions
-- **114 tests passing**

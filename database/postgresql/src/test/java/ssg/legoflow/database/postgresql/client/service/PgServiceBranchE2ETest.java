@@ -41,11 +41,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * exchange with "No data received within 3000 ms") and a 90 s
  * connect latch because the startup exchange (backend greeting,
  * auth request, parameter status, ready) runs INSIDE doConnect —
- * the latch must outlast the contained 30 s reads. The class
- * backstop is 120 s (was 90 s). The 500 ms negative-test budget is
+ * the latch must outlast the contained 30 s reads. The
+ * session-teardown latch rides the 90 s scale (was 30 s): its
+ * dispatch chain (client close → FIN → server EOF dispatch → the
+ * session vthread's finally → the disconnect listener) starved
+ * past the 30 s budget on the weakest machine running the full
+ * suite (CI run 134701147783, macos: exactly 30.02 s) — a whole-
+ * JVM stall the 30 s scale was not sized for. The class backstop
+ * is 180 s (was 120 s): the teardown test's worst-case sum is the
+ * 30 s setup poll + 90 s latch + 30 s unlist poll (150 s), and the
+ * backstop must outlast it. The 500 ms negative-test budget is
  * the fail-fast contract and stays fast.
  */
-@Timeout(120)
+@Timeout(180)
 class PgServiceBranchE2ETest {
 
     private DefaultServiceContext ctx;
@@ -198,10 +206,11 @@ class PgServiceBranchE2ETest {
         // The server handler tears down the session state on the
         // selector thread — wait for the disconnect listener, then for
         // the session vthread's finally to unlist it from the core.
-        // 30 s margin: the listener fires synchronously in one
-        // manager dispatch, so this budget only absorbs a whole-JVM
-        // stall (observed once under full-suite load at 5 s).
-        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        // 90 s scale: the listener fires in a single manager dispatch
+        // when the selector is fed, so this budget only absorbs a
+        // whole-JVM stall — which outlasted 30 s on the macos full-
+        // suite agent (run 134701147783: exactly 30.02 s).
+        assertThat(sessionDisconnected.await(90, TimeUnit.SECONDS)).isTrue();
         awaitState(() -> server.server().sessionCount() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }

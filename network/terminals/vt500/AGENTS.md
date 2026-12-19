@@ -4,7 +4,7 @@
 
 ## Module Purpose
 
-VT500 terminal emulator. Extends VT400 with DEC character set support and window host commands.
+VT500 terminal emulator. Extends VT400 with DEC character set support.
 
 ## Key Class
 
@@ -29,4 +29,3 @@ VT500 terminal emulator. Extends VT400 with DEC character set support and window
 - Test character set selection
 - Test G0/G1 switching
 
-Total tests: 44

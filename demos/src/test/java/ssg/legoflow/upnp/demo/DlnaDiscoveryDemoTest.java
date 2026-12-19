@@ -3,6 +3,16 @@ package ssg.legoflow.upnp.demo;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import ssg.legoflow.upnp.ssdp.SsdpConstants;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.StandardProtocolFamily;
+import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.nio.charset.StandardCharsets;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -12,10 +22,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * content bytes + byebye departure).
  *
  * <p>Environment gate (mirrors the upnp module's L3 E2E suites,
- * {@code SsdpServiceBranchE2ETest} / {@code ControlPointSsdpE2ETest}): the
- * test is SKIPPED — not failed — where the machine has no multicast-capable
- * IPv4 interface (e.g. Windows). A missing interface is an environment fact,
- * and the skip is asserted explicitly (the assumption message states it).
+ * {@code SsdpServiceBranchE2ETest} / {@code ControlPointSsdpE2ETest}, and
+ * their {@code SsdpMulticastEnv} helper): the test is SKIPPED — not failed —
+ * where the machine has no multicast-capable IPv4 interface (e.g. Windows),
+ * where the JDK does not expose {@code SO_REUSEPORT} (the Windows JDK — the
+ * demo runs two or more co-located :1900 services), or where the interface
+ * has no multicast route (a one-datagram egress probe — the macOS CI agent
+ * of run 134111499609 exposed an interface but had no route, so the first
+ * SEND threw NoRouteToHostException). A missing capability is an environment
+ * fact, and the skip is asserted explicitly (the assumption message states it).
  *
  * <p>Budgets per the D-38 30 s policy scale: the demo's discovery/event/
  * removal latches run 30 s, and the class backstop ({@link Timeout}) outlasts
@@ -33,6 +48,9 @@ class DlnaDiscoveryDemoTest {
         // a hidden failure).
         Assumptions.assumeTrue(DlnaDiscoveryDemo.isMulticastAvailable(),
                 "no multicast-capable IPv4 interface (e.g. Windows) — SSDP discovery demo skipped");
+        Assumptions.assumeTrue(reusePortSupported(),
+                "SO_REUSEPORT unsupported (e.g. Windows JDK) — SSDP discovery demo skipped");
+        assumeMulticastEgress();
 
         // When: the full composite runs — ServiceGroup-hosted SSDP, real
         // NOTIFY alive discovery, HTTP description fetch, SOAP browse/play,
@@ -85,5 +103,47 @@ class DlnaDiscoveryDemoTest {
         assertThat(results.devicesRemoved())
                 .as("the byebye must remove both demo devices from the control point")
                 .isTrue();
+    }
+
+    /**
+     * The demo runs the device-side SSDP, a ControlPoint, and the devices'
+     * hosts — two or more co-located :1900 services, which need
+     * SO_REUSEPORT; the Windows JDK does not expose the option
+     * (run 134111499609).
+     */
+    private static boolean reusePortSupported() {
+        try (var channel = DatagramChannel.open(StandardProtocolFamily.INET)) {
+            channel.setOption(StandardSocketOptions.SO_REUSEPORT, true);
+            return true;
+        } catch (UnsupportedOperationException unsupported) {
+            return false;
+        } catch (IOException e) {
+            return true; // an open failure is not a support verdict — the bind below is
+        }
+    }
+
+    /**
+     * One probe datagram to the SSDP group: a route-less multicast
+     * environment (a VPN-captured route) skips, it does not fail
+     * (NoRouteToHostException on the macOS CI agent, run 134111499609).
+     */
+    private static void assumeMulticastEgress() {
+        var iface = DlnaDiscoveryDemo.findMulticastInterface();
+        try (var probe = DatagramChannel.open(StandardProtocolFamily.INET)
+                .setOption(StandardSocketOptions.SO_REUSEADDR, true)
+                .setOption(StandardSocketOptions.IP_MULTICAST_TTL, 4)
+                .setOption(StandardSocketOptions.IP_MULTICAST_LOOP, true)
+                .setOption(StandardSocketOptions.IP_MULTICAST_IF, iface)) {
+            try {
+                probe.setOption(StandardSocketOptions.SO_REUSEPORT, true);
+            } catch (UnsupportedOperationException unsupported) {
+                // SO_REUSEPORT unavailable (e.g. the Windows JDK) — SO_REUSEADDR only.
+            }
+            probe.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
+            probe.send(ByteBuffer.wrap("legoflow-ssdp-demo-probe".getBytes(StandardCharsets.US_ASCII)),
+                    SsdpConstants.getMulticastSocketAddress());
+        } catch (Exception e) {
+            Assumptions.assumeTrue(false, "SSDP discovery demo unavailable (multicast egress) — " + e);
+        }
     }
 }

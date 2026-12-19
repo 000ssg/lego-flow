@@ -37,7 +37,7 @@ Multi-selector I/O event loop. Distributes channels across N+1 selectors (1 conn
 
 The service module defines a clear contract between the transport layer and protocol codecs:
 
-- `ProcessingThread` passes a single `read()` worth of data to the pipeline. It does **not** accumulate bytes across reads.
+- The transport hands chunks to the pipeline and carries only the handler's unconsumed remainder: `SelectableChannelManager.dispatchKey()` reads INLINE on the selector thread into the persistent per-channel buffer and flushes the previous cycle's remainder first (the backpressure gate); `ProcessingThread.processReadable()` (the ServiceGroup-only path) does the same with its per-instance buffer.
 - Codecs in the pipeline (`Http2FrameCodec`, `RtspCodec`, `SipCodec`, `LdapCodec`, etc.) maintain internal `ByteBuffer` accumulators. They combine each incoming chunk with buffered partial data, extract complete protocol units, and save the remainder.
 - Partial data in a single read is normal, not an error.
 
@@ -49,9 +49,38 @@ Protocol cores plug into the service layer through `ByteTransport`:
 
 - `PipelineByteTransport` — the production TCP transport. Owns no sockets; the
   `SelectableChannelManager` selector drives the `DataChannel`. Inbound: ring
-  buffer (one writer via `onRead`, one reader via `receiveWithTimeout`).
-  Outbound: `send()` enqueues + re-arms `OP_WRITE`; the drain happens in
-  `onWrite` — **asynchronously**. A one-shot connection that closes right
+  buffer (one writer via `onRead`, one reader via `receiveWithTimeout`)
+  signaled by a volatile `ready` flag + `LockSupport` park of the reader
+  (SPSC handoff, opt_2 P0-3 — no AQS: unconditional writer wake, consumer-
+  side batching by draining the whole ring per wake, 10 ms park slices so
+  an interrupted reader exits with the flag preserved; `waitForData`/
+  `wakeReader` are the production wait/wake sections the TLS + MQTT
+  subclasses drive). The ring starts at `BUFFER_SIZE` (64 KB — the SSH
+  worst-case burst) by default, or at a protocol-sized start through
+  `PipelineByteTransport(channel, initialRingCapacity)` (validated
+  `1..MAX_INBOUND`; the double-on-demand growth is unchanged — one-shot
+  connections with a small exchange start at 4 KB so a ~3000-connection
+  loop does not pre-allocate two 64 KB rings per connection; the dns
+  module uses this, `doc/REQUIREMENTS.md` of this module + network/dns
+  carry the OOM the sizing fixed).
+  Outbound: `send()` enqueues a pooled copy + re-arms `OP_WRITE`; the
+  drain happens in `onWrite` — fired **inline on the selector thread**
+  (opt_2 P0-1; the legacy pool-hop shape remains `ProcessingThread.processWritable`).
+  The send copy takes its array from `BufferPool` (≤ 64 KiB =
+  `MAX_POOLABLE_CAPACITY`; larger copies allocate directly — the shared pool
+  must not park large buffers) and is returned once its last byte is
+  consumed: `onWrite` after the full write (a partial write keeps it checked
+  out — the D-4 head requeue tracks the live buffer), `close()` for whatever
+  is still queued, and the drain `IOException` path (opt_2 P1-4).
+  Idle-drain receive: `receiveUntilIdle(dst, idleMs, timeout)` (opt_2
+  P1-5) — the SPI's quiet-gap read, overridden ring-native here (direct
+  `fetch` + the P0-3 wait section): first-byte wait runs the full budget,
+  then a quiet gap of `idleMs` ends the read. The facility is for
+  slice-honoring transports — a transport whose `receiveWithTimeout`
+  blocks for a fixed bound (a socket read on a fixed `SO_TIMEOUT`)
+  degrades the gate to that bound (opt_2 WIP O2-13 measured the
+  smtp/imap reader opt-in and rejected it).
+  A one-shot connection that closes right
   after its final message must call `flush(timeout)` (blocks until the
   queue is fully written to the socket) before `close()`: `close()` clears
   the queue and discards unflushed bytes (WIP.md D-12). The drain resolves
@@ -78,8 +107,8 @@ Protocol cores plug into the service layer through `ByteTransport`:
   protocol module's `InMemory*Transport.createPair()` factory uses the same
   four-deque wiring — the last twelve (mqtt, service, rtp, rtsp, sip, amqp,
   stomp, ssh, grpc, http, http3) were migrated in D-42. Regression:
-  `InMemoryByteTransportCloseOrderingTest` (5 of its 7 tests fail on the
-  pre-D-41 code) + `InMemoryByteTransportSharedQueueGuardTest` (D-42).
+  `InMemoryByteTransportCloseOrderingTest` (fails wholesale on the pre-D-41
+  code) + `InMemoryByteTransportSharedQueueGuardTest` (D-42).
 - `InMemoryByteHeadBuffer` — the kafka/nats/xmpp base (plain queues, no
   delivery thread, synchronous `send` → peer inbound). The defining
   property: a partially-read buffer is **held at the head** of the stream
@@ -91,7 +120,7 @@ Protocol cores plug into the service layer through `ByteTransport`:
   sends). Like `InMemoryByteTransport` it is a **full-close** stream: a
   side that reads the peer's EOF marker is itself closed (its sends drop)
   — two-direction exchanges must send before either close, the
-  `Socket.close()` shape. Regression: `InMemoryByteHeadBufferTest` (11).
+  `Socket.close()` shape. Regression: `InMemoryByteHeadBufferTest`.
 - `ByteTransportStreamAdapter` — `java.io` stream view of any `ByteTransport`
   for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once
@@ -109,7 +138,11 @@ Protocol cores plug into the service layer through `ByteTransport`:
   (SunJSSE defaults engines to server mode); scratch is sized from the
   session buffer sizes (16 KiB is too small for TLS 1.3). One instance
   per connection; every public method is synchronized (the engine is
-  not thread-safe). Failures latch; subsequent calls throw — do not hide.
+  not thread-safe). Synchronization tax measured (opt_2 P1-8):
+  ≈ 10–13 % of a TLS round trip in time, and the two-driver shape does
+  not serialize (≈ 2 × the single-thread rate) — below the doc's gate
+  for lock refinement, kept as-is. Failures latch; subsequent calls
+  throw — do not hide.
 - `SslPipelineByteTransport` — `PipelineByteTransport` with the filter
   at the edges: the ring holds **plaintext**, ciphertext crosses the
   socket. `send` wraps before enqueueing and throws pre-handshake
@@ -150,25 +183,26 @@ pipelines (FTP and other dual-channel protocols): control-side handlers
 are bound to their channel(s) — the
 pipeline fires every event at every handler.
 
-**Channel-package contract suites** (D-41 heavy tier, 61 tests):
-`BufferPoolTest` (14 — sizing, reuse, the 100-buffer cap, metrics, a
-virtual-thread concurrency smoke), `InMemoryByteHeadBufferTest` (11),
-`PipelineTransportTest` (10 — over a queue-backed `FakeChannel` with no
+**Channel-package contract suites** (D-41 heavy tier):
+`BufferPoolTest` (sizing, reuse, the 100-buffer cap, metrics, a
+virtual-thread concurrency smoke), `InMemoryByteHeadBufferTest`,
+`PipelineTransportTest` (over a queue-backed `FakeChannel` with no
 selector; `registerOps` is a no-op when `getSelectionKey()` is null, so
 manual pump rigs need no production selector), `SslPipelineByteTransportTest`
-(5 — loopback E2E; drive it with **non-blocking** socket channels and a
+(loopback E2E; drive it with **non-blocking** socket channels and a
 read → onRead → onWrite pump: a blocking read parks both pumps before the
 client hello ever leaves and `flushHandshake` times out; a garbage record
 with an invalid content type latches the filter failure, which then
-surfaces from `onRead`/`send`), `TcpServerTest` (6), `TcpClientTest` (3),
-`TransportStreamAdapterTest` (5), `WireCaptureInterceptorTest` (4),
-`InMemoryTransportPairTest` (3 — the generic `InMemoryTransport` pair;
+surfaces from `onRead`/`send`), `TcpServerTest`, `TcpClientTest`,
+`TransportStreamAdapterTest`, `WireCaptureInterceptorTest`,
+`InMemoryTransportPairTest` (the generic `InMemoryTransport` pair;
 deterministic two-direction tests use `TcpSemantics.NONE`, the
-data-then-EOF order is pinned on DEFAULT-async).
-
-## Testing
-
-- **457 tests passing** (53 files)
+data-then-EOF order is pinned on DEFAULT-async),
+`PipelineByteTransportSpscHandoffTest` (the P0-3 handoff: 100k
+lockstep iterations with per-byte order verification, a burst through
+the ring's grow/compact path, paced fires while the reader is parked,
+markEof/close/interrupt wakes of a parked reader — the lost-wake window
+of the flag/park shape is the regression risk it pins).
 
 ## Dependencies
 - blocks (core DP/DF framework)

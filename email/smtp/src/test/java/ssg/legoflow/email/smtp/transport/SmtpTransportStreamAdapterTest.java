@@ -33,9 +33,14 @@ class SmtpTransportStreamAdapterTest {
             // InputStream contract: len == 0 reads no bytes. readNBytes also
             // uses a zero-length read as its loop-termination sentinel.
             assertThat(adapter.getInputStream().read(new byte[16], 0, 0)).isZero();
+            // Wall-clock sanity ceiling, not a latency contract: under a
+            // full -T 1C parallel local run the trivial constant-return read
+            // measured 149 ms here (2026-12-16) — JVM load, not adapter
+            // behavior. 1 s stays 5x below the 5 s transport attempt a
+            // genuine blocking regression would exhibit (no peer data).
             assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
                     .describedAs("zero-length read must not block")
-                    .isLessThan(100);
+                    .isLessThan(1_000);
         } finally {
             pair[0].close();
             pair[1].close();

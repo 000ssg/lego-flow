@@ -38,3 +38,7 @@
 - SpnegoTokenHandlerTest: 30 tests -- base64, NegTokenInit/Resp ASN.1 format, isSpnegoToken, extractMechToken
 - KerberosCredentialManagerTest: 13 tests -- parameter validation, null keytab, credential checking
 - **Total: 105 tests**
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the test-count lines (total + per-suite) removed; the count lives in the `README.md` Tests badge.

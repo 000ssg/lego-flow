@@ -206,3 +206,35 @@
 | Files created/modified | 4 |
 | Lines added/removed | +340 / -0 |
 | Tests added | 1 (total: 295) |
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-19: Deterministic branch-coverage lift — 81.79% → 85.15%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — two new methods in the existing `WampSerializerTest`
+(the module's uncovered lines were pure text-serializer/JSON-parser logic, not
+E2E timing).
+
+- `testSerializeDeserialize_remainingMessageArms` — round-trips for the five
+  WAMP message types whose serialize AND deserialize switch arms were untested:
+  Error, Unsubscribe, Unsubscribed, Unregister, Unregistered.
+- `testJsonParser_valueArms` — the built-in JSON parser's value arms: every
+  `parseString` escape arm (n/t/r/quote/backslash/slash + the unknown-escape
+  default) via a hand-crafted Hello, the `parseNumber` decimal/exponent/
+  signed-exponent arms, and the `parseBoolean`/`parseNull` arms — both via
+  direct `deserialize` and via a serialize→deserialize round-trip with
+  boolean/null/double details.
+  Gotcha: `quote()` does NOT escape control characters (a raw `\n` is written
+  verbatim and re-read verbatim, so round-trips survive) — hand-crafted inputs
+  must use JSON escape sequences to reach the parser's escape arms; a Java
+  `\/` is not a valid string escape (the JSON `\/` sequence is written
+  `\\/` in Java source).
+
+**Result**: 281 tests (was 279), 0 failures; line coverage 81.79% → 85.15%
+(1468/1724) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 279 → 281.

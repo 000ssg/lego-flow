@@ -29,14 +29,6 @@ lego-flow (root)
       -> lego-flow-mysql (database/mysql/pom.xml)
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| redis | 32 |
-| postgresql | 25 |
-| mysql | 32 |
-
 ## Build Commands
 
 ```bash

@@ -72,6 +72,82 @@ public interface ByteTransport {
     int receiveWithTimeout(ByteBuffer buffer, long timeout, TimeUnit unit);
 
     /**
+     * Receives raw bytes, filling {@code dst} until a quiet gap, the overall
+     * timeout, or the buffer limit — whichever comes first.
+     *
+     * <p>For line/framed protocol readers: a reply that arrives in several
+     * chunks costs one wait per chunk with {@link #receiveWithTimeout}
+     * (each short read returns to the reader, which re-enters the wait
+     * section). This method returns only when the inbound has been quiet
+     * for {@code idleMs} (after the first byte), so a complete line is
+     * usually delivered in a single call. The quiet-gap cost is the price
+     * of the detection: a reader pays up to one {@code idleMs} of perceived
+     * latency per logical unit (1–5 ms on loopback).
+     *
+     * <p><b>Contract:</b>
+     * <ul>
+     *   <li>Waits for the FIRST byte up to the full {@code timeout} (the
+     *       idle gate paces delivery, not first-byte latency).</li>
+     *   <li>After the first byte, keeps fetching as long as bytes keep
+     *       arriving within {@code idleMs} of the previous batch; stops at
+     *       the first quiet gap of {@code idleMs}.</li>
+     *   <li>{@code idleMs == 0} degenerates to a single short read: one
+     *       first-byte wait, then returns whatever that first batch was.</li>
+     *   <li>Returns the total bytes copied into {@code dst} (≥ 0), or -1
+     *       when NOTHING arrived and the transport is closed or the
+     *       overall timeout expired — {@link #isOpen()} distinguishes the
+     *       two, exactly as for {@link #receiveWithTimeout}. Bytes delivered
+     *       before an EOF are always returned, never -1.</li>
+     * </ul>
+     *
+     * <p>The default layers over {@link #receiveWithTimeout} and works on
+     * every transport; {@code PipelineByteTransport} overrides it with the
+     * ring-native shape (direct {@code fetch} + the wait section).
+     *
+     * <p><b>Idle-gate requirement:</b> the gate is only as tight as the
+     * transport's {@link #receiveWithTimeout} honors the requested slice.
+     * A transport whose read blocks for a FIXED bound regardless of the
+     * slice (a blocking socket read on a fixed {@code SO_TIMEOUT}) makes
+     * each continuation wait cost that bound instead of {@code idleMs},
+     * and one call can take up to TWO of the caller's per-call budgets
+     * (first-byte wait + continuation) — a caller enforcing its own
+     * deadline between calls loses that enforcement on a delivered-byte
+     * return (the check runs only on non-delivery). opt_2 P1-5 measured
+     * exactly this on the socket-branch IMAP reader (1 ms gate on a 5 s
+     * {@code SO_TIMEOUT} read: ~1 ms/fetch became ~1 s/fetch, then a
+     * hang) and rejected the reader opt-in while retaining this facility
+     * for slice-honoring transports (doc/plans/opt_2/WIP.md O2-13).
+     *
+     * @param dst     the buffer to fill
+     * @param idleMs  quiet gap that ends the read, in milliseconds (0 = no continuation wait)
+     * @param timeout overall budget for the call
+     * @param unit    unit of {@code timeout}
+     * @return bytes copied, or -1 (nothing arrived; closed or budget exhausted)
+     * @since 0.3.0
+     */
+    default int receiveUntilIdle(ByteBuffer dst, long idleMs, long timeout, TimeUnit unit) {
+        long deadlineMs = System.currentTimeMillis() + unit.toMillis(timeout);
+        int total = 0;
+        while (dst.hasRemaining()) {
+            long remainingMs = deadlineMs - System.currentTimeMillis();
+            if (remainingMs <= 0) break;
+            // First-byte wait runs the FULL budget; the idle gate applies
+            // only after delivery has started.
+            long sliceMs = total > 0 ? Math.min(idleMs, remainingMs) : remainingMs;
+            int n = receiveWithTimeout(dst, sliceMs, TimeUnit.MILLISECONDS);
+            if (n > 0) {
+                total += n;
+                continue;
+            }
+            // -1: the slice expired quiet (idle gap), the budget expired,
+            // or the transport closed — in all three the inbound is empty
+            // (a close drains whatever was queued before returning -1).
+            return total > 0 ? total : -1;
+        }
+        return total; // dst filled
+    }
+
+    /**
      * Closes this transport and releases associated resources. Idempotent.
      */
     void close();

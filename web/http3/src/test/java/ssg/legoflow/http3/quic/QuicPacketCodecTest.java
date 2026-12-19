@@ -208,4 +208,172 @@ class QuicPacketCodecTest {
 
         assertThat(decoded.frames()).hasSizeGreaterThanOrEqualTo(2);
     }
+
+    // ── Data-filter entry (doFilter) paths ──
+
+    @Test
+    void testFilterEncodeMode() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
+        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 1L, 7, List.of(ping),
+                QuicPacketCodec.QUIC_VERSION_1);
+        var wire = codec.encodePacket(packet);
+
+        var result = codec.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
+
+        assertThat(result).hasSize(1);
+        assertThat(result[0].remaining()).isEqualTo(wire.remaining());
+    }
+
+    @Test
+    void testFilterDecodeMode() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
+        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 2L, 8, List.of(ping),
+                QuicPacketCodec.QUIC_VERSION_1);
+        var wire = codec.encodePacket(packet);
+
+        var result = codec.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
+
+        assertThat(result).hasSize(1);
+        var decoded = codec.decodePacket(result[0]);
+        assertThat(decoded.type()).isEqualTo(QuicPacketType.ONE_RTT);
+        assertThat(decoded.packetNumber()).isEqualTo(8);
+    }
+
+    // ── Frame-type branches in encode/decodeFrames ──
+
+    @Test
+    void testStreamFrameNullPayloadRoundTrip() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
+        var stream = new QuicFrame(QuicFrameType.STREAM, 4, null, 0, true);
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 3L, 9, List.of(stream),
+                QuicPacketCodec.QUIC_VERSION_1);
+
+        var decoded = codec.decodePacket(codec.encodePacket(packet));
+
+        assertThat(decoded.frames()).hasSize(1);
+        assertThat(decoded.frames().getFirst().type()).isEqualTo(QuicFrameType.STREAM);
+    }
+
+    @Test
+    void testPaddingFrameDecodes() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
+        var padding = new QuicFrame(QuicFrameType.PADDING, 0, ByteBuffer.allocate(0), 0, false);
+        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 4L, 10,
+                List.of(padding, ping), QuicPacketCodec.QUIC_VERSION_1);
+
+        var decoded = codec.decodePacket(codec.encodePacket(packet));
+
+        assertThat(decoded.frames()).anySatisfy(f ->
+                assertThat(f.type()).isEqualTo(QuicFrameType.PADDING));
+    }
+
+    @Test
+    void testCryptoFramePayloadRoundTrip() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
+        var crypto = QuicFrame.connectionFrame(QuicFrameType.CRYPTO,
+                ByteBuffer.wrap(new byte[]{(byte) 0xDE, (byte) 0xAD}));
+        var packet = new QuicPacket(QuicPacketType.HANDSHAKE, 5L, 11, List.of(crypto),
+                QuicPacketCodec.QUIC_VERSION_1);
+
+        var decoded = codec.decodePacket(codec.encodePacket(packet));
+
+        assertThat(decoded.frames()).hasSize(1);
+        assertThat(decoded.frames().getFirst().type()).isEqualTo(QuicFrameType.CRYPTO);
+        assertThat(decoded.frames().getFirst().payload().remaining()).isEqualTo(2);
+    }
+
+    // ── Packet-number length arms (2/3/4 bytes) ──
+
+    @Test
+    void testPacketNumberTwoBytesRoundTrip() {
+        roundTripOneRtt(65535L);
+    }
+
+    @Test
+    void testPacketNumberThreeBytesRoundTrip() {
+        roundTripOneRtt(0xFFFFFFL);
+    }
+
+    @Test
+    void testPacketNumberFourBytesRoundTrip() {
+        // The 4-byte arm writes the packet number as a 32-bit int, so the
+        // round-trip value must fit in 32 bits (5 e9 exceeds 2^32)
+        roundTripOneRtt(3_000_000_000L);
+    }
+
+    private static void roundTripOneRtt(long packetNumber) {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
+        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 9L, packetNumber,
+                List.of(ping), QuicPacketCodec.QUIC_VERSION_1);
+
+        var decoded = codec.decodePacket(codec.encodePacket(packet));
+
+        assertThat(decoded.packetNumber()).isEqualTo(packetNumber);
+        assertThat(decoded.connectionId()).isEqualTo(9L);
+    }
+
+    // ── VarInt error arm ──
+
+    @Test
+    void testEncodeVarIntTooLargeThrows() {
+        var buf = ByteBuffer.allocate(16);
+        assertThatThrownBy(() -> QuicPacketCodec.encodeVarInt(buf, 1L << 62))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("too large");
+    }
+
+    // ── Hand-crafted long headers: DCID length arms ──
+
+    @Test
+    void testDecodeLongHeaderShortDcid() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
+        // First byte: long header (0x80) | fixed (0x40) | INITIAL type 00 |
+        // 1-byte PN (low 2 bits 00)
+        var first = (byte) 0xC0;
+        var bytes = new byte[]{
+                first,
+                0x00, 0x00, 0x00, 0x01, // version
+                4,                      // DCID length 4 (< 8: byte-wise read)
+                (byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE,
+                0,                      // SCID length 0
+                0,                      // token length 0 (varint)
+                0,                      // payload length 0 (varint)
+                42                      // 1-byte packet number
+        };
+
+        var decoded = codec.decodePacket(ByteBuffer.wrap(bytes));
+
+        assertThat(decoded.type()).isEqualTo(QuicPacketType.INITIAL);
+        assertThat(decoded.connectionId()).isEqualTo(0xCAFEBABEL);
+        assertThat(decoded.packetNumber()).isEqualTo(42);
+    }
+
+    @Test
+    void testDecodeLongHeaderLongDcid() {
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
+        // INITIAL type 00, 1-byte PN — same first byte as the short-DCID case
+        var first = (byte) 0xC0;
+        var cid = new byte[12];
+        for (int i = 0; i < 12; i++) cid[i] = (byte) i;
+        var bytes = new byte[]{
+                first,
+                0x00, 0x00, 0x00, 0x01, // version
+                12,                     // DCID length 12 (> 8: read 8, skip rest)
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+                0,                      // SCID length 0
+                0,                      // token length 0 (varint)
+                0,                      // payload length 0 (varint)
+                7                       // 1-byte packet number
+        };
+
+        var decoded = codec.decodePacket(ByteBuffer.wrap(bytes));
+
+        assertThat(decoded.type()).isEqualTo(QuicPacketType.INITIAL);
+        assertThat(decoded.connectionId()).isEqualTo(0x0001020304050607L);
+        assertThat(decoded.packetNumber()).isEqualTo(7);
+    }
 }

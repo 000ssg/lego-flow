@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `stomp` module implements STOMP 1.2 (Simple Text Oriented Messaging Protocol) for text-based publish/subscribe messaging. It provides both broker and client implementations with a transport-agnostic invariant core (`ByteTransport` SPI) and pluggable transports: in-memory, pipeline TCP (service layer), and WebSocket.
@@ -110,7 +109,6 @@ The module follows the **invariant core + transport** pattern. All protocol logi
   the end-to-end test wires two sessions as a loopback network against a
   real `StompBroker` (the RFC 6455 close handshake travels the session's
   frame sender)
-- Test count: 258 (25 test files)
 
 > **General test patterns**: See [../../doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md)
 > **Protocol accuracy rules**: See [../../doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md)

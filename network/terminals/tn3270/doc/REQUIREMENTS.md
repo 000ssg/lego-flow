@@ -36,3 +36,7 @@ RFC 1662).
 - `TN3270Terminal`, `TN3270Screen`, `TN3270FieldAttr`,
   `TN3270KeyboardMap`, `TN3270DataStreamParser`
 - Unit test suites for all five classes (121 tests)
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the "Total tests" line removed (the count lives in the `README.md` Tests badge).

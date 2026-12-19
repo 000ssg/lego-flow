@@ -151,3 +151,16 @@ delta justifies it; provide layered tests for both transport branches.
   reader)
 - `DemoLdapAllTest` 1/1 green; shared-code regression: service 381,
   ssh 872, dns 442, syslog 154, ftp 542, ldap 181 — all green
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — `LdapClient` has no extended-operation method (the javadoc overclaim was left in the code, noted in the sweep report); the filter bullet says all 10 filter types. `README.md` — dropped "extended" from the client feature line.
+
+## 2026-12-18: code — javadoc overclaim corrected (no behavior change)
+
+- `LdapClient.java` — the class javadoc no longer claims "extended operations" (the client core has no such method); it now names the real operation surface (bind, search incl. paged, compare, add, delete, modify, modify DN) and notes the `ExtendedRequest`/`ExtendedResponse` protocol records exist in the codec without a client-core method.
+- Verification: `:lego-flow-ldap:compileJava` + `compileTestJava` clean (javadoc-only change, no behavior change).

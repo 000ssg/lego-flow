@@ -3,7 +3,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-457-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-489-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 Service-oriented framework building on the blocks module. Provides service lifecycle management, scoped contexts, user/role-based access control, dual APIs (sync/async + procedural/functional), NIO channel management with a virtual-thread event loop, UDP transport with multicast support, and context propagation across service boundaries.
@@ -23,7 +23,7 @@ Service-oriented framework building on the blocks module. Provides service lifec
 - **Functional API** — ServicePipeline, ServiceBuilder, ServiceComposer, AsyncServicePipeline
 - **UDP Transport** — UdpDataChannel for datagram I/O, DatagramHandler for receive/send callbacks
 - **Multicast** — MulticastDataChannel with group join/leave, MulticastConfig for TTL/interface/loopback
-- **UdpChannelManager** — virtual-thread receive loops for UDP channels, analogous to SelectableChannelManager for TCP
+- **UdpChannelManager** — selector-driven UDP channel manager extending SelectableChannelManager, dispatching datagrams on a virtual-thread pool
 - **ServiceGroup** — multi-selector I/O event loop with N+1 selectors (connector + data), round-robin channel distribution, builder API
 - **ServiceGroupStatistics** — per-selector I/O statistics with thread-local routing, snapshot records, and transfer rate formatting
 
@@ -113,13 +113,18 @@ service.addInputFilter(filter);
 
 ### UDP Echo Service
 ```java
-var channel = new UdpDataChannel(new InetSocketAddress(9999));
-var manager = new UdpChannelManager();
-manager.register(channel, (ch, data, packetInfo) -> {
-    // Echo datagram back to sender
-    ch.send(data, packetInfo.sourceAddress());
+var ctx = new DefaultServiceContext(ServiceUser.anonymous());
+var manager = new UdpChannelManager(ctx);
+var svc = new EchoService();
+var channel = manager.bindAndRegister(svc, new InetSocketAddress(9999));
+manager.getChannelPipeline(svc).addLast(new DatagramHandler() {
+    @Override public void onDatagram(DataChannel ch, DatagramPacketInfo packet) {
+        // Echo datagram back to sender
+        channel.sendTo(packet.data().duplicate(), packet.sender());
+    }
 });
-manager.start();
+manager.startEventLoop();
+manager.startAll();
 ```
 
 ### Multi-Selector ServiceGroup
@@ -150,11 +155,13 @@ try (var group = ServiceGroup.builder("my-group")
 ### Multicast
 ```java
 var config = new MulticastConfig(
-    InetAddress.getByName("239.1.1.1"),
     NetworkInterface.getByName("en0"),
-    /* ttl */ 4);
-var channel = new MulticastDataChannel(config);
-channel.joinGroup(config.groupAddress());
+    InetAddress.getByName("239.1.1.1"),
+    /* ttl */ 4,
+    /* loopback */ true);
+var channel = new MulticastDataChannel(DatagramChannel.open());
+channel.bind(new InetSocketAddress(0));  // join requires a bound socket
+channel.joinGroup(config);
 ```
 
 ## API Reference
@@ -178,12 +185,12 @@ channel.joinGroup(config.groupAddress());
 | `AsyncServicePipeline<T>` | Async variant of ServicePipeline |
 | `ServiceBuilder<I,O>` | Lambda-based service construction |
 | `ServiceComposer` | Compose multiple services into chains |
-| `UdpDataChannel` | DataChannel for UDP datagrams (send/receive) |
+| `UdpDataChannel` | DataChannel for UDP datagrams (`sendTo`/`receiveDatagram` for unconnected mode) |
 | `DatagramHandler` | Callback interface for datagram I/O events |
 | `MulticastDataChannel` | UDP channel with multicast group management |
 | `MulticastConfig` | Multicast configuration (group, interface, TTL) |
-| `DatagramPacketInfo` | Metadata record for datagram source/destination |
-| `UdpChannelManager` | Manages UDP channels with virtual-thread receive loops |
+| `DatagramPacketInfo` | Record of the datagram sender, payload buffer, and receive timestamp |
+| `UdpChannelManager` | Selector-driven UDP channel manager extending SelectableChannelManager |
 | `ServiceGroup` | Multi-selector I/O event loop with N+1 selectors and round-robin distribution |
 | `ServiceGroupStatistics` | Per-selector I/O statistics with snapshot records and transfer rate formatting |
 

@@ -126,3 +126,129 @@
 - server=24: end-to-end request/response over QUIC, server push, 0-RTT early data, concurrent requests
 - client=18: multiplexed requests, session resumption, connection migration, error handling
 - demo=18: functional tests for SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, MigrationDemo, ServerPushDemo
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count, incl. the per-package breakdown); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: Deterministic branch-coverage lift — 81.89% → 89.32% (coverage-variance effort)
+
+Background: the CI Coverage Gate failed on run-to-run measurement variance
+(CI run 135790202944); owner directive — raise the ACTUAL coverage of every
+module below 82.2% above 82% with deterministic tests, no production-code
+changes. Local baseline: 81.89% (1764/2154 lines).
+
+Changes (test-only — 34 new test methods + 1 new test class + 1 new test
+helper; the suite is now 405 tests, 0 failures):
+
+- `Http3ErrorCodeTest` (new class, 4 methods; one is `@ParameterizedTest`
+  over all 20 `Http3ErrorCode` values) — the enum was at 0%: `fromCode`
+  round-trip, the fixed error-code values (0x100/0x110/0x200/0x202),
+  code distinctness, and the unknown-code IAE arm. Now 29/29 lines.
+- `quic/Http3TestSsl` (new test helper) — embedded self-signed EC P-256
+  key/cert (CN=lego-flow-test, same key material as the service module's
+  `TestSsl` fixture) + a permissive `X509ExtendedTrustManager` (JDK 25
+  `java.net.Socket` overloads, verified via javap) + a TLSv1.3 server
+  `SSLContext` (`KeyStore.setKeyEntry` — JDK 25 removed the
+  `setKey(String, Key, Certificate[])` overload). In-memory loopback only.
+- `QuicTlsEngineTest` +4 — the full two-engine TLS 1.3 handshake driven
+  in-memory (both engines COMPLETED, ALPN `h3`, protocol TLSv1.3, cipher
+  suite non-blank); `beginHandshake` after `close()` → `QuicTlsException` +
+  `HandshakeState.FAILED`; produce/consume after `close()` degrade to
+  no-throw no-ops with the state NOT advanced (`close()` is terminal but
+  not throwing — documented as observed contract).
+- `InMemoryHttp3TransportTest` +3 — the http3 transport pair
+  (`InMemoryHttp3Transport.createPair()`: four direction-specific deques);
+  the file previously exercised only the generic `InMemoryTransport`.
+  Now 11/11 lines.
+- `Http3FrameCodecTest` +4 — the `filter()` data-filter entry in both
+  ENCODE and DECODE modes, the decode accumulator across two chunks
+  (partial varint buffered, `hasBufferedData()` true→false), and the
+  truncated-payload IAE arm. Now 59/59 lines.
+- `QuicPacketCodecTest` +11 — `filter()` both modes, null-payload stream
+  frame round-trip, PADDING and CRYPTO frames, the 2/3/4-byte
+  packet-number arms (the 4-byte arm writes a 32-bit `int` — round-trip
+  values must fit in 32 bits), the varint-too-large IAE, and two
+  hand-crafted long-header decodes with a 4-byte and a 12-byte DCID
+  (first byte = 0x80 long | 0x40 fixed | type<<4 | pnLen-1; INITIAL = 0xC0).
+  Now 179/184 (the residual lines are the unreachable default arms).
+- `QuicLossDetectionTest` +2 — RTT smoothing with a second sample that
+  exceeds minRtt + ackDelay (the ACK-delay subtraction + 7/8 + 3/4 update;
+  sleeps are lower-bound stimuli, not synchronization), and the RFC 9002
+  §6.1.2 TIME-threshold loss detection (two ≥15 ms RTT samples arm it; an
+  aged packet within 3 of the largest acked is lost by the time threshold
+  while a fresh one is not — the packet threshold deliberately does not
+  reach it, and packets above the largest acked are ignored per the code
+  contract). Now 92/93 lines.
+- `QpackDecoderTest` +6 — Insert With Dynamic Name Reference + Duplicate,
+  the out-of-range Duplicate IAE, header blocks with post-base indexed /
+  dynamic-name-reference / literal-name field lines, the unknown field-line
+  skip, the plain (non-Huffman) literal string arm, and the Required
+  Insert Count fallback (encoded 300 ≥ 2×maxEntries 256 → the wrapping
+  decode throws → the decoder treats the encoded value directly).
+  Two drafted tests were dropped after verification against the code:
+  the "unknown instruction skip" (all five instruction prefixes cover every
+  byte — the else branch is dead code) and the "drain non-empty"
+  (`drainDecoderInstructions()`' buffer is never appended to — its
+  non-empty branch is unreachable via the public API). Note for the
+  maintainers: those two unreachable branches are candidates for deletion.
+  Now 120/124 lines.
+
+Verification: `./gradlew :lego-flow-http3:test --rerun
+:lego-flow-http3:jacocoTestReport -PenableCoverage=true` — 405 tests,
+0 failures; line coverage 1764 → 1924 of 2154 (**81.89% → 89.32%**,
++160 lines). All new tests are deterministic (no wall-clock deadlines, no
+latch waits; the two loss-detection sleeps are lower-bound stimuli whose
+margins are sized against the RTT estimates they produce).
+
+## 2026-12-19: loss-detection tests made deterministic — explicit clock seam, zero sleep stimuli (CI 136301938294)
+
+### Background
+CI 136301938294 (macos): `QuicLossDetectionTest.testTimeThresholdLossDetection`
+failed (`lost` empty — expected packet 2 lost by the TIME threshold)
+while passing locally and on every other platform. The 2026-12-18
+coverage-lift entry had called the two loss-detection sleeps "lower-bound
+stimuli whose margins are sized against the RTT estimates they produce"
+— that sizing argument was WRONG for the time-threshold test: the
+assertion is a ratio of wall-clock quantities (the 60 ms aging must
+exceed 9/8 × max(smoothedRtt, latestRtt)), and BOTH sides come from
+`Thread.sleep`s. `Thread.sleep(15)` is a lower bound — under the loaded
+macOS runner the overshoot (50 ms+, the documented platform variance)
+inflates the RTT samples it produces, the 9/8 threshold grows past the
+fixed 60 ms aging, and the branch flips on one platform only. The test
+violated the no-sleep discipline AND the D-55 pin convention (a
+timing-flipping branch must be pinned deterministically, on every
+platform); the missing piece was applying the documented macOS/Windows
+overshoot to threshold-stimulus tests (now a root AGENTS.md Testing rule
++ doc/AGENTS_test_patterns.md §16).
+
+### Changes
+- `quic/QuicLossDetection` — package-private `LongSupplier` clock seam
+  (the public no-arg constructor delegates to `System::nanoTime` — no
+  public API change, no behavior change); the three `System.nanoTime()`
+  call sites (sent timestamp, RTT sample, detection "now") read the
+  clock.
+- `QuicLossDetectionTest` — the two sleep-based tests rewritten in place
+  (no new class, no test-count change: still 15 tests) to drive an
+  explicit `AtomicLong` clock with exact timestamps and ZERO sleeps,
+  asserting EXACT values instead of `isPositive()`:
+  `testRttSmoothingWithSecondSampleAndAckDelay` (samples 15 ms / 50 ms
+  with a 4 ms ack_delay — minRtt 15, latestRtt 50, rttVariance 13,
+  smoothedRtt 18, pinning the ACK-delay subtraction arm) and
+  `testTimeThresholdLossDetection` (samples 15/15 + an acked-instant
+  1 ms sample keep the threshold at 14 ms; detection at t = 41 ms pins
+  the NOT-lost arm — packet 2 aged 11 ms < 14 ms, loss-time candidate
+  recorded — and a second `detectLostPackets` pass at t = 48 ms pins the
+  LOST arm — packet 2 aged 18 ms ≥ 14 ms while within
+  K_PACKET_THRESHOLD of the largest acked (4 − 2 = 2 < 3), so the TIME
+  threshold alone decides; packet 3 aged 8 ms stays tracked).
+
+### Verification
+- `./gradlew :lego-flow-http3:test` — full suite 405 tests, 0 failures,
+  on the macOS machine class where the CI failure occurred.
+- Coverage run (`rm test.exec && ./gradlew :lego-flow-http3:test --rerun
+  :lego-flow-http3:jacocoTestReport -PenableCoverage=true`): line
+  coverage 89.32% → 89.34% (1927/2157) — above the 0.80 floor, the new
+  seam lines covered.
+- README Tests badge: 405 (unchanged — the two tests were rewritten in
+  place).

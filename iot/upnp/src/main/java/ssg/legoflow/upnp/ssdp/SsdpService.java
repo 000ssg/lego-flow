@@ -13,6 +13,7 @@ import java.net.SocketAddress;
 import java.net.StandardProtocolFamily;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.Selector;
 import java.nio.channels.SelectionKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -225,16 +226,29 @@ public class SsdpService implements Closeable {
 
     /**
      * Opens and binds the SSDP multicast channel on the given interface
-     * (fixed 239.255.255.250:1900, SO_REUSEADDR+SO_REUSEPORT, loopback
-     * enabled — local discovery depends on it).
+     * (fixed 239.255.255.250:1900, loopback enabled — local discovery
+     * depends on it). SO_REUSEADDR always; SO_REUSEPORT where the platform
+     * supports it — it is what lets two or more services share the fixed
+     * port per host. The Windows JDK does not expose the option
+     * (UnsupportedOperationException on setOption — observed on the windows
+     * CI agent, run 134111499609): there a single service still binds with
+     * SO_REUSEADDR alone, and a second co-located service gets a
+     * BindException — the honest signal that the environment cannot host
+     * two (the L3 E2E suites gate on the option's support and skip).
      */
     private static DatagramChannel openMulticastChannel(NetworkInterface iface, int ttl) throws IOException {
         var channel = DatagramChannel.open(StandardProtocolFamily.INET)
                 .setOption(java.net.StandardSocketOptions.SO_REUSEADDR, true)
-                .setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_TTL, ttl)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
                 .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, iface);
+        try {
+            channel.setOption(java.net.StandardSocketOptions.SO_REUSEPORT, true);
+        } catch (UnsupportedOperationException unsupported) {
+            // SO_REUSEPORT unavailable (e.g. the Windows JDK) — SO_REUSEADDR
+            // only: a single service binds, a second co-located one gets a
+            // BindException at bind (the environment cannot host two).
+        }
         channel.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
         channel.join(SsdpConstants.getMulticastAddress(), iface);
         return channel;
@@ -499,6 +513,28 @@ public class SsdpService implements Closeable {
     /**
      * Sends an M-SEARCH request with a custom MX wait time.
      *
+     * <p>The request goes out with an EPHEMERAL source port (a transient
+     * response-collector channel, see below) and the 200 OK answers are
+     * received on that same channel. Why not the bound :1900 channel:
+     * a 200 OK is an unsolicited unicast to the request's source
+     * address, so a :1900-source request from a core co-located with
+     * the answering device makes every answer land on (hostIp, 1900) —
+     * where the kernel (SO_REUSEPORT receive-side hashing on Linux;
+     * probed on macOS) delivers it to ONE of the co-located :1900
+     * sockets, and on a machine where the hash picks the device-side
+     * socket the same-host search leg is dead for the whole run (CI
+     * 134593700627 / 134701147783: discovery starved the full latch
+     * budget while the periodic re-scan fired). With an ephemeral
+     * source port the unicast lands on (hostIp, &lt;ephemeral&gt;) — the
+     * SINGLE socket bound to that port, delivered deterministically.
+     * RFC 6331 does not fix the M-SEARCH source port; the collector
+     * channel is transient (closed after the MX window), never joined
+     * to the group, and never crosses the branch sink — a
+     * protocol-internal resource, not a branch transport.
+     *
+     * <p>Where the ephemeral port cannot be opened (port exhaustion),
+     * the legacy :1900 egress + blind MX wait is used.
+     *
      * @param searchTarget the search target
      * @param mx           the maximum wait time in seconds
      * @return a future that completes with the collected search responses
@@ -518,9 +554,17 @@ public class SsdpService implements Closeable {
         addListener(searchListener);
 
         return CompletableFuture.supplyAsync(() -> {
+            var collector = openSearchCollector();
             try {
-                sendMessage(message, SsdpConstants.getMulticastSocketAddress());
-                Thread.sleep(Duration.ofSeconds(mx));
+                if (collector != null) {
+                    collector.send(ByteBuffer.wrap(
+                                    message.serialize().getBytes(StandardCharsets.UTF_8)),
+                            SsdpConstants.getMulticastSocketAddress());
+                    collectResponses(collector, mx);
+                } else {
+                    sendMessage(message, SsdpConstants.getMulticastSocketAddress());
+                    Thread.sleep(Duration.ofSeconds(mx));
+                }
             } catch (java.net.NoRouteToHostException e) {
                 LOG.error("M-SEARCH failed: multicast route not available on interface {}. "
                         + "If a VPN is active, run: sudo route add -net 224.0.0.0/4 -interface {}",
@@ -530,10 +574,91 @@ public class SsdpService implements Closeable {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
+                closeQuietly(collector);
                 removeListener(searchListener);
             }
             return List.copyOf(responses);
         }, runnable -> Thread.ofVirtual().name("ssdp-search").start(runnable));
+    }
+
+    /**
+     * The transient M-SEARCH response collector: an ephemeral-port
+     * datagram channel pinned to this core's interface for multicast
+     * egress (see the note in {@link #search}). Not joined to the group
+     * — it receives only the unicast answers addressed to its port.
+     *
+     * @return the collector, or {@code null} where the port cannot be
+     *         opened (the legacy :1900 egress path is used)
+     */
+    private DatagramChannel openSearchCollector() {
+        try {
+            var channel = DatagramChannel.open(StandardProtocolFamily.INET)
+                    .setOption(java.net.StandardSocketOptions.IP_MULTICAST_IF, networkInterface);
+            channel.bind(new InetSocketAddress(0));
+            return channel;
+        } catch (IOException e) {
+            LOG.debug("M-SEARCH response collector unavailable ({}); "
+                    + "falling back to the :1900 egress", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Receives from the collector until the MX window elapses, feeding
+     * every well-formed 200 OK through {@link #processMessage} (device
+     * cache + the {@code SearchResponse} listener arm).
+     *
+     * <p>The wait is a bounded {@link Selector} poll, NOT
+     * {@code setSoTimeout}: on macOS (JDK 25, probed) the channel's
+     * receive ignores the socket timeout once traffic goes quiet and
+     * blocks past the deadline — a select(timeout) is bounded on every
+     * platform. The collector is a response-only channel: on some
+     * platforms a wildcard-bound UDP socket also receives stray GROUP
+     * traffic (probed on macOS — periodic M-SEARCHes from other LAN
+     * control points arrived at an unjoined ephemeral port), so
+     * non-response datagrams are dropped, not processed.
+     */
+    private void collectResponses(DatagramChannel collector, int mx) throws IOException {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(mx);
+        var buffer = ByteBuffer.allocate(RECEIVE_BUFFER_SIZE);
+        collector.configureBlocking(false);
+        try (var selector = Selector.open()) {
+            collector.register(selector, SelectionKey.OP_READ);
+            while (System.nanoTime() < deadline) {
+                var remainingMs = Duration.ofNanos(deadline - System.nanoTime()).toMillis();
+                selector.select(Math.max(1, remainingMs));
+                if (!selector.selectedKeys().isEmpty()) {
+                    selector.selectedKeys().clear();
+                    while (true) {
+                        buffer.clear();
+                        var sender = collector.receive(buffer);
+                        if (sender == null) {
+                            break; // drained
+                        }
+                        buffer.flip();
+                        try {
+                            var text = StandardCharsets.UTF_8.decode(buffer).toString();
+                            var message = SsdpMessage.parse(text, sender);
+                            if (message.type() == SsdpMessageType.M_SEARCH_RESPONSE) {
+                                processMessage(message);
+                            }
+                        } catch (Exception e) {
+                            LOG.warn("Error processing M-SEARCH response", e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void closeQuietly(DatagramChannel channel) {
+        if (channel != null) {
+            try {
+                channel.close();
+            } catch (IOException ignored) {
+                // best-effort close of a transient channel
+            }
+        }
     }
 
     /**

@@ -13,57 +13,55 @@ The `cluster-coordination` module provides distributed coordination primitives b
 ## Key Interfaces
 
 ### EtcdClient
-Connection to an etcd cluster. Manages endpoint failover, leader detection, and automatic reconnection. Provides access to KV store, leases, locks, elections, sessions, transactions, and watches.
+Connection to the configured etcd endpoints (selects the first reachable one, fires state-change events). The other primitives are separate classes constructed with the client/store — they are not accessed through the client.
 
 ### EtcdKVStore
-Key-value operations: get, put, delete, range scan. Tracks revisions for optimistic concurrency control.
+Key-value operations: get, put, delete, range scan, over an in-memory `ConcurrentHashMap` store (SPI simulation). Tracks revisions for optimistic concurrency control.
 
 ### EtcdLease
 TTL-based lease: grant, keep-alive, revoke. Leases are the foundation for distributed coordination — locks and elections are built on top of leases.
 
 ### EtcdLock
-Distributed mutex using leased CAS with revkey ordering. Implements acquire → extend → release semantics.
+Distributed mutex over a leased CAS key: `lock()` / `unlock()`; extension rides the underlying `EtcdLease` keep-alive.
 
 ### EtcdElection
 Leader election via CAS on leased keys. Supports campaign, resign, leadership observation. Implements `AutoCloseable`.
 
 ### EtcdWatcher
-Polling-based watch with revision ordering. Supports prefix watches. Handles reconnection on disconnect.
+Polling-based watch (fixed-rate scan of the store revision). Supports prefix watches; no reconnection handling.
 
 ### EtcdDiscovery
 `ClusterMembership` SPI via etcd registrations. Nodes register with leased keys; watches detect membership changes.
 
 ### RaftLeaderElection
-Lightweight Raft leader election simulation. Provides term-based election with vote request/response semantics. Useful for demos, testing, and embedded scenarios without etcd.
+Lightweight Raft leader election simulation. Term-based election via CAS on a leased key (the vote is implicit). Useful for demos, testing, and embedded scenarios without etcd.
 
 ### RaftLogEntry
 Log entry record with term, index, and EntryType enum (NORMAL, NOOP, CONFIG_CHANGE).
 
 ## Design Decisions
 
-- **etcd as primary backend** — Provides all standard coordination primitives backed by Raft consensus
-- **Separate Raft simulation** — `RaftLeaderElection` for environments without etcd (demos, testing, embedded)
-- **Connection lifecycle** — `EtcdClient` handles endpoint failover, leader detection, auto-reconnect
+- **SPI-level simulation** — the etcd primitives (KV, leases, locks, watches) are in-memory simulations of the etcd API surface; a wire-backed implementation slots into the same class set
+- **Separate Raft simulation** — `RaftLeaderElection` for environments without etcd (demos, testing, embedded); it delegates to `EtcdElection`
+- **Connection lifecycle** — `EtcdClient` selects the first reachable endpoint and fires state-change events (no auto-reconnect at SPI level)
 - **Lease-based liveness** — Leases and sessions are the building blocks; locks and elections built on top
-- **Async API** — All operations return `CompletableFuture` for non-blocking execution
-- **Testcontainers** — Integration tests use testcontainers for real etcd validation
-- **SPI-level simulation** — In-memory store for testing without real etcd servers
+- **Async API** — All operations return `CompletableFuture` (synchronous ops wrapped in completed futures)
 - **Leader.toString()** — Parsed via `parseLeader()` for observe() consistency
 
 ## Thread Safety
 
-- EtcdKVStore uses async HTTP client (non-blocking)
+- EtcdKVStore is in-memory (`ConcurrentHashMap`); ops are synchronous wrapped in completed futures
 - EtcdLease keep-alive with atomic state
-- EtcdLock via etcd atomic compare-and-create
-- EtcdWatcher reconnects on disconnect
-- RaftLeaderElection uses synchronized vote/election methods
+- EtcdLock via leased CAS puts on the in-memory store
+- EtcdWatcher is a fixed-rate revision poll (no reconnection)
+- RaftLeaderElection uses volatile term/leader state + CompletableFuture methods
 
 ## Package Structure
 
 ```
 ssg.legoflow.service.cluster.coordination/
   EtcdClient           — Connection to etcd cluster
-  EtcdConfig           — Connection configuration (endpoints, auth, TLS, timeouts)
+  EtcdConfig           — Connection configuration (endpoints, dial/request timeouts, auth)
   EtcdKVStore          — Key-value operations
   EtcdLease            — TTL-based lease
   EtcdLock             — Distributed mutex
@@ -79,11 +77,10 @@ ssg.legoflow.service.cluster.coordination/
 
 ## Testing
 
-- **Framework**: JUnit 5 + AssertJ + Mockito + Testcontainers
-- **168 tests passing**
-- `EtcdClientIntegrationTest` — 11 tests (failover, connection lifecycle) with testcontainers
+- **Framework**: JUnit 5 + AssertJ + Mockito
+- `EtcdClientIntegrationTest` — connection lifecycle against the in-memory simulation
 - Raft tests validate election semantics without external dependencies
-- In-memory store used for unit tests (no real etcd required)
+- In-memory store used for all suites (no real etcd required)
 
 ## Dependencies
 

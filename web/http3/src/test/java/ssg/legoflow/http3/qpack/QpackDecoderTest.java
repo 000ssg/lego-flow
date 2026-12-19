@@ -1,6 +1,7 @@
 package ssg.legoflow.http3.qpack;
 
 import org.junit.jupiter.api.Test;
+import java.nio.ByteBuffer;
 import java.util.AbstractMap;
 import java.util.List;
 import java.util.Map;
@@ -262,5 +263,107 @@ class QpackDecoderTest {
         // When: no instructions accumulated
         var empty = decoder.drainDecoderInstructions();
         assertThat(empty.remaining()).isEqualTo(0);
+    }
+
+    // ── Remaining decoder-instruction arms ──
+
+    @Test
+    void testInsertWithDynamicNameReferenceAndDuplicate() {
+        var decoder = new QpackDecoder(4096);
+        decoder.getDynamicTable().insert("x-dyn", "base");
+
+        // Insert With Name Reference (dynamic): 10xxxxxx, relative index 0, value "copy"
+        decoder.processEncoderInstructions(ByteBuffer.wrap(bytes(
+                0x80, 0x04, 'c', 'o', 'p', 'y')));
+        // Duplicate: 000xxxxx, relative index 1 (the older "x-dyn: base" entry)
+        decoder.processEncoderInstructions(ByteBuffer.wrap(new byte[]{0x01}));
+
+        assertThat(decoder.getDynamicTable().size()).isEqualTo(3);
+    }
+
+    @Test
+    void testDuplicateUnknownIndexThrows() {
+        var decoder = new QpackDecoder(4096);
+
+        // 0x01 is a Duplicate instruction with relative index 1 — the table
+        // is empty, so the out-of-range index must be rejected
+        assertThatThrownBy(() -> decoder.processEncoderInstructions(
+                ByteBuffer.wrap(new byte[]{0x01})))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ── Header-block field-line arms with a populated dynamic table ──
+
+    @Test
+    void testHeaderBlockDynamicReferences() {
+        var decoder = new QpackDecoder(4096);
+        decoder.getDynamicTable().insert("x-a", "va");
+        decoder.getDynamicTable().insert("x-b", "vb");
+
+        // Prefix: Required Insert Count = 2, Delta Base signed (0x80 | 0)
+        // → the sign-bit base arm (base = RIC - deltaBase - 1).
+        // 0x10  — Indexed with post-base index 0
+        // 0x41  — Literal with dynamic name reference, relative index 1 + value "v1"
+        // 0x00  — Literal with post-base name reference, index 0 + value "w"
+        var headers = decoder.decode(ByteBuffer.wrap(bytes(
+                0x02, 0x80,
+                0x10,
+                0x41, 0x02, 'v', '1',
+                0x00, 0x01, 'w')));
+
+        assertThat(headers).hasSize(3);
+        assertThat(headers).allSatisfy(h -> assertThat(h.getKey()).startsWith("x-"));
+    }
+
+    @Test
+    void testHeaderBlockUnknownPatternSkipped() {
+        var decoder = new QpackDecoder(4096);
+
+        // 0x08 matches no field-line pattern — skipped
+        var headers = decoder.decode(ByteBuffer.wrap(new byte[]{
+                0x00, 0x00, 0x08
+        }));
+
+        assertThat(headers).isEmpty();
+    }
+
+    @Test
+    void testHeaderBlockLiteralPlainString() {
+        var decoder = new QpackDecoder(4096);
+
+        // Literal with literal name (0x20): name "ab", value "cd", both
+        // plain (Huffman bit 0)
+        var headers = decoder.decode(ByteBuffer.wrap(bytes(
+                0x00, 0x00,
+                0x20, 0x02, 'a', 'b', 0x02, 'c', 'd')));
+
+        assertThat(headers).hasSize(1);
+        assertThat(headers.getFirst()).satisfies(
+                h -> {
+                    assertThat(h.getKey()).isEqualTo("ab");
+                    assertThat(h.getValue()).isEqualTo("cd");
+                });
+    }
+
+    @Test
+    void testRequiredInsertCountFallback() {
+        var decoder = new QpackDecoder(4096);
+
+        // Encoded Required Insert Count 300 (8-bit prefix saturated: 0xFF,
+        // then continuation 45) ≥ 2×maxEntries (256): the wrapping decode
+        // throws and the decoder falls back to treating the encoded value
+        // directly. No field lines follow.
+        var headers = decoder.decode(ByteBuffer.wrap(bytes(
+                0xFF, 0x2D,       // varint 300 with 8-bit prefix
+                0x00              // Delta Base 0
+        )));
+
+        assertThat(headers).isEmpty();
+    }
+
+    private static byte[] bytes(int... values) {
+        var out = new byte[values.length];
+        for (int i = 0; i < values.length; i++) out[i] = (byte) values[i];
+        return out;
     }
 }

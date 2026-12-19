@@ -72,6 +72,25 @@ class InMemoryHttp2TransportTest {
     }
 
     @Test
+    void testHttp2PairCreateAndExchange() {
+        // The http2-specific pair (four direction-specific deques, WIP.md D-5)
+        var pair = InMemoryHttp2Transport.createPair();
+        assertThat(pair).hasSize(2);
+        assertThat(pair[0].isOpen()).isTrue();
+        assertThat(pair[1].isOpen()).isTrue();
+
+        byte[] data = {9, 8, 7};
+        pair[0].send(ByteBuffer.wrap(data));
+        var buf = ByteBuffer.allocate(10);
+        int n = pair[1].receive(buf);
+        buf.flip();
+        assertThat(n).isEqualTo(3);
+        byte[] received = new byte[n];
+        buf.get(received);
+        assertThat(received).isEqualTo(data);
+    }
+
+    @Test
     void testMultipleSends() {
         var pair = InMemoryTransport.createPair();
         pair[0].withTcpSemantics(TcpSemantics.NONE);

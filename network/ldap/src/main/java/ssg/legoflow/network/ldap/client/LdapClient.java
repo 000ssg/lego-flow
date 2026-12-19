@@ -17,8 +17,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * LDAP v3 client for connecting to LDAP servers (RFC 4511).
  *
- * <p>Provides methods for bind, search, compare, add, delete, modify,
- * modify DN, and extended operations. Supports paged results via controls.
+ * <p>Provides methods for bind, search (incl. paged via
+ * {@link PagedResultsControl}), compare, add, delete, modify, and modify DN.
+ * The {@code ExtendedRequest}/{@code ExtendedResponse} protocol records exist
+ * in the codec, but this client core exposes no extended-operation method.
  *
  * <p>This client is thread-safe; operations synchronize on the connection.
  *

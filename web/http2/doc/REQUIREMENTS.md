@@ -67,3 +67,35 @@
 - connection=26: preface validation, settings negotiation, PING/PONG, GOAWAY, settings acknowledgement
 - server=16: end-to-end request/response, server push, H2c upgrade, concurrent requests
 - demo=21: functional tests for SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgradeDemo, FlowControlDemo
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count, incl. the per-package breakdown); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-19: Deterministic branch-coverage lift — 81.53% → 88.43%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — no new timing-dependent coverage, no E2E budget
+changes.
+
+**Zero-coverage classes (new test classes — the branch had no existing coverage)**
+
+- `client/Http2ClientTest` (7 tests, new class) — `Http2Client` was a pure
+  frame builder (connect / sendRequest → `List<Http2Frame>` / buildResponse)
+  with no transport and no existing tests: settings negotiation surfaces
+  through `Http2Config` (RFC 7540 `maxFrameSize` validated 16384..16777215 —
+  the chunking test runs the legal minimum 16384 with a 40000-byte body →
+  1 HEADERS + 3 DATA chunks, last with END_STREAM), hop-by-hop header
+  filtering (Host → `:authority`; `connection`/`transfer-encoding` dropped),
+  HPACK-decoded pseudo-headers, HALF_CLOSED_LOCAL stream state after a
+  body-less GET, response reconstruction (pseudo-header filter, body
+  accumulation), missing-`:status` rejection.
+- `transport/InMemoryHttp2TransportTest#testHttp2PairCreateAndExchange` — the
+  http2-specific `createPair()` (four direction-specific deques) had no
+  existing test; send/receive round-trip on it.
+
+**Result**: 230 tests (was 222), 0 failures; line coverage 81.53% → 88.43%
+(1039/1175) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 222 → 230.

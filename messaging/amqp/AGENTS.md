@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `amqp` module implements AMQP 1.0 (ISO 19464 / OASIS) messaging protocol. It provides both container (server) and client implementations, built on the `service` module for TCP transport and `blocks` for data processing primitives. The architecture is transport-agnostic: an invariant core handles all protocol logic through the `ByteTransport` SPI, with pipeline and in-memory adapters.
@@ -96,7 +95,6 @@ The container's `handleConnection(ByteTransport)` method is public, allowing dir
 - Transport tests: InMemoryTransport pair connectivity
 - Descriptor tests: all descriptor constants match spec values
 - All tests use InMemoryTransport or loopback TCP (no external broker required)
-- Test count: 446 (28 files)
 
 ### Codec invariants
 
@@ -110,7 +108,7 @@ The container's `handleConnection(ByteTransport)` method is public, allowing dir
 
 ### AMQP-Specific Testing
 
-**`AmqpEventListener`** — fires at `CONNECTION_STARTED`, `CONNECTION_OPENED`, `SESSION_CREATED`, `LINK_ATTACHED`. Use `AmqpEventListener.latchOnFirst(EventType)` for single-connection tests, `latchOnConnection(latch, event, connectionId)` when the ID is known, or `latchOnConnections(latchMap, event)` for multi-connection tests with a map of IDs. (See [doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
+**`AmqpEventListener`** — fires at `CONNECTION_STARTED`, `CONNECTION_OPENED`, `SESSION_CREATED`, `LINK_ATTACHED`. Use `AmqpEventListener.latchOnFirst(latch, event)` for single-connection tests; for ID-specific tests, filter by `connectionId` in a custom listener (unlike the stomp/mqtt listeners, this listener has no ID-based latch factories). (See [doc/AGENTS_protocol_accuracy.md](../../doc/AGENTS_protocol_accuracy.md) §11 for full pattern.)
 
 **In-memory transport** — `InMemoryTransport.createPair()` creates two linked transports. Use `AmqpContainer.handleConnection(transport)` to inject the server side. For in-process tests requiring two threads, run the server on a **platform thread** (`Thread.ofPlatform().start()`) to avoid carrier thread starvation on CI. (See [doc/AGENTS_test_patterns.md](../../doc/AGENTS_test_patterns.md) §8-9.)
 

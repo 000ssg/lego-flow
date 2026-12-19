@@ -297,6 +297,30 @@ See WIP.md Phase 10, D-26, and the postgresql measurement table.
 
 ---
 
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake, preemptive)
+
+### Background
+The same 100 ms wall-clock ceiling in `PgTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately` is load-sensitive: under a full local `mvn -T 1C clean install` the sibling copies measured 149 ms (smtp) and 119 ms (mysql) against the same ceiling. The adapter's zero-length path is a constant return that cannot block — the measurements are JVM load, not adapter behavior.
+
+### Changes
+- **`PgTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — ceiling raised 100 ms → 1 s preemptively (still 5x below the 5 s transport attempt a genuine blocking regression would exhibit). Sibling copies: smtp, mysql (the observed failures), imap, redis.
+
+### Verification
+- `PgTransportStreamAdapterTest` — 5/5 (full-class run, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
+## 2026-12-16: session-teardown latch 30 s → 90 s, class backstop 120 s → 180 s (CI run 134701147783, macos full suite)
+
+### Background
+CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETest.testSessionDisconnectRemovesClientState:204` — "Expecting value to be true but was false" after exactly **30.02 s** (15:36:31.912→15:37:01.931): the `sessionDisconnected` latch (the server's `onDisconnected` listener) starved its full 30 s budget on the weakest machine running the whole suite. The dispatch chain the latch waits for is client close → FIN → server EOF dispatch → the session vthread's finally → the listener — a whole-JVM stall longer than 30 s outlasted the budget (the D-38 documented stall regime "can exceed 30 s" meeting the full-suite load; the D-39 db/mail 90 s precedent is the sanctioned scale step).
+
+### Changes
+- **`PgServiceBranchE2ETest`** — the session-teardown latch rides the **90 s** scale (was 30 s); the class backstop `@Timeout(120)` → `@Timeout(180)` — the teardown test's worst-case sum is the 30 s setup poll + 90 s latch + 30 s unlist poll (150 s) and the backstop must outlast it. The 500 ms negative-test budget stays fast (the fail-fast contract).
+
+### Verification
+- `./gradlew :lego-flow-postgresql:test --rerun` — 337 tests, 0 failures locally (macOS).
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -305,3 +329,12 @@ See WIP.md Phase 10, D-26, and the postgresql measurement table.
 ---
 
 **Last Updated**: 2026-12-07
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count; the CI-run ID in the D-38/D-39 session-teardown-latch line, now a general whole-JVM-stall statement); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep + A/B pointer
+
+- `README.md` / `doc/ARCHITECTURE.md` — "22" → "23 PostgreSQL Type OIDs/names" (`PgType` has 23 constants incl. `char`); `char` added to the README type list.
+- `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer at doc/ARCHITECTURE.md, Transport Branches.

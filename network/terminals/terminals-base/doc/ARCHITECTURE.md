@@ -43,7 +43,6 @@ classDiagram
         +Screen screen
         +Cursor cursor
         +TermAttr currentAttr()
-        +TermAttr prevAttr()
         +boolean originMode
         +String title
         +String iconTitle
@@ -59,16 +58,14 @@ classDiagram
         +scrollUp()
     }
     class Screen {
-        +Character[][] buffer
-        +int scrollTop
-        +int scrollBottom
+        +Character[][] getGrid()
         +put(Character)
         +at(int row, int col) Character
-        +insertLines(int row, int count)
-        +deleteLines(int row, int count)
-        +insertChars(int row, int col, int count)
-        +deleteChars(int row, int col, int count)
-        +eraseChars(int row, int col, int count)
+        +insertLines(int count)
+        +deleteLines(int count)
+        +insertChars(int count)
+        +deleteChars(int count)
+        +eraseChars(int count)
     }
     class Cursor {
         +int row
@@ -99,30 +96,32 @@ classDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> INITIAL
-    INITIAL --> INITIAL : non-ESC byte
-    INITIAL --> ESCAPE : ESC (0x1B)
-    ESCAPE --> CSI : '[' (0x5B)
-    ESCAPE --> DCS_INT : 'P' (0x50)
-    ESCAPE --> OSC : ']' (0x5D)
-    ESCAPE --> INITIAL : other
+    [*] --> GROUND
+    GROUND --> GROUND : non-ESC byte
+    GROUND --> ESC : ESC (0x1B)
+    ESC --> CSI : '[' (0x5B)
+    ESC --> DCS : 'P' (0x50)
+    ESC --> OSC : ']' (0x5D)
+    ESC --> APC : '_' (0x5F)
+    ESC --> PM : '^' (0x5E)
+    ESC --> ESC_SEQUENCE : '#'
+    ESC --> ESC_CHARSET : '(' or ')'
+    ESC --> GROUND : letter/digit (single-byte ESC sequence)
 
-    CSI --> CSI : param bytes (0x30-0x3F)
-    CSI --> CSI_INT : intermediate (0x20-0x2F)
-    CSI_INT --> CSI_INT : intermediate
-    CSI_INT --> FINAL : final byte (0x40-0x7E)
-    CSI --> FINAL : final byte
+    CSI --> CSI : param / intermediate bytes
+    CSI --> GROUND : final byte (0x40-0x7E) dispatch
 
-    DCS_INT --> DCS_INT : intermediate
-    DCS_INT --> DCS_DATA : data byte
-    DCS_DATA --> DCS_DATA : data
-    DCS_DATA --> FINAL : ST (ESC \)
-
+    DCS --> DCS : data
     OSC --> OSC : data
-    OSC --> FINAL : BEL (0x07)
-    OSC --> FINAL : ST (ESC \)
+    APC --> APC : data
+    PM --> PM : data
+    DCS --> GROUND : ST (ESC \)
+    OSC --> GROUND : BEL (0x07) or ST
+    APC --> GROUND : ST
+    PM --> GROUND : ST
 
-    FINAL --> INITIAL
+    ESC_SEQUENCE --> GROUND : digit (ESC # n)
+    ESC_CHARSET --> GROUND : selector letter
 ```
 
 ## CSI Parameter Parsing
@@ -155,7 +154,7 @@ The parser handles the full CSI parameter format:
 
 - Terminals are **not thread-safe** by design
 - All operations should occur on a single thread (e.g., the protocol handler thread)
-- `listeners` list uses `CopyOnWriteArrayList` for safe iteration during event dispatch
+- `listeners` list uses `Collections.synchronizedList` for safe iteration during event dispatch
 - Rendering backends should synchronize access to terminal state
 
 ---

@@ -8,7 +8,7 @@ VT52 terminal emulator. Unlike other terminal types, VT52 does NOT extend Abstra
 
 ## Key Class
 
-- `VT52Terminal` — implements Terminal, own parser (3 states: DATA, ESCAPE, Y_ADDRESS)
+- `VT52Terminal` — implements Terminal, own parser (4 states: DATA, ESCAPE, Y_ADDRESS, HASH)
 
 ## VT52 Command Reference
 
@@ -32,4 +32,3 @@ VT52 terminal emulator. Unlike other terminal types, VT52 does NOT extend Abstra
 - Test clear and erase operations
 - Test scroll on line feed at bottom
 
-Total tests: 33

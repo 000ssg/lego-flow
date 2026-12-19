@@ -27,3 +27,7 @@
 - oauth: See oauth/doc/REQUIREMENTS.md
 - sso: See sso/doc/REQUIREMENTS.md
 - spnego: See spnego/doc/REQUIREMENTS.md
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the category "Total tests" line (with per-module breakdown) removed; the counts live in the per-module README Tests badges.

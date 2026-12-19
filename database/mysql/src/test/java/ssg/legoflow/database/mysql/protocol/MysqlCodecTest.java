@@ -95,6 +95,49 @@ class MysqlCodecTest {
     }
 
     @Test
+    void testCommandName_allArms() {
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_INIT_DB)).isEqualTo("COM_INIT_DB");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_FIELD_LIST)).isEqualTo("COM_FIELD_LIST");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_STATISTICS)).isEqualTo("COM_STATISTICS");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_STMT_EXECUTE)).isEqualTo("COM_STMT_EXECUTE");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_STMT_SEND_LONG_DATA)).isEqualTo("COM_STMT_SEND_LONG_DATA");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_STMT_CLOSE)).isEqualTo("COM_STMT_CLOSE");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_STMT_RESET)).isEqualTo("COM_STMT_RESET");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_SET_OPTION)).isEqualTo("COM_SET_OPTION");
+        assertThat(MysqlCodec.commandName(MysqlCodec.COM_RESET_CONNECTION)).isEqualTo("COM_RESET_CONNECTION");
+    }
+
+    @Test
+    void testHandshakeResponse_secureConnectionAuthEncoding() {
+        // 1-byte auth length arm (no CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA)
+        int caps = CapabilityFlags.CLIENT_PROTOCOL_41 | CapabilityFlags.CLIENT_SECURE_CONNECTION;
+        var payload = MysqlCodec.encodeHandshakeResponse(
+                caps, MysqlPacket.MAX_PAYLOAD_SIZE, 45,
+                "root", new byte[]{9, 8, 7}, null, "mysql_native_password", null);
+
+        var response = MysqlCodec.decodeHandshakeResponse(payload);
+        assertThat(response.username()).isEqualTo("root");
+        assertThat(response.authResponse()).containsExactly(9, 8, 7);
+        assertThat(response.database()).isNull();
+        assertThat(response.authPluginName()).isNull();
+    }
+
+    @Test
+    void testHandshakeResponse_legacyAuthEncoding() {
+        // raw auth + null-terminator arm (no CLIENT_SECURE_CONNECTION)
+        int caps = CapabilityFlags.CLIENT_PROTOCOL_41;
+        var payload = MysqlCodec.encodeHandshakeResponse(
+                caps, MysqlPacket.MAX_PAYLOAD_SIZE, 8,
+                "user", new byte[]{5, 6}, null, null, null);
+
+        var response = MysqlCodec.decodeHandshakeResponse(payload);
+        assertThat(response.username()).isEqualTo("user");
+        // The legacy decoder reads to the end of the packet, so the
+        // null-terminator byte written by the encoder is retained
+        assertThat(response.authResponse()).containsExactly(5, 6, 0);
+    }
+
+    @Test
     void testIsOk() {
         assertThat(MysqlCodec.isOk(OkPacket.ok().encode(CapabilityFlags.CLIENT_PROTOCOL_41))).isTrue();
         assertThat(MysqlCodec.isOk(ErrPacket.error(1, "x").encode(CapabilityFlags.CLIENT_PROTOCOL_41))).isFalse();

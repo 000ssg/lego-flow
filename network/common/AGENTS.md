@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `network/common` module provides a shared BER (Basic Encoding Rules) and DER (Distinguished Encoding Rules) codec for ASN.1 types. It is the foundation layer used by LDAP, SNMP, and X.509-related modules for binary encoding and decoding of structured data.
@@ -68,14 +67,13 @@ All 14 types are `record` classes implementing the `sealed interface Asn1Type`:
 
 ## Testing Practices
 
-- Round-trip encode/decode for every ASN.1 type (`BerEncoderDecoderTest`: 57 tests)
-- Tag encoding: short form, long form, all 4 tag classes (`BerTagTest`: 18 tests)
-- Length encoding: short, long, indefinite, edge cases (`BerLengthTest`: 17 tests)
-- Utility methods: peek, EOC, base-128 (`BerUtilsTest`: 10 tests)
-- Real-world protocol structures: LDAP bind/search/entry, SNMP get/response/trap, X.509 RDN/AlgorithmIdentifier (`RealWorldProtocolTest`: 11 tests)
-- DER canonical encoding: SET sorting, nested normalization (`DerEncoderTest`: 11 tests)
-- ASN.1 type validation and factory methods (`Asn1TypeTest`: 40 tests)
-- OID parsing, validation, prefix matching, child creation (`ObjectIdentifierTest`: 20 tests)
-- OID registry lookup, registration, display names (`OidRegistryTest`: 8 tests)
+- Round-trip encode/decode for every ASN.1 type (`BerEncoderDecoderTest`)
+- Tag encoding: short form, long form, all 4 tag classes (`BerTagTest`)
+- Length encoding: short, long, indefinite, edge cases (`BerLengthTest`)
+- Utility methods: peek, EOC, base-128 (`BerUtilsTest`)
+- Real-world protocol structures: LDAP bind/search/entry, SNMP get/response/trap, X.509 RDN/AlgorithmIdentifier (`RealWorldProtocolTest`)
+- DER canonical encoding: SET sorting, nested normalization (`DerEncoderTest`)
+- ASN.1 type validation and factory methods (`Asn1TypeTest`)
+- OID parsing, validation, prefix matching, child creation (`ObjectIdentifierTest`)
+- OID registry lookup, registration, display names (`OidRegistryTest`)
 - All tests use in-memory ByteBuffers (no external dependencies)
-- Test count: 192

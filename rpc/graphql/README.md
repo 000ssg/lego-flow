@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-320-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-334-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 GraphQL query language module for the Lego Flow framework, providing schema definition, query parsing, validation, execution, introspection, and transport bindings over HTTP and WebSocket.
@@ -134,9 +134,9 @@ wsHandler.registerSubscription(session, subscriptionId, publisher);
 |                         InputObjectType, ListType, NonNullType, FieldDefinition,
 |                         ArgumentDefinition, Directive
     - language/ — Query language: GraphQLLexer, GraphQLParser, AST nodes
-|                         (Document, OperationDefinition, SelectionSet, Field,
-|                         FragmentDefinition, FragmentSpread, InlineFragment, Value,
-|                         VariableDefinition, Token, GraphQLSyntaxException)
+|                         (Document, OperationDefinition, SelectionSet, Selection
+|                         (sealed: Field, FragmentSpread, InlineFragment), FragmentDefinition,
+|                         Value, VariableDefinition, Token, GraphQLSyntaxException)
     - execution/ — Execution: ExecutionEngine, ExecutionContext, ExecutionResult,
 |                         DataFetcher, DataFetchingEnvironment, SubscriptionPublisher
     - validation/ — Validation: QueryValidator, ValidationRule, ValidationError
@@ -159,6 +159,8 @@ The demo applications and demo schemas live in the top-level `demos` module (`ss
 ## Dependencies
 
 This module depends on:
+- `lego-flow-blocks` -- core DP/DF data processing framework
+- `lego-flow-service` -- service lifecycle, scoped contexts
 - `lego-flow-http` -- HTTP protocol for transport layer (HttpRequestHandler, HttpRequest, HttpResponse, WebSocketSession)
 
 ---

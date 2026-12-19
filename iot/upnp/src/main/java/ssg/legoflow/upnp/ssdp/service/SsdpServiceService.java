@@ -44,8 +44,12 @@ import java.util.Objects;
  *
  * <p>{@code SO_REUSEADDR} (from the service-module
  * {@link MulticastDataChannel#openMulticastChannel}) plus {@code SO_REUSEPORT}
- * (set here — the helper does not) allow two or more services per host,
- * matching the socket branch's two-services-per-host contract.
+ * (set here where supported — the helper does not) allow two or more
+ * services per host, matching the socket branch's two-services-per-host
+ * contract. The Windows JDK does not expose {@code SO_REUSEPORT}
+ * (UnsupportedOperationException on setOption): a single service still
+ * binds with SO_REUSEADDR alone, a second co-located service gets a
+ * BindException (the L3 E2E suites gate on the option's support).
  *
  * <p>Usage within the service framework:
  * <pre>{@code
@@ -94,9 +98,15 @@ public final class SsdpServiceService extends AbstractService<ByteBuffer, ByteBu
             // The service owns the socket: non-blocking datagram channel
             // driven by the channel manager's selector. The service-module
             // helper sets only SO_REUSEADDR — SSDP's fixed port needs
-            // SO_REUSEPORT for two or more services per host.
-            var raw = MulticastDataChannel.openMulticastChannel(StandardProtocolFamily.INET)
-                    .setOption(StandardSocketOptions.SO_REUSEPORT, true);
+            // SO_REUSEPORT for two or more services per host, where the
+            // platform supports the option (the Windows JDK does not — a
+            // single service still binds with SO_REUSEADDR alone).
+            var raw = MulticastDataChannel.openMulticastChannel(StandardProtocolFamily.INET);
+            try {
+                raw.setOption(StandardSocketOptions.SO_REUSEPORT, true);
+            } catch (UnsupportedOperationException unsupported) {
+                // SO_REUSEPORT unavailable (e.g. the Windows JDK) — SO_REUSEADDR only.
+            }
             var mdc = new MulticastDataChannel(raw);
             mdc.bind(new InetSocketAddress(SsdpConstants.MULTICAST_PORT));
             mdc.joinGroup(new MulticastConfig(

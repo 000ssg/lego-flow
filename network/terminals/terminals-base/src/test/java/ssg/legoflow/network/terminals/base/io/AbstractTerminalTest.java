@@ -36,6 +36,7 @@ class AbstractTerminalTest {
 
         java.util.List<String> csiFinalBytes() { return csiFinalBytes; }
         java.util.List<String> oscData() { return oscData; }
+        void emit(String data) { output(data); }
     }
 
     private TestTerminal terminal;
@@ -453,5 +454,84 @@ class AbstractTerminalTest {
     void testCursorMoveClampedAtBoundaries() {
         terminal.feed("\u001B[1;1H\u001B[99A\u001B[99B");
         assertThat(terminal.cursor().row()).isEqualTo(24);
+    }
+
+    // ── ESC single-byte sequences ──
+
+    @Test
+    void testEscIndexAndReverseIndex() {
+        terminal.feed("\u001BD");   // ESC D — index
+        assertThat(terminal.cursor().row()).isEqualTo(2);
+        terminal.feed("\u001B[3;1H\u001BM"); // ESC M — reverse index
+        assertThat(terminal.cursor().row()).isEqualTo(2);
+    }
+
+    @Test
+    void testEscNextLine() {
+        terminal.feed("\u001B[1;5H\u001BE");   // NEL — CR + LF
+        assertThat(terminal.cursor().col()).isEqualTo(1);
+        assertThat(terminal.cursor().row()).isEqualTo(2);
+    }
+
+    @Test
+    void testEscTabSet() {
+        terminal.feed("\u001B[1;5H\u001BH");   // HTS — set a tab stop at the cursor column
+        assertThat(terminal.tabStops().get(5)).isTrue();
+    }
+
+    @Test
+    void testEscNoOpSequences() {
+        // DEC keypad mode, cursor save/restore, back-index, VT52 hash, and
+        // DEC charset selection are all no-ops in the base class
+        terminal.feed("\u001B=\u001B>\u001B7\u001B8\u001BZ");
+        terminal.feed("\u001B#3\u001B(B\u001B)K");
+        assertThat(terminal.cursor().row()).isEqualTo(1);
+        assertThat(terminal.cursor().col()).isEqualTo(1);
+    }
+
+    @Test
+    void testShiftOutShiftIn() {
+        // SO / SI select G0/G1 — no-op hooks in the base class
+        terminal.feed("\u000E\u000F");
+        assertThat(terminal.cursor().row()).isEqualTo(1);
+    }
+
+    // ── CSI tab clear (TBC) ──
+
+    @Test
+    void testCsiTabClearModes() {
+        terminal.feed("\u001B[1;5H\u001BH");   // HTS: tab stop at col 5
+        terminal.feed("\u001B[0T");      // TBC 0: clear the current tab stop
+        assertThat(terminal.tabStops().get(5)).isFalse();
+        terminal.feed("\u001B[1;16H\u001BH");  // non-default stop at col 16
+        terminal.feed("\u001B[3T");      // TBC 3: clear the current tab stop
+        assertThat(terminal.tabStops().get(16)).isFalse();
+        terminal.feed("\u001B[1;24H\u001BH");  // non-default stop at col 24
+        terminal.feed("\u001B[1T");      // unknown mode — no-op
+        assertThat(terminal.tabStops().get(24)).isTrue();
+        terminal.feed("\u001B[2T");      // TBC 2: clear all — default grid restored
+        assertThat(terminal.tabStops().get(24)).isFalse();
+        assertThat(terminal.tabStops().get(9)).isTrue();
+    }
+
+    @Test
+    void testCsiSingleShift() {
+        terminal.feed("\u001B[N\u001B[O");   // SS2 / SS3 — no-op in the base class
+        assertThat(terminal.csiFinalBytes()).contains("N", "O");
+    }
+
+    // ── Terminal output buffer ──
+
+    @Test
+    void testOutputBuffer() {
+        assertThat(terminal.readOutput()).isNull();
+        terminal.emit("\u001B[0n");   // a DSR response the transport reads back
+        assertThat(terminal.hasOutput()).isTrue();
+        assertThat(terminal.readOutput()).isEqualTo("\u001B[0n");
+        assertThat(terminal.hasOutput()).isFalse();
+        // reset() clears the output buffer
+        terminal.emit("\u001B[0n");
+        terminal.reset();
+        assertThat(terminal.hasOutput()).isFalse();
     }
 }

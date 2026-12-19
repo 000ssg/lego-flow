@@ -4,7 +4,7 @@
 
 ## Module Purpose
 
-VT400 terminal emulator. Extends VT200 with extended SGR codes and 2-window support.
+VT400 terminal emulator. Extends VT200 with extended SGR codes and 4-window support.
 
 ## Key Class
 
@@ -15,4 +15,3 @@ VT400 terminal emulator. Extends VT200 with extended SGR codes and 2-window supp
 - Test window selection
 - Test extended SGR codes
 
-Total tests: 40

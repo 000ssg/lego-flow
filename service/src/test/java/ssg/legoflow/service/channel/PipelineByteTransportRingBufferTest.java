@@ -184,6 +184,54 @@ class PipelineByteTransportRingBufferTest {
     }
 
     @Test
+    @DisplayName("Protocol-sized initial ring grows on demand (small start, larger burst)")
+    void testSmallInitialRingGrowsOnDemand() {
+        // One-shot connections construct with a protocol-sized initial
+        // ring (DNS-over-TCP starts at 4 KB — run 136373492986): the
+        // growth semantics must be identical to the 64 KB default — a
+        // burst past the initial ring doubles on demand, nothing drops.
+        var smallChannel = new TestDataChannel();
+        var small = new PipelineByteTransport(smallChannel, 1024);
+        try {
+            byte[] burst = new byte[4096];
+            for (int i = 0; i < burst.length; i++) {
+                burst[i] = (byte) (i % 251);
+            }
+            small.onRead(smallChannel, ByteBuffer.wrap(burst));
+            assertThat(small.peek()).isEqualTo(4096);
+
+            var all = ByteBuffer.allocate(4096);
+            while (all.hasRemaining()) {
+                assertThat(small.receiveWithTimeout(all, 1, TimeUnit.SECONDS)).isPositive();
+            }
+            all.flip();
+            var actual = new byte[4096];
+            all.get(actual);
+            assertThat(actual).isEqualTo(burst);
+        } finally {
+            small.close();
+        }
+    }
+
+    @Test
+    @DisplayName("Initial ring capacity validation (1..MAX_INBOUND)")
+    void testInitialRingCapacityValidation() {
+        assertThatThrownBy(() -> new PipelineByteTransport(new TestDataChannel(), 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PipelineByteTransport(new TestDataChannel(), -1))
+                .isInstanceOf(IllegalArgumentException.class);
+        // past the 4 MB growth cap — a burst that large is a stalled or
+        // abusive peer, never a workload
+        assertThatThrownBy(() -> new PipelineByteTransport(new TestDataChannel(), 8 * 1024 * 1024))
+                .isInstanceOf(IllegalArgumentException.class);
+        // valid: the 1-byte floor and the 4 KB DNS one-shot start
+        var one = new PipelineByteTransport(new TestDataChannel(), 1);
+        var dns = new PipelineByteTransport(new TestDataChannel(), 4096);
+        one.close();
+        dns.close();
+    }
+
+    @Test
     @DisplayName("Rapid send/receive cycling")
     void testRapidSendReceiveCycling() throws Exception {
         // Buffer is sized to the message on purpose: receiveWithTimeout waits

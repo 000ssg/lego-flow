@@ -7,12 +7,19 @@ import ssg.legoflow.network.dns.protocol.RecordType;
 import ssg.legoflow.network.dns.protocol.ResponseCode;
 import ssg.legoflow.network.dns.rdata.ARecord;
 import ssg.legoflow.service.DefaultServiceContext;
+import ssg.legoflow.service.channel.TcpDataChannel;
 import ssg.legoflow.service.manager.SelectableChannelManager;
 import ssg.legoflow.service.user.ServiceUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Test;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.time.Duration;
 import static org.assertj.core.api.Assertions.*;
 
@@ -134,5 +141,86 @@ class DnsServerServiceEndToEndTest {
             assertThat(response.header().rCode()).isEqualTo(ResponseCode.REFUSED);
             assertThat(response.answers()).isEmpty();
         }
+    }
+
+    /**
+     * Pins BOTH arms of the handler's accepted-channel close
+     * ({@code closeAcceptedChannel}, added with run 136373492986): the
+     * manager's EOF path cancels the selection key but never closes the
+     * accepted socket, so the one-shot server closes it in
+     * {@code onDisconnect} — a healthy accepted socket is closed
+     * deterministically, and a failing close is contained without
+     * touching the per-connection transport map (D-55: the catch arm
+     * has no E2E stimulus that reaches it, so it is pinned directly —
+     * the dns coverage floor lives on a stable line set).
+     */
+    @Test
+    void onDisconnectClosesAcceptedChannelAndContainsCloseFailure() throws Exception {
+        var handler = new DnsServerServiceHandler(server);
+
+        // Healthy arm: a connected (accepted) socket is closed by the
+        // disconnect — the socket that would otherwise sit open until
+        // the GC cleaner ran.
+        var listener = ServerSocketChannel.open().bind(new InetSocketAddress("localhost", 0));
+        var client = SocketChannel.open();
+        try {
+            client.connect(listener.getLocalAddress());
+            var accepted = listener.accept();
+            var good = new TcpDataChannel(accepted);
+            handler.onDisconnect(good);
+            assertThat(accepted.isOpen())
+                    .as("accepted socket closed by onDisconnect").isFalse();
+
+            // Failing arm: a close that throws is contained, and the
+            // transport map stays intact for the next connection.
+            var failing = new TcpDataChannel(new FailingCloseSocketChannel());
+            assertThatCode(() -> handler.onDisconnect(failing))
+                    .as("close failure is contained").doesNotThrowAnyException();
+            var second = new TcpDataChannel(new FailingCloseSocketChannel());
+            assertThatCode(() -> handler.onDisconnect(second))
+                    .as("map intact for the next connection").doesNotThrowAnyException();
+        } finally {
+            client.close();
+            listener.close();
+        }
+    }
+
+    /**
+     * Minimal "connected" socket whose {@code close()} fails — drives
+     * the handler's close-failure containment arm deterministically.
+     * JDK 25: {@code close()} is final in the SPI base and delegates to
+     * {@code implCloseChannel()}, which is where the failure is injected.
+     */
+    private static final class FailingCloseSocketChannel extends SocketChannel {
+        FailingCloseSocketChannel() {
+            super(java.nio.channels.spi.SelectorProvider.provider());
+        }
+        @Override public SocketChannel bind(SocketAddress sa) { throw new UnsupportedOperationException(); }
+        @Override public <T> SocketChannel setOption(java.net.SocketOption<T> opt, T val) {
+            throw new UnsupportedOperationException();
+        }
+        @Override public <T> T getOption(java.net.SocketOption<T> opt) { throw new UnsupportedOperationException(); }
+        @Override public java.util.Set<java.net.SocketOption<?>> supportedOptions() {
+            throw new UnsupportedOperationException();
+        }
+        @Override public SocketChannel shutdownInput() { throw new UnsupportedOperationException(); }
+        @Override public SocketChannel shutdownOutput() { throw new UnsupportedOperationException(); }
+        @Override public java.net.Socket socket() { throw new UnsupportedOperationException(); }
+        @Override public boolean isConnected() { return true; }
+        @Override public boolean isConnectionPending() { return false; }
+        @Override public boolean connect(SocketAddress sa) { throw new UnsupportedOperationException(); }
+        @Override public boolean finishConnect() { throw new UnsupportedOperationException(); }
+        @Override public SocketAddress getRemoteAddress() { return null; }
+        @Override public SocketAddress getLocalAddress() { return null; }
+        @Override public int read(ByteBuffer dst) { throw new UnsupportedOperationException(); }
+        @Override public long read(ByteBuffer[] dsts, int offset, int length) { throw new UnsupportedOperationException(); }
+        @Override public int write(ByteBuffer src) { throw new UnsupportedOperationException(); }
+        @Override public long write(ByteBuffer[] srcs, int offset, int length) { throw new UnsupportedOperationException(); }
+        /** The pin: the base-class {@code close()} delegates through
+         *  the final {@code implCloseChannel()} to this hook. */
+        @Override protected void implCloseSelectableChannel() throws IOException {
+            throw new IOException("injected close failure");
+        }
+        @Override protected void implConfigureBlocking(boolean block) { }
     }
 }

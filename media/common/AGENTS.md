@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `media/common` module implements the Session Description Protocol (SDP) as defined in RFC 4566. It provides a shared SDP parser, writer, negotiator, and typed model used by both the RTSP and SIP modules. Pure JDK implementation with no external dependencies beyond `blocks`.
@@ -79,4 +78,3 @@ The `media/common` module implements the Session Description Protocol (SDP) as d
 - Builder tests: fluent API, default values, automatic attribute management
 - Payload tests: static type lookup, dynamic registration, range validation
 - All tests use AssertJ assertions
-- Test count: 180

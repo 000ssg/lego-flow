@@ -29,11 +29,11 @@ Node A                          mDNS Multicast (224.0.0.251:5353)               
 ## Key Classes
 
 - **DnsSdDiscovery** — `ClusterMembership` implementation via DNS-SD/mDNS
-- **MdnsResponder** — mDNS announcement, probe, and goodbye messages
+- **MdnsResponder** — mDNS initial announcement, query responses, and goodbye messages
 - **MdnsQuerier** — Multicast DNS querier
 - **DnsSdBrowser** — Multicast DNS service browser with TTL-based cache
 - **MdnsPacketCodec** — Binary DNS packet encoder/decoder (RFC 1035 wire format)
-- **MdnsConflictResolver** — Name conflict resolution (ASCII step-down per RFC 6762 §5)
+- **MdnsConflictResolver** — Name conflict resolution (probe, then random 4-hex suffix per RFC 6762 §5)
 - **MdnsInterfaceManager** — Multicast socket binding per network interface
 - **DnsSdConfig** — Configuration for service registration
 - **DnsSdServiceRecord** — Discovered service record (instance, type, port, TXT attributes)
@@ -47,26 +47,26 @@ var config = DnsSdConfig.builder()
     .instanceName("node-1")
     .serviceType("_legoflow")
     .port(8001)
-    .txtAttributes(Map.of("role", "PRIMARY", "version", "0.2.0"))
+    .txtAttributes(Map.of("role", "server", "version", "0.2.0"))
     .build();
 
 var discovery = new DnsSdDiscovery(config);
-discovery.onEvent(event -> {
+discovery.addListener(event -> {
     switch (event) {
         case NodeJoined nj -> log.info("Discovered: {}", nj.node().id());
         case NodeLeft nl -> log.info("Lost: {}", nl.node().id());
     }
 });
 
-discovery.start(new DefaultContext());
+discovery.start();
 ```
 
 ### Manual Service Browser
 
 ```java
-var browser = new DnsSdBrowser("_legoflow._tcp.local");
+var browser = new DnsSdBrowser("_legoflow._tcp", "local", null);
 browser.start();
-var services = browser.getRecords(); // List<DnsSdServiceRecord>
+var services = browser.services(); // List<DnsSdServiceRecord>
 ```
 
 ## Protocol Compliance

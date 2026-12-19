@@ -41,6 +41,6 @@ Implements OAuth 2.0 (RFC 6749), Bearer Token (RFC 6750), PKCE (RFC 7636), OpenI
 - `OAuthProvider` — Abstract base with buildConfig()
 - `GoogleOAuth`, `GitHubOAuth`, `MicrosoftOAuth`, `FacebookOAuth`, `TwitterOAuth`, `AppleOAuth`, `GenericOAuth`
 
-## Tests: 205
+## Tests
 
 Run: `mvn test -pl http-auth/oauth -am`

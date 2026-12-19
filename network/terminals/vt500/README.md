@@ -14,8 +14,7 @@ VT500 terminal emulator with advanced character set support.
 - DEC character set selection (SO/SI)
 - G0/G1 character sets (ASCII, DEC Special, UK, French, German, etc.)
 - User-defined character sets via DCS
-- Window host commands
-- Alternate screen (DECSET 1049)
+- Alternate screen (DECSET 1049) — accepted but not implemented
 
 ## Compatibility
 

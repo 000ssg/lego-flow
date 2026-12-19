@@ -6946,3 +6946,498 @@ the Coverage Gate, with TWO independent faults:
 - Global change (CI pipeline + coverage floors) — no submodule code
   touched; module REQUIREMENTS unchanged.
 
+
+## 2026-12-15: service/dns/ftp — opt_2 P0-2: no-timeout select poll mode (the data-selection default) + registration-site wakeups
+
+### Summary
+
+Phase 1 of the opt_2 effort (doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of
+attack): the data-selection loops polled with a fixed bounded window, and a
+cross-thread `register()`/`interestOps()` — which JDK 25 installs only at the
+next select entry — cost the FULL poll window while dormant; the measured
+worst tail (dns service-branch A/B p99 60.87 ms ≈ the poll window).
+JDK 25 source evidence (opt_2 WIP O2-6): on kqueue/epoll a virtual thread in
+unbounded `select()` parks via the JDK poller and wakes on any readiness
+event, so a no-timeout mode is safe IF every cross-thread registration site
+wakes explicitly. Implemented: unbounded `select()` + a 1 s backstop
+scheduler (bounds a lost wakeup, keeps the loop re-checking `running`) as
+the data-selection default for both `SelectableChannelManager` and
+`ServiceGroup` data selectors (connector stays bounded 100 ms); explicit
+`selector.wakeup()` at the five `SelectableChannelManager` registration
+sites (`ServiceGroup` already woke); the documented ladder
+(`LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10` / 100) exposed via
+`ServiceGroup.dataSelectTimeoutMs` and the `SelectableChannelManager`
+constructor (`0` = no-timeout). Measured: dns service p99 60.87 → 0.59 ms
+and throughput 190.75 → 8439.01 q/s (44×); ftp service p99 57.04 → 1.55 ms;
+JMH wakeup 2.814 µs (unchanged mechanism) and the new backstop tick 2.731 µs
+(no added tail). The parallel-suite regime (10 workers) exposed a
+pre-existing 5 s flush-before-close budget in the dns one-shot TCP path
+(D-12) that the close used to discard the queued response (bare EOF to the
+client); re-scaled to the 30 s D-38 policy. Suites: service 457/0; the
+7-module affected parallel suite (dns/ftp/upnp/amqp/nats/xmpp/stomp)
+2927/0 after the budget fix.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the JDK 25 evidence, both
+  managers' mode changes, the builder/constructor API, verification.
+- `service/doc/ARCHITECTURE.md` — "Select Poll Modes" section (current state).
+- `network/dns/doc/REQUIREMENTS.md` — eval wiring + the D-38-scale flush
+  budget (WIP O2-8).
+- `network/ftp/doc/REQUIREMENTS.md` — eval wiring + A/B re-run numbers.
+- `doc/plans/opt_2/WIP.md` — the effort's single source of truth: B-1/B-2
+  ledgers, decisions O2-6/O2-7/O2-8, Phase 1 log.
+
+---
+
+## 2026-12-15: service/mqtt — opt_2 P0-3: wait-free SPSC inbound handoff (flag + LockSupport park replaces the AQS Semaphore)
+
+### Summary
+
+Phase 2 of the opt_2 effort (doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of
+attack): the inbound ring handoff of `PipelineByteTransport` — the selector
+thread to the protocol thread — signaled with an AQS `Semaphore` (a
+park/unpair plus permit bookkeeping on every wait round, a Park Node
+allocation on every real park) although the ring already runs a strict
+one-writer/one-reader discipline. Replaced with the doc's P0-3 shape: a
+volatile `ready` flag + `LockSupport` park of the reader (opt_2 WIP O2-9
+for the four implementation realities: `LockSupport` has no
+unpark-by-blocker so the reader publishes its own thread; the wake is
+unconditional because a transition guard races the reader's pre-park clear,
+with the doc's "one release per select cycle" batching realized
+consumer-side by draining the whole ring per wake; the post-wake re-check
+trusts the ring because the pre-park clear can erase a writer's flag write;
+10 ms park slices preserve the old interrupt responsiveness, flag
+preserved). The `synchronized` `add`/`fetch` data section is unchanged (the
+monitor is the SPSC guard; grow/compact is the rare fallback). New
+`waitForData`/`wakeReader` sections; `SslPipelineByteTransport` and
+`MqttPipelineTransport` (the only subclass outside the service module that
+drove the Semaphore directly) adapt to them. Measured: JMH `inboundHandoff`
+149,041 → 146,554 ops/s per thread (Δ ≈ 0, error bands overlap; same-code
+rows ran ≈10 % faster the same day) but **32.0 → 16.0 B/op (−50 %
+allocation)**; ssh service-branch A/B 419.51 → 900.34 exchanges/s, p50
+0.74 → 0.32 ms, p99 19.99 → 9.36 ms — this machine's ledger criterion
+(service p50 ≤ socket p50 + 10 % ≈ 0.42 ms) met; the residual 1.5×
+service-vs-socket gap is P0-1's outbound task hop (next phase). New
+`PipelineByteTransportSpscHandoffTest` (7: 100k lockstep iterations with
+per-byte order verification, burst through the grow/compact path,
+EOF/close/interrupt wakes of a parked reader). Suites: service 464/0
+(including the unchanged `PipelineTransportTest` +
+`PipelineByteTransportShortReadTest` contracts); mqtt 363/0.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the O2-9 design realities,
+  the subclass adaptations, verification.
+- `service/doc/ARCHITECTURE.md` — "Inbound Handoff (SPSC)" section (current
+  state).
+- `messaging/mqtt/doc/REQUIREMENTS.md` — the one-shot receive adaptation.
+- `doc/plans/opt_2/WIP.md` — B-1/B-2 ledgers (post-phase cells), decision
+  O2-9, Phase 2 log.
+
+---
+
+## 2026-12-15: fix — D-16 accept-path race: the first read can dispatch before `onConnect` (opt_2 WIP O2-11)
+
+### Summary
+The opt_2 Phase 3 full-suite regression caught a first-read-before-`onConnect` race in the dns one-shot TC→TCP path (enforce_dpdf WIP D-16): the manager's accept path registers the accepted channel and wakes the selector BEFORE `fireConnect`, so a fast client's query could be read and dispatched as `onRead` before the handler created the per-connection transport — and six service-branch handlers (dns, ssh, amqp, kafka, stomp, mqtt) dropped those bytes on a null map lookup (the dns exchange then died on its 30 s read budget: bare client EOF, ~1 % per exchange). Bisection exonerated the Phase 3 code; the P0-2 registration-site wakeup widened a pre-existing window to a systematic interleave. Fix per the D-16 prescription: handlers create per-client state through the channel-keyed map's `computeIfAbsent` from BOTH `onConnect` and the first `onRead` (early reads buffered, never dropped); the manager keeps the order (the handler's first `send()` needs the key registered to arm `OP_WRITE`). New regression `DnsOneShotTcpConnectRaceTest` (3000 one-shot TCP exchanges; pre-fix failed within ~100). Suites green: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363, 0 failures; full-suite `./gradlew test --rerun --no-build-cache` 5 m 51 s, 0 failures.
+
+### REFERENCES
+
+- `network/dns/doc/REQUIREMENTS.md` — full entry: diagnosis (O2-11), fix, regression test.
+- `network/ssh/doc/REQUIREMENTS.md` — `SshServerServiceHandler` idempotent transport.
+- `messaging/amqp/doc/REQUIREMENTS.md` — `AmqpContainerChannelHandler` idempotent transport.
+- `messaging/kafka/doc/REQUIREMENTS.md` — `KafkaBrokerChannelHandler` idempotent transport.
+- `messaging/stomp/doc/REQUIREMENTS.md` — `StompServerChannelHandler` idempotent transport.
+- `messaging/mqtt/doc/REQUIREMENTS.md` — `MqttBrokerChannelHandler` transport factory (TLS init wrapped for the `computeIfAbsent` mapping function).
+- `service/doc/ARCHITECTURE.md` — "Accept Path Contract (D-16)" section (current state).
+- `doc/plans/opt_2/WIP.md` — O2-11 (diagnosis + fix list + regression test).
+
+---
+
+## 2026-12-15: service — opt_2 Phase 3 (P0-1): inline outbound drain on the selector thread
+
+### Summary
+The outbound write path was the last task hop left in the channel managers: a writable key submitted a `ProcessingThread` task to the processing pool and the drain ran there — a VT task handoff measured at ~6.76 µs/op in JMH (`TransportHandoffBenchmark.drainViaPool`), while the TCP read path already ran inline on the selector thread (`ServiceGroup` even carried a double hop: `processingPool` → `ProcessingThread.processWritable` → static pool). P0-1: the drain runs INLINE on the selector thread in both managers, symmetric with `fireRead` — `SelectableChannelManager.dispatchKey` OP_WRITE goes from pool submission to inline `pipeline.fireWrite` under try/catch (log + `fireError`, containment identical to the removed pool task); `ServiceGroup` removes both hops and gains the D-47 `RuntimeException` guard in `selectorLoop` (the drain now runs in-loop). Coalescing falls out (one key per select iteration; a drain that empties the queue disarms `OP_WRITE` via `registerOps`, so a duplicate writable event cannot re-run a drain in flight); the D-4 FIFO head-requeue invariant is preserved; the onWrite audit (~35 module handlers, all thin drain delegates or no-ops) ruled out starvation risk, so no pool opt-out was built. JMH same-day re-measurement (identical to the baseline rows → no machine drift): `drainInline` 0.191 µs/op, 4,384 B/op (now the production shape) vs `drainViaPool` 6.955 µs/op, 4,824 B/op (off-path) — **6.76 µs/op removed from the common write path** (36× the inline cost). The A/B signature is below the ping-pong workloads' resolution (ledger measure = same-phase Δ vs Phase 2: redis client 0.35×→0.78×, smtp client 0.56×→0.76×, ssh 0.87×→0.88× unchanged — the residual 1.5× p50 gap is JMH-attributed, ~2 % of the ssh p50; the unchanged socket branch moved 2.9–5.7× on machine-state variance). Suites: service 464/0, ssh 940/0, full suite 5 m 51 s with 0 failing tasks.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: design, the D-47 guard, coalescing, measurements.
+- `service/doc/ARCHITECTURE.md` — "Outbound Dispatch (inline drain)" section (current state).
+- `doc/plans/opt_2/WIP.md` — B-1 drain rows, B-2 Phase 3 rows, decision O2-10, Phase 3 log.
+
+## 2026-12-15: service — opt_2 Phase 4 (P1-4): pooled outbound send-copy
+
+### Summary
+`PipelineByteTransport.send` allocated a fresh buffer per message — the mandatory enqueue-time copy (the drain happens later, off the caller). P1-4: the copy's backing array comes from `BufferPool` for copies ≤ 64 KiB (`MAX_POOLABLE_CAPACITY`, new constant — a RAM policy: the shared pool must not park large buffers, so larger copies allocate directly), released at the exact moment its last byte is consumed: `onWrite` after the full write (a partial write keeps it checked out — the D-4 head requeue tracks the live buffer), `close()` for whatever is still queued (the old `clear()` discarded the arrays), and the drain `IOException` path; `InMemoryByteTransport` runs the same scheme (sender pools both the NONE-path copy and the TCP-semantic chunk splits; the receiver's `receiveWithTimeout` returns a buffer on full consumption, the zero-length poison marker skipped by a `capacity > 0` guard). The variable-size traffic exposed three pool correctness defects, fixed in the same commit: `getBuffer` violated its documented `capacity ≥ required` contract (returned whatever it polled — a smaller-than-requested buffer overflows the caller's first put); the fit-check scan re-offering a too-small buffer mid-scan is an unbounded livelock (a concurrent getter polls it right back and the two scans ping-pong it forever — the scan now holds polled buffers in a lazily-allocated local staging list until it ends, keeping the steady-state hit allocation-free); `returnBuffer` must not park zero-capacity buffers (the get-side fit-check would re-offer them forever, spinning a `while size > 0 → getBuffer(1)` drain loop) or oversized ones. JDK-25 realities: `ByteBuffer.get(ByteBuffer)` is removed (the copy is `put`, exact-fit by construction) and `put(src)` takes ALL of src's remaining (the chunk split uses a bounded `copyBounded` — arraycopy for heap buffers; 3 D-41 close-ordering tests caught the unbounded-put overflow). JMH 1 KB send loop, same production round-trip shape both sides: **1,096 → 24 B/op (−97.8 %)**, 55.9 → 36.7 ns/op — the send copy itself is allocation-free in steady state; the residual 24 B is `ConcurrentLinkedQueue` node bookkeeping in the bench's degenerate single-connection regime (a multi-connection production regime keeps the pool queue non-empty → 0). The bench shape was changed from the Phase-B `getOutboundQueue()`-drain shape (which bypassed the pool's return path and would starve it under the pooled copy) — baseline re-measured same-day. A/B (redis, D-6 shape): same-phase Δ 0.70×/0.66× vs Phase 3's 0.78×/0.78× — machine-state variance, the win is allocation-centric and below A/B time resolution. Suites: service 464/0; full-suite first run flaked the upnp `MediaServerDeviceSsdpE2ETest` GENA NOTIFY 30 s latch under full 10-worker load — the SAME test/assertion as the Phase-B baseline flake on pre-optimization code (recorded "no code involved"); isolated re-runs 3/3 green, the other three upnp E2E tests (same pooled-send path) green in the full run, and the confirmation full suite is 5 m 46 s with 0 failing tasks.
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the pool correctness fixes, release points, JDK-25 realities, measurements.
+- `service/doc/ARCHITECTURE.md` — "Outbound Dispatch (inline drain)" → "Send-copy pooling (opt_2 P1-4)" (current state).
+- `doc/plans/opt_2/WIP.md` — B-1 `sendCopyAlloc` row, B-2/B-3 Phase 4 rows, decision O2-12, Phase 4 log.
+
+## 2026-12-15: service + email/smtp + email/imap — opt_2 Phase 5 (P1-5): idle-drain receive facility; reader opt-in measured and rejected
+
+### Summary
+`ByteTransport.receiveUntilIdle(dst, idleMs, timeout, unit)` — the quiet-gap read for line/framed protocol readers: the first-byte wait runs the FULL budget, then a quiet gap of `idleMs` ends the read; -1 only when nothing arrived and the transport is closed or the budget exhausted; `idleMs == 0` = single short read. `PipelineByteTransport` overrides it ring-native (direct `fetch` + the P0-3 wait section); `SslPipelineByteTransport` mirrors via `observeHandshake()`; `MqttPipelineTransport` deliberately not overridden. 11-test suite (`PipelineByteTransportIdleDrainTest`) + the JMH burst-regime pair. **The reader opt-in** (the smtp/imap stream adapters at `DEFAULT_IDLE_MS = 1`) was measured and **REJECTED** and reverted the same day: the socket branch cannot honor the idle gate (the SPI default's continuation asks the transport for a 1 ms slice; `SocketImapTransport.receiveWithTimeout` ignores the slice — kernel read on the fixed 5 s `SO_TIMEOUT` — so the 1 ms gate became a 5 s block per line batch: the imap socket-server eval ran ≈ 1.67 fetches/s in-flight vs the 8,839.06 baseline in the same ledger), and under the concurrent-run load regime the opt-in run failed 3 of 4 imap eval cells (5 s SOTEs) and hung the fourth (80+ min; kernel queues 0, server session parked, client in an interrupt-swallowed read loop — the adapter's 5 s deadline check runs only between `receiveUntilIdle` calls, one call takes up to two 5 s waits, and a delivered-byte return skips the check) while the same code without the opt-in was 4/4 green in the full-suite run 90 minutes earlier. JMH burst pair: park entries per line equal-or-worse (2.004 → 2.990 — the doc's "fewer parks" prediction does not hold at microbench level); call re-entry halves (2.0 → 1.0). Disposition per the doc's decision pattern — measure, and on rejection document-and-close while retaining the mechanism: the two adapter files reverted to the baseline reader; the facility (SPI default + ring-native override + TLS mirror + 11 tests + JMH pair) committed with the idle-gate requirement (a transport's `receiveWithTimeout` must honor the requested slice) documented in the SPI javadoc; the service-branch benefit remains unresolved (no clean opt-in A/B was ever obtained). Post-revert confirmation battery (service + smtp + imap, `--rerun`): 5 m 22 s, 0 failures, incl. both `TransportEvaluationTest`s (8 cells green — medians in WIP B-2 Phase-5 rows).
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: SPI contract, ring-native override, TLS mirror, the 11 tests, the measurement + rejection, verification.
+- `service/doc/ARCHITECTURE.md` — "Idle-Drain Receive (opt_2 P1-5)" (current state); `service/AGENTS.md` — channel-package idle-drain bullet.
+- `email/smtp/doc/REQUIREMENTS.md` — the smtp reader opt-in attempt + rejection + post-revert confirmation.
+- `email/imap/doc/REQUIREMENTS.md` — the imap reader opt-in attempt + rejection (the evidence: SOTE stacks, the 300 s timeout rate, the hang forensics) + post-revert confirmation.
+- `doc/plans/opt_2/WIP.md` — B-1 burst row, B-2 Phase-5 rows (12:30 baseline / 14:28 opt-in attempt / 16:54 post-revert), B-3 Phase-5 row, decision O2-13, Phase 5 log.
+
+## 2026-12-15: blocks — opt_2 Phase 6 (P1-6): single-item DP/DF path
+
+### Summary
+`DataProcessor` gained the one-item forms `consumeSingle(ctx, item)` / `submitSingle(ctx, item)` for protocol cores that read ONE item per call; the `AbstractDataProcessor` overrides build the single-element array exactly once in one place (via `Array.newInstance` — `new I[]{item}` is illegal generic array creation, the reflective factory is the only general way) and run the same filter/convert/accept pipeline with the same statistics; the interface defaults delegate to the varargs forms, so custom DPs keep today's behavior. `applyFilters` early-returns the caller's array on an empty filter list (provably equivalent — the empty COW iteration returned the same reference, skipping the stage entirely). The `DataFilter` pass-through contract is documented in the class javadoc: a filter MAY return the input array unchanged and the pipeline reuses the reference without copying (pinned by the array-reference-identity assertion in the new 8-test `SingleItemPathTest`). Measured against the doc's "−1..−2 allocs/op" expectation (opt_2 WIP O2-14, the P1-5 measure-and-report pattern): the JMH 6-cell same-run matrix shows the escaping (production) shape time-neutral and alloc-IDENTICAL (24.0 = 24.0 B/op — the array contract forces exactly one single-element array in either form), the non-escaping shapes +24 B/op on the single form (the reflective factory escapes the C2 scalar-replacement that the caller-side varargs array gets in the bench's tight loop — the microbench call site is the best case for scalar replacement), and the transforming shape alloc-identical (48.0 = 48.0). The doc's expectation does not materialize — the varargs baseline was already scalar-replaced to 0 in the non-escaping microbench shapes; the retained value is the call-site contract (the array is built in one place in the DP, not at every call site), the no-filter early return, and the pinned pass-through contract. Zero behavioral change to any existing path. Suites: blocks 93/0 (9 files, incl. the new test class); service battery (the base-class consumer gate) 475/0 (55 files); the full-suite canary runs in Phase F (additive API + provably-equivalent early return). Also fixed: the service AGENTS.md test-count line (stale at 464/54 since the P1-5 idle-drain 11 tests — now 475/55).
+
+### REFERENCES
+
+- `blocks/doc/REQUIREMENTS.md` — full entry: the API, the reflective-array reality, the measurement, verification.
+- `blocks/doc/ARCHITECTURE.md` — the single-item forms + the pass-through contract (current state).
+- `doc/plans/opt_2/WIP.md` — B-1 Phase-6 rows (the 6-cell matrix), B-3 row 6, decision O2-14, Phase 6 log.
+
+## 2026-12-15: blocks — opt_2 Phase 7 (P1-7): statistics fast path
+
+### Summary
+Every `consume`/`submit` records statistics, and each record paid two string-keyed `ConcurrentHashMap.get` (hash + bin) plus `type.getName()` per counter map. P1-7: `ProcessorStatistics` gains a per-direction **fast pair** — the `AtomicLong` count/amount pair for the direction's single type, resolved once at first use, holding the VERY SAME instances the `ConcurrentHashMap` maps hold (the doc's "same `AtomicLong`s, same keys") — so the fast path and the full path write into the same counters and no merge is needed when a second type appears and the holder is invalidated; the per-direction multi-type latch is set when a second type appears (the amqp-performatives shape) and cleared only by `reset()`. `recordIn`/`recordOut` now read one volatile holder + a reference compare instead of two CHM lookups. `statisticsEnabled` (default on) gates the production entry points; the public `recordInFull`/`recordOutFull` are the unconditional full path (the fallback and the legacy-shape measurement entry). Measured: same-run JMH pair `recordStats` fast **4.743 ±0.037 ns/op** vs full **11.723 ±0.026 ns/op** — **−59.5 % (2.47×)** (≈ 0 B/op either way — a time-only win, as the baseline predicted); machine sanity: the full-path shape reads 10.99 / 11.841 / 11.723 ns across the three days — same code at baseline speed. Bound (the doc's "re-run one suite with stats off"): `consumeNoFiltersStatsOff` 1.761 vs `consumeNoFilters` 4.067 ns/op — the statistics section is ≈ 57 % of the no-filter consume at micro scale; a suite-level off-switch would require a production hook, so the JMH shape is the honest bound. A/B unchanged: the redis D-6-shape re-run's same-phase Δ is 0.73×/0.73× (Phase 3 0.78×/0.78×, Phase 4 0.70×/0.66×) — stats is not a silent variable. Suites: blocks 103/0 (10 files, incl. the new 10-test `ProcessorStatisticsFastPathTest`); service 475/0; redis eval 4 cells 0 failures; the full-suite canary runs in Phase F.
+
+### REFERENCES
+
+- `blocks/doc/REQUIREMENTS.md` — full entry: the same-instance design, the multi-type fallback, the measurement, verification.
+- `blocks/doc/ARCHITECTURE.md` — the thread-safety statistics line (current state).
+- `doc/plans/opt_2/WIP.md` — B-1 Phase-7 rows (the pair + the bound), B-2 Phase-7 rows (redis), B-3 row 7, decision O2-15, Phase 7 log.
+
+## 2026-12-15: service — opt_2 Phase 8 (P1-8): TLS synchronization tax measured — document-and-close
+
+### Summary
+`SslByteFilter` is fully synchronized (the engine is not thread-safe — structurally required: the selector thread reads, the protocol thread writes) and sits in the inline read/write path. Doc §3 P1-8 gates any lock refinement on a measurement: proceed only if the tax exceeds ~50 % of a TLS round trip. Phase-8 confirmation re-run of the Phase-B `SslFilterBenchmark` (same machine; `roundTrip`/`roundTripDirect` = the doc's proposed `sslWrapUnwrap`/`sslEngineDirect` pair, plus the two-driver `filterContended` shape): 1 KB ping-pong through the filter 2.487 ±0.058 µs/op / 14,512 B/op vs the raw engines 2.206 ±0.185 µs/op / 5,312 B/op — the tax is **≈ 12.7 % of a TLS round trip in time** (the B day read 9.7 % — both days within band, the machine at baseline speed) and **≈ 173 % in allocation** (the extra ≈ 9.2 KB/op is the engine's `NetByteBuffer` scratch traffic inside wrap/unwrap — NOT lock-related: a lock refinement cannot touch it); the two-driver production shape runs 811,412 ops/s (405.7k/405.8k per thread) ≈ 2 × the single-thread rate — the blanket monitor does NOT serialize the pair (the B day: 814,932 / 407.4k — same). **Decision: document-and-close** (opt_2 WIP O2-16) — far below the > 50 % gate; the engine-thread-safety constraint stays, documented in the class. No code change in this phase (measurement-only; the full-suite canary runs in Phase F).
+
+### REFERENCES
+
+- `service/doc/REQUIREMENTS.md` — full entry: the measurement, the decision.
+- `service/AGENTS.md` — the `SslByteFilter` bullet (the measured tax as current state).
+- `doc/plans/opt_2/WIP.md` — B-1 Ssl rows (baseline + Phase-8 confirmation), decision O2-16, Phase 8 log.
+- `doc/plans/opt_2/WIP.md` — B-1 Ssl rows (baseline + Phase-8 confirmation), decision O2-16, Phase 8 log.
+
+## 2026-12-15: CI + network/ftp — opt_2 Phase 9 (P2-9/P2-10): FTP branch scoping line + A/B CI drift detector
+
+### Summary
+Phase 9 closes the doc/PERFORMANCE_IMPROVEMENTS_2.md §5 order of attack. **P2-9 (scoping, doc-only)**: `network/ftp/doc/USAGE.md`'s branch-status line now carries the doc's guidance sentence — the service branch remains the unified default; high-rate LIST/NLST workloads should select the socket branch, revisit only if a data-connection reuse protocol (EPSV long-lived) appears (the D-20 evidence — p99 0.30 → 60.75 ms over 300 NLST round trips — already sits in the line). **P2-10 (CI pipeline — implemented)**: the A/B suite was the one piece of this effort that CI never runs (D-36 excludes the transport-eval tag from CI — the evals are the local evidence base), so a service-branch regression would drift the recorded B-2 medians silently. The new `ab-drift-redis` job in `.github/workflows/ci.yml` runs on **push to master/productize ONLY** (the `ssh-tests` warm-cache + 429-retry shape; job-local `permissions: contents: write` — the only pushing job in the workflow): it re-runs ONLY the small hot subset — `:lego-flow-redis:test --tests "*TransportEvaluationTest*"` with `-PrunTransportEval` (the full A/B suite stays D-36 CI-excluded) — and `scripts/ab-drift-ratchet.sh` compares the service-branch p50 medians (the same 5-run median shape) against the **PER-PLATFORM ratchet band** in `.github/ci/ab-drift-baseline.json` (`bandPct: 8` — runner variance fits, a 10 % regression does not; per platform because the redis socket branch runs 2.9–5.7× across this effort's machine-state variance days). Median above the band → the job fails; a pass at ≥ 2 % better **ratchets the baseline down** and commits the JSON back; a null baseline bootstraps (the fence starts at the first master push — the seed metrics are null); missing EVAL data is a hard error, never a green pass. The ratchet commit carries the marker message the job-level `if` matches, which breaks the self-trigger loop. Verification: `scripts/test-ab-drift-ratchet.sh` — **8/8 assertions**, including the doc's required negative test (a deliberate 10 % regression is caught), plus ci.yml YAML validation and a sanity run against the real local redis XML (bootstrap path). No production code change in this phase.
+
+### REFERENCES
+
+- `network/ftp/doc/REQUIREMENTS.md` — the P2-9 entry (module-scoped).
+- `network/ftp/doc/USAGE.md` — the branch-status line (current state).
+- `doc/plans/opt_2/WIP.md` — Phase 9 log, decision O2-17, phase table row 9.
+- `.github/ci/ab-drift-baseline.json` · `scripts/ab-drift-ratchet.sh` · `scripts/test-ab-drift-ratchet.sh` — the ratchet, its baseline seed, and its negative test.
+
+## 2026-12-15: doc — opt_2 Phase F: final verification (full suite + JMH + A/B) + final ledger and docs
+
+### Summary
+Final phase of the doc/PERFORMANCE_IMPROVEMENTS_2.md effort (§5 order of attack complete). No production code change — verification, final measurements, and current-state docs. **Regression canary**: `./gradlew test --rerun-tasks --no-build-cache` (Gradle 9.6.1 — `--rerun-tasks` replaces the `--rerun` flag of the earlier B-3 runs; same forced-execution semantics) — **5 m 59 s, 0 failures, 0 flakes** (the B/3/4 band is 5 m 46 s–5 m 53 s — the suite budget holds), confirming the cumulative P0-2/P0-3/P0-1/P1-4/P1-5/P1-6/P1-7 code regression-free; `mvn compile -DskipTests -pl '!benchmarks'` green (Maven/Gradle parity). **Final JMH re-run** (formal shape, the four opt_2 classes): the same-run pairs all hold in the final code — the P1-7 fast path 0.43× the full path (−57 %), the P0-1 inline drain 57× cheaper than the legacy pool-hop, the P1-4 pooled send-copy at 24 B/op, and O2-14's allocation identity (24.0 = 24.0 B/op) in the escaping shape; the P1-8 Ssl tax reads ≈ 19 % in a same-day confirmation re-run (far below the doc's > 50 % gate; the full-run window was a transient co-scheduling noise window — `filterContended` 335,792 → 906,346 ops/s on the re-run, inside the B-day/Phase-8 band). **Final A/B re-run**: all 14 dual-branch modules, quiet eval-only shape (the same shape as the baseline), 56 cells, 0 failures — the three motivating regimes close: **dns 1.29×** service-favor (B day 0.07× — the D-14 −98.4 % regime is gone; p99 60.87 → 1.82 ms), **ssh 1.54×** (B day 0.72× — the D-6 gap closed; service leads all three metrics), **ftp 0.92×** with p99 2.50 ms (B day 0.16×/102× — the per-exchange tail is gone); the OLTP throughput keep-both regime stands (redis 0.71× / mysql 0.32× / postgresql 0.60×). Transparency: the redis task's first attempt restored the Phase-7 result FROM-CACHE (identical inputs) and was re-run with `--no-build-cache` before its numbers entered the ledger. Current-state docs updated per the CLAUDE.md rules (no dates, no history in the state docs). The effort's single source of truth (B-1/B-2/B-3 final rows, decisions O2-1..O2-17, phase logs) is doc/plans/opt_2/WIP.md.
+
+### REFERENCES
+
+- `doc/plans/opt_2/WIP.md` — the final ledger: B-1 Phase-F section, B-2 Phase-F rows (14 modules), B-3 row F, Phase F log.
+- `doc/PERFORMANCE_IMPROVEMENTS_2.md` — §2.1 post-optimization table (current state).
+- `doc/ARCHITECTURE.md` — the DP single-item boundary-form line (current state).
+- `README.md` — the "Transport Path Optimizations" subsection (current state).
+- `blocks/README.md` — the `consumeSingle`/`submitSingle` mention.
+
+## 2026-12-16: CI run 134111499609 post-mortem — SO_REUSEPORT platform resilience, L3 E2E environment gates, dns bind-retry backoff, CI test-worker heap cap
+
+### Summary
+The labelled PR run 134111499609 (run-windows + run-macos) failed in four distinct groups, all in code introduced by `03c967fa Cleanup protocols (#5)` — the first time these suites ran on the windows/macOS agents (label opt-in). **(1) windows upnp+demos (17)** — `SsdpService.openMulticastChannel` set `SO_REUSEPORT` unconditionally; the Windows JDK does not expose it (`UnsupportedOperationException`), so every rig constructing a real SSDP endpoint failed. Fix: the option is set best-effort in BOTH production branches (`SsdpService` socket branch, `SsdpServiceService` service branch) — on non-supporting platforms a single service still binds the fixed :1900 with SO_REUSEADDR alone, and a second co-located service gets a `BindException` (the honest "cannot host two" signal; the two-services-per-host contract is unchanged where the option exists). **(2) macos upnp+demos (18)** — the agent exposed a multicast-capable interface (bind + group join OK) but had no multicast route; the first SEND threw `NoRouteToHostException` mid-test. Fix: a one-datagram multicast-EGRESS probe in a new shared test helper `SsdpMulticastEnv` (plus a REUSEPORT capability probe) — the L3 E2E suites (`ControlPointSsdpE2ETest`, `MediaServerDeviceSsdpE2ETest`, `SsdpServiceBranchE2ETest`) and `DlnaDiscoveryDemoTest` (inlined) now SKIP — not fail — where the environment cannot run them, per the module's documented "measure or skip" contract; the previously-unguarded :1900 probe in the two socket-branch setups is wrapped in the skip-on-failure try/catch. The eval's firehose channel no longer sets SO_REUSEPORT (a send-only ephemeral-port channel needs no port sharing — the option only added a failure surface). **(3) windows dns (3)** — `BindException` on port-0 UDP→TCP bind pairs: the D-31 retry (3 immediate attempts, no backoff) collided three times in a row under parallel load. Fix: 5 attempts with a growing 100/250/500/1000 ms backoff in `DnsServer.start()` (package-visible `bindBackoff`, shared by the service-branch `DnsServerService.doConnect()` loop) + a best-effort `netsh int ipv4 set dynamicport start=10000 num=55000` step in the windows CI job (the default ~16k-port dynamic range is the exhaustion floor for the port-0 churn; a refusal warns and the in-test retry is the backstop). **(4) ubuntu-c dns OOM** — the test worker JVM died with native exhaustion (`JPLISAgent !errorOutstanding`, `OutOfMemoryError` from the UncaughtExceptionHandler, no per-test output): the default per-worker max heap (1/4 of agent RAM) × 6 parallel workers + the 2g daemon outran the agent's RAM at the E2E load peak. Fix (GLOBAL build/CI): `build.gradle.kts` caps each CI test worker at **1g** (`-PciTestHeap` override; local dev keeps the default ceiling) and adds `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=build/` so the next real leak leaves evidence; the ubuntu part job uploads `**/build/*.hprof` as a failure artifact.
+
+### Verification
+- `:lego-flow-upnp:test` L3 E2E + eval suites — 24/0 locally (macOS multicast available: gates pass, rigs run; 0 skipped — the gates skip only where the environment cannot run). `:demos:test --tests "*DlnaDiscoveryDemoTest"` — 1/0. `:lego-flow-dns:test` — 520/0. `CI=true ./gradlew :lego-flow-blocks:test` — 103/0 with the worker command line confirmed carrying `-Xmx1g -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=build/`. ci.yml YAML-validated. The windows/macOS agents cannot be reproduced locally; the skip conditions are the exact mechanisms observed in the run (setOption UOE; NoRouteToHost on send) — the egress-probe pattern is the one that already converted run 130410383915's macOS regime into skips.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 entry (SO_REUSEPORT resilience, `SsdpMulticastEnv`, the E2E gates).
+- `network/dns/doc/REQUIREMENTS.md` — the 2026-12-16 entry (bind-retry backoff, CI dynamic-port widen).
+- `demos/doc/REQUIREMENTS.md` — the 2026-12-16 entry (demo test gates).
+- `.github/workflows/ci.yml` — windows job: dynamic-port step; ubuntu part job: heap-dump upload. `build.gradle.kts` — the CI heap cap.
+
+## 2026-12-16: Stream-adapter zero-length-read assertion — the 100 ms ceiling is a load flake; raised to 1 s in all five copies
+
+### Summary
+A local `mvn -T 1C clean install` (one fork per core, full E2E load) failed two of the five D-41 stream-adapter suites on the same assertion — `zeroLengthReadReturnsZeroImmediately`: "zero-length read must not block", wall-clock < 100 ms (smtp 149 ms, mysql 119 ms). The adapter's zero-length path is a constant return (`len == 0 → 0`) that cannot block; the measured window brackets a trivial call under 10+ parallel-fork load — a wall-clock sanity ceiling set below the machine's loaded variance, not a product regression (isolated runs: 5/5 green on both modules). The ceiling was raised 100 ms → 1 s in all five copies (smtp, mysql, imap, redis, postgresql): 1 s stays 5x below the 5 s transport attempt a genuine blocking regression would exhibit (no peer data — the read waits out the full `receiveWithTimeout` before failing), so the assertion keeps its regression-catching role, and the value assertion (`isZero`) catches the actual contract violation regardless. Context from the same run: the smtp/imap/ftp fork "crashes" (exit 143) were the user's interrupt SIGTERMing the three long E2E anchors still running (each 02:01+ at the interrupt) — an artifact of the interrupt, not a failure; the un-scheduled SKIPPED modules were the parallel builder stopping new work after the first failure.
+
+### Verification
+- All five `*TransportStreamAdapterTest` classes — 26/0 (full-class runs, 2026-12-16), including the two that failed under load.
+
+### REFERENCES
+
+- `email/smtp/doc/REQUIREMENTS.md` · `database/mysql/doc/REQUIREMENTS.md` — the 2026-12-16 entries (the two observed failures).
+- `email/imap/doc/REQUIREMENTS.md` · `database/redis/doc/REQUIREMENTS.md` · `database/postgresql/doc/REQUIREMENTS.md` — the 2026-12-16 entries (preemptive copies).
+
+## 2026-12-16: README.md instruction audit — deprecated commands, stale counts, and unverified claims fixed (global doc change)
+
+### Summary
+The root `README.md` was audited instruction-by-instruction (every command, badge, count, and link) against the repository state. Findings and fixes: **(1) Stale counts** — the badge and "Current test count" said 15,015; a full `./gradlew test` graph run (2026-12-16) measured **16,121 tests, 0 failures, 68 skipped** (1,566 classes) → both updated. "42 leaf modules" → 61 source modules (55 protocol leaves in 9 categories + blocks, service, acl, cluster-coordination + demos, benchmarks); the module table was missing **lego-flow-acl** (30 source files, the foundation access-control/certificate module) → row added; the AGENTS.md overview counts were synced. **(2) Nonexistent Maven profiles removed** — the "Build Profiles" section documented six `-P` profiles (web-only/messaging-only/network-only/auth-only/database-only/minimal) that no longer exist (`git log -S`: removed in f2f86e1e/ad9b60be); the root POM defines only `jacoco-coverage`. Replaced with the actual subset-build mechanisms (`-pl`/`-am`, Gradle project addressing). **(3) Wrong Gradle project names** — `:blocks:build` / `:service:build` / `:blocks:test` → `:lego-flow-blocks` / `:lego-flow-service` (settings.gradle.kts names; `./gradlew :blocks:test` fails with "project 'blocks' not found"). **(4) Wrong interop flag for Gradle** — `-DskipInteropTests=false` (three commands) → `-PskipInteropTests=false` (the build gate is `findProperty("skipInteropTests") == "false"`, a Gradle project property, not a system property); the custom-address example moved `-Dinterop.*` → `-Pinterop.*` (build.gradle.kts forwards `findProperty("interop.*")` to the test JVM); the stale "Expected: 21 tests passed" line removed. The compose table listed 3 of the 5 canonical groups → added `interop-ssh` (cells 2–4 in-process + the `interop-tests/docker/sshd` OpenSSH image on port 2222) and `interop-rest` (local-only, no CI job); the stale 21-test "Test Matrix" (HTTP 4 + MQTT 4 + Redis 7 + PostgreSQL 6) replaced with a current-suite coverage summary (33 classes, ~279 tests) plus pointers to interop-tests/README.md and ci-groups.md. **(5) Unverified JDK-feature claims** — the "JDK 25 Features" table documented usage that does not exist in the source (grep-verified across all modules): `StructuredTaskScope` in `ServicesManager.startAll()` (it is a sequential dependency-ordered `forEach`), JEP 481 ScopedValues for scope propagation (scopes are plain `DefaultServiceContext` fields; propagation is explicit `Context` passing per the DP/DF design), Stream Gatherers, JEP 494 `import module java.base;`, record-pattern deconstruction, unnamed variables, statements-before-super, and SequencedCollection filter chains (they are `List<DataFilter<T>>` on `CopyOnWriteArrayList`). The table was rewritten to verified usage only (virtual threads; JEP 441 pattern-matching-for-switch dispatch — `WampSerializer`'s `case WampMessage.Hello m ->`, the Kafka `ApiVersionsCodec` int-code switches; 45 sealed interfaces; the FFM API as potential), with an honest note recording the unused JDK 22–25 features and the mechanisms that replaced them. **(6) Broken/stale links and docs** — `network/syslog/COMPLIANCE.md` → `network/syslog/doc/COMPLIANCE.md` (the only broken relative link of 223); the benchmark category table (4 of the 17 classes) replaced with a package listing of all 17; `benchmarks/README.md` jar names 0.1.0-SNAPSHOT → 0.2.0-SNAPSHOT (8 references).
+
+### Verification
+- `./gradlew test` full graph — 16,121 / 0 failures / 68 skipped (1,566 classes), 2026-12-16.
+- Every README command re-verified against source: `runBenchmarks` task (build.gradle.kts), the interop gate (`findProperty("skipInteropTests")`), `-Pinterop.*` forwarding (the `systemProperty` block), `HttpNginxInteropTest` existence, the compose file set (core/kafka/wamp + the `docker/sshd` image), the five groups in ci-groups.md, the root POM module list (benchmarks IS a reactor member — the Maven benchmark path is valid), the Gradle 9.6.1 wrapper.
+- Repo-wide relative-link re-check — all 223 links resolve.
+- Grep evidence for the JDK claims: zero occurrences of `StructuredTaskScope`, `ScopedValue`, `StreamGatherer`/`Gatherers.`, `import module `, or `java.lang.foreign` in any main source tree; the verified rows cite `WampSerializer`, `ApiVersionsCodec`, and the 45 sealed-interface files.
+
+### REFERENCES
+
+- `benchmarks/doc/REQUIREMENTS.md` — the module-scoped entry (jar-name fix).
+- `AGENTS.md` — project overview counts (16,121 / 59 leaves).
+
+## 2026-12-16: CI run 134509043768 — MqttBrokerTest retain race (part a, single failure)
+
+### Summary
+The run's part a job failed 1/363: `MqttBrokerTest.testRetainedMessageCleared` (expected 1, was 0, ~300 ms) — a new subscriber received the stale retained message. The test's publishes are QoS 0 (no ack): the client's future completes on the write, while the broker applies the retain removal on its own session thread, and `handleSubscribe`'s retained delivery is synchronous before SUBACK — so the fixed sleeps after the subscribe cannot cover the window (part c, the other red grep hit, was a FALSE POSITIVE — gRPC status-code test names; part c was BUILD SUCCESSFUL). Fix (test-side only — the broker is spec-compliant): `MqttBrokerTest` now waits, bounded, for the broker-side retain state (`awaitRetainPresent`/`awaitRetainRemoved` over `RetainStore.get`) before subscribing; `testRetainMessage` carried the same window in reverse and got the mirror wait.
+
+### Verification
+- mqtt 363/0; `MqttBrokerTest` 15 consecutive `--rerun` iterations green.
+
+### REFERENCES
+
+- `messaging/mqtt/doc/REQUIREMENTS.md` — the 2026-12-16 entry (root cause, the fix, the stress run).
+
+## 2026-12-16: upnp SSDP L3 E2E discovery latches 30 s → 90 s — the local 18-fork `mvn -T 1C` regime starved a discovery for its full budget
+
+### Summary
+Local `mvn -T 1C clean install` (18 forks) failed `iot/upnp` 1/526: `MediaServerDeviceSsdpE2ETest.scpddocumentServedOverTheDeviceHost` — discovery latch false after 30.03 s, siblings discovered in ~200 ms in the same class. The 30 s window held ~4 discovery opportunities (M-SEARCH every 10 s + one-shot + early refresh) and the description fetch inside the path is bounded at 5 s, so the whole 30 s starved on a transient anomaly, not a broken fork or a slow fetch — the D-38 flake list's `ssdp` regime under a heavier load than the ten CI runs. Fix per the D-39 shape (the db/mail 90 s latch precedent): the positive-path discovery/delivery latches of all three `:1900` real-multicast L3 E2E suites raised 30 s → 90 s (`MediaServerDeviceSsdpE2ETest` 6, `ControlPointSsdpE2ETest` 10, `SsdpServiceBranchE2ETest` 4), class backstops → 120 s. Fast-fail budgets and the 5 s fetch bound untouched; the demos `DlnaDiscoveryDemoTest` stays at 30 s (never flaked; its latches are demo production code).
+
+### Verification
+- E2E classes ×2 — 22/22, 0 skipped, 0 failures. upnp full module — 526/0.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 entry (mechanism, the scale change, verification).
+- `AGENTS.md` — the D-38 bullet (the upnp 90 s clause) and `iot/upnp/AGENTS.md` (L3 E2E lines).
+
+## 2026-12-16: upnp SSDP E2E structural fix — drive the reliable group-delivery NOTIFY leg (CI 134593700627)
+
+### Summary
+CI run 134593700627 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the 90 s discovery latch starved for its FULL budget (the previous day's 30 s → 90 s scale change was insufficient). Root cause: inside the window, after the start-time NOTIFYs and the t≈5 s early refresh, the only remaining recovery is the control point's M-SEARCH re-scan, whose 200 OK answer is an unsolicited unicast to (hostIp, 1900) on the SAME host — the kernel delivers it to ONE of the co-located :1900 sockets (SO_REUSEPORT receive-side hashing on Linux; probed on macOS), so a window with every group NOTIFY dropped and the unicast on the device-side socket starves for the ENTIRE budget regardless of latch scale (scaling would only make the starve longer). Fix (structural, not another scale): a new `MediaServerDevice.reAdvertise()` seam re-sends the reliable group-delivery NOTIFYs on demand, and all three `:1900` L3 E2E suites drive a 5 s periodic re-announce inside their discovery windows (handles cancelled before byebye/removal/refresh assertions; an in-flight re-announce is drained where its landing window is tight). The 90 s latches / 120 s backstops stay — they now bound a broken environment, not a hashing lottery.
+
+### Verification
+- E2E classes 22/22 + ×3 stress green; upnp full module 526/0.
+- Full local `mvn -T 1C clean install` (the 18-fork regime) — BUILD SUCCESS 5:46, upnp 526/0, zero failing modules.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 structural-fix entry (mechanism, the seam, the per-suite drives, verification).
+- `AGENTS.md` — the D-38 bullet (the upnp structural-fix clause) and `iot/upnp/AGENTS.md` (L3 E2E lines).
+- `iot/upnp/doc/ARCHITECTURE.md` — `MediaServerDevice` lifecycle (the `reAdvertise()` seam).
+
+## 2026-12-16: CI run 134701147783 — four flake mechanisms fixed (upnp double-starve, dns one-shot EOF, macos pg teardown latch, disguised-429 retry gap)
+
+### Summary
+CI run 134701147783 failed in four independent mechanisms. (1) **upnp part c 2/524** — `MediaServerDeviceSsdpE2ETest` discovery latches starved their FULL 90 s budget inside a ~172 s whole-machine multicast blackout (15:32:56→15:35:48, the 5 s driven re-announce firing throughout; group delivery dark), and the run exposed the SECOND leg as structurally dead on that machine: the same-host M-SEARCH 200-OK unicast returns to (hostIp, 1900) — an identical 4-tuple every time — and the part-c SO_REUSEPORT receive-side hash persistently picked the DEVICE-side socket, so with both legs down the test had no recovery at all. Fix: the DETERMINISTIC response path in the shared SsdpService core (`search()` sends with an EPHEMERAL source port and collects the 200 OK answers on the transient socket bound to that port — the single socket for that port), which also made real-LAN UPnP stacks reliably discoverable by the E2E control points — their proxies now legitimately share the CP views, so the suites filter the rig UDN (`rigDevices`) and assert UDN ABSENCE on removal; starved latches fail with the CP message-log NOTIFY/M-SEARCH arm counts as the diagnostic (`expectLatch`). (2) **dns part c 1/518** — `DnsOneShotTcpConnectRaceTest` bare EOF in the 3000-exchange one-shot loop, same stall window: the client's query write was starved past the 30 s server read deadline (or the response was still queued when the flush-before-close expired and `close()` discarded it — both paths produce the observed EOF; the server-side log is invisible in the job log). Fix: the service-branch server's one-shot read/flush budget rides the 90 s scale (the D-38 client-outlasts-server rule) and the client retries the one-shot exchange up to 3 attempts (idempotent DNS read). (3) **macos 1/333** — `PgServiceBranchE2ETest.testSessionDisconnectRemovesClientState` starved exactly 30.02 s on the weakest full-suite machine — the teardown latch (client close → FIN → server EOF dispatch → session vthread finally → listener) rides the 90 s scale, class backstop 180 s. (4) **messaging-only red** — the acl module failed compiling on `bcutil-jdk18on:[1.80,1.81)` with "Could not find any matches ... as no versions ... are available" and NO 429 in the log while the same commit resolved on every other job — a DISGUISED 429 (throttled maven-metadata.xml fetch); the retry wrapper's signature (D-35) is extended to cover it, with the false-positive cost bounded by the 5-attempt/40-min deadline.
+
+### Verification
+- upnp — 526/0, 0 skipped ×5 consecutive local runs (the pre-fix baseline was 526/3: 2 search hangs + 1 LAN size). dns — 520/0. postgresql — 337/0. ci.yml YAML-valid; the new signature matches the disguised-429 and the bare 429 and NOT a compile error.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-16 deterministic-response-path entry (mechanism, the ephemeral collector, the UDN filters, the starve diagnostics).
+- `network/dns/doc/REQUIREMENTS.md` — the 2026-12-16 one-shot TCP entry (the 90 s scale, the bounded retries).
+- `database/postgresql/doc/REQUIREMENTS.md` — the 2026-12-16 teardown-latch entry (90 s latch, 180 s backstop).
+- `AGENTS.md` — the D-38 bullet (the two upnp structural fixes, the dns one-shot scale, the pg teardown clause) and the D-35 bullet (the disguised-429 signature); `.github/workflows/ci.yml` (the retry wrapper + RETRY GUARDS note); `iot/upnp/AGENTS.md`, `network/dns/AGENTS.md`, `database/postgresql/AGENTS.md` (module lines).
+
+## 2026-12-17: upnp ControlPoint failed-fetch backoff — a transient fetch failure no longer parks a UDN unregistrable for the whole run (CI 135085157416)
+
+### Summary
+CI run 135085157416 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the 90 s discovery latch starved while the starve diagnostic showed BOTH transport legs alive (4 NOTIFY alives, 46 M-SEARCH arms — all real-LAN devices'; the diagnostic did not filter to the rig). Root cause in the description pipeline: one transient `fetchAndRegisterDevice` failure (a whole-machine stall outlasting the 5 s wall-clock fetch timeout — the documented stall regime) records a `FailedDevice`, and both event guards skip on `failedDeviceCache.containsKey(udn)` while the periodic re-scan is a pure `searchAll()` that never clears the cache (a full `refresh()` would race in-flight fetches) — so the UDN is structurally unregistrable until a manual refresh (the tests never call one). Fix: the negative cache is TIME-BOUNDED — `FAILED_RETRY_AFTER` (30 s, the D-38 scale) keyed on `FailedDevice.timestamp`; inside the backoff the 5 s re-announce / 10 s re-scan cadence does not storm a dead device, and after it elapses the next SSDP event retries the fetch (success removes the record); `refresh()` lifts the backoff immediately. New `ControlPointFailedRetryTest` (3) drives `handleSsdpEvent` directly (the package-private test-injection seam) with the fetch over loopback HTTP against a dead port / a self-started server. The `expectLatch` starve diagnostic is now RIG-SPECIFIC in both L3 E2E suites (per rig UDN: leg counts + fetch attempts + the rig's `FailedDevice` record with errorMessage @ location; `MediaServerDeviceSsdpE2ETest` gains an `expectByebyeLatch` for the removal latch).
+
+### Verification
+- upnp full module — 529/0, 0 skipped (UPnP-active LAN). Both E2E suites (16 tests) — 3 consecutive 16/0 runs. `ControlPointFailedRetryTest` 3/3.
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the 2026-12-17 entry (mechanism, the backoff, the diagnostics, verification).
+- `AGENTS.md` — the D-38 bullet (the third upnp structural fix; the rig-specific starve diagnostic).
+- `iot/upnp/AGENTS.md`, `iot/upnp/doc/ARCHITECTURE.md` (module line + Failed Device Tracking section).
+
+## 2026-12-17: docs — documentation scoping convention (AGENTS.md strategic/tactical; README.md actualized) + mermaid render fixes + flake-fix discipline
+
+### Summary
+Module AGENTS.md files had accumulated per-commit/volatile content (test counts, per-suite counts, CI-run narratives) while the README test-count badges went stale — the scoping had never been written down. The root AGENTS.md now codifies it (new Documentation Scoping section under Standard Module Structure + the sub-doc table row): AGENTS.md/CLAUDE.md = strategic + important tactical only (never test counts, CI run IDs, dates, iteration stories); README.md = current overall info that MAY depend on commit, the `Tests` shield being the home of the count; doc/ARCHITECTURE.md = distilled design rationale (no run-by-run narrative); doc/REQUIREMENTS.md = append-only history (the home of run numbers and iteration sequences). A "Flake-Fix Discipline" section (the upnp lesson) joins the Protocol Fix Discipline: classify environmental coupling vs protocol vs budget before fixing; fix the coupling (unit-drivable seams, thin + generous + diagnostic-rich L3 E2E) instead of the symptom; the evidence gate; and the trigger rule — the same module flaking more than twice in a short window means the test's environmental assumptions are wrong, so stop patching and redesign the isolation before the next fix.
+
+`iot/upnp` is the model re-scope: AGENTS.md re-scoped (test count, per-suite counts and CI-run narratives out; interfaces, invariants and budget policy in, with pointers to doc/ARCHITECTURE.md), README badge 523 → 529, the Failed Device Tracking rationale in doc/ARCHITECTURE.md distilled (run number removed), and the five-fix flake lesson (why the 2026-12-16/17 E2E fixes cycled: per-symptom patching against a combinatorial environmental failure space) recorded in its doc/REQUIREMENTS.md. Mermaid labels with unquoted colons/parens (the GitHub render breakers) are fixed in `doc/USAGE.md` (two decision-tree nodes), `doc/REVIEW_2026-12-13.md` (the ssh-tests node; the stale `protocol-tests` node of the removed job dropped from the "Current shape" graph while there), `interop-tests/doc/ARCHITECTURE.md` (four Docker cylinder nodes), `network/ssh/doc/ARCHITECTURE.md`, and `iot/coap/doc/ARCHITECTURE.md`; a repo-wide scan of all mermaid blocks (unquoted `:`/`(`/`)`/`<`/`#` in node labels, scanner self-tested against the known breakers) finds no remaining cases.
+
+### Verification
+- Mermaid scans — 0 remaining unquoted special-char node labels (visual render confirmation requires GitHub).
+- `:lego-flow-upnp:test` — docs-only change; the test task restored FROM-CACHE (code identical to the verified 529/0 run; the 529 badge now matches).
+
+### REFERENCES
+
+- `iot/upnp/doc/REQUIREMENTS.md` — the doc re-scope + the five-fix flake lesson (AGENTS.md / README.md / doc/ARCHITECTURE.md).
+- `network/ssh/doc/REQUIREMENTS.md` — mermaid label quoting.
+- `iot/coap/doc/REQUIREMENTS.md` — mermaid label quoting.
+- `interop-tests/doc/REQUIREMENTS.md` — mermaid cylinder label quoting.
+- `AGENTS.md` — Documentation Scoping section, the Flake-Fix Discipline section, the sub-doc table row.
+
+## 2026-12-17: CI — remove the redundant `protocol-tests` matrix job (web-only / messaging-only / auth-only)
+
+### Summary
+The `protocol-tests` job (3 profiles: web-only = blocks+service+http, messaging-only = +mqtt, auth-only = +gssapi+5 http-auth modules) is 100% redundant post build-once/build-split: every profile is a strict subset of the `build-split` parts (mqtt in part a, the rest in part c), whose full suites cover it — the job's `--rerun-tasks` re-executes those same suites on 3 EXTRA always-on runners, each with its own Maven Central 429 retry window, adding runner cost and flake surface for zero additional coverage (the redundancy was proven live by the 134701147783 messaging-only red — the acl compile failure the part-c run already surfaced). Nothing `needs:` the job and it uploads no coverage exec files. Removed from `.github/workflows/ci.yml` (sections renumbered); live references updated in `AGENTS.md` (D-35 retry-wrapper list, the ssh-tests bullet), `network/ssh/AGENTS.md`, and `doc/ARCHITECTURE.md` (job table + mermaid graph; the stale `coverage-exec-data` single-artifact description corrected to the D-51 per-uploader scheme while there).
+
+### Verification
+- ci.yml YAML-valid; job graph intact (9 jobs, no dangling `needs`); no live references remain (the append-only history docs keep their citations as evidence).
+
+## 2026-12-17: docs — re-scope the messaging + network module AGENTS.md files (Documentation Scoping convention, continued)
+
+### Summary
+The root "Documentation Scoping" tier (added in the 2026-12-17 scoping-convention entry) is applied to the messaging + network module AGENTS.md files: volatile per-commit info — test counts, per-suite counts, per-package counts, CI-run narratives, module coverage-floor lines — is removed; the test count lives in each module README's Tests badge (the `network/telnet/telnet-gateway` badge is synced 100 → 104, matching the suite) and run history lives in each module's doc/REQUIREMENTS.md. Tactical invariants, budget policy (D-38/D-39 30 s/90 s scale), seams and pointers to doc/ARCHITECTURE.md stay. The A/B "Why both" numbers in `network/syslog` and `network/telnet/telnet-gateway` now point at their module doc/ARCHITECTURE.md evidence sections instead of restating measurements.
+
+### Verification
+- Repo-wide scan of the module AGENTS.md files for the volatile patterns (test counts, per-suite counts, CI-run IDs, dates, "as of") — 0 hits in messaging + network (the root AGENTS.md CI-policy bullets D-33…D-54 are standing policy and stay).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- messaging/amqp, messaging/kafka, messaging/mqtt, messaging/nats, messaging/stomp, messaging/wamp, messaging/xmpp — one-line entries in each doc/REQUIREMENTS.md.
+- network/cluster/core, network/cluster/discovery, network/common, network/dns, network/ftp, network/ldap, network/modbus, network/snmp, network/ssh, network/syslog, network/telnet/telnet-base, network/telnet/telnet-gateway, network/telnet/telnet-negotiation, network/terminals/terminals-base — one-line entries in each doc/REQUIREMENTS.md.
+
+## 2026-12-17: docs — re-scope the database, iot/coap, email, media + rpc module AGENTS.md files (Documentation Scoping convention, continued)
+
+### Summary
+The root "Documentation Scoping" tier is applied to the database / iot-coap / email / media / rpc module AGENTS.md files: volatile per-commit info — test counts (incl. the category-parent "Test Counts" tables), per-suite counts, CI-run narratives — is removed; the test count lives in each module README's Tests badge and run history in each module's doc/REQUIREMENTS.md. Specifics: `database/postgresql` drops the CI-run ID from the D-38/D-39 session-teardown-latch line (now a general whole-JVM-stall statement); `database/redis` drops the per-suite counts in the D-41 contract-suite bullet (the coverage descriptions stay); `iot/coap`'s "Why both" A/B measurement numbers now point at doc/ARCHITECTURE.md, Transport Branches (D-30).
+
+### Verification
+- Repo-wide scan of the module AGENTS.md files for the volatile patterns — 0 hits in these categories (the root AGENTS.md CI-policy bullets stay).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- database/mysql, database/postgresql, database/redis, iot/coap, email/common, email/imap, email/smtp, media/common, media/rtp, media/rtsp, media/sip, rpc/graphql, rpc/grpc — one-line entries in each doc/REQUIREMENTS.md.
+
+## 2026-12-17: docs — re-scope the web, auth, service, acl, blocks, demos + interop-tests module AGENTS.md files (Documentation Scoping convention, complete)
+
+### Summary
+The root "Documentation Scoping" tier is applied to the remaining module AGENTS.md files, completing the all-modules sweep (73 module AGENTS.md files): volatile per-commit info — test counts (incl. the `web`/`auth` category "Test Counts" tables and the "N tests passing" lines), per-suite counts, CI-run narratives — is removed; the test count lives in each module README's Tests badge and run history in each module's doc/REQUIREMENTS.md. Specifics: `service` drops the per-suite counts in the channel-package D-41 contract-suite bullet and the "475 tests passing" line (the suite coverage descriptions stay); `web/http2` + `web/http3` drop the per-package breakdowns; `demos` + `interop-tests` drop CI-run IDs from their standing gate/rule lines.
+
+### Verification
+- Repo-wide scan of ALL module AGENTS.md files for the volatile patterns (test counts, per-suite/per-package counts, CI-run IDs, dates, "as of", branch refs) — 0 hits (the root AGENTS.md CI-policy bullets D-33…D-54 are standing policy and stay).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- web/http, web/http2, web/http3, web/http-proxy, web/web-services, acl, blocks, demos, interop-tests, service, service/cluster-coordination — one-line entries in each doc/REQUIREMENTS.md.
+
+## 2026-12-18: docs — per-module code-vs-doc verification sweep (all remaining modules) + badge/symlink/principles follow-ups
+
+### Summary
+Every remaining module's AGENTS.md / README.md / doc/ARCHITECTURE.md was verified claim-by-claim against its source (named classes/constructors/methods, defaults, invariants, package listings, quick-start snippets, qualitative transport-branch "Why both" bullets; test counts / CI policy / RFC content / A/B percentages excluded per the scoping tier). Confirmed discrepancies were fixed in place — most heavily `service/cluster-coordination` (the etcd primitives are an SPI-level in-memory simulation; the "full HTTP client / revkeys / auto-reconnect / vote request-response" claims and all four quick-start snippets were wrong), `service` (UDP/multicast quick starts + the ByteBuffer Stream Contract + the NIO data-flow diagram contradicted the opt_2 inline-dispatch code), the terminals family (parser states, DEC modes, window counts, feature claims), `messaging/mqtt` (no auto-reconnect — javadoc overclaims left in the code are noted in the final report), `network/ssh`, `network/cluster/*`, `web/http`, `database/*`, `email/imap`, `media/rtp`, `rpc/*`, `iot/*`, `acl`, `demos`, `interop-tests` (stale nginx/redis/postgres compose table → the current per-group layout), `benchmarks` (dual build, no CI job, JMH settings, 17-class suite). Badge syncs (blocks 103, service 475, dns 520, auth/http-auth/core 132; missing badges added to stomp/common/ftp/telnet-base/telnet-negotiation), the `acl/CLAUDE.md` symlink, and the project-agnostic `doc/DOCUMENTATION_PRINCIPLES.md` (root AGENTS.md pointer) complete the documentation effort. Modules verified fully consistent (no changes): blocks, messaging/stomp, network/telnet/telnet-base + telnet-negotiation, network/terminals/ansi + tn3270 + tn5250, database/mysql (doc only), email/common + smtp (A/B pointer only), media/common + rtsp + sip, web/http2 + http3 + http-proxy, auth/gssapi + oauth + spnego + sso (count removal only), network/modbus (A/B pointer only).
+
+### Verification
+- Every agent-reported finding was re-verified against the contradicting source file before editing (evidence gate); all 13 sequential verification agents' findings survived re-verification, plus additional findings found while fixing (e.g. the unused testcontainers claim, the nonexistent `service.demo` package, the `read`-discards-sender nuance).
+- Docs-only change; no code or test files touched.
+
+### REFERENCES
+
+- acl, benchmarks, blocks, database/mysql, database/postgresql, database/redis, demos, email/imap, email/smtp, interop-tests, iot/coap, iot/upnp, media/rtp, messaging/amqp, messaging/kafka, messaging/mqtt, messaging/nats, messaging/stomp, network/cluster/core, network/cluster/discovery, network/common, network/dns, network/ftp, network/ldap, network/modbus, network/ssh, network/syslog, network/telnet/telnet-base, network/telnet/telnet-gateway, network/telnet/telnet-negotiation, network/terminals/ansi, network/terminals/terminals-base, network/terminals/tn3270, network/terminals/tn5250, network/terminals/vt100, network/terminals/vt200, network/terminals/vt400, network/terminals/vt500, network/terminals/vt52, network/terminals/xterm, rpc/graphql, rpc/grpc, service, service/cluster-coordination, web/http, web/web-services, auth/gssapi, auth/http-auth, auth/http-auth/basic-digest, auth/http-auth/core, auth/http-auth/oauth, auth/http-auth/spnego, auth/http-auth/sso — one entry each in the module's doc/REQUIREMENTS.md.
+
+## 2026-12-18: code — fix the three javadoc overclaims left by the doc-verification sweep
+
+### Summary
+The 2026-12-18 doc-vs-code sweep had left three code-side javadoc overclaims (docs now describe the code; the code comments claimed more than the code does). Now fixed: `messaging/mqtt` `package-info.java` ("client with automatic reconnect" → caller-driven; the file's package declaration `ssg.legoflow.mqtt` also corrected to `ssg.legoflow.messaging.mqtt` to match its source directory), `MqttCallback.onReconnected` (never invoked by the module's client — javadoc now says so), and `network/ldap` `LdapClient` (no extended-operation method — the javadoc names the real operation surface instead). Javadoc-only; no behavior change.
+
+### Verification
+- `:lego-flow-mqtt:compileJava` / `:lego-flow-ldap:compileJava` + both `compileTestJava` — clean.
+
+### REFERENCES
+
+- messaging/mqtt, network/ldap — one entry each in the module's doc/REQUIREMENTS.md.
+
+## 2026-12-19: code+docs — deterministic branch-coverage lift of all 14 modules ≤ 82.2 % + Coverage Gate variance policy (D-55)
+
+### Summary
+CI 135790202944 failed the Coverage Gate on run-to-run measurement variance (`:lego-flow-service 80.8 % < floor 81 %` on byte-identical code where 135283030509 had passed at `81.2 %`) — the mechanism is structural: real-socket E2E tests with wall-clock deadlines cross the TIMEOUT branch instead of the SUCCESS branch under CI load, so the covered-line set shifts between runs. Owner directive: raise ACTUAL coverage for all 14 modules ≤ 82.2 % above 82 % (keeping the 80 % threshold), prefer deterministic pin tests that extend the existing test classes, and make the non-determinism mentioned and trackable. All 14 modules were lifted with deterministic tests only (new test files only where the branch had zero module coverage — the three service pin classes and the first legacy-`SshService` E2E class; **no SSH production code changed** — the frozen F1–F13 registry stays untouched, per the owner warning; the one production diff anywhere is the spnego `stripRealm` visibility seam): coap 80.70→87.29, service 80.75→83.15, spnego 80.95→84.13, ssh 81.42→83.29, http2 81.53→88.43, mysql 81.85→85.31, upnp 82.61→84.22 (the baseline lift absorbs the multicast E2E variance band), wamp 81.79→85.15, http3 81.89→89.32, stomp 85.11→86.63, graphql 82.08→85.51, mqtt 82.15→83.37, xmpp 82.09→85.11, terminals-base 82.19→95.03. Root AGENTS.md carries the new CI policy bullet D-55 (variance mechanism, pin-test convention, gate-flip diagnosis: add pin tests, never lower a floor, never widen a budget). The zero-headroom floors were re-verified against the post-lift measurements — the lifts themselves created +0.9…+15 % headroom over every affected floor, so NO floor values changed (follow-up: ratchet from the next CI measurement, the D-52 precedent); the watched thin-headroom modules outside the 14 (rtsp, acl, ldap, imap) are left as-is (lowering would violate the ratchet).
+
+### Verification
+- Per module: `./gradlew :lego-flow-<mod>:test --rerun :lego-flow-<mod>:jacocoTestReport -PenableCoverage=true` — all 14 modules green, 0 failures.
+- Floors: `build.gradle.kts` `coverageFloors` checked against the post-lift measurements — minimum headroom is service +2.15 %; no entry modified.
+
+### REFERENCES
+
+- doc/plans/coverage/WIP_COVERAGE.md — the effort ledger (worklist, execution log, floor verification).
+- iot/coap, service, auth/http-auth/spnego, network/ssh, web/http2, database/mysql, iot/upnp, messaging/wamp, web/http3, messaging/stomp, rpc/graphql, messaging/mqtt, messaging/xmpp, network/terminals/terminals-base — the "Deterministic branch-coverage lift" entry in each module's doc/REQUIREMENTS.md.
+
+## 2026-12-19: docs — consistency review + fixes for AGENTS_test_patterns.md and AGENTS_protocol_accuracy.md (D-55 follow-up)
+
+### Summary
+The two shared testing/protocol documents were reviewed claim-by-claim against the sources; three drifts were found (all doc-side, no code changes):
+- `doc/AGENTS_protocol_accuracy.md` §11 — the listener pattern was presented as a shared `ProtocolEventListener` with three universal latch factories; no shared interface exists (listeners are per-module), and the ID-specific factories `latchOnConnection`/`latchOnConnections` exist in stomp (by sessionId) and mqtt (by clientId) only — NOT in AMQP (whose own AGENTS.md already documented that). The sketched `orElse()` default exists in no listener. Restated to the per-module reality with factory availability per module + accurate references (Stomp/Mqtt = all three, Amqp = `latchOnFirst` only).
+- `doc/AGENTS_test_patterns.md` §13/§14 — the "correct pattern" snippets still showed the legacy `outboundQueue.offer(data.duplicate())` view shape — exactly the aliasing bug the current `PipelineByteTransport.send` fixed (pool-sourced copy at enqueue time, BufferPool, D-4 head requeue, the inline selector-thread drain of opt_2 P0-1/P1-4). The enqueue-only and consume rules remain true invariants; the snippets, rationale, and references were updated to the current shape.
+- `doc/AGENTS_test_patterns.md` — the D-55 pin-test convention was absent (the doc is what agents load when writing/fixing tests). Added §15 (coverage-variance mechanism, pin both arms deterministically, extend existing classes, gate-flip diagnosis) + a note that the Timeout Guidelines table holds MINIMUMS for unit/in-memory tests while service-branch E2E follows the D-38 30 s scale.
+
+### Verification
+- Every corrected claim re-verified against source: `AmqpEventListener` (`latchOnFirst` + `NO_OP`/`noOp()` only), `StompEventListener`/`MqttEventListener` (all three factories), `PipelineByteTransport.send` (copy + consume + `onWrite` drain), `KafkaTransportTest.testPipelineSendEnqueues`, `SshVersion.VERSION_STRING` (22-byte claim), `TelnetOption.LINEMODE(34)` (RFC 1143), `NAWSHandler.handle(List<Integer>)` 4-byte form, `TermAttr.foreground()/fgMode()`, `InMemoryTransport` (amqp/transport).
+
+### REFERENCES
+
+- doc/AGENTS_test_patterns.md, doc/AGENTS_protocol_accuracy.md — root-level shared documents; no module docs or code changed.
+
+## 2026-12-19: CI 136301938294 — fix the two pipeline failures (upnp pending-claim bound, http3 deterministic clock)
+
+### Summary
+The first CI run of the coverage-lifted branch failed exactly two tests. Both are GUIDELINE gaps surfaced by the platforms the lift added, fixed structurally (no floor changes, no budget widening):
+- **upnp** (ubuntu part c): the failed-device fix of 2026-12-18/19 (CI 135085157416) bounded the FAILED state but not the IN-FLIGHT state — one description fetch stalled in `httpClient.send` held the unbounded pending-fetch marker (cleared only in the fetch's finally), every subsequent SSDP event early-returned, and the 90 s discovery latch starved with both transport legs alive. Fix: timestamped pending claims, a 30 s staleness window (the D-38 scale) with stale-reclaim on the next event, per-claim conditional removal, and two deterministic pin tests (fresh-suppress / stale-reclaim, mutation-verified). Previous fixes were RELEVANT but incomplete — this is their in-flight sibling; the E2E test itself complied with all existing guidelines (its rig-specific diagnostic correctly localized the stage).
+- **http3** (macos): a NEW test from the 2026-12-18/19 lift asserted a ratio of wall-clock sleeps (the QUIC 9/8 time threshold vs a fixed aging budget); the documented macOS/Windows sleep overshoot (50 ms+) inflated the sleep-sampled RTT estimates past the aging → the loss decision flipped on macOS only. The lift's "lower-bound stimuli" sizing argument was the violated guideline — a sleep is only a LOWER bound on elapsed time. Fix: a package-private clock seam in `QuicLossDetection` (no public API change) and both tests rewritten in place with explicit timestamps, zero sleeps, exact assertions (test count unchanged).
+- Guidelines added so the gap cannot recur: root AGENTS.md Testing rule (explicit clock seam for timing branches; in-flight guard states time-bounded like the negative cache) and `doc/AGENTS_test_patterns.md` §16 (timing-threshold tests: explicit clock, never sleep stimuli — plus when a guaranteed-elapse sleep is still legitimate).
+
+### Verification
+- upnp: full module suite green on macOS (incl. the E2E class that starved on CI); coverage 84.22% → 84.26% (floor 0.81); mutation check (stale branch removed → the reclaim pin fails).
+- http3: full suite 405/405 on the macOS machine class; coverage 89.32% → 89.34% (floor 0.80).
+
+### REFERENCES
+
+- iot/upnp/doc/REQUIREMENTS.md — "pending-fetch claim made time-bounded" entry (mechanism, claimFetch design, the two pins).
+- web/http3/doc/REQUIREMENTS.md — "loss-detection tests made deterministic" entry (clock seam, the two rewritten tests, the corrected "lower-bound stimuli" claim).
+- doc/AGENTS_test_patterns.md §16 + root AGENTS.md Testing — the new deterministic-timing guideline.
+- doc/plans/coverage/WIP_COVERAGE.md — ledger entry (worklist context, the lift the http3 test came from).
+
+## 2026-12-19: CI 136373492986 — fix the two pipeline failures (service SpscHandoff budget scale, dns one-shot per-connection state)
+
+### Summary
+The first coverage-enabled CI run of the branch (JaCoCo attached to every worker on top of the D-53 1 g heap cap) failed exactly two jobs, both on ubuntu part c. Both are the same class of gap — per-connection / per-wait sizing that presumes a load-free regime the part-c worker does not run — fixed structurally (no floor changes, no production-behavior changes):
+- **service** (`:lego-flow-service:test`): `PipelineByteTransportSpscHandoffTest.lockstepHandoff100kIterationsKeepsOrderAndNoLostWake` came out exactly one 1024-byte chunk short — the class's 5 s consumer budget expired while the producer vthread was mid-stall under the documented 5–15 s dispatch regime (the class runs in the part c worker under full-graph `--parallel` load; the "load-free micro-suite" presumption in its budgets was the defect, not the handoff). Fix: the budgets ride the D-38/D-39 scale (30 s waits, 90 s on both lockstep sides, 180 s join backstop) and the wake/interrupt latency pins assert against the budget with regime headroom (a lost wake burns the full 30 s and reads indistinguishably from a real timeout). The class also gained the new `PipelineByteTransport(DataChannel, int initialRingCapacity)` constructor two deterministic ring pins (small-start growth, capacity validation) in the existing ring-buffer class.
+- **dns** (`:lego-flow-dns:test`): the worker died of `Java heap space` at the 1 g cap (277 MB hprof ≈ 91 KB per connection). No structural leak (local probe under JaCoCo + 1 g: flat ~5.8 MB live, zero retained state) — load-dependent: ~3000 one-shot accepted connections × ~160 KB per-connection state (TWO 64 KB rings + 8 KB buffers), in-flight state outliving its window under the stall regime, and the accepted sockets never closed deterministically (the manager's EOF path cancels the key but never closes the accepted channel — release waited on the GC cleaner for the whole run). Fix: protocol-sized 4 KB initial rings on both one-shot sides (growth semantics unchanged — ~5× smaller per-connection state) + deterministic `closeAcceptedChannel` in the server handler's `onDisconnect`/`onError` + one two-arm pin test in the existing E2E class.
+- Guidelines added so the gap cannot recur: root AGENTS.md Testing rule (wait budgets ride the load regime the worker runs in, not the suite label — a micro-suite in a full-graph part worker is load-running; latency pins assert against the budget with regime headroom) and `doc/AGENTS_test_patterns.md` §17.
+
+### Verification
+- service: `:lego-flow-service:test` clean local run 489 tests (was 487), 0 failures; line coverage 83.18 % (floor 0.81); green under the CI regime (`CI` env + 1 g + JaCoCo); mutation check on the new capacity guard.
+- dns: `:lego-flow-dns:test` clean local run 521 tests (was 520), 0 failures; line coverage 83.46 % (floor 0.83, +0.46 % headroom; handler class 52.6 % → 71.9 %); green under the CI regime; mutation check (neutralizing the close fails the pin).
+- Both one-shot/load suites re-run under concurrent 4-suite load at 1 g + JaCoCo — green.
+
+### REFERENCES
+
+- service/doc/REQUIREMENTS.md — "SpscHandoff budgets ride the D-38/D-39 load scale + protocol-sized initial ring" entry (mechanism, the new constructor, the two ring pins).
+- network/dns/doc/REQUIREMENTS.md — "one-shot per-connection state" entry (OOM diagnosis + probe evidence, ring sizing, the accepted-channel close, the pin).
+- doc/AGENTS_test_patterns.md §17 + root AGENTS.md Testing — the load-regime budget guideline.
+- doc/plans/coverage/WIP_COVERAGE.md — ledger entry (worklist context).
+
+## 2026-12-19: CI 136453263455 — coverage runs run one worker down; dns one-shot socket closed at exchange completion (machine-level OOM root cause)
+
+### Summary
+The second CI run of the branch (this one with the previous entry's fixes IN THE CODE — the run's checkout is "Merge ee5a4ea8 into 03c967fa") failed on ubuntu part c again: the `:lego-flow-dns:test` worker died of `Java heap space` (13:46:09, 302 MB hprof) and the upnp E2E starved (13:40:20). The log demonstrates a SUSTAINED MACHINE-WIDE MEMORY CRISIS on the 4-core/15 GB agent, not a dns-only defect: 13:40:23 a worker OOM'd and dumped its heap, 13:43:29 `JPLISAgent !errorOutstanding` (the OS refused a native allocation machine-wide, the D-53 signature), then the dns worker fell. Classification (Flake-Fix Discipline): environmental coupling at the MACHINE level — the coverage regime (JaCoCo attached to every test worker) exceeds the machine memory budget that the D-53 worker/heap sizing computed WITHOUT JaCoCo (a trivial dns test worker peaks at ~760 MB RSS at the 1 g cap + JaCoCo; four of those in sustained peak on 15 GB cross the ceiling). Both OOM runs of the branch (136373492986, 136453263455) were coverage runs; non-coverage runs on the same machine class ran green. Fixed at three levels, all structural:
+- **CI pipeline (GLOBAL)** — the ubuntu part job now runs ONE WORKER DOWN when `-PenableCoverage=true` (the `COVERAGE` job env): the coverage regime's per-worker RSS (probe instrumentation + slower GC reclamation) is not in the non-coverage worker math. macos/windows jobs run without the JaCoCo flag (untouched); the ssh job is a single suite (untouched).
+- **dns (structural)** — the one-shot server handler now closes the accepted socket at exchange COMPLETION (`onConnect` finally, after the flush — the kernel orders the FIN after the response data), instead of waiting for the client's FIN + the manager's EOF dispatch: under the 5–15 s stall regime that wait held each one-shot connection's state open for the whole stall window, and the loop's backlog of in-closing connections is what amplified the machine pressure in this run. The `onDisconnect`/`onError` close stays as the backstop.
+- **dns (load sizing)** — the structural audit of the dns suite (triggered by the 3rd dns CI failure in a short window) found the ONE heavy-churn workload: `DnsOneShotTcpConnectRaceTest` (3000 real-socket one-shot exchanges — everything else is ≤ 60-exchange loops or in-memory; the 1100-query × 5 eval is CI-excluded). Its count sized MACHINE LOAD, not the pin: the D-16 race it pins fails pre-fix at ~1 %/exchange (failures within the first ~100), so the loop is 3000 → 500 exchanges (≈ 99.4 % pre-fix failure probability preserved; 6× less churn for the same pin strength).
+- Guideline added: `doc/AGENTS_test_patterns.md` §17 — a stress loop's COUNT is a machine-load parameter, sized to the pin's demonstrated strength, never to machine load (the sibling of the wait-budget rule: the test's footprint rides the machine it runs on, not a presumed load-free one).
+
+### Verification
+- ci.yml YAML valid; the worker block is shell-checked.
+- dns: clean local 521/0 (test count unchanged); CI regime (1 g + JaCoCo) 519/0 (the 2 transport-eval tests are CI-excluded); concurrent 5-suite load (dns+service+ftp+upnp+postgresql, 4 workers, 1 g + JaCoCo) all green (dns 519, service 489, ftp 546, upnp 549, postgresql 333 — 0 failures). The E2E truncation test (full 60-record answer received while the server closes the socket at exchange completion) is green in all three.
+- FOLLOW-UP: the 302 MB hprof of this run (artifact 17312153853) would confirm the object histogram of the heap-full worker; the upnp E2E of the same run starved inside the same machine crisis (a separate module's failure, tracked under iot/upnp). Next coverage run on this branch is the test of the worker reduction — watch the part-c worker count in the job log ("Coverage run: workers reduced to …") and any residual OOM (which would point at the non-coverage sizing itself being short, i.e. a D-53 miscalibration).
+
+### REFERENCES
+
+- network/dns/doc/REQUIREMENTS.md — "one-shot socket closed at exchange completion + loop sized to pin strength" entry (the full log timeline, the structural audit, the two dns changes).
+- doc/AGENTS_test_patterns.md §17 — the machine-load parameter guideline (stress counts).
+- doc/plans/coverage/WIP_COVERAGE.md — ledger entry (the coverage-regime worker budget).

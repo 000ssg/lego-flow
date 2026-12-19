@@ -414,4 +414,111 @@ class StompCodecTest {
         var decoded = StompCodec.decode(StompCodec.encode(original));
         assertThat(decoded.bodyAsText()).isEqualTo(body);
     }
+
+    @Test
+    void testDecodeRangeValidation() {
+        assertThatThrownBy(() -> StompCodec.decode(null, 0, 0, true))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Empty frame data");
+
+        var data = "PING\n\n\u0000".getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> StompCodec.decode(data, 1, data.length, true))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Invalid range");
+    }
+
+    @Test
+    void testFindFrameEndArms() {
+        // empty buffer
+        assertThatThrownBy(() -> StompCodec.findFrameEnd(new byte[0], true))
+                .isInstanceOf(StompCodec.FrameIncompleteException.class)
+                .hasMessageContaining("Empty frame data");
+
+        // heart-beat shapes: EOL-only, EOL+NULL, EOL run preceding a frame
+        assertThat(StompCodec.findFrameEnd("\n".getBytes(StandardCharsets.UTF_8), true)).isEqualTo(1);
+        assertThat(StompCodec.findFrameEnd("\n\u0000".getBytes(StandardCharsets.UTF_8), true)).isEqualTo(2);
+        var eolThenFrame = ("\n" + "PING\n\n\u0000").getBytes(StandardCharsets.UTF_8);
+        assertThat(StompCodec.findFrameEnd(eolThenFrame, true)).isEqualTo(1);
+
+        // no newline after command
+        assertThatThrownBy(() -> StompCodec.findFrameEnd("SUBSCRIBE".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompCodec.FrameIncompleteException.class)
+                .hasMessageContaining("No newline after command");
+
+        // unknown command
+        assertThatThrownBy(() -> StompCodec.findFrameEnd("WUT\n\n\u0000".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Unknown command");
+
+        // CRLF command line — complete frame
+        var crlf = "SUBSCRIBE\r\n\r\n\u0000".getBytes(StandardCharsets.UTF_8);
+        assertThat(StompCodec.findFrameEnd(crlf, true)).isEqualTo(crlf.length);
+
+        // data ends right after the command LF
+        assertThatThrownBy(() -> StompCodec.findFrameEnd("SUBSCRIBE\n".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompCodec.FrameIncompleteException.class)
+                .hasMessageContaining("Missing header terminator");
+
+        // header line without a trailing LF
+        assertThatThrownBy(() -> StompCodec.findFrameEnd("SUBSCRIBE\na: b".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompCodec.FrameIncompleteException.class)
+                .hasMessageContaining("Unterminated header line");
+
+        // header line whose only colon is escaped → findUnescapedColon -1 arm
+        var escapedColon = "SUBSCRIBE\na\\: b\n\n\u0000".getBytes(StandardCharsets.UTF_8);
+        assertThat(StompCodec.findFrameEnd(escapedColon, true)).isEqualTo(escapedColon.length);
+
+        // invalid content-length
+        assertThatThrownBy(() -> StompCodec.findFrameEnd(
+                "SEND\ncontent-length: abc\n\nx".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Invalid content-length");
+
+        // body shorter than content-length
+        assertThatThrownBy(() -> StompCodec.findFrameEnd(
+                "SEND\ncontent-length: 100\n\nshort".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompCodec.FrameIncompleteException.class)
+                .hasMessageContaining("Body shorter than content-length");
+
+        // complete content-length frame → boundary at pos + contentLength
+        var clFrame = "SEND\ncontent-length: 4\n\nabcd".getBytes(StandardCharsets.UTF_8);
+        assertThat(StompCodec.findFrameEnd(clFrame, true)).isEqualTo(clFrame.length);
+
+        // no content-length, no NULL: strict → incomplete, non-strict → whole buffer
+        assertThatThrownBy(() -> StompCodec.findFrameEnd("SEND\n\nbody".getBytes(StandardCharsets.UTF_8), true))
+                .isInstanceOf(StompCodec.FrameIncompleteException.class)
+                .hasMessageContaining("Missing NULL terminator");
+        assertThat(StompCodec.findFrameEnd("SEND\n\nbody".getBytes(StandardCharsets.UTF_8), false)).isEqualTo(10);
+    }
+
+    @Test
+    void testDecodeStrictNullBodyArms() {
+        var data = "SEND\n\nbody".getBytes(StandardCharsets.UTF_8);
+
+        // strict: body without NULL terminator is a protocol error
+        assertThatThrownBy(() -> StompCodec.decode(data, true))
+                .isInstanceOf(StompProtocolException.class)
+                .hasMessageContaining("Missing NULL terminator");
+
+        // non-strict: the rest of the buffer becomes the body
+        assertThat(StompCodec.decode(data, false).bodyAsText()).isEqualTo("body");
+
+        // a bare EOL is a heart-beat even in strict mode
+        assertThat(StompCodec.decode("\n".getBytes(StandardCharsets.UTF_8), true).command())
+                .isEqualTo(StompCommand.HEARTBEAT);
+    }
+
+    @Test
+    void testUnescapeHeaderValueArms() {
+        assertThat(StompCodec.unescapeHeaderValue("a\\cb")).isEqualTo("a:b");
+        assertThat(StompCodec.unescapeHeaderValue("a\\\\b")).isEqualTo("a\\b");
+        assertThat(StompCodec.unescapeHeaderValue("a\\nb")).isEqualTo("a\nb");
+        assertThat(StompCodec.unescapeHeaderValue("a\\rb")).isEqualTo("a\rb");
+        // unknown escape → backslash kept, escape left as-is
+        assertThat(StompCodec.unescapeHeaderValue("a\\xb")).isEqualTo("a\\xb");
+        assertThat(StompCodec.unescapeHeaderValue("a\\:b")).isEqualTo("a\\:b");
+        // no backslashes / null pass through untouched
+        assertThat(StompCodec.unescapeHeaderValue("plain")).isEqualTo("plain");
+        assertThat(StompCodec.unescapeHeaderValue(null)).isNull();
+    }
 }

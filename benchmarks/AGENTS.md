@@ -8,12 +8,11 @@
 
 ## Module Purpose
 
-The `benchmarks` module provides JMH-based microbenchmarks for protocol throughput, latency, and serialization performance. Benchmarks run as non-blocking CI gates that warn on regression without failing the build.
+The `benchmarks` module provides JMH-based microbenchmarks for protocol throughput, latency, and serialization performance. There is no dedicated CI job — benchmarks run locally via either build.
 
 ## Key Notes
 
-- **Maven-only** — No build.gradle.kts; excluded from standard Gradle module tree
-- **Structurally broken for Maven** — Dependency mismatches are pre-existing; excluded from `mvn` builds via `-pl '!benchmarks'`
+- **Dual build** — Maven reactor module (shaded JAR) and Gradle (`:benchmarks:runBenchmarks` JavaExec task registered in the root build script); standard `mvn` commands exclude it via `-pl '!benchmarks'`
 - **No COMPLIANCE.md required** — This is a benchmark harness, not a protocol implementation
 - **No test-scoped dependencies** — Benchmarks use JMH, not JUnit
 
@@ -31,6 +30,6 @@ java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar ".*Compariso
 ## Benchmark Conventions
 
 - Use `@BenchmarkMode(Mode.Throughput)` and `@BenchmarkMode(Mode.AverageTime)` as appropriate
-- Warmup: 5 iterations, 1s each; Measurement: 10 iterations, 1s each
+- Warmup: 3 iterations, 2s each; Measurement: 5 iterations, 3s each
 - Fork: 1 to isolate JVM state
 - Always benchmark both sync and async paths where applicable

@@ -9,7 +9,7 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 ## Key Classes
 
 - `TelnetGateway` — protocol ↔ terminal bridge: IAC stripping inbound, IAC escaping outbound, option handlers, sealed `GatewayEvent` hierarchy (shared core, both branches)
-- `TelnetClient` / `TelnetServer` — socket branch (reader thread / virtual thread per session)
+- `TelnetClient` / `TelnetServer` — socket branch (platform reader thread / platform thread per session)
 - `TelnetClientService` — DP/DF/service-branch client: `TcpDataChannel` → `PipelineByteTransport` → own `TelnetConnection` (bounded connect, default 5 s; bounded read, default 30 s)
 - `TelnetServerService` — DP/DF/service-branch server: `ServerDataChannel` registered with the manager, per-client `ClientState` = transport + per-client `TelnetGateway` over a fresh `TerminalFactory` terminal
 
@@ -33,7 +33,7 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 - **One core, two byte paths**: `TelnetConnection` (byte[] feed + `Consumer<byte[]>` writer) and `TelnetGateway` (feed/send) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
 - **feed + flush is the contract**: `TelnetParser` accumulates application data and delivers it only on `flush()` or an IAC byte — every reader loop / pump / channel handler must call `feed()` AND `flush()` per chunk.
 - **Inbound is fed directly; the ring is outbound-only**: the service client/server handlers feed the connection/gateway straight from `onRead` chunks (the pipeline-codec contract) — `PipelineByteTransport.send` is used only for responses, drained in `onWrite`.
-- **Why both**: the echo-stream A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈1.67× (client) / ≈1.81× (server) better in every run of every metric — the socket branch's per-session reader thread does a blocking read straight into the parser (zero thread hops) vs selector → onRead → parser → callback per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default (manager-driven lifecycle, no self-owned acceptor/reader threads).
+- **Why both**: the echo-stream A/B (`TransportEvaluationTest`, tag `transport-eval`) measured a consistent socket-branch lead in every run of every metric (the evidence is in doc/ARCHITECTURE.md, D-24) — the socket branch's per-session reader thread does a blocking read straight into the parser (zero thread hops) vs selector → onRead → parser → callback per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default (manager-driven lifecycle, no self-owned acceptor/reader threads).
 - **Terminal-type registration is a static-init dependency**: terminal modules (e.g. `VT100Terminal`) register with `TerminalFactory` in a static initializer — the class must be loaded before `create()`. `TelnetServerService.doConnect` fails fast (`IllegalArgumentException`) on an unregistered type; the socket branch's silent per-session death is not replicated.
 - **Capability nuance**: in text mode (BINARY not negotiated) the gateway normalizes inbound CRLF → LF and expands outbound LF → CRLF (RFC 856) — an echo of `"x\r\n"` is 1 byte shorter than sent.
 
@@ -44,7 +44,7 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 
 ## Testing Practices
 
-- `TelnetGatewayTest` — feed/echo, negotiation, TTYPE, NAWS, send, IAC escape, null safety (62 tests)
+- `TelnetGatewayTest` — feed/echo, negotiation, TTYPE, NAWS, send, IAC escape, null safety
 - L2 `TelnetConnectionPairTest` — `TelnetConnection` pair over the in-memory `ByteTransport` pair (IAC round trip, negotiation, subnegotiation)
 - Service-class unit suites: `TelnetClientServiceTest` / `TelnetServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
 - L3 E2E: `TelnetServiceBranchE2ETest` — service client ↔ service server over loopback (echo, IAC survival, DM sync, TTYPE subnegotiation, concurrent sessions, teardown, bounded connect failure, 4 KB chunk); manager rig torn down with clients BEFORE the rig; `@BeforeAll` loads `VT100Terminal` for `TerminalFactory` registration
@@ -57,4 +57,3 @@ Bridges Telnet protocol to terminal emulators. The gateway sits between the netw
 - L3 E2E socket branch: `TelnetSocketBranchE2ETest` — socket client ↔ socket server over loopback (echo round trip with CRLF normalization, IAC byte survival, connection handler + session listener with server-socket port assertions, builder/accessor surface, bounded 500 ms connect failure, double-start)
 - Service-branch send guards: `TelnetClientServiceTest` — send/sendBytes/sendCommand/sendNegotiate/sendSubnegotiation before connect all fail fast ("not connected")
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-24, asserts correctness/sanity only, never an A/B ordering
-- Test count: 104 (7 files)

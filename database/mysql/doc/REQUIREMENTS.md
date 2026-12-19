@@ -218,6 +218,19 @@ See WIP.md Phase 9, D-25, and the mysql measurement table.
 
 ---
 
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake)
+
+### Background
+A local `mvn -T 1C clean install` (full parallel load) failed `MysqlTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`: the wall-clock measurement of the zero-length `read()` came back **119 ms** against the 100 ms ceiling. The adapter's zero-length path is a constant return that cannot block — the 119 ms is JVM load from 10+ parallel forks, not adapter behavior (isolated run: 5/5 green).
+
+### Changes
+- **`MysqlTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — ceiling raised 100 ms → 1 s (still 5x below the 5 s transport attempt a genuine blocking regression would exhibit). Sibling copies changed in the same commit: smtp (the 149 ms observation), imap, redis, postgresql.
+
+### Verification
+- `MysqlTransportStreamAdapterTest` — 5/5 (isolated and full-class runs, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -226,3 +239,43 @@ See WIP.md Phase 9, D-25, and the mysql measurement table.
 ---
 
 **Last Updated**: 2026-12-07
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — A/B pointer re-scope
+
+- `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer at doc/ARCHITECTURE.md, Transport Branches.
+
+## 2026-12-19: Deterministic branch-coverage lift — 81.85% → 85.31%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — nine new test methods in four EXISTING classes
+(the module's uncovered lines were pure protocol logic, not E2E timing).
+
+- `protocol/MysqlPacketTest` +3 — the >16MB chunked framing had only `split()`
+  covered: `writeTo` multi-chunk stream writing (incl. sequence-ID wrap 254→255)
+  + `readFullFrom` reassembly round-trip, the exact-multiple `writeTo` arm that
+  emits the empty terminator packet, and `encode()` concatenating the split
+  packets (header inspection of the raw first/second packets).
+- `protocol/MysqlCodecTest` +3 — `commandName` switch arms (9 of 14 were
+  untested), and the two non-lenenc `HandshakeResponse41` auth-encoding arms:
+  `CLIENT_SECURE_CONNECTION` (1-byte auth length) and legacy pre-4.1 raw auth.
+  Gotcha: the legacy DECODE arm (`readRestOfPacketBytes`) retains the
+  null-terminator byte the encoder wrote — encoder/decoder asymmetry in the
+  pre-4.1 path (production left as-is; the test pins the current behavior and
+  this observation is recorded here).
+- `server/ResultSetWriterTest` +2 — binary-protocol row round-trips for every
+  numeric `ColumnType` arm of `encodeBinaryValue`/`decodeBinaryValue`
+  (TINY/SHORT/YEAR/INT24/LONG/LONGLONG/FLOAT/DOUBLE) and the `decodeBinaryRow`
+  null-bitmap arm with interleaved nulls.
+- `server/InMemoryDatabaseTest` +1 — the `Table` CRUD arms never exercised
+  through SQL: selectWhere (match + no-match), update, updateAll, deleteWhere,
+  deleteAll, rowCount.
+
+**Result**: 365 tests (was 356), 0 failures; line coverage 81.85% → 85.31%
+(2538/2975) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 356 → 365.

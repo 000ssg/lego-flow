@@ -24,7 +24,7 @@ HTTP Basic Authentication (RFC 7617) and HTTP Digest Authentication (RFC 7616) f
 // Basic Auth
 var userStore = new InMemoryUserStore()
     .addUser("alice", "password", Set.of("admin"));
-var basicScheme = new BasicAuthScheme();
+var basicScheme = new BasicAuthScheme(userStore);
 var context = new AuthContext("realm", userStore, null);
 
 // Digest Auth

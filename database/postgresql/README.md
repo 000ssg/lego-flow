@@ -32,7 +32,7 @@ PgClient / PgServer (application layer)
 - **COPY Protocol** — bulk data import (COPY FROM STDIN) and export (COPY TO STDOUT)
 - **LISTEN/NOTIFY** — asynchronous pub/sub notifications between clients
 - **Transaction Support** — BEGIN/COMMIT/ROLLBACK with proper transaction status tracking (I/T/E)
-- **22 PostgreSQL Type OIDs** — bool, int2/4/8, float4/8, numeric, varchar, text, bytea, date, time, timestamp, timestamptz, interval, uuid, json, jsonb, xml, oid, void, unknown
+- **23 PostgreSQL Type OIDs** — bool, int2/4/8, float4/8, numeric, varchar, char, text, bytea, date, time, timestamp, timestamptz, interval, uuid, json, jsonb, xml, oid, void, unknown
 - **30 SQLSTATE Error Codes** — standard SQL and PostgreSQL error codes
 - **Aggregate Functions** — COUNT, SUM, AVG, MIN, MAX with GROUP BY and HAVING support
 - **JOIN Support** — INNER JOIN and LEFT JOIN with table aliases and qualified column references

@@ -32,11 +32,11 @@
 #     plus the 2g daemon and OOM'd the ubuntu runner (130410383915: JPLIS
 #     native-allocation failures + worker heap OOMs, job cancelled).
 #   • The SSH suite (network/ssh) runs in a DEDICATED job (ssh-tests,
-#     single ubuntu runner — the shape of the protocol-tests jobs), NOT in
-#     the full-graph run: under --parallel full-graph load its eval/E2E
-#     tests stall past their deadlines (whole-JVM starvation, e.g.
-#     130048558049 macos). It runs in PARALLEL with the platform jobs on
-#     its own runner (total = max of jobs) — no separate schedule.
+#     single ubuntu runner), NOT in the full-graph run: under --parallel
+#     full-graph load its eval/E2E tests stall past their deadlines
+#     (whole-JVM starvation, e.g. 130048558049 macos). It runs in
+#     PARALLEL with the platform jobs on its own runner (total = max of
+#     jobs) — no separate schedule.
 #   • Interop tests run via Gradle when Docker services are available
 #   • Maven is no longer needed in CI (JaCoCo HTML report bug fixed)
 #
@@ -142,7 +142,7 @@ jobs:
                 exit 0
               fi
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "compile-attempt-$attempt.log" 2>/dev/null || grep -qE "status code 429|Too Many Requests|HTTP 429" "resolve-attempt-$attempt.log" 2>/dev/null; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "compile-attempt-$attempt.log" 2>/dev/null || grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "resolve-attempt-$attempt.log" 2>/dev/null; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -285,7 +285,18 @@ jobs:
       # RETRY GUARDS (added after CI run 127964976985 hung 47+ minutes):
       #  - retry ONLY on the exact rate-limit signature. The previous trigger
       #    also matched the generic "Could not resolve", so ANY dependency or
-      #    test failure silently re-ran the whole build up to 3 times.
+      #    test failure silently re-ran the whole build up to 3 times. The
+      #    signature set is the bare 429 PLUS the version-range resolution
+      #    transient: a throttled maven-metadata.xml fetch makes Gradle
+      #    report "Could not find any matches for <group>:<artifact>:<range>
+      #    as no versions of <group>:<artifact> are available" with NO 429
+      #    anywhere in the log (run 134701147783: the messaging-only job
+      #    failed compiling acl on bcutil-jdk18on:[1.80,1.81) while the
+      #    same commit resolved fine on every other job in the same run —
+      #    a resolution transient, not a repository state). A genuinely
+      #    missing artifact would fail identically on every job and the
+      #    bounded retries (5 attempts, 40 m deadline) then fail the run
+      #    with the attempt logs — the cost of one false-positive cycle.
       #  - hard wall-clock deadline around the loop: the step can never run
       #    forever, regardless of what Gradle does.
       #  - on failure the attempt logs are uploaded so the hung/failed step
@@ -339,6 +350,20 @@ jobs:
           [ "$workers" -lt 1 ] && workers=1
           [ "$workers" -gt 6 ] && workers=6
           [ "$workers" -gt "$cores" ] && workers=$cores
+          # Coverage regime: JaCoCo is attached to EVERY test worker
+          # (-PenableCoverage), which adds per-worker RSS on top of the
+          # D-53 1 g heap cap (probe instrumentation + slower GC
+          # reclamation) — the worker count above is sized for the
+          # non-coverage regime, so a coverage run runs one worker down.
+          # Both OOM runs of this branch (136373492986 dns worker heap
+          # death; 136453263455 machine-wide crisis — upnp worker OOM,
+          # JPLISAgent native exhaustion, then the dns worker) were
+          # coverage runs on the 4-core/15GB agent class.
+          if [ "$COVERAGE" = "true" ]; then
+            workers=$((workers - 1))
+            [ "$workers" -lt 1 ] && workers=1
+            echo "Coverage run: workers reduced to $workers (JaCoCo per-worker overhead)"
+          fi
           echo "CI workers: $workers (cores=$cores, ram=${ram_gb}GB) — overriding gradle.properties workers.max"
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
@@ -353,7 +378,7 @@ jobs:
               exit 0
             fi
             kill $watchpid 2>/dev/null || true
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "build-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -384,6 +409,19 @@ jobs:
           name: build-logs-ubuntu-${{ matrix.part }}
           path: build-attempt-*.log
           retention-days: 7
+
+      # Heap dumps from a worker OOM (the 1g CI cap in build.gradle.kts
+      # sets -XX:+HeapDumpOnOutOfMemoryError — run 134111499609 died with
+      # native exhaustion and NO per-test output; the dump is the evidence
+      # for the next occurrence).
+      - name: Upload heap dump (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: heap-dump-ubuntu-${{ matrix.part }}
+          path: '**/build/*.hprof'
+          retention-days: 7
+          if-no-files-found: ignore
 
       # ── Upload test results (Gradle format) ───────────────────────────
       # Upload only the root report (aggregates all module results) to avoid
@@ -490,7 +528,7 @@ jobs:
               exit 0
             fi
             kill $watchpid 2>/dev/null || true
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "build-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -526,12 +564,12 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 1b. SSH suite — DEDICATED job, its own runner (the shape of the
-  #     protocol-tests jobs). The ssh tests (872: protocol, golden vectors,
-  #     service-branch E2E, A/B transport eval) stall past their deadlines
-  #     under the full-graph --parallel load and have flaked the pipeline
-  #     repeatedly (e.g. 130048558049: eval 15s-exchange deadline + E2E
-  #     disconnect race on macos); the suite is also a duration outlier.
+  # 1b. SSH suite — DEDICATED job, its own runner. The ssh tests
+  #     (872: protocol, golden vectors, service-branch E2E, A/B
+  #     transport eval) stall past their deadlines under the full-graph
+  #     --parallel load and have flaked the pipeline repeatedly (e.g.
+  #     130048558049: eval 15s-exchange deadline + E2E disconnect race on
+  #     macos); the suite is also a duration outlier.
   #     Excluded from the per-platform matrix and run here with the whole
   #     runner to itself — stable, and still in the NORMAL per-PR run.
   #     It runs in PARALLEL with the matrix jobs, so it adds no wall time
@@ -584,7 +622,7 @@ jobs:
             if ./gradlew :lego-flow-ssh:test -PskipInteropTests=true -PenableCoverage=${COVERAGE} --no-daemon 2>&1 | tee ssh-attempt-$attempt.log; then
               exit 0
             fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "ssh-attempt-$attempt.log"; then
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "ssh-attempt-$attempt.log"; then
               if [ $attempt -ge $max ]; then
                 echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
                 exit 1
@@ -649,6 +687,119 @@ jobs:
           retention-days: 7
 
   # ──────────────────────────────────────────────
+  # 1b-x. A/B Drift Detector (opt_2 P2-10) — push to master/productize
+  #       only. The transport-eval classes are CI-excluded by default
+  #       (D-36) — they are the local evidence base. This job re-runs
+  #       the small hot subset (redis OLTP, the same 5-run median shape)
+  #       and asserts the service-branch p50 medians stay within the
+  #       PER-PLATFORM ratchet band around the recorded baseline (band
+  #       widens per platform — runner variance would otherwise drown
+  #       the drift signal); on a pass with a meaningful improvement it
+  #       ratchets the baseline DOWN and commits the JSON back. The
+  #       ratchet commit carries a marker message the job-level `if`
+  #       matches, which breaks the self-re-trigger loop. The full A/B
+  #       suite stays local / CI-excluded per D-36.
+  # ──────────────────────────────────────────────
+  ab-drift-redis:
+    name: "A/B Drift (redis, Java 25)"
+    runs-on: ubuntu-24.04
+    # The ratchet baseline commit re-triggers this workflow on push —
+    # skip the job in that run (loop break). Quoted: the expression
+    # contains `: ` (in the marker message), which is illegal in an
+    # unquoted YAML scalar.
+    if: "${{ github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(ci): ab-drift ratchet') }}"
+    needs: build-once
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: "25"
+          distribution: "temurin"
+
+      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-1
+            ~/.gradle/wrapper
+          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            lego-gradle-warm-v1-
+
+      - name: Run redis A/B eval (5-run median, retry on Maven Central 429)
+        run: |
+          set -o pipefail
+          attempt=1
+          max=5
+          start=$(date +%s)
+          deadline=1500
+          # 429 exponential backoff (90/180/360/720s) — the rate-limit
+          # window outlasts fixed 90s retries (D-35). The warm cache
+          # should make downloads a no-op; the wrapper is the standard
+          # guard (the same shape as ssh-tests).
+          backoff=90
+          while [ $attempt -le $max ]; do
+            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
+              echo "ERROR: A/B drift retry deadline (25m) exceeded; aborting"
+              exit 1
+            fi
+            echo "A/B drift attempt $attempt of $max"
+            if ./gradlew :lego-flow-redis:test --rerun -PrunTransportEval -PskipInteropTests=true --tests "*TransportEvaluationTest*" --no-daemon 2>&1 | tee ab-drift-attempt-$attempt.log; then
+              exit 0
+            fi
+            if grep -qE "status code 429|Too Many Requests|HTTP 429|Could not find any matches for .* as no versions of .* are available" "ab-drift-attempt-$attempt.log"; then
+              if [ $attempt -ge $max ]; then
+                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
+                exit 1
+              fi
+              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
+              sleep $backoff
+              backoff=$((backoff * 2))
+            else
+              echo "A/B drift run failed without rate-limit signature; not retrying"
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+          done
+          echo "ERROR: A/B drift run still failing after $max attempts (Maven Central HTTP 429)"
+          exit 1
+        env:
+          CI: true
+          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Ratchet check (per-platform band; ratchets the baseline down on improvement)
+        run: bash scripts/ab-drift-ratchet.sh ubuntu database/redis/build/test-results/test/TEST-ssg.legoflow.database.redis.TransportEvaluationTest.xml .github/ci/ab-drift-baseline.json
+
+      - name: Commit ratcheted baseline (only when it changed)
+        if: ${{ success() }}
+        run: |
+          git config user.name "lego-ci-ab-drift"
+          git config user.email "noreply@github.com"
+          if git diff --quiet .github/ci/ab-drift-baseline.json; then
+            echo "baseline unchanged — nothing to commit"
+          else
+            git add .github/ci/ab-drift-baseline.json
+            git commit -m "chore(ci): ab-drift ratchet baseline (redis, ubuntu)"
+            git push
+          fi
+
+      - name: Upload build logs (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ab-drift-logs
+          path: ab-drift-attempt-*.log
+          retention-days: 7
+
+  # ──────────────────────────────────────────────
   # 1c. Windows Build (opt-in via label, disabled by default — 2× slower)
   #     Activate on PR by adding the 'run-windows' label.
   #     Test-only like the ubuntu build job; ssh runs in the dedicated
@@ -684,6 +835,18 @@ jobs:
           key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             lego-gradle-warm-v1-
+
+      - name: Widen dynamic port range (ephemeral bind contention, run 134111499609)
+        # Windows' default dynamic range (49152-65535, ~16k ports) gets
+        # exhausted under the parallel test load (port-0 UDP→TCP bind
+        # pairs across many suites) — the dns suite saw a BindException
+        # even with the 5-attempt retry. Best-effort: if the runner
+        # refuses, fall back to the default range — the in-test retry
+        # backoff (DnsServer.bindBackoff) is the backstop.
+        run: |
+          netsh int ipv4 set dynamicport start=10000 num=55000
+          if ($LASTEXITCODE -ne 0) { Write-Host "WARNING: could not widen the dynamic port range (rc=$LASTEXITCODE) — continuing with the default" }
+          netsh int ipv4 show dynamicport
 
       - name: Run unit tests
         # --continue: same rationale as the build job — never leave the
@@ -803,109 +966,7 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 3. Protocol-specific test matrices (Gradle)
-  #    Fast targeted builds per protocol category using Gradle subproject selection.
-  #    Module paths use :project:test syntax so Gradle resolves them as
-  #    project-task references rather than bare project names.
-  #    Warm-cache fed like the build job (no dependency downloads).
-  # ──────────────────────────────────────────────
-  protocol-tests:
-    name: "Protocol Tests (${{ matrix.profile }})"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    needs: build-once
-    strategy:
-      matrix:
-        include:
-          - profile: web-only
-            modules: ":lego-flow-blocks:test :lego-flow-service:test :lego-flow-http:test"
-          - profile: messaging-only
-            modules: ":lego-flow-blocks:test :lego-flow-service:test :lego-flow-http:test :lego-flow-mqtt:test"
-          - profile: auth-only
-            modules: ":lego-flow-blocks:test :lego-flow-service:test :lego-flow-http:test :lego-flow-gssapi:test :lego-flow-http-auth-core:test :lego-flow-http-auth-basic-digest:test :lego-flow-http-auth-oauth:test :lego-flow-http-auth-sso:test :lego-flow-http-auth-spnego:test"
-      fail-fast: false
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Set up JDK 25
-        uses: actions/setup-java@v5
-        with:
-          java-version: "25"
-          distribution: "temurin"
-
-      - name: Cache Gradle warm cache (deps + build outputs + wrapper)
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/build-cache-1
-            ~/.gradle/wrapper
-          key: lego-gradle-warm-v1-${{ hashFiles('**/*.gradle.kts', '*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            lego-gradle-warm-v1-
-
-      # Same Maven Central HTTP 429 retry as the build job (see above).
-      # Same retry guards as the build job (see there): exact 429 signature
-      # only, wall-clock deadline, failure logs uploaded.
-      - name: Run ${{ matrix.profile }} tests (retry on Maven Central 429)
-        # Same 429 exponential backoff as the build job (see there).
-        run: |
-          set -o pipefail
-          attempt=1
-          max=5
-          start=$(date +%s)
-          deadline=1500
-          backoff=90
-          # Same RAM-based worker guard as the platform jobs (run
-          # 130410383915): the auth profile alone spans 9 modules.
-          cores=$(nproc)
-          ram_gb=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
-          workers=$((ram_gb - 5))
-          [ "$workers" -lt 1 ] && workers=1
-          [ "$workers" -gt 6 ] && workers=6
-          [ "$workers" -gt "$cores" ] && workers=$cores
-          echo "CI workers: $workers (cores=$cores, ram=${ram_gb}GB) — overriding gradle.properties workers.max"
-          while [ $attempt -le $max ]; do
-            if [ $(( $(date +%s) - start )) -gt $deadline ]; then
-              echo "ERROR: build retry deadline (25m) exceeded; aborting"
-              exit 1
-            fi
-            echo "Build attempt $attempt of $max"
-            if ./gradlew -PskipInteropTests=true --parallel --continue --no-daemon --max-workers=$workers --rerun-tasks ${{ matrix.modules }} 2>&1 | tee build-attempt-$attempt.log; then
-              exit 0
-            fi
-            if grep -qE "status code 429|Too Many Requests|HTTP 429" "build-attempt-$attempt.log"; then
-              if [ $attempt -ge $max ]; then
-                echo "ERROR: still rate-limited after $max attempts (Maven Central HTTP 429)"
-                exit 1
-              fi
-              echo "Maven Central rate limiting (HTTP 429) detected; retrying in ${backoff}s..."
-              sleep $backoff
-              backoff=$((backoff * 2))
-            else
-              echo "Build failed without rate-limit signature; not retrying"
-              exit 1
-            fi
-            attempt=$((attempt + 1))
-          done
-          echo "ERROR: build still failing after $max attempts (Maven Central HTTP 429)"
-          exit 1
-        env:
-          CI: true
-          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
-      - name: Upload build logs (on failure)
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: protocol-logs-${{ matrix.profile }}
-          path: build-attempt-*.log
-          retention-days: 7
-
-  # ──────────────────────────────────────────────
-  # 4. Interoperability tests (Gradle + Docker Compose) — 3 active jobs
+  # 3. Interoperability tests (Gradle + Docker Compose) — 3 active jobs
   #    Each active group runs in its own job against the reference brokers its
   #    protocols need (see interop-tests/doc/ci-groups.md):
   #      interop-messaging-core: MQTT, STOMP, AMQP — mosquitto, rabbitmq, artemis
@@ -1017,7 +1078,7 @@ jobs:
         run: cd interop-tests && docker compose -f ${{ matrix.file }} down --remove-orphans
 
   # ──────────────────────────────────────────────
-  # 5. SSH Interoperability tests — lego-flow in BOTH roles (4 CI cells):
+  # 4. SSH Interoperability tests — lego-flow in BOTH roles (4 CI cells):
   #      cell 1: lego-flow client  -> OpenSSH sshd 8.9p1 (Docker, port 2222)
   #               network/ssh SshOpenSshClientInteropTest (assumption-gated:
   #               requires the OpenSSH container from the step below)

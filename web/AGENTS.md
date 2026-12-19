@@ -33,16 +33,6 @@ lego-flow (root)
       -> lego-flow-http-proxy (web/http-proxy/pom.xml)
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| http | 65 |
-| http2 | 18 |
-| http3 | 25 |
-| web-services | 13 |
-| http-proxy | 17 |
-
 ## Build Commands
 
 ```bash

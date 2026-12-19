@@ -173,4 +173,43 @@ See WIP.md Phase 12, D-28, and the smtp measurement table.
 
 ---
 
-**Last Updated**: 2026-12-08
+---
+
+## Commit: Idle-Drain Reader Opt-In Attempt — Measured Rejection (2026-12-15, opt_2 P1-5)
+
+### Context
+opt_2 P1-5 (doc/plans/opt_2): the `ByteTransport.receiveUntilIdle(dst, idleMs, timeout, unit)` SPI quiet-gap read (after the first byte, a quiet gap of `idleMs` ends the read) was measured against the smtp stream reader — `SmtpTransportStreamAdapter` switched from `receiveWithTimeout(bb, 5, SECONDS)` to `receiveUntilIdle(bb, 1, 5, SECONDS)` at `DEFAULT_IDLE_MS = 1` (the doc's loopback floor).
+
+### Outcome — rejected and reverted
+- JMH burst-regime pair (opt_2 WIP B-1): park entries per line equal-or-worse (2.004 → 2.990), call re-entry halved (2.0 → 1.0) — the doc's "fewer parks" prediction does not hold at microbench level.
+- A/B (opt_2 WIP B-2 Phase-5 rows, O2-13): the same code WITHOUT the opt-in was 4/4 green in the 12:30 full-suite run (service cells in the D-38 full-suite load regime — 183.28/183.40 sends/s, p50 5.46–5.47 ms); the 14:28 opt-in run under concurrent load never produced a clean cell median (the run was killed while the imap module's opt-in cell hung — the imap evidence below is the rejection basis); the post-revert quiet-machine confirmation is 4/4 green with the baseline reader restored (service-client 3925.62 sends/s p50 0.24 ms, same-phase Δ vs this run's socket client 1.04×/1.1×/0.76×; service-server 5506.20 sends/s p50 0.18 ms, Δ 1.40×/1.4×/0.74×).
+
+### Change in this commit
+None to the adapter — `SmtpTransportStreamAdapter` keeps the baseline `receiveWithTimeout(bb, 5, SECONDS)` read. The facility (SPI default + ring-native `PipelineByteTransport` override) lives in the service module (service doc/REQUIREMENTS.md, 2026-12-15 entry), with the idle-gate requirement (a transport's `receiveWithTimeout` must honor the requested slice) documented in the SPI javadoc.
+
+See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
+
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake)
+
+### Background
+A local `mvn -T 1C clean install` (full parallel load) failed `SmtpTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`: the wall-clock measurement of the zero-length `read()` came back **149 ms** against the 100 ms ceiling. The adapter's zero-length path is a constant return (`len == 0 → 0`) that cannot block — the 149 ms is JVM scheduling/GC load from 10+ parallel forks, not adapter behavior (isolated run: 5/5 green).
+
+### Changes
+- **`SmtpTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — the "zero-length read must not block" ceiling raised 100 ms → 1 s (a wall-clock sanity ceiling, not a latency contract): 1 s stays 5x below the 5 s transport attempt a genuine blocking regression would exhibit (no peer data — the read waits out the full `receiveWithTimeout` before failing). The same change went to the four sibling copies (mysql, imap, redis, postgresql — see their entries).
+
+### Verification
+- `SmtpTransportStreamAdapterTest` — 5/5 (isolated and full-class runs, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
+---
+
+**Last Updated**: 2026-12-16
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — A/B pointer re-scope
+
+- `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer. `doc/ARCHITECTURE.md` — the A/B evidence bullet added (Transport Branches, D-28).

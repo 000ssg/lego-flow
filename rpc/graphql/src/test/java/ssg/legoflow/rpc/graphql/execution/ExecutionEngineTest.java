@@ -4,6 +4,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ssg.legoflow.rpc.graphql.schema.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Flow;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SuppressWarnings("unchecked")
@@ -226,5 +228,54 @@ class ExecutionEngineTest {
         var map = error.toMap();
         assertThat(map.get("message")).isEqualTo("Test error");
         assertThat(map.get("path")).isEqualTo(List.of("field"));
+    }
+
+    @Test
+    void testDataFetchingEnvironmentAccessors() {
+        var fd = FieldDefinition.of("hello", ScalarType.STRING);
+        var query = ObjectType.of("Query", List.of(fd));
+        var schema = GraphQLSchema.newSchema().query(query).build();
+
+        var env = new DataFetchingEnvironment(
+                Map.of("k", "v"), Map.of("arg", 1), Map.of("var", 2), new Object(),
+                fd, query, schema);
+        @SuppressWarnings("unchecked")
+        var source = (Map<String, Object>) env.getSource();
+        assertThat(source).isEqualTo(Map.of("k", "v"));
+        assertThat(env.getArguments()).containsEntry("arg", 1);
+        assertThat((Object) env.getArgument("arg")).isEqualTo(1);
+        assertThat((Object) env.getArgument("missing")).isNull();
+        assertThat(env.getVariables()).containsEntry("var", 2);
+        assertThat((Object) env.getContext()).isNotNull();
+        assertThat(env.getFieldDefinition()).isSameAs(fd);
+        assertThat(env.getParentType()).isSameAs(query);
+        assertThat(env.getSchema()).isSameAs(schema);
+
+        // The null-map arms default to empty maps
+        var empty = new DataFetchingEnvironment(null, null, null, null, fd, query, schema);
+        assertThat(empty.getArguments()).isEmpty();
+        assertThat(empty.getVariables()).isEmpty();
+    }
+
+    @Test
+    void testSubscriptionPublisherLifecycle() {
+        var publisher = new SubscriptionPublisher<String>();
+        var received = new ConcurrentLinkedQueue<String>();
+        var unsubscribe = publisher.subscribe(received::add);
+        publisher.subscribe(new Flow.Subscriber<>() {
+            @Override public void onSubscribe(Flow.Subscription s) { s.request(Long.MAX_VALUE); }
+            @Override public void onNext(String item) { }
+            @Override public void onError(Throwable t) { }
+            @Override public void onComplete() { }
+        });
+        assertThat(publisher.subscriberCount()).isEqualTo(2);
+        assertThat(publisher.isClosed()).isFalse();
+
+        publisher.publish("hello");
+        unsubscribe.run();
+        publisher.close();
+
+        assertThat(received).containsExactly("hello");
+        assertThat(publisher.isClosed()).isTrue();
     }
 }

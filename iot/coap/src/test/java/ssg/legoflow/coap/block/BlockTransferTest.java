@@ -4,6 +4,8 @@ import org.junit.jupiter.api.*;
 import ssg.legoflow.coap.protocol.CoapMessage;
 import ssg.legoflow.coap.protocol.CoapType;
 import ssg.legoflow.coap.protocol.CoapCode;
+import ssg.legoflow.coap.protocol.CoapOption;
+import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 /**
  * Tests for {@link BlockOption} and block transfer covering block option construction,
@@ -158,5 +160,119 @@ class BlockTransferTest {
         assertThat(opt1).isEqualTo(opt2);
         assertThat(opt1.hashCode()).isEqualTo(opt2.hashCode());
         assertThat(opt1).isNotEqualTo(opt3);
+    }
+
+    // ── BlockTransfer utility ──
+
+    private static byte[] payloadOf(int length, char start) {
+        byte[] data = new byte[length];
+        for (int i = 0; i < length; i++) data[i] = (byte) (start + (i % 26));
+        return data;
+    }
+
+    @Test
+    void testSplitPayloadMultipleBlocks() {
+        // 100 bytes at 32-byte blocks → 4 blocks (32+32+32+4), last has more=false
+        var blocks = BlockTransfer.splitPayload(payloadOf(100, 'A'), 32);
+        assertThat(blocks).hasSize(4);
+        assertThat(blocks.get(0).num()).isZero();
+        assertThat(blocks.get(0).more()).isTrue();
+        assertThat(blocks.get(3).num()).isEqualTo(3);
+        assertThat(blocks.get(3).more()).isFalse();
+    }
+
+    @Test
+    void testSplitPayloadEmpty() {
+        var blocks = BlockTransfer.splitPayload(new byte[0], 16);
+        assertThat(blocks).hasSize(1);
+        assertThat(blocks.get(0).num()).isZero();
+        assertThat(blocks.get(0).more()).isFalse();
+    }
+
+    @Test
+    void testGetBlockPayload() {
+        byte[] full = payloadOf(100, 'A');
+        // middle block (block 1 of 32 bytes) → bytes 32..63
+        var middle = BlockTransfer.getBlockPayload(full, new BlockOption(1, true, 1));
+        assertThat(middle).hasSize(32);
+        assertThat(middle[0]).isEqualTo(full[32]);
+        // last (short) block → bytes 96..99
+        var last = BlockTransfer.getBlockPayload(full, new BlockOption(3, false, 1));
+        assertThat(last).hasSize(4);
+        assertThat(last[0]).isEqualTo(full[96]);
+        // out-of-range block → empty
+        assertThat(BlockTransfer.getBlockPayload(full, new BlockOption(9, false, 1))).isEmpty();
+    }
+
+    @Test
+    void testAssembleBlocksBlock2() {
+        byte[] full = payloadOf(100, 'A');
+        var blocks = BlockTransfer.splitPayload(full, 32);
+        // feed the blocks out of order with Block2 options
+        var messages = new java.util.ArrayList<CoapMessage>();
+        for (var block : blocks) {
+            messages.add(CoapMessage.builder()
+                    .type(CoapType.NON_CONFIRMABLE)
+                    .code(CoapCode.CONTENT)
+                    .messageId(block.num())
+                    .token(new byte[]{1})
+                    .option(new CoapOption(CoapOption.BLOCK2, block.encode()))
+                    .payload(BlockTransfer.getBlockPayload(full, block))
+                    .build());
+        }
+        java.util.Collections.reverse(messages);
+        assertThat(BlockTransfer.assembleBlocks(messages)).isEqualTo(full);
+    }
+
+    @Test
+    void testAssembleBlocksBlock1() {
+        byte[] full = payloadOf(50, 'B');
+        var blocks = BlockTransfer.splitPayload(full, 32);
+        var messages = new java.util.ArrayList<CoapMessage>();
+        for (var block : blocks) {
+            messages.add(CoapMessage.builder()
+                    .type(CoapType.CONFIRMABLE)
+                    .code(CoapCode.CHANGED)
+                    .messageId(block.num())
+                    .token(new byte[]{2})
+                    .option(new CoapOption(CoapOption.BLOCK1, block.encode()))
+                    .payload(BlockTransfer.getBlockPayload(full, block))
+                    .build());
+        }
+        java.util.Collections.reverse(messages);
+        assertThat(BlockTransfer.assembleBlocks(messages)).isEqualTo(full);
+    }
+
+    @Test
+    void testAssembleBlocksEmptyThrows() {
+        assertThatThrownBy(() -> BlockTransfer.assembleBlocks(List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void testBlockPredicatesAndAccessors() {
+        var withBlock2 = CoapMessage.builder()
+                .type(CoapType.NON_CONFIRMABLE)
+                .code(CoapCode.CONTENT)
+                .messageId(1)
+                .token(new byte[]{1})
+                .option(new CoapOption(CoapOption.BLOCK2, new BlockOption(2, true, 1).encode()))
+                .build();
+        assertThat(BlockTransfer.hasBlock2(withBlock2)).isTrue();
+        assertThat(BlockTransfer.hasBlock1(withBlock2)).isFalse();
+        assertThat(BlockTransfer.getBlock2(withBlock2).num()).isEqualTo(2);
+        assertThat(BlockTransfer.getBlock1(withBlock2)).isNull();
+
+        var withBlock1 = CoapMessage.builder()
+                .type(CoapType.CONFIRMABLE)
+                .code(CoapCode.POST)
+                .messageId(2)
+                .token(new byte[]{2})
+                .option(new CoapOption(CoapOption.BLOCK1, new BlockOption(0, false, 1).encode()))
+                .build();
+        assertThat(BlockTransfer.hasBlock1(withBlock1)).isTrue();
+        assertThat(BlockTransfer.hasBlock2(withBlock1)).isFalse();
+        assertThat(BlockTransfer.getBlock1(withBlock1).num()).isZero();
+        assertThat(BlockTransfer.getBlock2(withBlock1)).isNull();
     }
 }

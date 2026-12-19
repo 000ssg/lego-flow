@@ -8,7 +8,7 @@
 
 Generic ACL engine for Lego Flow. Domain-scoped users, groups, roles, named access rules, certificates, and authentication utilities.
 
-**Foundation module** — zero protocol dependencies (only `slf4j-api`). Designed to be depended on by all protocol modules for testing authentication, authorization, TLS, and cryptographic operations.
+**Foundation module** — zero protocol dependencies (only `slf4j-api` + BouncyCastle for certificate generation). Designed to be depended on by all protocol modules for testing authentication, authorization, TLS, and cryptographic operations.
 
 ## Protocol Test Coverage
 

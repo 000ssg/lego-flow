@@ -73,7 +73,6 @@ Demo applications (SimpleHttp2Server, MultiplexingDemo, ServerPushDemo, H2cUpgra
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **222 tests passing** (config=36, connection=26, feature=21, frame=27, hpack=42, server=16, stream=48, transport=6)
 - Frame tests: encode/decode round-trips for all 10 frame types
 - HPACK tests: static table lookups, dynamic table eviction, Huffman encode/decode
 - Stream tests: state machine transitions, flow control arithmetic, concurrent stream limits

@@ -25,7 +25,9 @@ public interface MqttCallback {
     void onConnectionLost(Throwable cause);
 
     /**
-     * Called when the client has successfully reconnected after a connection loss.
+     * Reserved for callers that manage reconnection externally: the in-module
+     * {@code MqttClient} never invokes this method — on connection loss it fires
+     * {@link #onConnectionLost(Throwable)} and reconnection is caller-driven.
      */
     void onReconnected();
 

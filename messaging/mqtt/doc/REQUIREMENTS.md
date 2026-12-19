@@ -140,7 +140,101 @@ See WIP.md D-33.
 
 ---
 
+## 2026-12-15: opt_2 P0-3 — SPSC handoff wake in the one-shot receive
+
+### Context
+The service module's `PipelineByteTransport` replaced its inbound AQS
+`Semaphore` with a volatile flag + `LockSupport` park SPSC signaling
+(opt_2 P0-3). `MqttPipelineTransport` drove the old Semaphore directly in
+its one-shot `receiveWithTimeout` — the only pipeline-transport subclass
+outside the service module that did.
+
+### Change
+- **`MqttPipelineTransport`** — the one-shot wait now drives the
+  parent's `waitForData(unit.toMillis(timeout))` (the production wait
+  section) instead of `available.tryAcquire`; the wake → fetch shape,
+  the 0-fetch-on-EOF outcome, and the interrupt-preserving exit are
+  all preserved (the parent's wait checks the ring, the EOF latch, the
+  open flag, and the interrupt flag per park slice).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — 363 tests, 0 failures (post-change).
+
+See doc/plans/opt_2/WIP.md (Phase 2, O2-9).
+
+---
+
+## 2026-12-15: D-16 accept-path race — idempotent per-channel transport creation (opt_2 WIP O2-11)
+
+### Background
+The manager's accept path is not ordered with the first read (enforce_dpdf WIP D-16): the accepted channel is registered and the selector woken **before** `fireConnect` runs, so a fast client's first bytes can be dispatched as `onRead` before `onConnect` creates the per-channel transport. The dns one-shot TC→TCP path hit exactly this in the opt_2 Phase 3 full-suite regression (opt_2 WIP O2-11) and dropped the bytes on the null map lookup; `MqttBrokerChannelHandler` carried the same `get()` + drop shape.
+
+### Changes
+- **`MqttBrokerChannelHandler`** — the per-channel transport pair (inner `MqttPipelineTransport`, outer `MqttTlsTransport` when TLS is configured) is created through an extracted `newTransport` factory run as `transportByChannel.computeIfAbsent(channel, this::newTransport)` from **both** `onConnect` and `onRead`: whichever event wins the race, the pair exists exactly once and the early read is buffered, not dropped. The factory wraps TLS initialization in `IllegalStateException` because a `computeIfAbsent` mapping function cannot throw checked exceptions (`createSslContext` throws `GeneralSecurityException`/`IOException`); `onRead` handles an initialization failure exactly as `onConnect` did pre-D-16 (log + close).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test --rerun` — 363 tests, 0 failures. D-16 battery: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363 — 0 failures.
+
+See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".
+
+---
+
+## 2026-12-16: MqttBrokerTest retain race — QoS 0 write-vs-apply window made deterministic (CI run 134509043768)
+
+### Background
+CI run 134509043768 (part a) failed 1/363: `MqttBrokerTest.testRetainedMessageCleared:255` — "expected: 1L but was: 0L" in ~300 ms: the new subscriber received the stale retained message. Root cause is a TEST-SIDE race, not a broker bug: the test's publishes are QoS 0 (no ack) — the client's publish future completes on the client-side write, while the broker applies the retain (de)registration on its own session thread (the in-memory transport still crosses the thread via its delivery queue). `MqttBroker.handleSubscribe`'s retained delivery is synchronous before SUBACK, so the fixed 50/200 ms sleeps AFTER the subscribe cannot cover the window; under the part-a load regime (4 workers + the JaCoCo-instrumented run) the subscribe was processed before the removal, and the subscriber correctly (per spec) received the stale retained message. `testRetainMessage` carried the same window in reverse (subscribe processed before the put → the subscriber receives nothing → `received` empty).
+
+### Changes
+- **`MqttBrokerTest`** — new bounded waits `awaitRetainPresent(topic)` / `awaitRetainRemoved(topic)` poll `broker.getRetainStore().get(topic)` (5 s deadline, 5 ms tick) before the test subscribes, so each retain test asserts the broker-side state it tests rather than cross-thread timing. Broker behavior unchanged — it is spec-compliant (a QoS 0 publisher gets no ordering guarantee; a subscriber arriving before the removal receives the retained message).
+
+### Verification
+- `./gradlew :lego-flow-mqtt:test` — 363 tests, 0 failures.
+- `MqttBrokerTest` stress — 15 consecutive `--rerun` iterations, 15/15 green (result XML: 15 tests, 0 failures, 0 skipped).
+
+---
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
 - Requirements updated with each feature addition
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` / `doc/ARCHITECTURE.md` — the auto-reconnect claims removed (the client never reconnects: connection loss fires `MqttCallback.onConnectionLost`; reconnect is caller-driven — the javadoc overclaim was left in the code, noted in the sweep report); the retained message store (`RetainStore`) is broker-side, the `topic` package line now names the shared-subscription registry; keep-alive is one PINGREQ per interval; the broker quick start uses the real `MqttBroker(MqttBrokerConfig.defaults())` ctor.
+
+## 2026-12-18: code — javadoc overclaims corrected (no behavior change)
+
+- `package-info.java` — "client with automatic reconnect" reworded: connection loss fires `MqttCallback.onConnectionLost`, reconnection is caller-driven. The package declaration also corrected from `ssg.legoflow.mqtt` to `ssg.legoflow.messaging.mqtt` to match the source directory (javac was lenient; the declaration was wrong).
+- `MqttCallback.java` — the `onReconnected` javadoc no longer claims the client invokes it ("Called when the client has successfully reconnected" — it never does); the method is documented as reserved for callers managing reconnection externally.
+- Verification: `:lego-flow-mqtt:compileJava` + `compileTestJava` clean (javadoc-only change, no behavior change).
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.15% → 83.37%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — three new methods in the existing `MqttCodecTest`
+(the module's uncovered lines were pure codec/stream logic, not E2E timing).
+
+- `testUnsubAckRoundTrip` — the UNSUBACK encode/decode arms were untested:
+  MQTT 5.0 (one reason code per topic, V5_0 property branch) and MQTT 3.1.1
+  (packet id only).
+- `testAuthRoundTrip` — the AUTH encode/decode arms (MQTT 5.0-only packet).
+- `testDecodeAll_multiplePacketsAndPartialAccumulation` — the entire
+  stream-oriented path was untested: two complete packets in one read, the
+  < 2-byte remainder break arm, the `BufferUnderflowException` partial-packet
+  catch arm (≥ 2 bytes but incomplete), and the accumulator
+  save/recombine/`hasBufferedData` lifecycle.
+  Gotchas (all test-side): the `decodeAll` input buffers must be in FLIPPED
+  state (the codec reads `remaining()`, so a post-`put` buffer hands over zero
+  bytes); and sequential streaming halves must be copied by ABSOLUTE index
+  (`fresh.get(i)`) — reads through `duplicate()` do not advance the original,
+  which silently re-serialized byte 0 into the second half.
+
+**Result**: 366 tests (was 363), 0 failures; line coverage 82.15% → 83.37%
+(1840/2207) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 363 → 366.

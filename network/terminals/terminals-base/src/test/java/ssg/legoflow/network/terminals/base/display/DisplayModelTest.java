@@ -94,4 +94,67 @@ class DisplayModelTest {
         // With origin mode, position 1,1 maps to scroll region top-left
         assertThat(model.cursor().row()).isEqualTo(5);
     }
+
+    @Test
+    void testEraseDisplayMode1() {
+        dm.putChar('A');                       // (1,1)
+        dm.cursorPosition(2, 3);
+        dm.putChar('B');                       // (2,3)
+        dm.eraseDisplay(1);                    // beginning to cursor
+        assertThat(dm.screen().at(1, 1).codepoint()).isEqualTo(' ');
+        assertThat(dm.screen().at(2, 3).codepoint()).isEqualTo(' ');
+        // below the cursor row is untouched
+        dm.cursorPosition(3, 1);
+        dm.putChar('C');
+        assertThat(dm.screen().at(3, 1).codepoint()).isEqualTo('C');
+    }
+
+    @Test
+    void testEraseDisplayMode2() {
+        dm.putChar('A');                       // (1,1)
+        dm.cursorPosition(2, 2);
+        dm.putChar('B');                       // (2,2)
+        dm.eraseDisplay(2);                    // entire display
+        assertThat(dm.screen().at(1, 1).codepoint()).isEqualTo(' ');
+        assertThat(dm.screen().at(2, 2).codepoint()).isEqualTo(' ');
+        assertThat(dm.screen().at(24, 80).codepoint()).isEqualTo(' ');
+    }
+
+    @Test
+    void testCursorHome() {
+        dm.cursorPosition(5, 7);
+        dm.cursorHome();
+        assertThat(dm.cursor().row()).isEqualTo(1);
+        assertThat(dm.cursor().col()).isEqualTo(1);
+    }
+
+    @Test
+    void testCursorHomeOriginMode() {
+        TerminalConfig config = TerminalConfig.builder().rows(24).cols(80).originMode(true).build();
+        DisplayModel model = new DisplayModel(config);
+        model.screen().setScrollRegion(5, 20);
+        model.cursorHome();
+        assertThat(model.cursor().row()).isEqualTo(5);
+        assertThat(model.cursor().col()).isEqualTo(1);
+    }
+
+    @Test
+    void testEraseLineMode0() {
+        for (int i = 0; i < 5; i++) dm.putChar((char) ('A' + i));   // ABCDE in cols 1-5
+        dm.cursorPosition(1, 3);
+        dm.eraseLine(0);                       // cursor to end of line
+        assertThat(dm.screen().at(1, 2).codepoint()).isEqualTo('B');
+        assertThat(dm.screen().at(1, 3).codepoint()).isEqualTo(' ');
+        assertThat(dm.screen().at(1, 5).codepoint()).isEqualTo(' ');
+    }
+
+    @Test
+    void testEraseLineMode1() {
+        for (int i = 0; i < 5; i++) dm.putChar((char) ('A' + i));   // ABCDE in cols 1-5
+        dm.cursorPosition(1, 3);
+        dm.eraseLine(1);                       // beginning to cursor
+        assertThat(dm.screen().at(1, 1).codepoint()).isEqualTo(' ');
+        assertThat(dm.screen().at(1, 3).codepoint()).isEqualTo(' ');
+        assertThat(dm.screen().at(1, 4).codepoint()).isEqualTo('D');
+    }
 }

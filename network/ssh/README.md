@@ -3,7 +3,7 @@
 ![Java](https://img.shields.io/badge/Java-25%2B-blue)
 ![Maven](https://img.shields.io/badge/Maven-3.9%2B-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
-![Tests](https://img.shields.io/badge/Tests-940-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-942-brightgreen)
 ![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-orange)
 
 SSH-2 protocol implementation (RFC 4251-4256) for the Lego Flow framework. Provides complete client and server APIs with support for modern cryptographic algorithms, channel multiplexing, port forwarding, SFTP, and SCP.
@@ -77,6 +77,7 @@ ssh/
     server/        -- SSH server API with virtual threads
     sftp/          -- SFTP v3 subsystem (client + server)
     scp/           -- SCP file transfer (client + server)
+    service/       -- Legacy service-branch client (SshService, SshChannelHandler)
 ```
 
 Demo applications (connect, terminal, port forwarding, SFTP, SCP, server) live in the top-level `demos` module (`ssg.legoflow.ssh.demo`), including `DemoSshAll`.
@@ -95,6 +96,7 @@ Demo applications (connect, terminal, port forwarding, SFTP, SCP, server) live i
 
 - `lego-flow-blocks` -- Core data processing framework
 - `lego-flow-service` -- Service framework for TCP transport
+- `lego-flow-gssapi` -- GSSAPI/Kerberos support for gssapi-with-mic
 - SLF4J -- Logging facade
 - JDK 25 standard crypto libraries (no third-party crypto)
 

@@ -271,8 +271,9 @@ graph LR
 
 The in-memory transport keeps a partially-read buffer at the **head** of the stream so a
 frame split across reads reassembles in order (a partial read must not be re-queued behind
-a later send). `receiveWithTimeout` reports `-1` only after `close()`; a timeout while
-open keeps the broker loop alive.
+a later send). `receiveWithTimeout` returns `-1` for **both** timeout and EOF (the
+service-module `ByteTransport` contract); the broker loop distinguishes the two via
+`isOpen()` — a timeout while open keeps the loop alive.
 
 ### Partition Log and Pluggable Storage
 

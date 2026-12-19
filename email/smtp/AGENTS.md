@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `smtp` module implements the Simple Mail Transfer Protocol (RFC 5321) with ESMTP extensions. It provides both client and server implementations with SASL authentication, STARTTLS, pipelining, chunked transfer (BDAT), and Delivery Status Notifications (DSN). Built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -42,7 +41,7 @@ Demo applications (`DemoSmtpAll`, `SimpleSmtpDemo`, `MultiRecipientDemo`, `AuthS
 ### Transport Branches (D-28: keep both)
 - **One core, two byte paths**: `SmtpClient`/`SmtpConnection` (client) and the `SmtpSession` state machine + `SmtpHandler` + `MessageStore` (server) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
 - **Design B (differs from redis/pg/mysql)**: the socket branch keeps real in-path TLS — the mid-stream STARTTLS socket swap and IMPLICIT are unique across the branch-protocol modules — so the socket field STAYS and the seam is at the STREAM level, not a full transport unification. The service branch is plaintext-only (R-4 nuance: the mid-stream upgrade is not the whole-channel TLS data filter shape — a documented gap, not a regression; the service-branch server never advertises STARTTLS).
-- **Why both**: the full-send A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈2.21× (client) / ≈2.04× (server) better in every run of every metric — a full send is ≥4 command round trips plus a multi-line EHLO reply, so the service branch's per-round-trip handoff cost (selector → ring → parked-reader wake) is multiplied per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Why both**: the full-send A/B (`TransportEvaluationTest`, tag `transport-eval`) measured a consistent socket-branch lead in every run of every metric — a full send is ≥4 command round trips plus a multi-line EHLO reply, so the service branch's per-round-trip handoff cost (selector → ring → parked-reader wake) is multiplied per exchange (the measurements are in doc/ARCHITECTURE.md, Transport Branches). The socket branch stays as the high-rate alternative; the service branch is the unified default.
 - **Bounded reads on both branches, same bound**: socket client 60 s SO_TIMEOUT / adapter cap; service client `readTimeout` (default 60 s); socket session 600 s SO_TIMEOUT (`SmtpServer.SESSION_SO_TIMEOUT_MS`); service session `sessionReadWait` (default 600 s). A silent peer is not EOF — the adapter retries until the cap, then fails with `SocketTimeoutException` (`SmtpTransportStreamAdapter`); -1 only when the peer is closed and drained.
 - **The serve seam spawns the session thread** (`SmtpServer.handleConnection` runs the command loop on a virtual thread it spawns — the socket accept loop and the service selector thread both return immediately).
 - **Session-end callback**: a QUIT makes the session close the channel it owns, and the channel manager never dispatches `onDisconnect` for a self-closed channel (invalid selection key) — so `handleConnection` takes an `onSessionEnd` callback and `SmtpServerChannelHandler` tears down idempotently on `ClientState.active` (idempotent across the QUIT path, the client-closes-first path, and `stopAll`).
@@ -96,4 +95,3 @@ Auto-selection priority: CRAM-MD5 > PLAIN > LOGIN (based on server EHLO capabili
 - L3 E2E: `SmtpServiceBranchE2ETest` — service client ↔ service server over loopback (send round trip + store verification, EHLO extension negotiation asserting STARTTLS absent on the service branch, chunked BDAT send, AUTH round trip + bounded AUTH failure against a second rejecting server, concurrent sessions, session teardown via the onDisconnected listener, bounded connect failure); manager rig torn down with clients BEFORE the rig
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-28, asserts correctness/sanity only, never an A/B ordering
 - All tests use loopback transport (no external SMTP server required)
-- Test count: 478 (33 files)

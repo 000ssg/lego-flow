@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `grpc` module implements the gRPC protocol (HTTP/2 + protobuf wire format) with runtime descriptor-based encoding. No external dependencies, no `.proto` code generation -- all message and service descriptors are built programmatically at runtime.
@@ -25,7 +24,7 @@ The `grpc` module implements the gRPC protocol (HTTP/2 + protobuf wire format) w
 | Package | Purpose |
 |---------|---------|
 | `protobuf` | Protobuf wire format: varint (LEB128), zigzag, all wire types, `ProtoMessage` (dynamic field map), `ProtobufCodec` (encode/decode), `FieldDescriptor`/`MessageDescriptor`/`ServiceDescriptor` (runtime schema), `FieldValue` (sealed interface for typed values), `FieldTag`, `WireType` |
-| `transport` | gRPC framing over HTTP/2: `GrpcFrameCodec` (length-prefixed frames with gzip/deflate compression), `GrpcHeaders` (standard headers/trailers/pseudo-headers, percent encoding), `GrpcStatus` (all 17 status codes), `GrpcTimeout` (nS/uS/mS/S/M/H format), `GrpcEncoding` (identity/gzip/deflate) |
+| `transport` | gRPC framing over HTTP/2: `GrpcFrameCodec` (length-prefixed frames with gzip/deflate compression), `GrpcHeaders` (standard headers/trailers/pseudo-headers, percent encoding), `GrpcStatus` (all 17 status codes), `GrpcTimeout` (value + unit n/u/m/S/M/H), `GrpcEncoding` (identity/gzip/deflate), `GrpcTransport` (byte-level SPI over the service `ByteTransport`), `InMemoryGrpcTransport` (in-memory pair) |
 | `metadata` | Typed metadata: `Metadata` (case-insensitive key-value map, multi-value, merge), `MetadataKey` (sealed: `StringKey` for text, `BinaryKey` with base64 for `-bin` keys) |
 | `common` | Shared types: `MethodDescriptor` (full path, call type, request/response descriptors), `MethodType` (UNARY, SERVER_STREAMING, CLIENT_STREAMING, BIDI_STREAMING), `StatusException` (status + message + trailing metadata) |
 | `server` | Server-side: `GrpcServer` (registry, interceptors, dispatch, encode/decode), `GrpcServiceRegistry` (concurrent maps for services and handlers), `ServerCall` (call state, response collection), `UnaryHandler` / `StreamHandler` (functional handler interfaces), `ServerInterceptor` |
@@ -82,4 +81,3 @@ All 17 gRPC status codes are in `GrpcStatus`: OK (0), CANCELLED (1), UNKNOWN (2)
 - Client tests: channel, stub, call options, request/response encoding, trailer processing
 - Demo tests: end-to-end for Calculator (unary), FileDownload (server streaming), Upload (client streaming), Chat (bidi streaming)
 - All tests use loopback transport (no external server required)
-- Test count: 380

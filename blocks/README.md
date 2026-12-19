@@ -4,14 +4,14 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-85-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-103-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
 Core data processing framework providing composable DP/DF building blocks with context, state management, and statistics tracking.
 
 ## Key Abstractions
 
-- **`DataProcessor<I,O>`** — bidirectional data processor with consume/produce/accept/submit
+- **`DataProcessor<I,O>`** — bidirectional data processor with consume/produce/accept/submit (+ the single-item `consumeSingle`/`submitSingle` forms)
 - **`DataFilter<T>`** — positioned filter for data transformation/validation
 - **`Context`** — logging, statistics, error handling, attributes
 - **`ProcessorState`** — IDLE, CONNECTING, READY, PAUSED, FAILED, STOPPED

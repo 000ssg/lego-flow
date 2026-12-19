@@ -37,3 +37,7 @@
 ---
 
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the parser has 4 states (DATA, ESCAPE, Y_ADDRESS, HASH). `doc/ARCHITECTURE.md` — the state diagram gained the `ESCAPE --> HASH : '#'` / `HASH --> DATA : digit` edges.

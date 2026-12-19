@@ -65,14 +65,23 @@ graph LR
   blocking-receives straight into the core — zero thread hops — vs
   selector → drain task → `onDatagram`) with latency metrics tied; SSDP
   steady state is low-rate, so the unified branch is the default.
-- **Kernel constraint** (probed, macOS/Darwin 25.6): a local unicast to
-  (hostIp, 1900) is delivered to ONE of the co-located :1900 sockets;
-  group delivery reaches EVERY joined :1900 socket. A same-host
-  M-SEARCH *response* round trip is therefore a kernel-delivery
-  property, not a branch property — the L3 E2E asserts the
-  deterministic request leg and the two-services-per-host bind
-  contract; the 200 OK response logic is covered at L1 (recording
-  sink).
+- **Deterministic same-host M-SEARCH response**: a local unicast to
+  (hostIp, 1900) is delivered to ONE of the co-located :1900 sockets
+  (SO_REUSEPORT receive-side hashing on Linux; probed on macOS/Darwin
+  25.6), and the legacy M-SEARCH egress (hostIp, 1900) makes the reply's
+  4-tuple machine-constant — on a machine whose hash picks the wrong
+  socket the same-host search leg is dead. `SsdpService.search()`
+  therefore sends with an EPHEMERAL source port (RFC 6331 does not fix
+  the source port) and receives the 200 OK answers on a transient
+  collector socket bound to that port, where the unicast lands on the
+  SINGLE bound socket. The collector is pinned to the egress interface
+  but never joined to the group (macOS delivers stray group traffic to
+  unjoined wildcard sockets — the receiver filters to
+  `M_SEARCH_RESPONSE`); its receive loop is `Selector.select(bounded)`
+  because JDK 25 / Darwin 25.6 ignores `SO_TIMEOUT` on a quiet
+  `DatagramChannel.receive`. The L3 branch E2E asserts the full
+  request+response round trip; the 200 OK match/construction logic is
+  also covered at L1 (recording sink).
 - **Multi-interface** — socket branch: `MultiInterfaceSsdpService`
   aggregates per-interface cores; service branch: N single-interface
   `SsdpServiceService` instances on the same manager.
@@ -129,6 +138,7 @@ Both directions are implemented: the client side is `GenaSubscriber` (SUBSCRIBE/
 
 ### Device Host and Discovery Lifecycle
 - `start()` brings up the device HTTP host (description, SCPD documents, content bytes, control + event endpoints) and, with an injected `SsdpService`, advertises the rootdevice (USN=UDN), the device type, and each service over SSDP (1800 s max-age); without one it runs host-only in local mode (WARN log) so the in-process proxies and demos are unchanged
+- `reAdvertise()` re-sends the NOTIFY ssdp:alive for every advertised identity (the reliable group-delivery leg; the identities stay registered for M-SEARCH answers) — a seam for a tighter re-announcement cadence than the half-max-age refresh scheduled by `SsdpService.registerDevice` (900 s at the 1800 s max-age); a no-op while stopped or without an injected `SsdpService`
 - `stop()` sends BYE-BYE per advertised identity, stops the host, closes the event servers
 - Library changes (add/remove content) publish a `SystemUpdateID` GENA event to ContentDirectory subscribers
 
@@ -487,8 +497,9 @@ Both methods are wrapped in individual try-catch blocks so an exception in one d
 Devices that fail during discovery (XML parsing errors, missing required fields, malformed descriptions) are tracked in a `failedDeviceCache` rather than silently discarded:
 
 - **`ControlPoint.FailedDevice`** record stores: UDN, location URL, error message, raw response text, and timestamp
-- Failed devices are skipped on subsequent SSDP announcements to avoid repeated failures
-- `refresh()` clears the failed device cache, allowing retry
+- Failed devices are skipped on subsequent SSDP announcements while their failure is inside the retry backoff (`FAILED_RETRY_AFTER`, 30 s) — this suppresses a re-fetch storm against a genuinely dead device (every 5 s re-announce / 10 s re-scan would otherwise each burn a fetch attempt), and a successful retry removes the record
+- The backoff is time-bounded by design: the periodic M-SEARCH re-scan is a pure `searchAll` (a full `refresh()` would race in-flight description fetches) and never clears the cache, so an unbounded negative entry made one transient failure (a whole-machine stall outlasting the 5 s description-fetch timeout) park the UDN unregistrable for the whole run even with both transport legs demonstrably alive (NOTIFYs received, M-SEARCH answers logged). After the backoff elapses, the next SSDP event for that UDN retries the fetch
+- `refresh()` clears the failed device cache immediately, lifting the backoff
 - `getFailedDevices()` exposes the list for UI display
 
 ### UI Integration

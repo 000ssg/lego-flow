@@ -193,3 +193,12 @@
 | Tests added | 8 |
 
 ---
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the transport row gained `GrpcTransport` (byte-level SPI over the service `ByteTransport`) + `InMemoryGrpcTransport`; `GrpcTimeout` described as value + unit (n/u/m/S/M/H).
+- `README.md` — the timeout line corrected to the real `GrpcTimeout` grammar: value + unit suffix (n, u, m, S, M, H), e.g. `300n`, `30M`, `2H` (the old "nS/nM/nH" forms are unparseable by the pattern).

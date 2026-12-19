@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `mysql` module implements the MySQL client/server wire protocol. It provides both a TCP server (with in-memory database) and a client that can connect to any MySQL-compatible server. Built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -40,7 +39,7 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
 
 ### Transport Branches (D-25: keep both)
 - **One core, two byte paths**: `MysqlConnection`/`MysqlClient` (client) and `ClientSession`/`QueryExecutor`/`InMemoryDatabase` (server) are shared; the socket branch feeds them socket-stream bytes, the service branch feeds them manager-driven channel reads. Never duplicate protocol logic per branch.
-- **Why both**: the OLTP-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈1.55× (client) / ≈1.52× (server) better in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake per exchange. The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Why both**: the OLTP-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured a consistent socket-branch lead in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake per exchange (the measurements are in doc/ARCHITECTURE.md, Transport Branches). The socket branch stays as the high-rate alternative; the service branch is the unified default.
 - **Bounded reads on both branches, same bound**: socket client 60 s SO_TIMEOUT / adapter cap; service client `readTimeout` (default 60 s); socket session 600 s SO_TIMEOUT; service session `sessionReadWait` (default 600 s). A silent peer is not EOF — reads retry until the cap, then fail with `SocketTimeoutException`.
 - **The handshake runs in `doConnect` over the parked ring reader**: the greeting read parks the caller while the selector feeds the ring — no dedicated reader thread.
 - **Inbound feeds the ring** (`onRead` → `transport.onRead`); the session's stream view parks in `receiveWithTimeout` — the opposite of the codec-fed-directly shape (modbus server handler); the ring IS the consumer here.
@@ -108,4 +107,3 @@ The `mysql` module implements the MySQL client/server wire protocol. It provides
 - Service-branch unit suites: `MysqlClientServiceTest` / `MysqlServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
 - L3 E2E: `MysqlServiceBranchE2ETest` — service client ↔ service server over loopback (query, ping/statistics, prepared statements, aggregates, concurrent sessions, session teardown, bounded auth + connect failure); manager rig torn down with clients BEFORE the rig
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-25, asserts correctness/sanity only, never an A/B ordering
-- Test count: 356 (32 files)
