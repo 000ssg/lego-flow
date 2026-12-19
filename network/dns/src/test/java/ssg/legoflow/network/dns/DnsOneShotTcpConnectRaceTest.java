@@ -26,8 +26,16 @@ import static org.assertj.core.api.Assertions.*;
  * per-connection transport. Pre-fix, {@code DnsServerServiceHandler.onRead}
  * dropped those bytes (map lookup returned null) and the exchange died on
  * its 30 s read budget with the client seeing a bare EOF — at a rate of
- * ~1 % per exchange. This loop of 3000 one-shot TCP exchanges failed
- * within the first ~100 pre-fix and must stay green.
+ * ~1 % per exchange. At a rate of ~1 %/exchange, a 500-exchange loop fails
+ * pre-fix with ≈ 99.4 % probability (the pre-fix failures landed within
+ * the first ~100), so the pin strength holds at 500 — while the loop is
+ * the heaviest per-connection churn workload in its CI part (3000
+ * real-socket one-shot exchanges × the full client+server object graph,
+ * run under the D-38 stall regime on a 1 g + JaCoCo worker): the count is
+ * a machine-load parameter, sized to the pin's strength, not to machine
+ * load (run 136453263455: the 3000-exchange churn was a major contributor
+ * to the machine-wide memory crisis that killed the dns worker — a
+ * machine budget problem the count was silently amplifying).
  *
  * <p>The manager keeps the registration-before-{@code fireConnect} order
  * (a de-facto contract the dns handler's first {@code send()} depends on
@@ -38,7 +46,10 @@ import static org.assertj.core.api.Assertions.*;
 @Timeout(900)
 class DnsOneShotTcpConnectRaceTest {
 
-    private static final int EXCHANGES = 3000;
+    /** See the class javadoc: 500 = pin strength (~1 %/exchange pre-fix
+     *  failure rate → ≈ 99.4 % loop failure) without the machine-load
+     *  of the old 3000 (run 136453263455). */
+    private static final int EXCHANGES = 500;
     private static final int BULK_RECORDS = 60;
     private static final Duration QUERY_DEADLINE = Duration.ofSeconds(60);
 

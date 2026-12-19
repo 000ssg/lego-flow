@@ -126,6 +126,17 @@ public final class DnsServerServiceHandler implements ChannelHandler, DatagramHa
             }
             transportByChannel.remove(channel);
             pipeline.close();
+            // One-shot: the exchange is done — close the accepted socket
+            // NOW, deterministically (FIN after the flushed data; the
+            // kernel orders it). Waiting for the client's FIN + the
+            // manager's EOF dispatch held the socket — and its per-
+            // connection state — open for the whole stall window, and
+            // that backlog of in-closing connections is what filled the
+            // 1 g CI worker's heap on the ~3000-exchange loop under the
+            // 5-15 s dispatch regime (run 136453263455). The
+            // onDisconnect/onError close stays as the backstop for
+            // connections whose exchange never completed here.
+            closeAcceptedChannel(channel);
         }
     }
 

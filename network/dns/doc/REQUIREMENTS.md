@@ -353,3 +353,80 @@ connection, the shape above.
   the healthy-arm assertion (restored).
 
 README Tests badge: 520 → 521.
+
+## 2026-12-19: one-shot socket closed at exchange completion + loop sized to pin strength, not machine load (CI run 136453263455 worker OOM — 3rd dns CI failure)
+
+### Background
+CI run 136453263455 (PR #6, merge of ee5a4ea8 — the 2026-12-19 fix commit
+ABOVE — into the base; confirmed in the checkout log: "HEAD is now at
+6fe0457 Merge ee5a4ea8...") killed the `:lego-flow-dns:test` worker again
+with `Java heap space` (Test Executor 9, 13:46:09; 302 MB hprof artifact
+17312153853). The 4 KB ring sizing + `closeAcceptedChannel` of the previous
+entry were in the code and did not prevent it. Diagnosis from the log (evidence
+gate — the mechanism is demonstrated in the run, not inferred):
+
+- The machine (4 cores / 15 GB part-c agent, COVERAGE: true — JaCoCo on every
+  worker) was in a sustained ~6 min MEMORY CRISIS: 13:40:20 the upnp E2E
+  latch starved (90 s budget, both legs alive); 13:40:23 a worker OOM'd and
+  dumped its heap (pid 2894); 13:43:29 `JPLISAgent !errorOutstanding` — the
+  OS refused a NATIVE allocation machine-wide (the D-53 native-exhaustion
+  signature); 13:46:09 the dns worker died of heap space. The dns worker was
+  the last to fall, not the only victim.
+- Both OOM runs of the branch (136373492986, 136453263455) were COVERAGE
+  runs on this machine class; the D-53 1 g per-worker cap was sized WITHOUT
+  JaCoCo (a single trivial dns test worker peaked at ~760 MB RSS locally
+  under the 1 g cap + JaCoCo: heap commit + metaspace + threads + probes) —
+  four of those in sustained peak on 15 GB crosses the ceiling.
+- Structural audit of the dns suite (3rd dns CI failure in a short window
+  triggered the full isolation review, Flake-Fix Discipline): the ONE
+  heavy-churn workload is `DnsOneShotTcpConnectRaceTest` — 3000 real-socket
+  one-shot exchanges, each a fresh socket pair + transports + manager
+  registrations + a `TcpFallbackService` identity. Everything else in the
+  suite is small loops (≤ 60) or in-memory; `TransportEvaluationTest`
+  (1100 queries × 5) is CI-excluded (transport-eval tag). Two couplings
+  made the loop the OOM amplifier: (1) the accepted socket's lifetime
+  depended on the CLIENT'S FIN + the manager's EOF dispatch — under the
+  5–15 s stall regime each one-shot connection's state stayed open for the
+  whole stall window, and a backlog of in-closing connections accumulates;
+  (2) the 3000 count sized the machine load, not the pin — the D-16 race
+  the loop pins fails pre-fix at ~1 %/exchange (failures within the first
+  ~100 of 3000), so 500 exchanges fail pre-fix with ≈ 99.4 % probability.
+
+### Changes
+- **`DnsServerServiceHandler.onConnect`** — the finally now calls
+  `closeAcceptedChannel(channel)` after `pipeline.close()`: the one-shot
+  exchange's COMPLETION closes the accepted socket deterministically (the
+  kernel orders the FIN after the flushed response data — the E2E
+  truncation test asserts the full 60-record answer survives this earlier
+  close). The `onDisconnect`/`onError` close remains as the backstop for
+  connections whose exchange never completed (client vanished mid-exchange).
+  No more stall-window backlog of in-closing connections.
+- **`DnsOneShotTcpConnectRaceTest`** — `EXCHANGES` 3000 → 500 (pin strength
+  preserved per the class javadoc; the loop is the heaviest churn workload
+  in its CI part and its count is a machine-load parameter).
+- **`.github/workflows/ci.yml`** (ubuntu part job — GLOBAL, see the top
+  `doc/REQUIREMENTS.md` entry): the coverage regime runs ONE WORKER DOWN
+  (JaCoCo per-worker overhead on top of the D-53 1 g cap).
+
+### Verification
+- `:lego-flow-dns:test` clean local run — 521 tests, 0 failures (test count
+  unchanged — the 500-exchange loop is the same single test).
+- `:lego-flow-dns:test` under the CI regime (`CI` env + 1 g + JaCoCo) —
+  green (519: the 2 transport-eval tests are CI-excluded).
+- Concurrent 5-suite load (dns + service + ftp + upnp + postgresql, 4
+  workers, 1 g + JaCoCo) — all green (dns 519/0, service 489/0, ftp
+  546/0, upnp 549/0, postgresql 333/0).
+- The E2E `serviceServerHandlesTcpFallbackOnTruncation` (the
+  onConnect-completion close path: client receives the complete 60-record
+  answer while the server closes the socket at exchange completion) is
+  green in all three runs above.
+
+**Open**: the 302 MB hprof of this run (artifact 17312153853) would confirm
+the object histogram of the heap-full worker; the log-level evidence above
+(the machine-wide crisis, both OOM runs coverage runs, the dns worker as
+last victim) is the basis for the fixes. The upnp E2E failure of the same
+run (the 90 s discovery latch starved mid-crisis, "fetch ran but the device
+never registered") is a separate module's failure inside the same machine
+crisis — tracked under iot/upnp, not part of this entry.
+
+README Tests badge: unchanged (521).

@@ -90,12 +90,17 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   starts at 4 KB on BOTH sides (`DnsServerServiceHandler.TCP_RING_INITIAL`,
   `DnsClientService.TCP_FALLBACK_RING_INITIAL` — a ~60 B query, the ring
   grows on demand for a large response), and the server handler closes the
-  accepted socket deterministically in `onDisconnect`/`onError` — the
-  manager's EOF path cancels the selection key but never closes the
-  accepted channel, and relying on the GC cleaner for socket release let
-  ~3000 accepted connections' worth of per-connection state (two 64 KB
-  rings + buffers each) live for the whole run and OOM the 1 g CI worker
-  under the stall regime; the one-shot server owns that socket's lifecycle
+  accepted socket deterministically at exchange COMPLETION (the
+  `onConnect` finally, after the flush — the kernel orders the FIN after
+  the response data; `onDisconnect`/`onError` keep the backstop close) —
+  waiting for the client's FIN + the manager's EOF dispatch held each
+  connection's state open for the whole stall window, and that backlog is
+  what killed the 1 g CI worker on the one-shot loop (run 136453263455);
+  the one-shot server owns that socket's lifecycle. The
+  `DnsOneShotTcpConnectRaceTest` loop count (500 exchanges) is a
+  machine-load parameter sized to the D-16 pin's demonstrated strength
+  (~1 %/exchange pre-fix failure rate), never to machine load — if the
+  loop's churn matters in a CI failure, resize the count first
   (`doc/REQUIREMENTS.md`, 2026-12-19).
 
 ### Zone Handling

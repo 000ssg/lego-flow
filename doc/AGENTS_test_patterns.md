@@ -381,11 +381,27 @@ never at fault; the budgets were the defect).
   asserts `latency < budget − headroom` (e.g. `< 25 s` against a 30 s
   budget) rather than a "prompt" threshold the regime would break.
 
+### The same discipline for stress counts
+A stress loop's COUNT (N real-socket exchanges, N iterations) is a
+MACHINE-LOAD parameter, sized to the pin's DEMONSTRATED strength — never
+to machine load. Run 136453263455: the dns one-shot loop's 3000 real-
+socket exchanges were the heaviest per-connection churn in its CI part,
+and the machine-wide memory crisis that killed the worker was silently
+amplified by the count — while the race the loop pins (D-16) fails pre-fix
+at ~1 %/exchange (failures within the first ~100), so 500 exchanges
+preserve ≈ 99.4 % pre-fix failure probability at 1/6 the churn. When a
+churn-heavy loop is implicated in a machine-level failure (OOM, fd
+exhaustion, port contention), resize the count to the pin's demonstrated
+strength before touching budgets or floors — and record the strength
+calculation in the class javadoc (the
+`DnsOneShotTcpConnectRaceTest` shape).
+
 - References: `PipelineByteTransportSpscHandoffTest` (service — the scaled
   budgets + the pin-against-budget shape; the class javadoc carries the
-  run-136373492986 analysis), root AGENTS.md Testing rule, §16 (the
+  run-136373492986 analysis), `DnsOneShotTcpConnectRaceTest` (network/dns
+  — the machine-load count), root AGENTS.md Testing rule, §16 (the
   sibling rule for timing THRESHOLDS; this §17 is the rule for wait
-  BUDGETS).
+  BUDGETS and stress COUNTS).
 
 ---
 

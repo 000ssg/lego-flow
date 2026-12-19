@@ -350,6 +350,20 @@ jobs:
           [ "$workers" -lt 1 ] && workers=1
           [ "$workers" -gt 6 ] && workers=6
           [ "$workers" -gt "$cores" ] && workers=$cores
+          # Coverage regime: JaCoCo is attached to EVERY test worker
+          # (-PenableCoverage), which adds per-worker RSS on top of the
+          # D-53 1 g heap cap (probe instrumentation + slower GC
+          # reclamation) — the worker count above is sized for the
+          # non-coverage regime, so a coverage run runs one worker down.
+          # Both OOM runs of this branch (136373492986 dns worker heap
+          # death; 136453263455 machine-wide crisis — upnp worker OOM,
+          # JPLISAgent native exhaustion, then the dns worker) were
+          # coverage runs on the 4-core/15GB agent class.
+          if [ "$COVERAGE" = "true" ]; then
+            workers=$((workers - 1))
+            [ "$workers" -lt 1 ] && workers=1
+            echo "Coverage run: workers reduced to $workers (JaCoCo per-worker overhead)"
+          fi
           echo "CI workers: $workers (cores=$cores, ram=${ram_gb}GB) — overriding gradle.properties workers.max"
           while [ $attempt -le $max ]; do
             if [ $(( $(date +%s) - start )) -gt $deadline ]; then
