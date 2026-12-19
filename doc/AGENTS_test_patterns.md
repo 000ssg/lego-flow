@@ -224,62 +224,92 @@ public void send(ByteBuffer data) {
 }
 ```
 
-### Correct Pattern ✅: Enqueue + selector-driven write
+### Correct Pattern ✅: Enqueue a COPY + selector-driven write
+The queued element must be a COPY, not a `duplicate()` view. The drain happens LATER, on the selector's write event, in another thread — a queued view holds whatever the array contains AT DRAIN TIME, not at send time. Stream-based protocol cores write through a working buffer that is re-filled on every flush, so a batch of enqueued views all alias one array and the drain writes near-identical copies of the last flush (enforce_dpdf Phase 10, PostgreSQL: a startup batch drained as duplicates — the copy is exactly the fix).
+
 ```java
 public void send(ByteBuffer data) {
-    // 1. Consume caller's buffer (advance position to limit)
-    int pos = data.position();
-    int lim = data.limit();
-    var dup = data.duplicate();
-    dup.position(pos);
-    dup.limit(lim);
-    // 2. Enqueue for selector thread
-    outboundQueue.offer(dup);
-    // 3. Drain caller's buffer
-    data.position(lim);
-    registerOps();
+    int n = data.remaining();
+    // Pool-sourced copy (≤ 64 KiB = BufferPool.MAX_POOLABLE_CAPACITY;
+    // larger copies allocate directly) — returned in onWrite after its
+    // LAST byte is written (a partial write keeps it checked out via the
+    // head-requeue), and in close() for whatever the queue still holds.
+    var copy = BufferPool.getBuffer(n);
+    copy.put(data);   // reads from data's position → caller's position
+                      // advances to the limit (the consume contract)
+    copy.flip();
+    // Enqueue for the selector thread; drain happens in onWrite, under
+    // the write lock, with the D-4 head requeue for partial writes.
+    outbound.offer(copy);
+    registerWriteInterest();
 }
 ```
 
 ### Test Implications
-- Unit tests must call `onWrite()` to trigger actual channel writes
-- Integration tests must wait for outbound queue drain before assuming data is on the wire
+- Unit tests must call `onWrite()` to trigger actual channel writes (manual pump rigs over a queue-backed fake channel need no production selector)
+- Integration tests must wait for outbound queue drain before assuming data is on the wire (one-shot connections that close right after their final message need `flush(timeout)` before `close()` — `close()` discards unflushed bytes)
 - Never assert `channel.written()` immediately after `send()` — it will be empty
 
 ### Reference
-- `PipelineByteTransport.send()` — canonical implementation
+- `PipelineByteTransport.send()` — canonical implementation (copy-at-enqueue, BufferPool, D-4 head requeue; full rationale in `service/AGENTS.md`, Channel Transports)
 - `KafkaTransportTest.testPipelineSendEnqueues` — correct enqueue-only test pattern
 
 ## 14. send(ByteBuffer) Contract: Must Consume Caller's Buffer
 
 `ByteTransport.send(ByteBuffer)` must advance the caller's buffer position to limit. This is the standard Java I/O contract (mirroring `OutputStream.write()` and `SocketChannel.write()`).
 
-### Anti-Pattern ❌: Duplicate without consuming
+### Anti-Pattern ❌: Enqueue without consuming
 ```java
 public void send(ByteBuffer data) {
-    outboundQueue.offer(data.duplicate()); // BUG: caller's position unchanged
+    outbound.offer(data.duplicate()); // BUG: caller's position unchanged
 }
 ```
 
-### Correct Pattern ✅: Duplicate + consume
+### Correct Pattern ✅: Copy + consume
 ```java
 public void send(ByteBuffer data) {
-    int pos = data.position();
-    int lim = data.limit();
-    var dup = data.duplicate();
-    dup.position(pos);
-    dup.limit(lim);
-    outboundQueue.offer(dup);
-    data.position(lim); // CONSUME
+    var copy = BufferPool.getBuffer(data.remaining());
+    copy.put(data);   // consumes: caller's position advances to limit
+    copy.flip();
+    outbound.offer(copy);
 }
 ```
 
 ### Why This Matters
-Without consuming the caller's buffer, repeated sends in a loop will enqueue the same data indefinitely. This caused silent protocol corruption in earlier implementations.
+Without consuming the caller's buffer, repeated sends in a loop will enqueue the same data indefinitely. This caused silent protocol corruption in earlier implementations. (The legacy `duplicate()`-without-consume shape was the original bug; the current production shape consumes via the copy's `put`.)
+
+## 15. Coverage Variance: Deterministic Pin Tests (D-55)
+
+Real-socket E2E tests with wall-clock deadlines (`soTimeout` / `latch.await` /
+read-timeout arms) cross the **TIMEOUT branch instead of the SUCCESS branch
+under CI load** — so the covered-line set shifts between runs on byte-identical
+code (CI 135283030509 → 135790202944: service 81.2 % → 80.8 % flipped the
+Coverage Gate; stomp 83.3 % → 82.0 %). This is a MEASUREMENT coupling, not a
+regression, and the fix is structural (root AGENTS.md, CI Workflow, D-55):
+
+- **Pin both arms deterministically.** For every timing-flipping branch, a
+  deterministic test exercises BOTH arms unconditionally — expired-deadline
+  injection, closed/stalled peers, guaranteed-elapse budgets — so the
+  covered-line set is stable regardless of which arm the E2E run takes.
+- **Extend the existing test class.** A new test class is justified only where
+  the branch has zero module coverage (the owner directive: do not grow the
+  test count).
+- **When the gate flips on byte-identical code:** diff the per-module %
+  against the previous run's gate log — a module moving a few % with unchanged
+  code is variance, not a regression: add pin tests for the flipping branches.
+  Do NOT lower the floor (the ratchet only climbs) and do NOT widen budgets
+  (Flake-Fix Discipline: classify before fixing).
+- Reference effort: `doc/plans/coverage/WIP_COVERAGE.md` (the 14-module lift,
+  2026-12-18/19) + the per-module `doc/REQUIREMENTS.md` entries.
 
 ---
 
 ## Timeout Guidelines
+
+These are MINIMUMS for unit / in-memory tests. **Service-branch E2E tests
+follow the one 30 s policy scale (D-38)** — and the heavier 90 s scales where
+a client-side detector must outlast the server's legitimate per-exchange
+worst case (D-39) — see root AGENTS.md, CI Workflow:
 
 | Operation | Minimum Timeout | Polling Interval |
 |-----------|----------------|-----------------|

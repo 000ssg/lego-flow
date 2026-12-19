@@ -128,16 +128,15 @@ readFully(headerBuf);
 
 ## 11. Protocol Flow Listener Pattern
 
-Every protocol module should provide a lightweight flow listener for testing and debugging:
+Every protocol module provides a lightweight flow listener for testing and debugging. The listener type is PER-MODULE (`AmqpEventListener`, `StompEventListener`, `MqttEventListener`, …) — there is no shared `ProtocolEventListener` interface. Common shape:
 
 ```java
-// Interface with NO_OP default (zero overhead when null)
-public interface ProtocolEventListener {
-    void onEvent(EventType type, String context, String detail);
-    ProtocolEventListener NO_OP = (type, ctx, detail) -> {};
-    default ProtocolEventListener orElse(ProtocolEventListener listener) {
-        return listener != null ? listener : this;
-    }
+// Module listener: per-connection identity + detail, NO_OP constant + noOp()
+public interface StompEventListener {
+    enum EventType { SESSION_CONNECTED, SESSION_DISCONNECTED, MESSAGE_DELIVERED, /* … */ }
+    void onEvent(EventType type, String sessionId, String detail);
+    static StompEventListener noOp() { return NO_OP; }
+    StompEventListener NO_OP = (type, id, detail) -> {};
 }
 
 // Container: fire at protocol transitions, not hot path
@@ -150,26 +149,28 @@ container.setListener(listener); // null = no-ops
 - Never in the hot data path (frame reads/writes)
 - Provide factory methods for latch-based testing (see below)
 
-**Factory methods** — two patterns for different test scenarios:
+**Factory methods** — `latchOnFirst` exists in EVERY module's listener; the two ID-specific factories exist in stomp (by `sessionId`) and mqtt (by `clientId`) — check the module's listener before assuming them:
 
 ```java
-// Single-connection tests: latch fires on first matching event
-var listener = ProtocolEventListener.latchOnFirst(latch, EventType.CONNECTION_OPENED);
+// Single-connection tests (universal): latch fires on first matching event
+var listener = StompEventListener.latchOnFirst(latch, EventType.SESSION_CONNECTED);
 
-// Multi-connection tests with known IDs: latch fires only for specific connection
-var listener = ProtocolEventListener.latchOnConnection(latch, EventType.CONNECTION_OPENED, "conn-1");
+// ID-specific tests (stomp/mqtt): latch fires only for the given connection ID
+var listener = StompEventListener.latchOnConnection(latch, EventType.SESSION_CONNECTED, "session-1");
 
-// Multi-connection tests with map: dispatch events to per-connection latches
-var latchMap = Map.of("conn-1", latch1, "conn-2", latch2);
-var listener = ProtocolEventListener.latchOnConnections(latchMap, EventType.CONNECTION_OPENED);
+// Multi-connection tests with map (stomp/mqtt): dispatch events to per-connection latches
+var latchMap = Map.of("session-1", latch1, "session-2", latch2);
+var listener = StompEventListener.latchOnConnections(latchMap, EventType.SESSION_CONNECTED);
 ```
+
+Modules whose listener lacks the ID-specific factories (AMQP): filter by the connection ID in a custom lambda listener instead.
 
 **When to use which**:
 - `latchOnFirst` — simple single-connection tests where you just need to wait for an event
 - `latchOnConnection` — when you know the connection ID in advance (in-memory tests, manual connection injection)
 - `latchOnConnections` — multi-connection tests with a map of IDs (TCP tests with tracked IDs, in-memory multi-client tests)
 
-**Reference**: `AmqpEventListener` in `messaging/amqp/`
+**Reference**: `StompEventListener` / `MqttEventListener` (all three factories); `AmqpEventListener` in `messaging/amqp/` (`latchOnFirst` only — see `messaging/amqp/AGENTS.md`, AMQP-Specific Testing).
 
 ## 12. Rule
 

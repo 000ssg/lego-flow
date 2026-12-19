@@ -7367,3 +7367,18 @@ CI 135790202944 failed the Coverage Gate on run-to-run measurement variance (`:l
 
 - doc/plans/coverage/WIP_COVERAGE.md — the effort ledger (worklist, execution log, floor verification).
 - iot/coap, service, auth/http-auth/spnego, network/ssh, web/http2, database/mysql, iot/upnp, messaging/wamp, web/http3, messaging/stomp, rpc/graphql, messaging/mqtt, messaging/xmpp, network/terminals/terminals-base — the "Deterministic branch-coverage lift" entry in each module's doc/REQUIREMENTS.md.
+
+## 2026-12-19: docs — consistency review + fixes for AGENTS_test_patterns.md and AGENTS_protocol_accuracy.md (D-55 follow-up)
+
+### Summary
+The two shared testing/protocol documents were reviewed claim-by-claim against the sources; three drifts were found (all doc-side, no code changes):
+- `doc/AGENTS_protocol_accuracy.md` §11 — the listener pattern was presented as a shared `ProtocolEventListener` with three universal latch factories; no shared interface exists (listeners are per-module), and the ID-specific factories `latchOnConnection`/`latchOnConnections` exist in stomp (by sessionId) and mqtt (by clientId) only — NOT in AMQP (whose own AGENTS.md already documented that). The sketched `orElse()` default exists in no listener. Restated to the per-module reality with factory availability per module + accurate references (Stomp/Mqtt = all three, Amqp = `latchOnFirst` only).
+- `doc/AGENTS_test_patterns.md` §13/§14 — the "correct pattern" snippets still showed the legacy `outboundQueue.offer(data.duplicate())` view shape — exactly the aliasing bug the current `PipelineByteTransport.send` fixed (pool-sourced copy at enqueue time, BufferPool, D-4 head requeue, the inline selector-thread drain of opt_2 P0-1/P1-4). The enqueue-only and consume rules remain true invariants; the snippets, rationale, and references were updated to the current shape.
+- `doc/AGENTS_test_patterns.md` — the D-55 pin-test convention was absent (the doc is what agents load when writing/fixing tests). Added §15 (coverage-variance mechanism, pin both arms deterministically, extend existing classes, gate-flip diagnosis) + a note that the Timeout Guidelines table holds MINIMUMS for unit/in-memory tests while service-branch E2E follows the D-38 30 s scale.
+
+### Verification
+- Every corrected claim re-verified against source: `AmqpEventListener` (`latchOnFirst` + `NO_OP`/`noOp()` only), `StompEventListener`/`MqttEventListener` (all three factories), `PipelineByteTransport.send` (copy + consume + `onWrite` drain), `KafkaTransportTest.testPipelineSendEnqueues`, `SshVersion.VERSION_STRING` (22-byte claim), `TelnetOption.LINEMODE(34)` (RFC 1143), `NAWSHandler.handle(List<Integer>)` 4-byte form, `TermAttr.foreground()/fgMode()`, `InMemoryTransport` (amqp/transport).
+
+### REFERENCES
+
+- doc/AGENTS_test_patterns.md, doc/AGENTS_protocol_accuracy.md — root-level shared documents; no module docs or code changed.
