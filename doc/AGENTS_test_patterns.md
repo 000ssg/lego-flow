@@ -302,6 +302,55 @@ regression, and the fix is structural (root AGENTS.md, CI Workflow, D-55):
 - Reference effort: `doc/plans/coverage/WIP_COVERAGE.md` (the 14-module lift,
   2026-12-18/19) + the per-module `doc/REQUIREMENTS.md` entries.
 
+## 16. Timing-Threshold Tests: Explicit Clock, Never Sleep Stimuli
+
+A test that asserts a time-based branch (a threshold, a backoff, a staleness
+window) is DECIDED by a ratio of wall-clock quantities — "the 60 ms aging
+must exceed 9/8 × max(smoothed RTT, latest RTT)" — where both sides come
+from `Thread.sleep`s. A sleep is only a **lower bound** on elapsed time:
+under CI load the macOS/Windows overshoot (50 ms+, item 4 below) inflates
+whatever the sleep "samples" (the RTT here), the threshold grows, and the
+branch flips on ONE platform while passing locally (CI 136301938294:
+`QuicLossDetectionTest.testTimeThresholdLossDetection` red on macOS, green
+everywhere else — the sleep-stimulus margin was sized against machine
+speed).
+
+### Correct Pattern ✅: inject the clock, drive explicit timestamps
+A package-private clock seam in the class under test (no public API
+change, no behavior change — the default stays `System::nanoTime`), and
+the test advances an `AtomicLong` with exact values. Zero sleeps, exact
+expected values, deterministic on every platform:
+
+```java
+// Production: package-private seam (public no-arg delegates to System::nanoTime)
+QuicLossDetection(LongSupplier clock) { this.clock = clock; ... }
+
+// Test: every timestamp is explicit — no wall clock anywhere
+var clock = new AtomicLong(0);
+var ld = new QuicLossDetection(clock::get);
+ld.onPacketSent(space, 0, true, 10);          // sent(0) @ 0 ms
+clock.addAndGet(15_000_000L);                 // t = 15 ms — the RTT sample IS 15 ms, on every machine
+ld.onAckReceived(space, 0, Set.of(0L), 0);
+...
+var lost = ld.detectLostPackets(space);
+assertThat(lost).containsExactly(2L);         // exact, not isPositive()
+```
+
+The D-55 pin convention applies to the DETECTION ARMS too: exercise the
+not-lost arm (loss-time candidate recorded) and the lost arm in the same
+test, each at an explicit timestamp.
+
+### When a sleep is still legitimate
+A **guaranteed-elapse budget** where overshoot only helps: "sleep 500 ms
+to make a 300 ms staleness window elapse" — the sleep can only make the
+claim older, never younger (the upnp `stalePendingClaimIsReclaimedByTheNextEvent`
+pin). The anti-pattern is a sleep whose SAMPLED VALUE feeds an assertion
+ratio, or a sleep used as the synchronization itself.
+
+- References: `QuicLossDetection` + `QuicLossDetectionTest` (web/http3 —
+  the clock seam), `ControlPointFailedRetryTest` (iot/upnp — the
+  guaranteed-elapse pin), root AGENTS.md Testing rules.
+
 ---
 
 ## Timeout Guidelines
@@ -323,4 +372,4 @@ worst case (D-39) — see root AGENTS.md, CI Workflow:
 1. **Parallel test execution**: 40+ modules test simultaneously → heavy CPU contention
 2. **Virtual-thread delays**: 5-15 seconds under load
 3. **JaCoCo overhead**: Coverage instrumentation slows every method call
-4. **Platform scheduling variance**: macOS/Windows sleeps overshoot by 50ms+
+4. **Platform scheduling variance**: macOS/Windows sleeps overshoot by 50ms+ — never let a sleep's sampled value feed an assertion ratio; drive explicit timestamps through a clock seam (§16)

@@ -7382,3 +7382,22 @@ The two shared testing/protocol documents were reviewed claim-by-claim against t
 ### REFERENCES
 
 - doc/AGENTS_test_patterns.md, doc/AGENTS_protocol_accuracy.md — root-level shared documents; no module docs or code changed.
+
+## 2026-12-19: CI 136301938294 — fix the two pipeline failures (upnp pending-claim bound, http3 deterministic clock)
+
+### Summary
+The first CI run of the coverage-lifted branch failed exactly two tests. Both are GUIDELINE gaps surfaced by the platforms the lift added, fixed structurally (no floor changes, no budget widening):
+- **upnp** (ubuntu part c): the failed-device fix of 2026-12-18/19 (CI 135085157416) bounded the FAILED state but not the IN-FLIGHT state — one description fetch stalled in `httpClient.send` held the unbounded pending-fetch marker (cleared only in the fetch's finally), every subsequent SSDP event early-returned, and the 90 s discovery latch starved with both transport legs alive. Fix: timestamped pending claims, a 30 s staleness window (the D-38 scale) with stale-reclaim on the next event, per-claim conditional removal, and two deterministic pin tests (fresh-suppress / stale-reclaim, mutation-verified). Previous fixes were RELEVANT but incomplete — this is their in-flight sibling; the E2E test itself complied with all existing guidelines (its rig-specific diagnostic correctly localized the stage).
+- **http3** (macos): a NEW test from the 2026-12-18/19 lift asserted a ratio of wall-clock sleeps (the QUIC 9/8 time threshold vs a fixed aging budget); the documented macOS/Windows sleep overshoot (50 ms+) inflated the sleep-sampled RTT estimates past the aging → the loss decision flipped on macOS only. The lift's "lower-bound stimuli" sizing argument was the violated guideline — a sleep is only a LOWER bound on elapsed time. Fix: a package-private clock seam in `QuicLossDetection` (no public API change) and both tests rewritten in place with explicit timestamps, zero sleeps, exact assertions (test count unchanged).
+- Guidelines added so the gap cannot recur: root AGENTS.md Testing rule (explicit clock seam for timing branches; in-flight guard states time-bounded like the negative cache) and `doc/AGENTS_test_patterns.md` §16 (timing-threshold tests: explicit clock, never sleep stimuli — plus when a guaranteed-elapse sleep is still legitimate).
+
+### Verification
+- upnp: full module suite green on macOS (incl. the E2E class that starved on CI); coverage 84.22% → 84.26% (floor 0.81); mutation check (stale branch removed → the reclaim pin fails).
+- http3: full suite 405/405 on the macOS machine class; coverage 89.32% → 89.34% (floor 0.80).
+
+### REFERENCES
+
+- iot/upnp/doc/REQUIREMENTS.md — "pending-fetch claim made time-bounded" entry (mechanism, claimFetch design, the two pins).
+- web/http3/doc/REQUIREMENTS.md — "loss-detection tests made deterministic" entry (clock seam, the two rewritten tests, the corrected "lower-bound stimuli" claim).
+- doc/AGENTS_test_patterns.md §16 + root AGENTS.md Testing — the new deterministic-timing guideline.
+- doc/plans/coverage/WIP_COVERAGE.md — ledger entry (worklist context, the lift the http3 test came from).

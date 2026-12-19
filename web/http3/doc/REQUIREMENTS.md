@@ -200,3 +200,55 @@ Verification: `./gradlew :lego-flow-http3:test --rerun
 +160 lines). All new tests are deterministic (no wall-clock deadlines, no
 latch waits; the two loss-detection sleeps are lower-bound stimuli whose
 margins are sized against the RTT estimates they produce).
+
+## 2026-12-19: loss-detection tests made deterministic — explicit clock seam, zero sleep stimuli (CI 136301938294)
+
+### Background
+CI 136301938294 (macos): `QuicLossDetectionTest.testTimeThresholdLossDetection`
+failed (`lost` empty — expected packet 2 lost by the TIME threshold)
+while passing locally and on every other platform. The 2026-12-18
+coverage-lift entry had called the two loss-detection sleeps "lower-bound
+stimuli whose margins are sized against the RTT estimates they produce"
+— that sizing argument was WRONG for the time-threshold test: the
+assertion is a ratio of wall-clock quantities (the 60 ms aging must
+exceed 9/8 × max(smoothedRtt, latestRtt)), and BOTH sides come from
+`Thread.sleep`s. `Thread.sleep(15)` is a lower bound — under the loaded
+macOS runner the overshoot (50 ms+, the documented platform variance)
+inflates the RTT samples it produces, the 9/8 threshold grows past the
+fixed 60 ms aging, and the branch flips on one platform only. The test
+violated the no-sleep discipline AND the D-55 pin convention (a
+timing-flipping branch must be pinned deterministically, on every
+platform); the missing piece was applying the documented macOS/Windows
+overshoot to threshold-stimulus tests (now a root AGENTS.md Testing rule
++ doc/AGENTS_test_patterns.md §16).
+
+### Changes
+- `quic/QuicLossDetection` — package-private `LongSupplier` clock seam
+  (the public no-arg constructor delegates to `System::nanoTime` — no
+  public API change, no behavior change); the three `System.nanoTime()`
+  call sites (sent timestamp, RTT sample, detection "now") read the
+  clock.
+- `QuicLossDetectionTest` — the two sleep-based tests rewritten in place
+  (no new class, no test-count change: still 15 tests) to drive an
+  explicit `AtomicLong` clock with exact timestamps and ZERO sleeps,
+  asserting EXACT values instead of `isPositive()`:
+  `testRttSmoothingWithSecondSampleAndAckDelay` (samples 15 ms / 50 ms
+  with a 4 ms ack_delay — minRtt 15, latestRtt 50, rttVariance 13,
+  smoothedRtt 18, pinning the ACK-delay subtraction arm) and
+  `testTimeThresholdLossDetection` (samples 15/15 + an acked-instant
+  1 ms sample keep the threshold at 14 ms; detection at t = 41 ms pins
+  the NOT-lost arm — packet 2 aged 11 ms < 14 ms, loss-time candidate
+  recorded — and a second `detectLostPackets` pass at t = 48 ms pins the
+  LOST arm — packet 2 aged 18 ms ≥ 14 ms while within
+  K_PACKET_THRESHOLD of the largest acked (4 − 2 = 2 < 3), so the TIME
+  threshold alone decides; packet 3 aged 8 ms stays tracked).
+
+### Verification
+- `./gradlew :lego-flow-http3:test` — full suite 405 tests, 0 failures,
+  on the macOS machine class where the CI failure occurred.
+- Coverage run (`rm test.exec && ./gradlew :lego-flow-http3:test --rerun
+  :lego-flow-http3:jacocoTestReport -PenableCoverage=true`): line
+  coverage 89.32% → 89.34% (1927/2157) — above the 0.80 floor, the new
+  seam lines covered.
+- README Tests badge: 405 (unchanged — the two tests were rewritten in
+  place).

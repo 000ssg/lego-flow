@@ -1139,3 +1139,70 @@ bad-multicast run (worst observed ≈ −1.5%) now lands ≈ 82.7% instead of
 81.7% — the E2E variance still exists but no longer approaches the floor.
 
 README Tests badge: 529 → 549.
+
+## 2026-12-19: pending-fetch claim made time-bounded — the in-flight sibling of the failed-device backoff (CI 136301938294)
+
+### Background
+CI 136301938294 (ubuntu part c): `MediaServerDeviceSsdpE2ETest` starved the
+90 s discovery latch with the rig's diagnostic showing BOTH transport legs
+alive — 4 NOTIFY alive, 36 M-SEARCH responses (= 9 rescans × 4 USN, the
+legs were alive the whole run), exactly 1 description-fetch attempt, NO
+FailedDevice record, the device never registered. Mechanism: one
+description fetch hung in `httpClient.send` under a machine stall; the
+in-flight marker (`pendingFetches` — a `Set`, added by the guard, removed
+only in `fetchAndRegisterDevice`'s finally) was never released; every
+subsequent SSDP event for the UDN early-returned at the pending guard
+(~35 events over the 90 s window) and the latch starved.
+
+### Root cause (Flake-Fix classification)
+Environmental coupling, structurally fixable — the 2026-12-18/19
+D-55/135085157416 work made the FAILED state time-bounded
+(`FAILED_RETRY_AFTER` backoff) but never the IN-FLIGHT state: a stalled
+fetch outlives every event cadence, and a guard cleared only by the
+stalled operation's finally parks the key behind a dead claim. The E2E
+test itself violated no guideline (D-38 scale, driven recovery, and the
+rig-specific diagnostic correctly localized the stage: "legs alive + 1
+attempt + no FailedDevice" points exactly at the in-flight guard). The
+MISSING guideline: in-flight/pending guard states must be time-bounded
+like the negative cache (now a root AGENTS.md Testing rule + upnp
+AGENTS.md note).
+
+### Changes
+- `controlpoint/ControlPoint` — `pendingFetches` Set → UDN → claim-
+  timestamp (epoch ms) `ConcurrentHashMap`; new `claimFetch(udn)` guard
+  shared by `handleDeviceDiscovered` and `handleSearchResponse`: refuses
+  when cached / inside the failed-fetch backoff / behind a FRESH claim;
+  a claim older than `PENDING_STALE_AFTER` (30 s, the D-38 scale — must
+  outlast the 5 s `HTTP_TIMEOUT` + stall headroom, stay inside the 90 s
+  E2E latch) belongs to a stalled fetch and is RECLAIMED (re-stamped);
+  each claim is unique (a reclaim is ≥ the window newer than the stamp
+  it replaces) and the fetch's finally removes exactly its own stamp
+  (`remove(udn, stamp)`) so a concurrent stale-reclaim in flight survives
+  the old fetch's finally. New package-private `pendingStaleAfter()`
+  seam mirroring `failedRetryAfter()` (testability only, no behavior
+  change).
+- `ControlPointFailedRetryTest` +2 pins (no new class — the sibling guard
+  lives in the same rig): `freshPendingClaimSuppressesConcurrentEvents`
+  (a fresh claim — fetch in flight against a self-started HOLDING
+  `HttpServer`, 2 s hold inside the 5 s HTTP_TIMEOUT — suppresses the
+  duplicate SearchResponse; after the fetch fails and releases the claim,
+  the next event fetches again) and
+  `stalePendingClaimIsReclaimedByTheNextEvent` (shrunken 300 ms window +
+  guaranteed-elapse 500 ms lower-bound sleep — the duplicate event
+  starts a SECOND fetch while the first is still in flight; pre-fix the
+  marker suppressed it forever). Mutation-verified: removing the stale
+  branch from `claimFetch` fails the reclaim pin.
+- The `SearchResponse` path is the deterministic test seam: it claims
+  synchronously on the driving thread; `DeviceDiscovered` claims on a
+  virtual thread (the marker is not guaranteed held when
+  `handleSsdpEvent` returns).
+
+### Verification
+- `./gradlew :lego-flow-upnp:test` — full suite green on macOS (L3 E2E
+  environment-gated as designed), including `MediaServerDeviceSsdpE2ETest`
+  (the class that starved on CI).
+- Coverage run (`rm test.exec && ./gradlew :lego-flow-upnp:test --rerun
+  :lego-flow-upnp:jacocoTestReport -PenableCoverage=true`): line
+  coverage 84.22% → 84.26% (3560/4225) — above the 0.81 floor with the
+  new lines covered by the pins.
+- README Tests badge: 549 → 551.

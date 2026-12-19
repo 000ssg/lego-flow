@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import ssg.legoflow.upnp.ssdp.SsdpEvent;
+import ssg.legoflow.upnp.ssdp.SsdpMessage;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -26,10 +27,21 @@ import static org.assertj.core.api.Assertions.assertThat;
  * then the next SSDP event retries and registers; a manual
  * {@link ControlPoint#refresh()} lifts the backoff immediately.
  *
+ * <p>Sibling guard: the IN-FLIGHT fetch claim (CI 136301938294) — the
+ * pre-fix claim was an unbounded marker (a Set, cleared only in the
+ * fetch's finally), so one description fetch stalled in
+ * {@code httpClient.send} held the UDN at the guard for the whole run:
+ * every re-announce and re-scan event early-returned and the 90 s
+ * discovery latch starved with both transport legs alive. A FRESH claim
+ * must still suppress the duplicate event (no fetch storm); a claim OLDER
+ * than the staleness window belongs to a stalled fetch and must be
+ * reclaimed — both arms are pinned below.
+ *
  * <p>Drives {@link ControlPoint#handleSsdpEvent} directly (the
  * package-private test-injection seam — no real multicast needed); the
- * description fetch runs over loopback HTTP against a dead port (failure)
- * or a self-started {@link HttpServer} (success).
+ * description fetch runs over loopback HTTP against a dead port (failure),
+ * a self-started {@link HttpServer} (success), or a holding {@link HttpServer}
+ * (a controlled in-flight window for the claim pins).
  */
 @Timeout(60)
 class ControlPointFailedRetryTest {
@@ -56,6 +68,25 @@ class ControlPointFailedRetryTest {
     /** A ControlPoint whose failed-fetch retry backoff is the given value. */
     private static ControlPoint cpWithBackoff(Duration backoff) {
         return new ControlPoint() {
+            @Override
+            Duration failedRetryAfter() {
+                return backoff;
+            }
+        };
+    }
+
+    /**
+     * A ControlPoint whose pending-claim staleness window and failed-fetch
+     * retry backoff are the given values (the backoff zeroed, so the
+     * claim pins cannot be confounded with the cooling-down guard).
+     */
+    private static ControlPoint cpWithSeams(Duration staleWindow, Duration backoff) {
+        return new ControlPoint() {
+            @Override
+            Duration pendingStaleAfter() {
+                return staleWindow;
+            }
+
             @Override
             Duration failedRetryAfter() {
                 return backoff;
@@ -124,6 +155,68 @@ class ControlPointFailedRetryTest {
     }
 
     /**
+     * CI 136301938294 — the fresh arm: a description fetch still in flight
+     * (its claim inside the staleness window) must suppress a duplicate
+     * SSDP event for the same UDN — no second fetch while the first is
+     * live. The claim is set synchronously by the SearchResponse dispatch
+     * (unlike DeviceDiscovered, which claims on a virtual thread), so the
+     * moment {@code handleSsdpEvent} returns the claim is held and the
+     * suppression decision is made on this thread.
+     */
+    @Test
+    void freshPendingClaimSuppressesConcurrentEvents() throws Exception {
+        cp = cpWithSeams(Duration.ofSeconds(10), Duration.ZERO);
+        cp.getMessageLog().setEnabled(true);
+        var slow = startHoldingServer(Duration.ofSeconds(2));
+
+        cp.handleSsdpEvent(searchResponse(slow));
+        awaitAttempts(1); // fetch A in flight (its 2 s hold, inside the 5 s HTTP_TIMEOUT)
+
+        // The claim is fresh (10 s window) — the duplicate must be a no-op.
+        cp.handleSsdpEvent(searchResponse(slow));
+        assertThat(fetchAttempts())
+                .as("a fresh in-flight claim must suppress the duplicate event")
+                .isEqualTo(1);
+
+        // Fetch A fails (500) and its finally releases the claim — the next
+        // event fetches again.
+        awaitFailedRecord();
+        cp.handleSsdpEvent(searchResponse(slow));
+        awaitAttempts(2);
+    }
+
+    /**
+     * CI 136301938294 — the stale arm (the pre-fix bug): a claim OLDER than
+     * the staleness window belongs to a fetch stalled beyond its expected
+     * duration — the next SSDP event must RECLAIM the UDN (start a new
+     * fetch) instead of being parked behind the dead claim for the whole
+     * run. The holding server keeps fetch A in flight (2 s) while the
+     * shrunken 300 ms window elapses, so the reclaim is observable
+     * deterministically without waiting for a real stall; the guaranteed
+     * elapse budget is a lower-bound sleep that only favors the staleness
+     * condition (overshoot makes the claim older, never younger).
+     */
+    @Test
+    void stalePendingClaimIsReclaimedByTheNextEvent() throws Exception {
+        cp = cpWithSeams(Duration.ofMillis(300), Duration.ZERO);
+        cp.getMessageLog().setEnabled(true);
+        var slow = startHoldingServer(Duration.ofSeconds(2));
+
+        cp.handleSsdpEvent(searchResponse(slow));
+        awaitAttempts(1);
+
+        // A guaranteed elapse beyond the 300 ms window — fetch A is still
+        // in flight (its 2 s hold), so only the reclaim can start fetch B.
+        sleepQuietly(500);
+
+        cp.handleSsdpEvent(searchResponse(slow));
+        awaitAttempts(2);
+        assertThat(fetchAttempts())
+                .as("a stale claim must be reclaimed — the duplicate event starts a fetch")
+                .isEqualTo(2);
+    }
+
+    /**
      * A loopback location whose port is closed (the probe is closed
      * immediately — the same dead-port pattern as
      * {@code ControlPointSsdpE2ETest.fetchFailureIsRecordedAndRefreshClearsIt}):
@@ -150,6 +243,32 @@ class ControlPointFailedRetryTest {
         server.start();
         this.server = server;
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/description.xml";
+    }
+
+    /**
+     * A self-started description server that HOLDS each request for the
+     * given duration before answering 500 — the description fetch stays
+     * in flight for a controlled window (always inside the 5 s
+     * HTTP_TIMEOUT), so a test can observe the pending-claim guard's
+     * lifecycle deterministically (fresh → suppress, stale → reclaim).
+     */
+    private String startHoldingServer(Duration hold) throws IOException {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            sleepQuietly(hold.toMillis());
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        server.start();
+        this.server = server;
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/description.xml";
+    }
+
+    /** An M-SEARCH 200 OK response for the rig USN @ the given location. */
+    private SsdpEvent.SearchResponse searchResponse(String location) {
+        var msg = SsdpMessage.searchResponse(location, "upnp:rootdevice", usn,
+                "Rig/1.0 UPnP/1.0", 1801);
+        return new SsdpEvent.SearchResponse(msg);
     }
 
     private String description() {
@@ -182,6 +301,17 @@ class ControlPointFailedRetryTest {
         return cp.getMessageLog().getEntries().stream()
                 .filter(e -> e.summary().startsWith("GET description"))
                 .count();
+    }
+
+    private void awaitAttempts(long n) {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (fetchAttempts() < n) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("the " + n + "th description fetch did not start (attempts: "
+                        + fetchAttempts() + ")");
+            }
+            sleepQuietly(25);
+        }
     }
 
     private void awaitFailedRecord() {

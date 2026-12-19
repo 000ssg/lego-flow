@@ -101,6 +101,7 @@ All requirements, design decisions, and their evolution MUST be tracked in the r
 - Use `CountDownLatch` for synchronization, not `Thread.sleep`
 - Verify callbacks with latches, not timeouts
 - Use `patch`/`write_file` for edits, never chat-blocks for code
+- Timing branches (thresholds, backoffs, staleness windows) are pinned with an EXPLICIT clock seam (package-private `LongSupplier`/timestamp injection), never with `Thread.sleep` stimuli: a sleep is only a LOWER bound on elapsed time — under CI load the macOS/Windows overshoot (50 ms+) inflates whatever the sleep "samples" (e.g. an RTT) and can push a threshold past a fixed aging budget, flipping the branch on one platform only (CI 136301938294: QUIC 9/8 time threshold on macOS). Same discipline for guard states held while an operation is in flight (pending claims, in-flight markers): bound them in time like the negative cache — a stalled operation's cleanup arrives late or never, and an unbounded marker parks the key behind a dead claim (upnp `pendingFetches`, the in-flight sibling of the failed-device backoff)
 
 > **Full test patterns**: See [doc/AGENTS_test_patterns.md](doc/AGENTS_test_patterns.md)
 
