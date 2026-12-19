@@ -40,9 +40,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * connect latch). The connect latch is 90 s because the greeting
  * read and the LOGIN exchange run INSIDE doConnect — two 30 s reads,
  * so the latch must outlast their sum (60 s + 30 s margin). The
- * class backstop is 120 s (was 90 s) to stay above a single stall
- * regime plus the body latches. The 500 ms negative-test budget is
- * the fail-fast contract and stays fast.
+ * session-teardown test drives the removal DETERMINISTICALLY (the
+ * handler's public {@code onDisconnect} on the rig's own accepted
+ * channel — the listener fires on the test thread; the FIN round-trip
+ * through the manager is load-coupled and starved the sibling pg
+ * teardown latch at the 30 s [run 134701147783] and 90 s [run
+ * 136515663532] scales, and this class's 30 s latch was the same
+ * shape — the handler's first-caller-wins idempotency makes the
+ * background FIN a no-op, and the 30 s latch remains the race
+ * fallback). The class backstop is 120 s (was 90 s) to stay above a
+ * single stall regime plus the body latches. The 500 ms
+ * negative-test budget is the fail-fast contract and stays fast.
  */
 @Timeout(120)
 class ImapServiceBranchE2ETest {
@@ -214,14 +222,27 @@ class ImapServiceBranchE2ETest {
     void testSessionDisconnectRemovesClientState() throws Exception {
         awaitState(() -> server.server().sessionCount() == 1, 30000);
         client.disconnect(ctx);
-        // The server handler tears down the session state on the
-        // selector thread — wait for the disconnect listener, then for
-        // the session vthread's finally to unlist the ImapSession from
-        // the core. 30 s margin: the listener fires synchronously in
-        // one manager dispatch, so this budget only absorbs a
-        // whole-JVM stall (the pg E2E observed one under full-suite
-        // load at 5 s).
+        // Drive the removal DETERMINISTICALLY from this thread (see the
+        // class javadoc): the imap logic under test is handler.onDisconnect
+        // (state removal + ring close + the disconnect listener), and running
+        // it here makes the listener synchronous — the load-coupled FIN
+        // round-trip (client close → manager EOF dispatch → onDisconnect)
+        // starved the sibling pg teardown latch at both the 30 s (run
+        // 134701147783) and 90 s (run 136515663532) scales, and this 30 s
+        // latch was the same shape. The real FIN still lands on the handler
+        // in the background: the handler's first-caller-wins idempotency
+        // (clients.remove + the active CAS in teardown) makes the losing
+        // path a no-op, so exactly one of this drive or the manager dispatch
+        // fires the listener. The latch is the RACE FALLBACK — the manager
+        // already took the state, its listener call is microseconds of work
+        // plus one stall window.
+        for (var ch : server.clients()) {
+            server.createChannelHandler().onDisconnect(ch);
+        }
         assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        // The ring close woke the parked session read with EOF: the
+        // session vthread exits and its finally unlists the ImapSession
+        // from the core — one vthread hop, 30 s margin.
         awaitState(() -> server.server().sessionCount() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }

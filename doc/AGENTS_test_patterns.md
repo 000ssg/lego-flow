@@ -403,6 +403,60 @@ calculation in the class javadoc (the
   sibling rule for timing THRESHOLDS; this §17 is the rule for wait
   BUDGETS and stress COUNTS).
 
+## 18. Multi-Hop Dispatch Chains: Drive the Logic, Don't Await the Round Trip
+
+A test that awaits an EVENT requiring N sequential dispatches through the
+service manager's event loop (client close → manager close/FIN → manager
+EOF read → handler callback → listener) couples the assertion's fate to
+N × machine-load dispatch latency. The dispatch regime under full-graph
+load is 5–15 s per hop and has been observed at ~30 s per hop (CI
+136515663532, macos: sibling E2Es pacing ~30 s per dispatch while the
+pg teardown chain starved 90.09 s); the documented worst whole-machine
+stall is 3 min (run 134701147783). NO fixed latch budget outlasts that:
+the budget ladder (30 s → 90 s) starved on the SAME chain, on the SAME
+platform, with a "correct" 90 s scale in between.
+
+### Correct Pattern ✅: drive the logic under test through its public seam
+Identify what the test actually verifies — usually the protocol
+module's handler logic (state removal, ring close, listener fire,
+session unlist), NOT the manager's dispatch machinery (which the
+service module tests itself). Drive that logic from the test thread
+through the handler's public entry point on the rig's real
+channel/ring/session:
+
+```java
+client.disconnect(ctx);   // real client-side teardown (test thread)
+// Drive the server-side removal DETERMINISTICALLY — the listener
+// fires on THIS thread, no FIN round-trip through the manager:
+for (var ch : server.clients()) {
+    server.createChannelHandler().onDisconnect(ch);
+}
+assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue(); // RACE FALLBACK
+```
+
+- The handler's first-caller-wins idempotency (`clients.remove` null
+  guard / `active` CAS) makes the real background event (the FIN the
+  client still sends) a no-op — exactly one of the drive or the manager
+  dispatch fires the listener, so the assertion is deterministic in
+  EITHER race outcome.
+- The latch degrades to a race fallback (the manager already took the
+  state: microseconds of work + one stall window) — the §17 scale still
+  applies to that residual wait, but it is no longer load-bearing.
+- The E2E stays E2E: real connect, real session, real teardown
+  mechanics — only the load-coupled round trip stops being the
+  assertion's fate.
+- Verify the drive has teeth with a mutation check: neutralizing the
+  handler's `onDisconnect` must turn the test red (the telnet arm of the
+  136515663532 fix: red in 34 s).
+
+- References: the six service-branch E2E
+  `testSessionDisconnectRemovesClientState` tests (pg, mysql, redis,
+  imap, smtp, telnet — the 136515663532 family fix; pg starved 30.02 s
+  at the 30 s scale in run 134701147783 and 90.09 s at the 90 s scale
+  in 136515663532), the upnp deterministic M-SEARCH response path (root
+  AGENTS.md, D-38 — the same principle in a production core), §17 (the
+  budget rule this one complements).
+
 ---
 
 ## Timeout Guidelines

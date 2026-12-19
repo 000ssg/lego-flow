@@ -7458,3 +7458,20 @@ The 136474140415 verification sweep found the windows job's D-54 step ("Widen dy
 
 - .github/workflows/ci.yml — windows job "Widen dynamic port range" step (the corrected commands + the evidence comment).
 - Root AGENTS.md, CI Workflow — the corrected D-54 bullet.
+
+## 2026-12-19: CI 136515663532 (macos) — service-branch session-teardown tests drive the removal deterministically (six-module family fix; the 90 s teardown latch starved at 90.09 s)
+
+### Summary
+The run's single failure: the macos job's `PgServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — the D-39 90 s session-teardown latch was consumed (90.09 s elapsed, the latch assertion failed). Classification (Flake-Fix Discipline): environmental coupling at the MACHINE level, demonstrated in the log — the 90 s starvation window holds ~679 lines total, with the sibling imap E2Es pacing ~1 test per 30 s (STARTED lines at 17:34:12 / 17:34:43 inside the quiet window — the documented 5–15 s dispatch regime observed at ~30 s per hop under extreme load) — while the awaited teardown chain is 3–4 sequential manager-thread hops (client close → manager close/FIN → manager EOF dispatch → handler `onDisconnect` → the listener). No fixed latch budget outlasts the documented 3-min whole-machine stall: the SAME chain starved the 30 s scale (run 134701147783, macos: exactly 30.02 s) and then the 90 s scale (this run) — a budget ladder is symptom-patching (the upnp five-fix lesson). STRUCTURAL fix, applied to the family (the six service-branch E2E classes carrying the same test shape — pg, mysql, redis, imap, smtp, telnet-gateway; five were still on the 30 s scale with a wrong premise in the comment — "observed one at 5 s under full-suite load" — and passed this run only by window luck): each teardown test now drives the removal DETERMINISTICALLY through the handler's public `onDisconnect` on the rig's own accepted channel (existing public seams — `server.clients()` + `server.createChannelHandler()`; no new API, no test-count change): the listener fires on the TEST thread; the handler's first-caller-wins idempotency (`clients.remove` null guard / `active` CAS in `teardown`) makes the real background FIN a no-op — exactly one of the drive or the manager dispatch fires the listener, so the assertion is deterministic in EITHER race outcome; the latch degrades to a race fallback (pg 90 s, siblings 30 s); the E2E stays E2E (real connect, real session, real teardown mechanics) — only the load-coupled round trip stops being the assertion's fate.
+- Guidelines added: `doc/AGENTS_test_patterns.md` §18 (multi-hop dispatch chains: drive the logic, don't await the round trip — the structural sibling of §17's budget rule, with the mutation-check requirement), and the root AGENTS.md D-38 bullet updated (the 90 s teardown-latch narrative replaced by the deterministic-drive fix + the 136515663532 evidence).
+
+### Verification
+- All six E2E classes clean locally (8/8 pg, 8/8 mysql, 8/8 redis, 7/7 imap, 8/8 smtp, 8/8 telnet-gateway — 0 failures); concurrent 8-suite load (the six E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green in 5m 07s; the mutation arm (telnet: a neutralized `onDisconnect` → the teardown test RED in 34 s) proves the drive has teeth.
+- FOLLOW-UP: watch the next macos run's teardown tests (expected: the listener synchronous, the latch a never-waited fallback). If a fallback-latch failure ever recurs, the new failure signature is the RACE-FALLBACK arm (the manager already took the state — the diagnostic points at the manager dispatch machinery, not the protocol handler).
+
+### REFERENCES
+
+- database/postgresql/doc/REQUIREMENTS.md — the lead entry (mechanism, log evidence, the fix, the family).
+- database/mysql, database/redis, email/imap, email/smtp, network/telnet/telnet-gateway doc/REQUIREMENTS.md — the family entries (each scoped to its own module's test change).
+- doc/AGENTS_test_patterns.md §18 — the multi-hop dispatch chain guideline.
+- Root AGENTS.md, CI Workflow — the corrected D-38 bullet.

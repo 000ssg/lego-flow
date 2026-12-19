@@ -33,7 +33,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * JaCoCo-instrumented second full-suite run, exposed it in the
  * sibling db/mail E2E rigs) and a 90 s connect latch because the
  * initial handshake + auth exchange runs INSIDE doConnect — the
- * latch must outlast the contained 30 s reads. The class backstop
+ * latch must outlast the contained 30 s reads. The session-teardown
+ * test drives the removal DETERMINISTICALLY (the handler's public
+ * {@code onDisconnect} on the rig's own accepted channel — the
+ * listener fires on the test thread; the FIN round-trip through the
+ * manager is load-coupled and starved the sibling pg teardown latch
+ * at the 30 s [run 134701147783] and 90 s [run 136515663532] scales,
+ * and this class's 30 s latch was the same shape — the handler's
+ * first-caller-wins idempotency makes the background FIN a no-op,
+ * and the 30 s latch remains the race fallback). The class backstop
  * is 120 s (was 90 s). The 500 ms negative-test budget is the
  * fail-fast contract and stays fast.
  */
@@ -177,9 +185,26 @@ class MysqlServiceBranchE2ETest {
     void testSessionDisconnectRemovesClientState() throws Exception {
         awaitState(() -> server.sessions().size() == 1, 30000);
         client.disconnect(ctx);
-        // The server handler tears down the session state on the
-        // selector thread — wait for the disconnect listener.
+        // Drive the removal DETERMINISTICALLY from this thread (see the
+        // class javadoc): the mysql logic under test is handler.onDisconnect
+        // (state removal + ring close + the disconnect listener), and running
+        // it here makes the listener synchronous — the load-coupled FIN
+        // round-trip (client close → manager EOF dispatch → onDisconnect)
+        // starved the sibling pg teardown latch at both the 30 s (run
+        // 134701147783) and 90 s (run 136515663532) scales, and this 30 s
+        // latch was the same shape. The real FIN still lands on the handler
+        // in the background: the handler's first-caller-wins idempotency
+        // (clients.remove null guard) makes the losing path a no-op, so
+        // exactly one of this drive or the manager dispatch fires the
+        // listener. The latch is the RACE FALLBACK — the manager already
+        // took the state, its listener call is microseconds of work plus
+        // one stall window.
+        for (var ch : server.clients()) {
+            server.createChannelHandler().onDisconnect(ch);
+        }
         assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        // onDisconnect removes the state from the handler synchronously —
+        // the assertion is deterministic in either race outcome.
         assertThat(server.sessions()).isEmpty();
     }
 

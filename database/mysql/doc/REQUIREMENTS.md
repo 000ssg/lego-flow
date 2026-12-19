@@ -279,3 +279,8 @@ by DETERMINISTIC tests only — nine new test methods in four EXISTING classes
 (2538/2975) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 356 → 365.
+
+## 2026-12-19: CI 136515663532 family fix — the session-teardown test drives the removal deterministically
+
+- `MysqlServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — this module's 30 s teardown latch was the SAME shape as the pg one that starved both the 30 s scale (run 134701147783, macos: exactly 30.02 s) and the 90 s scale (run 136515663532, macos: 90.09 s): the awaited FIN round-trip (client close → manager EOF dispatch → handler `onDisconnect` → listener) is 3–4 sequential manager-thread hops riding machine load, and no latch budget outlasts the documented 3-min whole-machine stall — this module passed 136515663532 only because its latch window did not overlap the worst storm window (the pg entry in database/postgresql/doc/REQUIREMENTS.md carries the mechanism + the log evidence). Fix: the test now drives the removal through the handler's public `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change); the listener fires on the test thread, the handler's first-caller-wins idempotency makes the real background FIN a no-op, and the 30 s latch degrades to a race fallback.
+- Verification: the E2E class clean locally (8/8, 0 failures); concurrent 8-suite load (the six family E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green; the mutation arm was verified on the telnet sibling (neutralized `onDisconnect` → red in 34 s).
