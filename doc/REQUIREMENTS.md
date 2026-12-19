@@ -7441,3 +7441,20 @@ The second CI run of the branch (this one with the previous entry's fixes IN THE
 - network/dns/doc/REQUIREMENTS.md — "one-shot socket closed at exchange completion + loop sized to pin strength" entry (the full log timeline, the structural audit, the two dns changes).
 - doc/AGENTS_test_patterns.md §17 — the machine-load parameter guideline (stress counts).
 - doc/plans/coverage/WIP_COVERAGE.md — ledger entry (the coverage-regime worker budget).
+
+## 2026-12-19: CI windows job — D-54 netsh syntax corrected (the mitigation was inert since introduction)
+
+### Summary
+The 136474140415 verification sweep found the windows job's D-54 step ("Widen dynamic port range", introduced for run 134111499609) SILENTLY NON-FUNCTIONAL: the command `netsh int ipv4 set dynamicport start=10000 num=55000` is rejected by the windows-latest image ("One or more essential parameters were not entered … The syntax supplied for this command is not valid"), netsh printed its usage, and the step's best-effort check logged its WARNING — so every windows run since D-54 executed on the DEFAULT dynamic range (49152-65535, ~16 k ports) and the job stayed legitimately green. The in-test bind-backoff (`DnsServer.bindBackoff`, D-31 extended) was the actual protection all along. Evidence (the job's own log, 136474140415 windows job — live output from the target OS itself, not inference): `Usage: set dynamicportrange [protocol=]tcp|udp [startport=]<integer> [numberofports=]<integer> [[store=]active|persistent]` and `Usage: show dynamicportrange [protocol=]tcp|udp` — the `dynamicport` subcommand does not exist on that image. Fixed (GLOBAL — CI pipeline only, no module code touched):
+- **ci.yml windows job** — the step now runs `netsh int ipv4 set dynamicportrange protocol=tcp startport=10000 numberofports=55000 store=active` + the udp variant (each with its own best-effort `$LASTEXITCODE` WARNING check — a refusal never fails the job) and verifies with `netsh int ipv4 show dynamicportrange protocol=tcp` / `protocol=udp` (the old `show dynamicport` was the same syntax error). `store=active` keeps the widening job-scoped (the default `persistent` would write the runner's registry).
+- **Root AGENTS.md** — the D-54 bullet (CI Workflow) carried the wrong command; corrected with the inert-since-D-54 note.
+
+### Verification
+- Syntax taken verbatim from the image's own usage output on rejection (the only machine that can execute netsh — verified live, not inferred).
+- ci.yml YAML parses clean; no backslash continuations in the run block.
+- FOLLOW-UP: the next windows-latest run's step output must show the `show dynamicportrange` result (start 10000, count 55000) proving the range is ACTUALLY applied; if the runner refuses (permissions), the WARNING path re-arms and the job stays green with the backoff as the protection.
+
+### REFERENCES
+
+- .github/workflows/ci.yml — windows job "Widen dynamic port range" step (the corrected commands + the evidence comment).
+- Root AGENTS.md, CI Workflow — the corrected D-54 bullet.

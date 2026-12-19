@@ -843,10 +843,24 @@ jobs:
         # even with the 5-attempt retry. Best-effort: if the runner
         # refuses, fall back to the default range — the in-test retry
         # backoff (DnsServer.bindBackoff) is the backstop.
+        #
+        # The original D-54 command was a syntax error: `set dynamicport`
+        # does not exist on the windows-latest image, so the step logged
+        # its WARNING and EVERY windows run since D-54 used the default
+        # range — the bind-backoff was the actual protection (136474140415
+        # windows job log: netsh's usage output `set dynamicportrange
+        # [protocol=]tcp|udp [startport=]<integer> [numberofports=]<integer>`
+        # and `show dynamicportrange [protocol=]tcp|udp`). Corrected with
+        # that syntax: tcp + udp, per-protocol best-effort checks, and
+        # `show dynamicportrange` as the verification echo (a run's output
+        # must show the widened range to prove the step is real).
         run: |
-          netsh int ipv4 set dynamicport start=10000 num=55000
-          if ($LASTEXITCODE -ne 0) { Write-Host "WARNING: could not widen the dynamic port range (rc=$LASTEXITCODE) — continuing with the default" }
-          netsh int ipv4 show dynamicport
+          netsh int ipv4 set dynamicportrange protocol=tcp startport=10000 numberofports=55000 store=active
+          if ($LASTEXITCODE -ne 0) { Write-Host "WARNING: could not widen the TCP dynamic port range (rc=$LASTEXITCODE) — continuing with the default" }
+          netsh int ipv4 set dynamicportrange protocol=udp startport=10000 numberofports=55000 store=active
+          if ($LASTEXITCODE -ne 0) { Write-Host "WARNING: could not widen the UDP dynamic port range (rc=$LASTEXITCODE) — continuing with the default" }
+          netsh int ipv4 show dynamicportrange protocol=tcp
+          netsh int ipv4 show dynamicportrange protocol=udp
 
       - name: Run unit tests
         # --continue: same rationale as the build job — never leave the
