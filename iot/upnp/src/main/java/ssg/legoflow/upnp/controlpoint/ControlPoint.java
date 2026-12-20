@@ -329,6 +329,46 @@ public class ControlPoint implements AutoCloseable {
     }
 
     /**
+     * Explicitly re-drives the description fetch for a UDN that has not
+     * registered — the user-facing retry for the Unrecognized category
+     * ({@link FailedDevice}), and the deterministic rescue for a background
+     * fetch parked under load (CI 136766760707: both transport legs alive —
+     * 40 rig SSDP events — one fetch attempt, no registration, the 90 s
+     * discovery latch starved behind the parked background fetch vthread;
+     * no event cadence outwaits a parked chain, an explicit drive is the
+     * recovery).
+     *
+     * <p>Synchronous on the calling thread — the 5 s HTTP_TIMEOUT bounds it
+     * (a stalled device host fails fast instead of parking the caller).
+     * Refused while the UDN is already registered. A held in-flight claim —
+     * fresh or stale — is re-stamped: an explicit action outranks a possibly
+     * stalled background fetch AND the failed-fetch backoff (the per-UDN
+     * form of {@link #refresh()}'s backoff lift), and the stamp protocol
+     * ({@code remove(udn, stamp)}) keeps the old fetch's finally from
+     * removing this claim; a double registration is deduped by the device
+     * cache.
+     *
+     * @param udn      the device UDN to fetch ({@code null} = no-op)
+     * @param location the LOCATION URL of the device description XML
+     *                 ({@code null} = no-op)
+     */
+    public void refetchDevice(String udn, String location) {
+        if (udn == null || location == null || deviceCache.containsKey(udn)) {
+            return;
+        }
+        var now = System.currentTimeMillis();
+        var replaced = new boolean[1];
+        var stamp = pendingFetches.compute(udn, (k, old) -> {
+            replaced[0] = old != null;
+            return now;
+        });
+        if (replaced[0]) {
+            messageLog.logIncoming("SSDP", "Fetch claim (explicit, re-stamped): " + udn, null);
+        }
+        fetchAndRegisterDevice(udn, location, stamp);
+    }
+
+    /**
      * Starts the periodic M-SEARCH re-scan. A pure {@code searchAll} on
      * schedule — deliberately NOT {@link #refresh()}, whose cache-clearing
      * would race in-flight description fetches (clearing their pending
@@ -718,15 +758,28 @@ public class ControlPoint implements AutoCloseable {
         }
         var now = System.currentTimeMillis();
         Long[] claimed = new Long[1];
+        var reclaimed = new boolean[1];
         // A reclaim is ≥ the staleness window newer than the stamp it
         // replaces, so every claim stamp is unique per in-flight fetch.
         pendingFetches.compute(udn, (k, stamp) -> {
-            if (stamp == null || now - stamp >= pendingStaleAfter().toMillis()) {
+            if (stamp == null) {
                 claimed[0] = now;
+                return now;
+            }
+            if (now - stamp >= pendingStaleAfter().toMillis()) {
+                // a stale claim belongs to a stalled fetch — reclaim it
+                claimed[0] = now;
+                reclaimed[0] = true;
                 return now;
             }
             return stamp;
         });
+        if (claimed[0] != null) {
+            // checkpoint trail: the starve diagnostic localizes a parked
+            // pipeline at the claim stage (CI 136766760707)
+            messageLog.logIncoming("SSDP",
+                    (reclaimed[0] ? "Fetch stale-reclaim: " : "Fetch claim: ") + udn, null);
+        }
         return claimed[0];
     }
 
@@ -748,7 +801,9 @@ public class ControlPoint implements AutoCloseable {
     private void fetchAndRegisterDevice(String udn, String location, long stamp) {
         String responseXml = null;
         try {
-            messageLog.logOutgoing("HTTP", "GET description " + location, null);
+            // UDN-scoped (the pre-fix location-only summary made the E2E
+            // starve diagnostic's fetch count LAN-wide — CI 136766760707)
+            messageLog.logOutgoing("HTTP", "GET description: " + udn + " @ " + location, null);
             responseXml = fetchDescriptionXml(location);
             messageLog.logIncoming("HTTP", "Description XML for " + udn + " (" + responseXml.length() + " chars)", responseXml);
             var description = DeviceDescription.parseXml(responseXml);
@@ -798,6 +853,9 @@ public class ControlPoint implements AutoCloseable {
             failedDeviceCache.remove(resolvedUdn);
             failedDeviceCache.remove(udn);
 
+            // checkpoint trail: a fetch that completed but never registered
+            // parks at the classify/notify stage, not the fetch stage
+            messageLog.logIncoming("STATE", "Device registered: " + udn, null);
             notifyDeviceAdded(proxy);
             LOG.info("Registered device: UDN={}, name='{}', type='{}'",
                     resolvedUdn, friendlyName, deviceType);
@@ -806,15 +864,23 @@ public class ControlPoint implements AutoCloseable {
             LOG.warn("Failed to fetch/parse device description from {}: {}",
                     location, e.getMessage());
             LOG.debug("Device description fetch error details", e);
+            messageLog.logOutgoing("STATE", "Fetch failed: " + udn + " — "
+                    + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()), null);
 
             // Track the failure for the "Unrecognized" UI category. The JDK
             // HttpClient throws ConnectException WITHOUT a message for a
             // refused connection, so fall back to the class name — the
-            // failure record must be human-readable.
-            failedDeviceCache.put(udn, new FailedDevice(
-                    udn, location,
-                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
-                    responseXml, System.currentTimeMillis()));
+            // failure record must be human-readable. Refused when a
+            // concurrent explicit refetch registered the UDN meanwhile —
+            // the rescue interleaving leaves the superseded fetch's failure
+            // landing after the registration, and a stale record for a
+            // registered device is a phantom in the Unrecognized category.
+            if (!deviceCache.containsKey(udn)) {
+                failedDeviceCache.put(udn, new FailedDevice(
+                        udn, location,
+                        e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
+                        responseXml, System.currentTimeMillis()));
+            }
         } finally {
             // Always release this fetch's claim (remove(udn, stamp) is
             // conditional — a stale-reclaim that re-stamped the UDN in

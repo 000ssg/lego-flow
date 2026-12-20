@@ -7499,3 +7499,12 @@ The run's single failure: part c `:lego-flow-dns:test`, `DnsServerRobustnessTest
 ### REFERENCES
 
 - network/dns/doc/REQUIREMENTS.md — the lead entry (mechanism, the redesign, the sweep, the mutation check).
+
+## 2026-12-20: CI 136766760707 (ubuntu part c) — upnp L3 E2E: discovery split at the wire; registration driven and asserted on the registry
+
+### Summary
+The run's single failure: part c `:lego-flow-upnp:test`, `MediaServerDeviceSsdpE2ETest.discoveryBrowseAndContentBytesRoundTrip` — the 90 s discovery latch starved with BOTH transport legs demonstrably alive (rig UDN: 4 NOTIFY alive + 36 M-SEARCH responses; one description-fetch attempt, no FailedDevice record, no registration). The THIRD CI failure of the parked-upnp-SSDP-discovery lineage in a short window (135085157416 → the time-bounded negative cache; 136301938294 → the time-bounded in-flight claim), so the trigger rule fired: stop patching parked-state classes one by one, redesign the test's isolation. The fix gives the test CONTROL + TRACEABILITY over the discovery pipeline (Flake-Fix Discipline: fix the coupling — the test's reliance on an uncontrollable background-vthread chain — not the symptom): the UDN-scoped CHECKPOINT TRAIL in `ControlPoint`'s message log (the pre-fix "GET description" entry carried the location only, so its count was a LAN-wide number presented as rig-specific — the starve could not localize the parked stage); the public `ControlPoint.refetchDevice(udn, location)` explicit synchronous drive (the UI retry for the Unrecognized category + the L3 rescue — re-stamps over a held in-flight claim and lifts the failed-fetch backoff); and the L3 discovery wait SPLIT AT THE WIRE — the wire latch asserts the real-multicast delivery (the L3's unique claim), while registration is driven and asserted on the REGISTRY, never on a one-shot listener event (a registration that lands before the listener is added never notifies it — a local `--parallel` load run demonstrated exactly this observer-arrival race in the first redesign attempt, and it is fixed the same way: registry state, not event catch). The run is otherwise fully green, including `:lego-flow-service:test` (the 136648972422 closed-ring drain fix) and `:lego-flow-dns:test` (the 136735245049 contested-port fix) — the two earlier fixes on this branch held under CI.
+
+### REFERENCES
+
+- iot/upnp/doc/REQUIREMENTS.md — the lead entry (background, both blind spots, the changes, the verification incl. the load-run race and its fix).
