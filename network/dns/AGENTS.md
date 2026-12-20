@@ -137,6 +137,14 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   loop carries the same schedule (the method is package-shared); the
   vthreads start only after BOTH binds succeeded, and a final failure rolls
   back the state (running flag + executor) so `start()` can be retried.
+  The contested-port TEST must never assume a freed port stays available:
+  a released ephemeral port is a re-allocation target for any concurrent
+  port-0 bind (TCP and UDP are separate namespaces — a sibling listener can
+  hold the numeric port while the test's UDP blocker held it, CI
+  136735245049), and no retry backoff outwaits a holder that keeps the port
+  — pin the rollback with a second CONTESTED start, and the positive start
+  on a fresh port-0 instance (mechanism + the redesign in this module's
+  `doc/REQUIREMENTS.md`).
 - **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
   per-query `QUERY_DEADLINE` is 60 s, not a rate limit: whole-JVM stalls
   under loaded CI runners can exceed 30 s, while the class-level

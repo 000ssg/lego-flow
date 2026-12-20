@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +38,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  * than the staleness window belongs to a stalled fetch and must be
  * reclaimed — both arms are pinned below.
  *
+ * <p>Sibling guard: the EXPLICIT drive seam (CI 136766760707) — the L3 E2E
+ * starved with both transport legs alive (40 rig SSDP events, one fetch
+ * attempt, no registration) behind a background fetch parked under load;
+ * no event cadence outwaits a parked chain. {@code refetchDevice} is the
+ * recovery (the UI retry for the Unrecognized category): it re-stamps over
+ * a HELD in-flight claim — fresh or stale — and fetches synchronously on
+ * the calling thread; the stamp protocol keeps the superseded fetch's
+ * finally from removing the new claim, and a late failure of the
+ * superseded fetch must not leave a stale Unrecognized record for a
+ * registered device. Pinned below.
+ *
  * <p>Drives {@link ControlPoint#handleSsdpEvent} directly (the
  * package-private test-injection seam — no real multicast needed); the
  * description fetch runs over loopback HTTP against a dead port (failure),
@@ -51,7 +63,7 @@ class ControlPointFailedRetryTest {
     private final String usn = udn + "::urn:schemas-upnp-org:device:MediaServer:1";
 
     private ControlPoint cp;
-    private HttpServer server;
+    private final List<HttpServer> servers = new ArrayList<>();
 
     @AfterEach
     void tearDown() {
@@ -59,10 +71,10 @@ class ControlPointFailedRetryTest {
             cp.close();
             cp = null;
         }
-        if (server != null) {
-            server.stop(0);
-            server = null;
+        for (var s : servers) {
+            s.stop(0);
         }
+        servers.clear();
     }
 
     /** A ControlPoint whose failed-fetch retry backoff is the given value. */
@@ -217,6 +229,114 @@ class ControlPointFailedRetryTest {
     }
 
     /**
+     * CI 136766760707 — the drive seam: a background fetch parked in
+     * flight (its claim FRESH — the 10 s window — so an SSDP event is
+     * SUPPRESSED at the guard and the event path cannot rescue) must not
+     * hold the UDN when an explicit action drives the fetch:
+     * {@code refetchDevice} re-stamps over the held claim and registers
+     * synchronously on the calling thread against the live host. The
+     * superseded fetch (fetch A) answers 500 after its hold; its finally
+     * removes only its own stamp, so the registration stands.
+     */
+    @Test
+    void explicitRefetchRescuesAParkedInFlightFetch() throws Exception {
+        cp = cpWithSeams(Duration.ofSeconds(10), Duration.ZERO);
+        cp.getMessageLog().setEnabled(true);
+        var stalled = startHoldingServer(Duration.ofSeconds(2));
+
+        cp.handleSsdpEvent(searchResponse(stalled));
+        awaitAttempts(1); // fetch A in flight, its claim FRESH (10 s window)
+
+        // The duplicate SSDP event is suppressed at the fresh claim — the
+        // event path alone cannot rescue (the parking the L3 starved on).
+        cp.handleSsdpEvent(searchResponse(stalled));
+        assertThat(fetchAttempts())
+                .as("a fresh in-flight claim must suppress the duplicate event")
+                .isEqualTo(1);
+
+        // The explicit drive re-stamps over the held claim and fetches
+        // synchronously against the now-live host.
+        var live = startDescriptionServer();
+        cp.refetchDevice(udn, live);
+
+        awaitRegistered();
+        assertThat(fetchAttempts())
+                .as("the explicit drive started its own fetch")
+                .isEqualTo(2);
+        assertThat(cp.getMessageLog().getEntries().stream()
+                .anyMatch(e -> e.summary().equals("Fetch claim (explicit, re-stamped): " + udn)))
+                .as("the re-stamp checkpoint landed in the trail")
+                .isTrue();
+    }
+
+    /**
+     * The rescue interleaving's tail: the superseded background fetch's
+     * failure (500 after the hold) lands AFTER the explicit refetch
+     * registered the UDN — it must not leave a stale Unrecognized record
+     * for a registered device. The "Fetch failed" trail entry marks the
+     * superseded fetch's completion (it lands unconditionally); the
+     * record itself is refused once the UDN is cached.
+     */
+    @Test
+    void lateFailureOfASupersededFetchDoesNotRecordAfterRegistration() throws Exception {
+        cp = cpWithSeams(Duration.ofSeconds(10), Duration.ZERO);
+        cp.getMessageLog().setEnabled(true);
+        var stalled = startHoldingServer(Duration.ofSeconds(2));
+
+        cp.handleSsdpEvent(searchResponse(stalled));
+        awaitAttempts(1); // fetch A held for 2 s, then 500
+
+        var live = startDescriptionServer();
+        cp.refetchDevice(udn, live); // registers at ~100 ms
+        awaitRegistered();
+
+        // Fetch A's failure lands ~2 s in (after the registration) — wait
+        // for its trail entry, then assert the record was refused.
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (cp.getMessageLog().getEntries().stream()
+                .noneMatch(e -> e.summary().startsWith("Fetch failed: " + udn))) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("the superseded fetch's failure never landed");
+            }
+            sleepQuietly(25);
+        }
+        assertThat(cp.getFailedDevices())
+                .as("a late failure must not record a registered UDN")
+                .isEmpty();
+        awaitRegistered(); // still registered after the late failure
+    }
+
+    /**
+     * The checkpoint trail the L3 starve diagnostic reads: a successful
+     * fetch driven through the event seam leaves the UDN-scoped
+     * claim → GET → registered checkpoints in the message log, in order
+     * (the pre-fix "GET description" summary was location-only — the
+     * E2E's fetch count was LAN-wide and could not be attributed to the
+     * rig, CI 136766760707).
+     */
+    @Test
+    void checkpointTrailLandsInMessageLog() throws Exception {
+        cp = cpWithBackoff(Duration.ZERO);
+        cp.getMessageLog().setEnabled(true);
+        var live = startDescriptionServer();
+
+        cp.handleSsdpEvent(new SsdpEvent.DeviceDiscovered(null, usn, live));
+        awaitRegistered();
+
+        var summaries = cp.getMessageLog().getEntries().stream()
+                .map(UpnpMessageLog.LogEntry::summary)
+                .toList();
+        var claim = summaries.indexOf("Fetch claim: " + udn);
+        var get = summaries.indexOf("GET description: " + udn + " @ " + live);
+        var registered = summaries.indexOf("Device registered: " + udn);
+        assertThat(claim).as("the claim checkpoint (UDN-scoped)").isNotNegative();
+        assertThat(get).as("the fetch checkpoint is UDN-scoped (the blind-spot fix)").isNotNegative();
+        assertThat(registered).as("the registration checkpoint").isNotNegative();
+        assertThat(claim).as("trail order: claim → fetch → registered")
+                .isLessThan(get).isLessThan(registered);
+    }
+
+    /**
      * A loopback location whose port is closed (the probe is closed
      * immediately — the same dead-port pattern as
      * {@code ControlPointSsdpE2ETest.fetchFailureIsRecordedAndRefreshClearsIt}):
@@ -241,7 +361,7 @@ class ControlPointFailedRetryTest {
             }
         });
         server.start();
-        this.server = server;
+        servers.add(server);
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/description.xml";
     }
 
@@ -260,7 +380,7 @@ class ControlPointFailedRetryTest {
             exchange.close();
         });
         server.start();
-        this.server = server;
+        servers.add(server);
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/description.xml";
     }
 

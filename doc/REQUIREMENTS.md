@@ -7475,3 +7475,36 @@ The run's single failure: the macos job's `PgServiceBranchE2ETest.testSessionDis
 - database/mysql, database/redis, email/imap, email/smtp, network/telnet/telnet-gateway doc/REQUIREMENTS.md — the family entries (each scoped to its own module's test change).
 - doc/AGENTS_test_patterns.md §18 — the multi-hop dispatch chain guideline.
 - Root AGENTS.md, CI Workflow — the corrected D-38 bullet.
+
+## 2026-12-20: CI 136648972422 (ubuntu part c) — closed ring must drain before -1: the SPSC lockstep's second one-chunk-short shape
+
+### Summary
+The run's single failure (otherwise-green pipeline, master): part c's `:lego-flow-service:test` — `PipelineByteTransportSpscHandoffTest.lockstepHandoff100kIterationsKeepsOrderAndNoLostWake` expected 102400000 L, got 102398976 L — the SAME one-1024-byte-chunk-short signature as run 136373492986, ONE DAY AFTER the D-38/D-39 budget scale had already been applied to this class. The evidence ruled out a budget burn (the whole job ran 2 m 55 s, maximum log gap 21 s — no 90 s stall window; the producer finished without a window-budget error; both vthreads completed inside the 180 s backstop). The demonstrated mechanism (pinned red first): the producer's FINAL `onRead` + `close()` ran in the consumer's between-call gap under the full-graph dispatch regime (a vthread deschedule of milliseconds), the consumer re-entered `receiveWithTimeout` AFTER the close, and the entry check (`if (!open.get()) return -1`) returned -1 with 1024 bytes still buffered in the ring — read as clean EOF, tail silently discarded, consumed one chunk short, no error on either side. The `eof` field's own contract ("buffered bytes stay deliverable until drained") and the in-loop exit (-1 only with an empty ring) contradict the entry check; `receiveUntilIdle` already drains the same tail — the entry check was the lone violator. The same early return sat in `ByteTransportStreamAdapter.Input.read` before its receive (the "similar case" of the same shape — the adapter is the seam ftp/ssh/dns/modbus/ldap read through). Structural fix in the service module: `PipelineByteTransport.receiveWithTimeout`'s closed entry now drains the ring before -1 (fast-fail preserved — closed + empty returns -1 immediately), the adapter's early `isOpen()` return is removed (its post-receive mapping already discriminates all four cases), the lockstep consumer loop no longer reads -1 as EOF blindly (SPI contract: -1 is ambiguous — distinguish via `isOpen()`, retry a timeout-while-open; a genuine hang still burns the 180 s backstop), and two deterministic pins landed in the existing `PipelineByteTransportEofTest` (the markEof variant it already pins never reached this path — markEof leaves `open` set).
+- **doc/AGENTS_test_patterns.md §19** — the receive-1-ambiguity guideline (an endpoint that reads -1 as EOF without the `isOpen()` distinction turns a between-calls close race into silent tail loss; the deterministic pin shape).
+
+### Verification
+- `PipelineByteTransportEofTest` RED→GREEN across the fix (2 new pins red pre-fix, green after; 4 pre-existing pins green throughout); mutation check per-fix (transport fix reverted → both pins red; adapter fix reverted → adapter pin red alone).
+- Full channel-package run 162/0; concurrent 7-suite load run (service + smtp/imap/mysql/redis/postgresql/telnet-gateway, `--no-build-cache`) green; adapter-consumer sweep (ftp/dns/ldap/modbus/kafka/amqp/stomp/rtsp/rtp/ssh — the other users of the changed transport/adapter) green — ~5.6k tests, 0 failures; Maven graph compile green.
+
+### REFERENCES
+
+- service/doc/REQUIREMENTS.md — "closed ring drains before -1" entry (the full mechanism, the evidence, the four changes).
+- doc/AGENTS_test_patterns.md §19 — the receive-1-ambiguity guideline.
+
+## 2026-12-20: CI 136735245049 — dns contested-port test dropped its same-port retry (freed ephemeral port is a re-allocation target)
+
+### Summary
+The run's single failure: part c `:lego-flow-dns:test`, `DnsServerRobustnessTest.startFailsOnContestedPortThenRetriesAfterRollback` — a `BindException` in the retry `start()`'s TCP bind after the test's blocker released the port. The test assumed a freed ephemeral port stays available to the re-binder; a concurrent port-0 bind on the shared runner (TCP and UDP are separate namespaces, so the foreign holder never conflicted with the UDP blocker) took `TCP:port` and the D-31 retry cannot outwait a holder that keeps the port. Classification: environmental coupling in the test (Flake-Fix Discipline) — fixed structurally, not with a budget. The run is otherwise fully green, including `:lego-flow-service:test` with the 136648972422 closed-ring drain fix (the service fix passed its first CI pass; this failure is unrelated to it).
+
+### REFERENCES
+
+- network/dns/doc/REQUIREMENTS.md — the lead entry (mechanism, the redesign, the sweep, the mutation check).
+
+## 2026-12-20: CI 136766760707 (ubuntu part c) — upnp L3 E2E: discovery split at the wire; registration driven and asserted on the registry
+
+### Summary
+The run's single failure: part c `:lego-flow-upnp:test`, `MediaServerDeviceSsdpE2ETest.discoveryBrowseAndContentBytesRoundTrip` — the 90 s discovery latch starved with BOTH transport legs demonstrably alive (rig UDN: 4 NOTIFY alive + 36 M-SEARCH responses; one description-fetch attempt, no FailedDevice record, no registration). The THIRD CI failure of the parked-upnp-SSDP-discovery lineage in a short window (135085157416 → the time-bounded negative cache; 136301938294 → the time-bounded in-flight claim), so the trigger rule fired: stop patching parked-state classes one by one, redesign the test's isolation. The fix gives the test CONTROL + TRACEABILITY over the discovery pipeline (Flake-Fix Discipline: fix the coupling — the test's reliance on an uncontrollable background-vthread chain — not the symptom): the UDN-scoped CHECKPOINT TRAIL in `ControlPoint`'s message log (the pre-fix "GET description" entry carried the location only, so its count was a LAN-wide number presented as rig-specific — the starve could not localize the parked stage); the public `ControlPoint.refetchDevice(udn, location)` explicit synchronous drive (the UI retry for the Unrecognized category + the L3 rescue — re-stamps over a held in-flight claim and lifts the failed-fetch backoff); and the L3 discovery wait SPLIT AT THE WIRE — the wire latch asserts the real-multicast delivery (the L3's unique claim), while registration is driven and asserted on the REGISTRY, never on a one-shot listener event (a registration that lands before the listener is added never notifies it — a local `--parallel` load run demonstrated exactly this observer-arrival race in the first redesign attempt, and it is fixed the same way: registry state, not event catch). The run is otherwise fully green, including `:lego-flow-service:test` (the 136648972422 closed-ring drain fix) and `:lego-flow-dns:test` (the 136735245049 contested-port fix) — the two earlier fixes on this branch held under CI.
+
+### REFERENCES
+
+- iot/upnp/doc/REQUIREMENTS.md — the lead entry (background, both blind spots, the changes, the verification incl. the load-run race and its fix).

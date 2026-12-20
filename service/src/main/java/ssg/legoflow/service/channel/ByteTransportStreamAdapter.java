@@ -23,10 +23,13 @@ import java.util.concurrent.TimeUnit;
  * stream can still deliver data, and returns {@code -1} on true EOF
  * — the transport closed, or the peer closed cleanly
  * ({@link ByteTransport#hasReachedEof()}) with all buffered bytes already
- * delivered. This mirrors a socket stream with {@code SO_TIMEOUT}, so
- * stream-based protocol code treats both transport branches identically
- * — including protocols where the peer closes after the final message
- * (e.g. DNS-over-TCP).
+ * delivered. A close that lands in the reader's between-call gap (after
+ * the writer's final onRead) still delivers the buffered tail before the
+ * -1 — the transport drains a closed ring, mirroring a socket that
+ * returns its buffered bytes before EOF. This mirrors a socket stream
+ * with {@code SO_TIMEOUT}, so stream-based protocol code treats both
+ * transport branches identically — including protocols where the peer
+ * closes after the final message (e.g. DNS-over-TCP).
  *
  * @since 0.3.0
  */
@@ -94,9 +97,11 @@ public final class ByteTransportStreamAdapter implements AutoCloseable {
             if (len == 0) {
                 return 0;
             }
-            if (!transport.isOpen()) {
-                return -1;
-            }
+            // No early isOpen() return: a writer whose close() lands
+            // AFTER its final onRead leaves the tail buffered in the
+            // ring — the receive must drain it before the -1 (the socket
+            // contract above), and a closed transport's receive fast-
+            // fails without burning the timeout.
             var buf = ByteBuffer.wrap(b, off, len);
             int n = transport.receiveWithTimeout(buf, timeoutMillis, TimeUnit.MILLISECONDS);
             if (n <= 0) {

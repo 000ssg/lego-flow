@@ -1206,3 +1206,118 @@ AGENTS.md note).
   coverage 84.22% → 84.26% (3560/4225) — above the 0.81 floor with the
   new lines covered by the pins.
 - README Tests badge: 549 → 551.
+
+---
+
+## 2026-12-20: L3 E2E discovery split at the wire — checkpoint trail + explicit refetch drive (CI 136766760707)
+
+### Background
+CI run 136766760707's single failure: part c `:lego-flow-upnp:test`,
+`MediaServerDeviceSsdpE2ETest.discoveryBrowseAndContentBytesRoundTrip` —
+the 90 s discovery latch starved with BOTH transport legs demonstrably
+alive (rig UDN: 4 NOTIFY alive, 36 M-SEARCH responses; LAN-wide: 4 NOTIFY,
+46 M-SEARCH arms) and **1** description-fetch attempt, no FailedDevice
+record, no registration. This is the THIRD CI failure of this lineage in
+a short window (135085157416: parked in the unbounded negative cache →
+the 30 s `FAILED_RETRY_AFTER` backoff; 136301938294: parked behind the
+unbounded in-flight claim → the 30 s `PENDING_STALE_AFTER` stale
+reclaim; this run: a parking state the pre-fix aggregate counts could not
+even localize). Two blind spots in the diagnostic, demonstrated in the
+log + code: (a) the "GET description" message-log entry carried the
+LOCATION only — `expectLatch`'s "1 description fetch attempt(s)" was a
+LAN-WIDE count presented as rig-specific (it could not say whether that
+one attempt was the rig's); (b) with 40 rig events in the window and one
+total fetch attempt, the state is consistent with the background fetch
+vthread parked under load (the documented 5–15 s dispatch regime, 3 min
+whole-machine stall worst case) — the claim's stale reclaim re-stamps on
+the next event, but the RECLAIMED fetch also runs on a fresh vthread that
+a stalled carrier never schedules, so no event cadence outwaits a parked
+chain. Classification (Flake-Fix Discipline): environmental coupling in
+the TEST'S reliance on the background vthread chain — and the trigger
+rule fires (same module, >2 flakes in a short window): stop patching
+parked-state classes one by one, redesign the test's isolation.
+
+### Changes
+- **`ControlPoint` — checkpoint trail (traceability)**: the message log
+  (disabled by default; the E2E enables it) now carries the UDN-scoped
+  pipeline checkpoints — `Fetch claim` / `Fetch stale-reclaim`
+  (`claimFetch`), `GET description: {udn} @ {location}` (was location-only
+  — the blind spot), `Description XML for {udn}` (pre-existing),
+  `Device registered: {udn}`, `Fetch failed: {udn} — {error}`. The starve
+  diagnostic localizes the parked stage: wire dead vs backoff guard vs
+  fetch started-not-completed vs classify/notify parked.
+- **`ControlPoint.refetchDevice(udn, location)` — the explicit drive
+  (control)**: synchronous on the calling thread (the 5 s HTTP_TIMEOUT
+  bounds it), refused while the UDN is registered, and re-stamps over a
+  HELD in-flight claim — fresh or stale: an explicit action (the UI
+  retry for the Unrecognized category; the L3 rescue) outranks a possibly
+  stalled background fetch AND the failed-fetch backoff (the per-UDN form
+  of `refresh()`'s backoff lift). The stamp protocol (`remove(udn,
+  stamp)`) keeps the superseded fetch's finally from removing the new
+  claim; a double registration dedupes on the device cache. A LATE
+  failure of the superseded fetch must not record a stale FailedDevice
+  for an already-registered UDN (the rescue interleaving — guard added
+  in `fetchAndRegisterDevice`'s catch).
+- **`MediaServerDeviceSsdpE2ETest` — the discovery wait is SPLIT AT THE
+  WIRE, and registration is asserted on the REGISTRY, not on a listener
+  event**: `awaitWireSeen` — a 90 s latch on the CP's message log for a
+  rig SSDP event (the L3's unique claim: real multicast delivers the UDN
+  to the CP); `driveRegistration` — drives `refetchDevice` (5 s cadence,
+  90 s budget) until the rig registers, idempotent against the background
+  fetch, which wins the race and makes the drive a no-op; its
+  `discoverMediaServers` membership read IS the registration assertion.
+  The original `awaitUdn` listener latch for registration was RACY and
+  removed (see Verification — the local load run demonstrated the
+  race): the device announces in `startRig`, BEFORE the test method's
+  first statement, so the background fetch can complete the whole
+  NOTIFY → fetch → register chain while the test worker is descheduled,
+  and a one-shot event fired in the past never re-fires for a listener
+  added afterwards; the registry read sees a registration regardless of
+  when it landed. The `awaitUdn` latch stays for the byebye phase only,
+  where the event is forward in time (listener in place before
+  `device.stop()` sends the byebye). The per-method backstops outlast
+  the ladder SUMS (D-39): class 200 s (wire 90 + drive 90), 300 s where
+  a 90 s delivery/byebye latch follows. `expectLatch`'s starve message
+  is the checkpoint trail.
+- **`ControlPointSsdpE2ETest` — diagnostic upgrade only**: its `expectLatch`
+  reads the same UDN-scoped checkpoint trail (it has the same blind spot;
+  all three demonstrated failures were in the class above — its rig core
+  answers no M-SEARCH). The `refetchDevice` seam is available to a
+  follow-up drive redesign if it flakes.
+- **`ControlPointFailedRetryTest` — the seam's unit pins** (in the
+  existing class): `explicitRefetchRescuesAParkedInFlightFetch` (a
+  FRESH in-flight claim — the event path is suppressed — is re-stamped by
+  the explicit drive, which registers synchronously; the superseded
+  fetch's finally keeps the new claim), `lateFailureOfASupersededFetchDoesNotRecordAfterRegistration`
+  (the guard above), `checkpointTrailLandsInMessageLog` (the UDN-scoped
+  claim → fetch → registered checkpoints land in order — the blind-spot
+  fix).
+
+### Verification
+- Mutation arms: the drive call neutralized in `refetchDevice` → BOTH
+  rescue pins RED (the checkpoint pin stays green — the drive is not
+  needed for the trail); guard removed → the late-failure pin RED.
+- `:lego-flow-upnp:test` + `:lego-flow-ftp:test` in `--parallel`
+  (same-host concurrent load, the part-c regime) FAILED the first run:
+  `deviceStopSendsByebyeAndControlPointForgetsIt` starved the 10 s
+  `added` listener latch while the test XML's system-err showed the rig
+  WAS registered — by `cp-fetch-0` (the background fetch vthread) — with
+  no listener-exception warning. Mechanism (the observer-arrival race):
+  under load the test worker descheduled in the gap between `startRig`
+  (which runs `device.start()` → initial NOTIFY) and the test method's
+  first statement, the fetch vthread completed the whole chain with an
+  EMPTY listener list, and the `onDeviceAdded` notification landed in
+  the past — a latch added afterwards can never fire. The first test of
+  the class (same shape, lighter load at its moment) registered after
+  the listener and passed; the fourth (sustained load) did not. Fix:
+  registration asserted on the registry (the drive's membership read /
+  `discoveredServer()`), the `added` latch removed from both tests, the
+  listener kept only for the forward byebye event (the sibling
+  `ControlPointSsdpE2ETest` is structurally safe on this axis — its
+  latch is added BEFORE `announce()`, so its first wire event is
+  forward). After the fix: the full upnp suite 554 tests, 0 failures
+  (49 classes, 0 skipped — the L3 suites ran real multicast locally),
+  and TWO consecutive `--parallel` upnp+ftp load runs green with no
+  failures in the XML.
+
+README Tests badge: 551 → 554.

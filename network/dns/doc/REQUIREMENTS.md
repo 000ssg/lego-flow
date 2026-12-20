@@ -430,3 +430,49 @@ never registered") is a separate module's failure inside the same machine
 crisis — tracked under iot/upnp, not part of this entry.
 
 README Tests badge: unchanged (521).
+
+---
+
+## 2026-12-20: Contested-port test — a freed ephemeral port is a re-allocation target; the same-port retry is removed (CI run 136735245049)
+
+### Background
+CI run 136735245049's single failure: part c `:lego-flow-dns:test`,
+`DnsServerRobustnessTest.startFailsOnContestedPortThenRetriesAfterRollback` —
+`java.net.BindException: Address already in use` in the RETRY `start()`
+(stack: `DnsServer.start(DnsServer.java:134)` via `java.net.ServerSocket.bind`
+— the **TCP half** of the bind pair, called from the test line after the
+blocker released the port). Classification (Flake-Fix Discipline):
+environmental coupling in the TEST, demonstrated in the log + code path:
+the test held `UDP:port` with a blocker channel, let the first `start()`
+fail all 5 attempts against it, closed the blocker, and required the same
+instance to start on the SAME numeric port. TCP and UDP are separate port
+namespaces — a concurrent port-0 bind (a sibling test in another part-c
+module JVM on the same runner, or any listener) could hold `TCP:port`
+WITHOUT conflicting with the UDP blocker, so the retry's UDP bind succeeded
+while its TCP bind hit the foreign holder. The D-31 5-attempt retry cannot
+win against a holder that keeps the port for its own test's duration — no
+backoff amount helps (a budget ladder would be symptom-patching).
+
+### Changes
+- **`DnsServerRobustnessTest.startFailsOnContestedPortThenRetriesAfterRollback`** —
+  the port-identity coupling is removed; the D-31 contracts it pins are kept:
+  (1) contested port → `start()` throws `IOException` (unchanged); (2) the
+  ROLLBACK is pinned deterministically — a SECOND `start()` while the blocker
+  still holds the port must re-enter the retry loop (`IOException`), never
+  `IllegalStateException("Server already running")` (a missing
+  `running.set(false)` in `failStart` would be caught by
+  `isNotInstanceOf(IllegalStateException.class)`); (3) the positive start
+  after the contention is gone rides a FRESH kernel-assigned port-0 instance
+  — no assumption that the freed numeric port stays available.
+- Sweep: this was the ONLY instance of the captured-port-release-rebind
+  pattern in the repo (14 candidate files audited — all others either keep
+  the holder alive for the test or connect clients to live servers).
+
+### Verification
+- Mutation arm: `running.set(false)` removed from `failStart` → the test is
+  RED at the rollback assertion; restored → green. The pin has teeth.
+- `:lego-flow-dns:test` full suite 3× green; `:lego-flow-dns:test`
+  `:lego-flow-ftp:test` in `--parallel` (same-host concurrent port
+  allocation — the CI part-c regime) green.
+
+README Tests badge: unchanged (521).

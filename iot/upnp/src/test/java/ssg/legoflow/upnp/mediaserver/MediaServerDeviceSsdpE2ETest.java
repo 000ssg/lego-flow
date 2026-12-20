@@ -42,28 +42,59 @@ import static org.assertj.core.api.Assertions.*;
  * gate as {@code ControlPointSsdpE2ETest}. The device UDN is unique per
  * run so a LAN's real UPnP stack cannot answer for it.
  *
- * <p>Window recovery is driven, not left to luck: the test re-advertises
- * the device every 5 s ({@code MediaServerDevice.reAdvertise()} — a
- * normal UPnP action, a real device re-announces periodically), so the
- * discovery latch is fed by the RELIABLE group-delivery NOTIFY leg. The
- * other in-window leg is the control point's M-SEARCH re-scan — and its
- * 200 OK answer lands DETERMINISTICALLY: {@code SsdpService.search()}
- * sends with an EPHEMERAL source port and receives the answers on the
- * transient socket bound to that port (previously the same-host unicast
- * to (hostIp, 1900) was delivered by the kernel to ONE of the co-located
- * :1900 sockets, and on a machine whose SO_REUSEPORT hash picked the
- * wrong socket the search leg was dead for the whole run — CI
- * 134593700627 / 134701147783). When EVERY group NOTIFY is dropped (a
- * whole-machine multicast blackout — run 134701147783 starved the 90 s
- * latch with the 5 s re-announce firing throughout) the 90 s latch /
- * 120 s class backstop (D-38/D-39) bounds the broken environment, and
- * the starved failure carries the RIG-SPECIFIC CP message-log state as
- * its diagnostic (NOTIFY alive / M-SEARCH response / description-fetch
- * counts for the rig UDN + the rig's FailedDevice record — CI
- * 135085157416: the whole-log counts were all real-LAN devices' and
- * proved nothing about the rig; see {@link #expectLatch}).
+ * <p><b>The discovery wait is split at the wire</b> (CI 136766760707):
+ * the L3's unique claim is that REAL MULTICAST delivers the rig's UDN to
+ * the control point — a 90 s wire latch on the CP's message log
+ * ({@link #awaitWireSeen}). The fetch → classify → register half runs on
+ * background fetch vthreads, and a parked vthread (the documented 5–15 s
+ * dispatch regime, a 3 min whole-machine stall worst case) parks the
+ * WHOLE chain: run 136766760707 starved the single 90 s latch with both
+ * transport legs alive (4 NOTIFY + 36 M-SEARCH answers for the rig) and
+ * one fetch attempt that never completed — no event cadence outwaits a
+ * parked chain, and the pre-fix aggregate counts could not even say
+ * whether that one attempt was the rig's (the "GET description" entry
+ * carried no UDN). So the registration is now DRIVEN and asserted on
+ * the REGISTRY, not on a listener event:
+ * {@link #driveRegistration} calls the CP's explicit
+ * {@code refetchDevice} (synchronous on the test thread, the 5 s HTTP
+ * timeout bounds it) until the rig registers — idempotent against the
+ * background fetch, which wins the race and makes the drive a no-op —
+ * and its {@code discoverMediaServers} membership read IS the
+ * registration assertion. A one-shot event latch cannot be: the device
+ * announces in {@code startRig}, BEFORE the first statement of the test
+ * method, so the background fetch can complete the whole
+ * NOTIFY → fetch → register chain while the test worker is descheduled
+ * — a local {@code --parallel} run demonstrated exactly this (the fetch
+ * registered in the gap and a listener added afterwards never fired,
+ * the event is in the past) — and the registry read sees a registration
+ * regardless of when it landed. The {@code awaitUdn} listener latch
+ * stays for the byebye phase only, where the event is forward in time
+ * (the listener is in place before {@code device.stop()} sends the
+ * byebye). A starved wire latch says the environment multicast is dead
+ * (the driven recovery below never runs); a starved drive says the
+ * device host is unreachable or the fetch/classify/notify stage parked
+ * — the diagnostic is the rig-scoped CHECKPOINT TRAIL (wire events,
+ * claims, stale reclaims, fetch attempts, descriptions received,
+ * registrations, the FailedDevice record).
+ *
+ * <p>Window recovery of the WIRE leg is driven, not left to luck: the
+ * test re-advertises the device every 5 s ({@code
+ * MediaServerDevice.reAdvertise()} — a normal UPnP action, a real device
+ * re-announces periodically), so the wire latch is fed by the RELIABLE
+ * group-delivery NOTIFY leg. The other in-window leg is the control
+ * point's M-SEARCH re-scan — and its 200 OK answer lands
+ * DETERMINISTICALLY: {@code SsdpService.search()} sends with an
+ * EPHEMERAL source port and receives the answers on the transient socket
+ * bound to that port (previously the same-host unicast to (hostIp, 1900)
+ * was delivered by the kernel to ONE of the co-located :1900 sockets,
+ * and on a machine whose SO_REUSEPORT hash picked the wrong socket the
+ * search leg was dead for the whole run — CI 134593700627 /
+ * 134701147783). The timeouts ride the D-38/D-39 scale per LADDER: each
+ * 90 s stage outlasts a single documented stall regime, and each method's
+ * backstop outlasts the SUM of its stages (wire 90 + drive 90, plus 90
+ * where a delivery latch follows — the per-method {@code @Timeout}).
  */
-@Timeout(120)
+@Timeout(200)
 class MediaServerDeviceSsdpE2ETest {
 
     private final String id = UUID.randomUUID().toString().substring(0, 8);
@@ -156,6 +187,17 @@ class MediaServerDeviceSsdpE2ETest {
         }
     }
 
+    /**
+     * A listener latch for a FORWARD event — one that fires after this
+     * returns. Must NOT be used to assert a registration: the device
+     * announces in {@code startRig}, before the test method's first
+     * statement, so the background fetch can register the device before
+     * this listener exists, and a one-shot event that fired in the past
+     * never re-fires (assert registration on the registry via
+     * {@link #driveRegistration} instead). Here it latches the byebye
+     * removal, which is forward in time: the listener is in place
+     * before {@code device.stop()} sends the byebye.
+     */
     private CountDownLatch awaitUdn(String udn) {
         var latch = new CountDownLatch(1);
         controlPoint.addDeviceListener(new DeviceListener() {
@@ -177,62 +219,137 @@ class MediaServerDeviceSsdpE2ETest {
     }
 
     /**
-     * Awaits the discovery/byebye latch on the 90 s scale and, on
-     * starvation, fails with the RIG-SPECIFIC CP message-log state as the
-     * diagnostic (CI 135085157416: the earlier whole-log counts — 4 NOTIFY
-     * alive(s), 46 M-SEARCH arm(s) — were all real-LAN devices' and proved
-     * nothing about the rig). Per rig UDN: ZERO "NOTIFY alive" AND ZERO
-     * "M-SEARCH response" entries mean neither transport leg delivered the
-     * rig to the CP (environment multicast dead or the rig's egress
-     * starved — run 134701147783); otherwise a recorded
-     * {@code FailedDevice} for the rig UDN means the description fetch
-     * itself failed (a transient stall outlasting the 5 s fetch timeout —
-     * the negative cache then suppresses retries until its 30 s backoff
-     * elapses); with no failed record, zero "GET description" attempts
-     * mean a guard blocked the pipeline, and attempts without registration
-     * mean the classify/notify stage. The LAN-wide counts stay as context.
-     *
-     * @param announcedUdn the UDN part of the announced USN (in the
-     *                     rig's USNs and the negative-cache key)
+     * The WIRE half of the discovery wait: awaits the CP receiving a rig
+     * SSDP event over real multicast (a "NOTIFY alive" or "M-SEARCH
+     * response" entry for the rig UDN in the CP's message log) on the 90 s
+     * scale. This is the L3's unique claim — everything downstream of the
+     * wire is driven deterministically ({@link #driveRegistration}). On
+     * starvation the diagnostic is the rig's wire-leg state (the driven
+     * 5 s re-announce / 10 s re-scan fired throughout the window, so zero
+     * rig events means the environment multicast is dead or the rig's
+     * egress starved — run 134701147783); the LAN-wide counts stay as
+     * context (CI 135085157416: whole-log counts alone proved nothing
+     * about the rig).
      */
-    private void expectLatch(CountDownLatch latch, String what, String announcedUdn)
-            throws InterruptedException {
+    private void awaitWireSeen(String udn) throws InterruptedException {
+        var latch = new CountDownLatch(1);
+        controlPoint.getMessageLog().addListener(entry -> {
+            var s = entry.summary();
+            if ((s.startsWith("NOTIFY alive: ") || s.startsWith("M-SEARCH response: "))
+                    && s.contains(udn)) {
+                latch.countDown();
+            }
+        });
         if (latch.await(90, TimeUnit.SECONDS)) {
             return;
         }
         var entries = controlPoint.getMessageLog().getEntries();
         long rigNotifies = entries.stream()
-                .filter(e -> e.summary().startsWith("NOTIFY alive") && e.summary().contains(announcedUdn))
+                .filter(e -> e.summary().startsWith("NOTIFY alive: ") && e.summary().contains(udn))
                 .count();
         long rigSearchResponses = entries.stream()
-                .filter(e -> e.summary().startsWith("M-SEARCH response") && e.summary().contains(announcedUdn))
-                .count();
-        long fetchAttempts = entries.stream()
-                .filter(e -> e.summary().startsWith("GET description"))
+                .filter(e -> e.summary().startsWith("M-SEARCH response: ") && e.summary().contains(udn))
                 .count();
         long allNotifies = entries.stream()
-                .filter(e -> e.summary().startsWith("NOTIFY alive")).count();
+                .filter(e -> e.summary().startsWith("NOTIFY alive: ")).count();
         long allSearches = entries.stream()
                 .filter(e -> e.summary().contains("M-SEARCH")).count();
+        throw new AssertionError("the 90 s wire latch starved; rig UDN " + udn + ": "
+                + rigNotifies + " NOTIFY alive(s), " + rigSearchResponses
+                + " M-SEARCH response(s) — neither transport leg delivered the RIG to the CP "
+                + "(environment multicast dead or the rig's egress starved — the 5 s re-announce "
+                + "/ 10 s re-scan fired throughout the window)"
+                + " (LAN-wide: " + allNotifies + " NOTIFY alive(s), " + allSearches + " M-SEARCH arm(s))");
+    }
+
+    /**
+     * The fetch → classify → register half, driven DETERMINISTICALLY:
+     * calls the CP's explicit {@code refetchDevice} (synchronous on this
+     * thread — a background fetch vthread parked under load must not be
+     * the registration's fate, CI 136766760707) until the rig registers.
+     * Idempotent: if the CP's own background fetch registered the device
+     * first (the race), {@code refetchDevice} is a no-op (already cached)
+     * and the loop exits on the next check. The returned registry
+     * membership is the registration assertion itself — a listener
+     * latch cannot be: a registration that lands before the listener is
+     * added never notifies it (the {@code startRig} gap, class
+     * javadoc). Each drive is bounded by
+     * the 5 s HTTP_TIMEOUT; the loop rides the 90 s scale (it must outlast
+     * a single documented stall regime of the test thread + device host).
+     * On starvation the diagnostic is the rig-scoped CHECKPOINT TRAIL —
+     * wire events, claims, stale reclaims, fetch attempts, descriptions
+     * received, registrations, the FailedDevice record — which localizes
+     * the parked stage (the pre-fix aggregate counts could not: the
+     * "GET description" entry carried no UDN, so its count was
+     * LAN-wide).
+     */
+    private MediaServerProxy driveRegistration(String udn) throws InterruptedException {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        for (;;) {
+            var found = controlPoint.discoverMediaServers().stream()
+                    .filter(s -> s.getUdn().equals(udn))
+                    .findFirst();
+            if (found.isPresent()) {
+                return found.get();
+            }
+            if (System.nanoTime() > deadline) {
+                throw driveStarve(udn);
+            }
+            controlPoint.refetchDevice(udn, device.getDescriptionUrl());
+            Thread.sleep(5_000); // re-drive cadence — the re-announce cadence
+        }
+    }
+
+    /**
+     * The drive-starve diagnostic: the rig-scoped checkpoint trail, in
+     * pipeline order, with the parked stage named.
+     */
+    private AssertionError driveStarve(String udn) {
+        var entries = controlPoint.getMessageLog().getEntries();
+        long wireEvents = entries.stream()
+                .filter(e -> (e.summary().startsWith("NOTIFY alive: ") || e.summary().startsWith("M-SEARCH response: "))
+                        && e.summary().contains(udn))
+                .count();
+        long claims = entries.stream()
+                .filter(e -> (e.summary().startsWith("Fetch claim: ") || e.summary().startsWith("Fetch stale-reclaim: ")
+                        || e.summary().startsWith("Fetch claim (explicit, re-stamped): "))
+                        && e.summary().endsWith(udn))
+                .count();
+        long fetchAttempts = entries.stream()
+                .filter(e -> e.summary().startsWith("GET description: " + udn))
+                .count();
+        long descriptions = entries.stream()
+                .filter(e -> e.summary().startsWith("Description XML for " + udn))
+                .count();
+        long registered = entries.stream()
+                .filter(e -> e.summary().startsWith("Device registered: " + udn))
+                .count();
         var failed = controlPoint.getFailedDevices().stream()
-                .filter(f -> f.udn().equals(announcedUdn))
+                .filter(f -> f.udn().equals(udn))
                 .findFirst().orElse(null);
 
-        String leg;
-        if (rigNotifies == 0 && rigSearchResponses == 0) {
-            leg = "neither transport leg delivered the RIG to the CP (environment multicast dead or the rig's egress starved — the 5 s re-announce / 10 s re-scan fired throughout the window)";
-        } else if (failed != null) {
-            leg = "the rig's description fetch FAILED — \"" + failed.errorMessage() + "\" @ "
-                    + failed.location() + " (a transient failure parked the UDN in the negative cache — retry backoff 30 s; CI 135085157416)";
+        String stage;
+        if (wireEvents == 0) {
+            stage = "no rig wire event reached the CP (the wire latch should have caught this first)";
         } else if (fetchAttempts == 0) {
-            leg = "the legs delivered the rig but no description fetch was ever attempted (a guard blocked the pipeline)";
+            stage = failed != null
+                    ? "the rig's fetch never started — inside the failed-fetch backoff: \"" + failed.errorMessage()
+                            + "\" @ " + failed.location() + " (CI 135085157416; the explicit drive lifts it, so this says the DRIVE itself never ran)"
+                    : "the wire delivered the rig but no fetch attempt — " + claims + " claim(s) logged (a guard blocked the pipeline)";
+        } else if (descriptions == 0) {
+            stage = "the fetch STARTED (" + fetchAttempts + " attempt(s)) but never completed — parked in the HTTP send or a parked fetch vthread";
+        } else if (registered == 0) {
+            stage = "the description was RECEIVED but the device never registered — the classify/notify stage parked";
         } else {
-            leg = "the description fetch ran but the device never registered (fetch/classify/notify stage)";
+            stage = "the trail shows registration yet the registry check missed it — cache/listener inconsistency";
         }
-        throw new AssertionError(what + " — the 90 s latch starved; rig UDN " + announcedUdn + ": "
-                + rigNotifies + " NOTIFY alive(s), " + rigSearchResponses + " M-SEARCH response(s), "
-                + fetchAttempts + " description fetch attempt(s) — " + leg
-                + " (LAN-wide: " + allNotifies + " NOTIFY alive(s), " + allSearches + " M-SEARCH arm(s))");
+        var failedText = failed != null
+                ? " | FailedDevice: \"" + failed.errorMessage() + "\" @ " + failed.location()
+                : " | no FailedDevice record";
+        return new AssertionError("the 90 s drive budget starved; rig UDN " + udn
+                + " — checkpoint trail: " + wireEvents + " wire event(s), " + claims + " claim(s), "
+                + fetchAttempts + " fetch attempt(s), " + descriptions + " description(s) received, "
+                + registered + " registration(s) — parked at: " + stage + failedText);
     }
 
     /**
@@ -273,10 +390,13 @@ class MediaServerDeviceSsdpE2ETest {
 
     @Test
     void discoveryBrowseAndContentBytesRoundTrip() throws Exception {
-        var latch = awaitUdn(device.getUdn());
-        expectLatch(latch, "SSDP NOTIFY → ControlPoint description fetch → proxy must land", device.getUdn());
+        awaitWireSeen(device.getUdn());
+        // Registration asserted on the REGISTRY — the drive's membership
+        // read — not on a listener event: the background fetch can
+        // register in the startRig gap, before any listener exists
+        // (class javadoc), and a past event never re-fires.
+        var proxy = driveRegistration(device.getUdn());
 
-        var proxy = discoveredServer();
         assertThat(proxy.getFriendlyName()).isEqualTo("E2E-Server-" + id);
         assertThat(proxy.getDeviceType()).isEqualTo(MediaServerDevice.DEVICE_TYPE);
 
@@ -301,8 +421,8 @@ class MediaServerDeviceSsdpE2ETest {
 
     @Test
     void scpddocumentServedOverTheDeviceHost() throws Exception {
-        var latch = awaitUdn(device.getUdn());
-        expectLatch(latch, "the device must be discovered (SCPD round trip)", device.getUdn());
+        awaitWireSeen(device.getUdn());
+        driveRegistration(device.getUdn());
 
         var scpdUrl = URI.create(device.getBaseUrl() + "/contentDirectory/scpd.xml");
         var response = client.send(HttpRequest.newBuilder(scpdUrl).GET().build(),
@@ -315,10 +435,13 @@ class MediaServerDeviceSsdpE2ETest {
         assertThat(response.body()).contains("urn:schemas-upnp-org:service-1-0");
     }
 
+    // 300 s backstop: the wire (90) + drive (90) ladder, then the GENA
+    // delivery latch (90) — the D-39 sum rule
     @Test
+    @Timeout(300)
     void genaSubscribePublishNotifyRoundTrip() throws Exception {
-        var latch = awaitUdn(device.getUdn());
-        expectLatch(latch, "the device must be discovered (GENA round trip)", device.getUdn());
+        awaitWireSeen(device.getUdn());
+        driveRegistration(device.getUdn());
 
         // The event URL comes from the description the ControlPoint fetched
         var eventUrl = extractEventSubUrl();
@@ -353,12 +476,20 @@ class MediaServerDeviceSsdpE2ETest {
         }
     }
 
+    // 300 s backstop: the wire (90) + drive (90) ladder, then the byebye
+    // latch (90) — the D-39 sum rule
     @Test
+    @Timeout(300)
     void deviceStopSendsByebyeAndControlPointForgetsIt() throws Exception {
-        var added = awaitUdn(device.getUdn());
-        expectLatch(added, "the device must be discovered (byebye)", device.getUdn());
+        awaitWireSeen(device.getUdn());
+        driveRegistration(device.getUdn());
+        // Registration asserted on the REGISTRY (class javadoc — a
+        // listener latch races the startRig-gap registration)
         assertThat(discoveredServer().getUdn()).isEqualTo(device.getUdn());
 
+        // The byebye removal is a FORWARD event — the listener is in
+        // place before device.stop() sends the byebye — so a latch is
+        // sound here
         var removed = awaitUdn(device.getUdn());
         device.stop();
         expectByebyeLatch(removed, "SSDP BYE-BYE → ControlPoint must forget the device", device.getUdn());

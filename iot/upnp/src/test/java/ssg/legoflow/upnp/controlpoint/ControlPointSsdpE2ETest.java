@@ -241,8 +241,12 @@ class ControlPointSsdpE2ETest {
      * rig UDN means the description fetch itself failed (a transient
      * stall outlasting the 5 s fetch timeout — the negative cache then
      * suppresses retries until its 30 s backoff elapses); with no failed
-     * record, zero "GET description" attempts mean a guard blocked the
-     * pipeline. The LAN-wide counts stay as context.
+     * record. The diagnostic is the rig-scoped CHECKPOINT TRAIL
+     * (CI 136766760707: the pre-fix "GET description" entry carried no
+     * UDN, so its count was LAN-wide and could not be attributed to the
+     * rig — the starve could not say which stage parked). The
+     * explicit {@code refetchDevice} drive seam is available to a
+     * follow-up deterministic-drive redesign of this suite if it flakes.
      *
      * @param announcedUdn the UDN part of the announced USN (in the
      *                     rig's USNs and the negative-cache key — for
@@ -258,8 +262,21 @@ class ControlPointSsdpE2ETest {
         long rigNotifies = entries.stream()
                 .filter(e -> e.summary().startsWith("NOTIFY alive") && e.summary().contains(announcedUdn))
                 .count();
+        long claims = entries.stream()
+                .filter(e -> (e.summary().startsWith("Fetch claim: ") || e.summary().startsWith("Fetch stale-reclaim: ")
+                        || e.summary().startsWith("Fetch claim (explicit, re-stamped): "))
+                        && e.summary().endsWith(announcedUdn))
+                .count();
+        // UDN-scoped (the pre-fix location-only summary made this count
+        // LAN-wide — CI 136766760707)
         long fetchAttempts = entries.stream()
-                .filter(e -> e.summary().startsWith("GET description"))
+                .filter(e -> e.summary().startsWith("GET description: " + announcedUdn))
+                .count();
+        long descriptions = entries.stream()
+                .filter(e -> e.summary().startsWith("Description XML for " + announcedUdn))
+                .count();
+        long registered = entries.stream()
+                .filter(e -> e.summary().startsWith("Device registered: " + announcedUdn))
                 .count();
         long allNotifies = entries.stream()
                 .filter(e -> e.summary().startsWith("NOTIFY alive")).count();
@@ -272,16 +289,26 @@ class ControlPointSsdpE2ETest {
         String leg;
         if (rigNotifies == 0) {
             leg = "the group-delivery NOTIFY leg never delivered the RIG to the CP (environment multicast dead or the rig's egress starved — the 5 s re-announce fired throughout the window; the rig core has no M-SEARCH response leg)";
-        } else if (failed != null) {
-            leg = "the rig's description fetch FAILED — \"" + failed.errorMessage() + "\" @ "
-                    + failed.location() + " (a transient failure parked the UDN in the negative cache — retry backoff 30 s; CI 135085157416)";
         } else if (fetchAttempts == 0) {
-            leg = "the leg delivered the rig but no description fetch was ever attempted (a guard blocked the pipeline)";
+            leg = failed != null
+                    ? "the rig's fetch never started — inside the failed-fetch backoff: \"" + failed.errorMessage()
+                            + "\" @ " + failed.location() + " (CI 135085157416)"
+                    : "the leg delivered the rig but no description fetch was ever attempted — "
+                            + claims + " claim(s) logged (a guard blocked the pipeline)";
+        } else if (descriptions == 0) {
+            leg = "the fetch STARTED (" + fetchAttempts + " attempt(s)) but never completed — parked in the HTTP send or a parked fetch vthread";
+        } else if (registered == 0) {
+            leg = "the description was RECEIVED but the device never registered — the classify/notify stage parked";
         } else {
-            leg = "the description fetch ran but the device never registered (fetch/classify/notify stage)";
+            leg = "the trail shows registration yet the latch never fired — cache/listener inconsistency";
         }
-        throw new AssertionError(what + " — the 90 s latch starved; rig UDN " + announcedUdn + ": "
-                + rigNotifies + " NOTIFY alive(s), " + fetchAttempts + " description fetch attempt(s) — " + leg
+        var failedText = failed != null
+                ? " | FailedDevice: \"" + failed.errorMessage() + "\" @ " + failed.location()
+                : " | no FailedDevice record";
+        throw new AssertionError(what + " — the 90 s latch starved; rig UDN " + announcedUdn
+                + " — checkpoint trail: " + rigNotifies + " NOTIFY alive(s), " + claims + " claim(s), "
+                + fetchAttempts + " fetch attempt(s), " + descriptions + " description(s) received, "
+                + registered + " registration(s) — parked at: " + leg + failedText
                 + " (LAN-wide: " + allNotifies + " NOTIFY alive(s), " + allSearches + " M-SEARCH arm(s))");
     }
 

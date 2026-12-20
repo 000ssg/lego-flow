@@ -29,22 +29,37 @@ class DnsServerRobustnessTest {
 
     @Test
     void startFailsOnContestedPortThenRetriesAfterRollback() throws Exception {
-        // hold the port for the whole first start() attempt sequence
+        // hold the port for the whole contested phase
         DatagramChannel blocker = DatagramChannel.open(StandardProtocolFamily.INET);
         blocker.bind(new InetSocketAddress("127.0.0.1", 0));
         int port = ((InetSocketAddress) blocker.getLocalAddress()).getPort();
         var address = new InetSocketAddress("127.0.0.1", port);
 
         DnsServer server = new DnsServer(address);
-        // all 3 bind retries fail against the held port; start() throws and
-        // rolls the state back so it can be retried
+        // all 5 bind attempts fail against the held port; start() throws and
+        // rolls the state back
         assertThatThrownBy(server::start).isInstanceOf(IOException.class);
 
-        // release the port: the same server instance can start on retry
+        // rollback pin: the same instance re-enters the retry loop instead of
+        // throwing IllegalStateException("Server already running") —
+        // failStart must have cleared the running flag. The blocker still
+        // holds the port, so this start deterministically fails again.
+        assertThatThrownBy(server::start)
+                .isInstanceOf(IOException.class)
+                .isNotInstanceOf(IllegalStateException.class);
+
+        // A freed ephemeral port is a re-allocation target for any
+        // concurrent port-0 bind — TCP and UDP are separate namespaces, so
+        // a sibling test's TCP listener can hold the numeric port even
+        // while this test's UDP blocker held it (CI 136735245049: the
+        // retry's TCP half failed with Address already in use after the
+        // blocker released). The positive start is therefore pinned on a
+        // fresh kernel-assigned port — no port-identity coupling.
         blocker.close();
-        server.start();
-        assertThat(server.boundAddress().getPort()).isEqualTo(port);
-        server.close();
+        try (var retry = new DnsServer(new InetSocketAddress("127.0.0.1", 0))) {
+            retry.start();
+            assertThat(retry.boundAddress().getPort()).isPositive();
+        }
     }
 
     @Test
