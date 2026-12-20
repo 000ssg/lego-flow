@@ -7490,3 +7490,12 @@ The run's single failure (otherwise-green pipeline, master): part c's `:lego-flo
 
 - service/doc/REQUIREMENTS.md — "closed ring drains before -1" entry (the full mechanism, the evidence, the four changes).
 - doc/AGENTS_test_patterns.md §19 — the receive-1-ambiguity guideline.
+
+## 2026-12-20: CI 136735245049 — dns contested-port test dropped its same-port retry (freed ephemeral port is a re-allocation target)
+
+### Summary
+The run's single failure: part c `:lego-flow-dns:test`, `DnsServerRobustnessTest.startFailsOnContestedPortThenRetriesAfterRollback` — a `BindException` in the retry `start()`'s TCP bind after the test's blocker released the port. The test assumed a freed ephemeral port stays available to the re-binder; a concurrent port-0 bind on the shared runner (TCP and UDP are separate namespaces, so the foreign holder never conflicted with the UDP blocker) took `TCP:port` and the D-31 retry cannot outwait a holder that keeps the port. Classification: environmental coupling in the test (Flake-Fix Discipline) — fixed structurally, not with a budget. The run is otherwise fully green, including `:lego-flow-service:test` with the 136648972422 closed-ring drain fix (the service fix passed its first CI pass; this failure is unrelated to it).
+
+### REFERENCES
+
+- network/dns/doc/REQUIREMENTS.md — the lead entry (mechanism, the redesign, the sweep, the mutation check).
