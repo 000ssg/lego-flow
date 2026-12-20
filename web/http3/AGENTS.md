@@ -81,7 +81,6 @@ Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionM
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **353 tests passing** (quic=172, qpack=86, http3=32, server=15, client=16, feature=16, config=10, transport=6)
 - QUIC tests: packet encode/decode, stream state machine, loss detection, congestion control, flow control, TLS engine
 - QPACK tests: static table lookups, dynamic table operations, encoder/decoder instructions, Huffman, header block encode/decode
 - HTTP/3 tests: frame codec round-trips, settings, connection

@@ -18,6 +18,6 @@ Implements HTTP Basic Authentication (RFC 7617) and HTTP Digest Authentication (
 - `NonceManager` — SecureRandom nonce generation, expiry, replay detection via nonce count tracking
 - `DigestChallenge` — WWW-Authenticate: Digest header builder
 
-## Tests: 87
+## Tests
 
 Run: `mvn test -pl http-auth/basic-digest -am`

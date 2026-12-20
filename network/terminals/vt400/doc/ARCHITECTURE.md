@@ -14,7 +14,7 @@ extended SGR color codes and multi-window support for DEC VT400/VT420 terminals.
 ```mermaid
 graph TD
     V200["VT200Terminal<br/>SGR 52/55, PF keys"]
-    V400["VT400Terminal<br/>Extended SGR 82-89/92-99,<br/>2-window support, CSI n t"]
+    V400["VT400Terminal<br/>Extended SGR 82-89/92-99,<br/>4-window support, CSI n t"]
     V200 --> V400
 ```
 
@@ -26,8 +26,8 @@ VT100Terminal → VT200Terminal → VT400Terminal
 
 ## Window Model
 
-The VT400 supports 2 windows. Window selection via `CSI n t` switches the active
-window (1 or 2). Reset defaults to window 1.
+The VT400 supports 4 windows. Window selection via `CSI n t` switches the active
+window (clamped to 1..4); the default active window is 1.
 
 ## Extended SGR
 

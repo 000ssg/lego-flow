@@ -11,12 +11,16 @@ import ssg.legoflow.service.manager.SelectableChannelManager;
 import ssg.legoflow.service.user.ServiceUser;
 import ssg.legoflow.upnp.ssdp.SsdpConstants;
 import ssg.legoflow.upnp.ssdp.SsdpEvent;
+import ssg.legoflow.upnp.ssdp.SsdpMulticastEnv;
 import ssg.legoflow.upnp.ssdp.SsdpService;
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,17 +40,34 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * picks up the router's own TP-LINK alive broadcasts — the parser is
  * exercised against real wire traffic for free.)
  *
- * <p>Why the M-SEARCH test asserts REQUEST delivery (not the full
- * response round trip): the response is a UNSOLICITED UNICAST to
- * (hostIp, 1900) — and on macOS (probed directly with a two-socket
- * REUSEPORT/REUSEADDR harness) the kernel delivers a local unicast to
- * port 1900 to ONE of the co-located :1900 sockets, not to both. A
- * same-host response round trip is therefore a kernel-delivery property,
- * not a branch property, and cannot be asserted deterministically at L3.
- * Group delivery (M-SEARCH egress, NOTIFY, byebye) reaches EVERY joined
- * :1900 socket and IS asserted here. The 200 OK response logic (matching,
- * construction, unicast target) is covered at L1 by
- * {@code SsdpServiceTest.ManagedCore} (recording sink).
+ * <p>The M-SEARCH test asserts BOTH legs — request delivery (group
+ * delivery reaches every joined :1900 socket, deterministic) and the
+ * full same-host 200 OK response round trip. The round trip is
+ * deterministic because {@code SsdpService.search()} sends the request
+ * with an EPHEMERAL source port and receives the answers on that same
+ * transient collector channel: the unsolicited unicast lands on
+ * (hostIp, &lt;ephemeral&gt;) — the single socket bound to that port —
+ * instead of (hostIp, 1900), where the kernel (SO_REUSEPORT
+ * receive-side hashing on Linux; probed on macOS with a two-socket
+ * REUSEPORT/REUSEADDR harness) delivers a local unicast to ONE of the
+ * co-located :1900 sockets, and on a machine where the hash picks the
+ * wrong socket the same-host search leg is dead for the whole run (CI
+ * 134593700627 / 134701147783 — discovery starved the full latch budget
+ * while the periodic re-scan fired). The 200 OK construction/matching
+ * logic stays covered at L1 by {@code SsdpServiceTest.ManagedCore}
+ * (recording sink).
+ *
+ * <p>Window recovery is driven, not left to luck: the discovery latches
+ * run alongside a 5 s periodic re-announce ({@link #periodicAnnounce()}),
+ * so they are fed by the RELIABLE group-delivery NOTIFY leg — the
+ * three start-time datagrams plus a dropped early refresh would
+ * otherwise leave the window without any group-delivered recovery until
+ * the 900 s half-max-age refresh (this rig's receiver issues no
+ * periodic M-SEARCH whose 200 OK could recover it). CI run
+ * 134593700627 starved the 90 s latch this way in the sibling suite,
+ * and the 30 s scale starved under the local 18-fork `mvn -T 1C`
+ * regime. The 90 s latches / 120 s class backstop (D-38/D-39) then
+ * bound a genuinely broken multicast environment.
  *
  * <p>Lifecycle mirrors the other service-branch E2E suites: one
  * manager-driven rig per test, endpoints torn down BEFORE the rig. Skipped
@@ -55,7 +76,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * UPnP/Control-Center stack (the graceful pattern of
  * {@code SsdpServiceGroupTest}).
  */
-@Timeout(90)
+@Timeout(120)
 class SsdpServiceBranchE2ETest {
 
     private static final String SERVER_ID = "LegoFlow/0.2";
@@ -71,12 +92,16 @@ class SsdpServiceBranchE2ETest {
     private SelectableChannelManager manager;
     private SsdpServiceService device;
     private SsdpServiceService receiver;
+    private ScheduledExecutorService announcer;
 
     @BeforeEach
     void startRig() throws SocketException {
         var iface = multicastIface();
         Assumptions.assumeTrue(iface != null,
                 "no multicast-capable IPv4 interface (e.g. Windows) — SSDP E2E skipped");
+        Assumptions.assumeTrue(SsdpMulticastEnv.reusePortSupported(),
+                "SO_REUSEPORT unsupported (e.g. Windows JDK) — SSDP E2E skipped");
+        SsdpMulticastEnv.assumeMulticastEgress(iface);
         this.iface = iface;
 
         ctx = new DefaultServiceContext(ServiceUser.anonymous());
@@ -100,10 +125,41 @@ class SsdpServiceBranchE2ETest {
             // group join may be refused in a restricted network namespace.
             Assumptions.assumeTrue(false, "SSDP E2E unavailable — " + e);
         }
+
+        // Window recovery executor (see the class javadoc); the periodic
+        // tasks are per-test — discovery latches start them explicitly.
+        announcer = Executors.newSingleThreadScheduledExecutor(r -> {
+            var t = new Thread(r, "e2e-ssdp-announcer");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    /**
+     * The window's group-delivery recovery: re-announces this test's
+     * identity every 5 s while the device endpoint is connected. Cancel
+     * the returned handle before any byebye/removal assertion so a late
+     * re-announce cannot re-cache the device under the assertion.
+     */
+    private ScheduledFuture<?> periodicAnnounce() {
+        return announcer.scheduleAtFixedRate(() -> {
+            if (!device.isConnected()) {
+                return;
+            }
+            try {
+                device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
+            } catch (Exception ignored) {
+                // rig teardown — the latch outcome is already decided
+            }
+        }, 5, 5, TimeUnit.SECONDS);
     }
 
     @AfterEach
     void stopRig() {
+        if (announcer != null) {
+            announcer.shutdownNow();
+            announcer = null;
+        }
         // Endpoints before the rig: their disconnects unregister channels
         // on the still-running manager.
         if (device != null) {
@@ -158,12 +214,14 @@ class SsdpServiceBranchE2ETest {
 
         // UDA refresh semantics: three immediate advertises are three
         // distinct datagrams (no TCP-style coalescing) — per-datagram loss
-        // is normal, the latch waits for the first that arrives.
+        // is normal, the latch waits for the first that arrives. The 5 s
+        // periodic keeps the window fed if the immediate ones drop.
         for (int i = 0; i < 3; i++) {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
+        periodicAnnounce();
 
-        assertThat(discovered.await(30, TimeUnit.SECONDS))
+        assertThat(discovered.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:alive must reach the receiver through the manager")
                 .isTrue();
         assertThat(locationSeen.get()).isEqualTo(LOCATION);
@@ -171,12 +229,10 @@ class SsdpServiceBranchE2ETest {
     }
 
     @Test
-    void testMsearchRequestReachesServiceBranchDevice() throws Exception {
-        // The M-SEARCH multicast egress leg: the request sent through the
-        // receiver's manager-driven channel must arrive at the device
-        // through the device's manager-driven channel (group delivery —
-        // deterministic; see the class javadoc for why the response leg
-        // is asserted at L1 instead).
+    void testMsearchRoundTripSameHost() throws Exception {
+        // The M-SEARCH request leg: group delivery reaches the device's
+        // manager-driven channel (deterministic). The device's registered
+        // identity makes it answer with a 200 OK.
         var received = new CountDownLatch(1);
         var stSeen = new AtomicReference<String>();
         device.core().addListener(e -> {
@@ -187,15 +243,22 @@ class SsdpServiceBranchE2ETest {
             }
         });
 
-        var future = receiver.core().search(nt, 2);
-        assertThat(future.get(15, TimeUnit.SECONDS))
-                .as("search() must complete within the MX wait, bounded")
-                .isNotNull();
+        // The response leg: the 200 OK unicast lands on the receiver's
+        // ephemeral response collector — deterministically, on this
+        // co-located :1900 topology (see the class javadoc).
+        var responses = receiver.core().search(nt, 2).get(15, TimeUnit.SECONDS);
 
-        assertThat(received.await(30, TimeUnit.SECONDS))
+        assertThat(received.await(90, TimeUnit.SECONDS))
                 .describedAs("the M-SEARCH must reach the device through the manager datapath")
                 .isTrue();
         assertThat(stSeen.get()).isEqualTo(nt);
+        assertThat(responses)
+                .describedAs("the 200 OK answer must round-trip same-host")
+                .hasSize(1);
+        assertThat(responses.getFirst().location().orElse(""))
+                .describedAs("the answer must carry the registered identity's LOCATION")
+                .isEqualTo(LOCATION);
+        assertThat(responses.getFirst().usn().orElse("")).isEqualTo(usn);
     }
 
     @Test
@@ -218,7 +281,8 @@ class SsdpServiceBranchE2ETest {
         for (int i = 0; i < 3; i++) {
             device.core().advertise(LOCATION, nt, usn, SERVER_ID, 1800);
         }
-        assertThat(discovered.await(30, TimeUnit.SECONDS)).isTrue();
+        var announce = periodicAnnounce();
+        assertThat(discovered.await(90, TimeUnit.SECONDS)).isTrue();
 
         var lost = new CountDownLatch(1);
         receiver.core().addListener(e -> {
@@ -226,9 +290,14 @@ class SsdpServiceBranchE2ETest {
                 lost.countDown();
             }
         });
+        // Stop the recovery before the byebye, then let an in-flight
+        // re-announce (a datagram behind the cancel) land, so a late
+        // alive cannot re-cache the device under the assertion below.
+        announce.cancel(false);
+        Thread.sleep(100);
         device.core().sendByebye(nt, usn);
 
-        assertThat(lost.await(30, TimeUnit.SECONDS))
+        assertThat(lost.await(90, TimeUnit.SECONDS))
                 .describedAs("NOTIFY ssdp:byebye must remove the cached device")
                 .isTrue();
         assertThat(receiver.core().getDeviceCache()).doesNotContainKey(usn);

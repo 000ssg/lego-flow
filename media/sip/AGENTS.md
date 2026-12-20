@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `sip` module implements SIP (RFC 3261) from scratch. It provides protocol codec, transaction layer, registration, dialog management, dual transport (UDP + TCP), and user agent for VoIP signaling.
@@ -62,7 +61,6 @@ SIP messages can travel over UDP (complete message per datagram) or TCP (byte st
 - Transaction tests: client/server state machines
 - Registration tests: registrar binding CRUD, client flows
 - Dialog tests: state transitions, route set
-- Test count: 227 (20 files)
 
 ## Dependencies
 - media-common (shared SDP parser)

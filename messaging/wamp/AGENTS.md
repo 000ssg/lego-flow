@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Overview
 
 The **wamp** module implements the WAMP (Web Application Messaging Protocol) with a two-layer architecture:
@@ -83,4 +82,3 @@ Current implementations:
 - **Core tests**: use `InMemoryTransport` (test-scope) — no HTTP/WebSocket server needed
 - **Adapter tests**: use `injectFrame` / `tryReceive` on `WebSocketWampTransport` for deterministic unit tests without a live server
 - **Demo tests**: live in the `demos` module and exercise end-to-end flows (in-process and WebSocket)
-- **Test count**: 279

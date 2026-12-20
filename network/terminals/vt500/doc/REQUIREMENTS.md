@@ -26,3 +26,7 @@
 ---
 
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` — "Window host commands" removed (not implemented); the alternate-screen bullet corrected: DECSET 1049 is accepted but not implemented (explicit no-op in `VT500Terminal`).

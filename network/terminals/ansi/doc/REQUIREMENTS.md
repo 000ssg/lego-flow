@@ -25,3 +25,7 @@
 ---
 
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the "Total tests" line removed (the count lives in the `README.md` Tests badge).

@@ -101,7 +101,7 @@ graph TD
 
 - Exact topic matching uses direct tree traversal
 - Wildcard matching uses parallel traversal with `+` matching any single node and `#` matching all remaining
-- Retained messages are stored at leaf nodes
+- Retained messages are kept in the broker's separate `RetainStore`, keyed by topic (not in the topic tree)
 
 ## Broker Architecture
 
@@ -124,8 +124,8 @@ graph TD
 ## Client Architecture
 
 - Connection lifecycle: CONNECT -> CONNACK -> ready -> DISCONNECT
-- Keep-alive: periodic PINGREQ at half the configured keep-alive interval
-- Auto-reconnect: exponential backoff with configurable initial delay and max delay
+- Keep-alive: one PINGREQ per configured keep-alive interval
+- Connection loss: `MqttCallback.onConnectionLost` fires; the client does not auto-reconnect (reconnect is caller-driven)
 - Inflight window: limits concurrent unacknowledged QoS 1/2 messages
 - Message ordering: maintains publish order within same QoS level
 

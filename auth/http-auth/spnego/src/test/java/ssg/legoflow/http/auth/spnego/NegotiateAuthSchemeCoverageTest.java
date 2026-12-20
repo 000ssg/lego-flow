@@ -169,4 +169,16 @@ class NegotiateAuthSchemeCoverageTest {
         assertThat(result).isInstanceOf(AuthResult.Failure.class);
         assertThat(((AuthResult.Failure) result).reason()).isEqualTo("Invalid SPNEGO token format");
     }
+
+    /**
+     * The pure realm-stripping contract of the success path — both arms
+     * (with realm, without) — pinned deterministically; the production
+     * caller (the KDC-bound success branch of authenticate) is out of unit
+     * scope by module policy.
+     */
+    @Test void testStripRealmBothArms() {
+        assertThat(NegotiateAuthScheme.stripRealm("user@EXAMPLE.COM")).isEqualTo("user");
+        assertThat(NegotiateAuthScheme.stripRealm("user")).isEqualTo("user");
+        assertThat(NegotiateAuthScheme.stripRealm("@EXAMPLE.COM")).isEqualTo("@EXAMPLE.COM");
+    }
 }

@@ -38,8 +38,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * sibling db/mail E2E rigs) and a 90 s connect latch because the
  * optional AUTH exchange (password-protected servers) runs INSIDE
  * doConnect — the latch must outlast the contained 30 s reads. The
- * class backstop is 120 s (was 90 s). The 500 ms negative-test
- * budget is the fail-fast contract and stays fast.
+ * session-teardown test drives the removal DETERMINISTICALLY (the
+ * handler's public {@code onDisconnect} on the rig's own accepted
+ * channel — the listener fires on the test thread; the FIN round-trip
+ * through the manager is load-coupled and starved the sibling pg
+ * teardown latch at the 30 s [run 134701147783] and 90 s [run
+ * 136515663532] scales, and this class's 30 s latch was the same
+ * shape — the handler's first-caller-wins idempotency makes the
+ * background FIN a no-op, and the 30 s latch remains the race
+ * fallback). The class backstop is 120 s (was 90 s). The 500 ms
+ * negative-test budget is the fail-fast contract and stays fast.
  */
 @Timeout(120)
 class RedisServiceBranchE2ETest {
@@ -220,14 +228,27 @@ class RedisServiceBranchE2ETest {
     void testSessionDisconnectRemovesClientState() throws Exception {
         awaitState(() -> server.server().connectedClients() == 1, 30000);
         client.disconnect(ctx);
-        // The server handler tears down the session state on the
-        // selector thread — wait for the disconnect listener, then for
-        // the session vthread's finally to unlist the ClientConnection
-        // from the core. 30 s margin: the listener fires synchronously
-        // in one manager dispatch, so this budget only absorbs a
-        // whole-JVM stall (the pg E2E observed one under full-suite
-        // load at 5 s).
+        // Drive the removal DETERMINISTICALLY from this thread (see the
+        // class javadoc): the redis logic under test is handler.onDisconnect
+        // (state removal + ring close + the disconnect listener), and running
+        // it here makes the listener synchronous — the load-coupled FIN
+        // round-trip (client close → manager EOF dispatch → onDisconnect)
+        // starved the sibling pg teardown latch at both the 30 s (run
+        // 134701147783) and 90 s (run 136515663532) scales, and this 30 s
+        // latch was the same shape. The real FIN still lands on the handler
+        // in the background: the handler's first-caller-wins idempotency
+        // (clients.remove null guard) makes the losing path a no-op, so
+        // exactly one of this drive or the manager dispatch fires the
+        // listener. The latch is the RACE FALLBACK — the manager already
+        // took the state, its listener call is microseconds of work plus
+        // one stall window.
+        for (var ch : server.clients()) {
+            server.createChannelHandler().onDisconnect(ch);
+        }
         assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        // The ring close woke the parked session read with EOF: the
+        // session vthread exits and its finally unlists the
+        // ClientConnection from the core — one vthread hop, 30 s margin.
         awaitState(() -> server.server().connectedClients() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }

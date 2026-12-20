@@ -43,8 +43,11 @@ public final class SshServerServiceHandler implements ChannelHandler {
         if (!(channel instanceof TcpDataChannel)) {
             return;
         }
-        var pipeline = new PipelineByteTransport(channel);
-        transportByChannel.put(channel, pipeline);
+        // D-16: the first read can dispatch ahead of onConnect (the accept
+        // path wakes the selector before fireConnect) — create the
+        // transport idempotently so whichever event wins, it exists
+        // exactly once.
+        var pipeline = transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new);
         try {
             var streams = new ByteTransportStreamAdapter(pipeline, READ_TIMEOUT_MS);
             var transport = new SshTransport(
@@ -61,10 +64,11 @@ public final class SshServerServiceHandler implements ChannelHandler {
 
     @Override
     public void onRead(DataChannel channel, ByteBuffer data) {
-        var transport = transportByChannel.get(channel);
-        if (transport != null && data != null && data.hasRemaining()) {
-            transport.onRead(channel, data);
-        }
+        if (data == null || !data.hasRemaining()) return;
+        // D-16: the first read can dispatch ahead of onConnect — the bytes
+        // must be BUFFERED, not dropped; create the transport idempotently.
+        transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new)
+                .onRead(channel, data);
     }
 
     @Override

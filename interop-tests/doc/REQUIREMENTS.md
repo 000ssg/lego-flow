@@ -142,3 +142,21 @@
 - `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh` — 13/13 PASS
 - `SshOpenSShInteropTest` 21/21 + `SshAesGcmInteropTest` 1/1 against live docker OpenSSH 8.9p1
 - `./gradlew :interop-tests:compileTestJava -PskipInteropTests=false` — compiles; unflagged build skips the module
+
+## 2026-12-17: docs — mermaid cylinder label quoting (doc/ARCHITECTURE.md)
+
+### Changes
+- `doc/ARCHITECTURE.md` — the four Docker service cylinder nodes in the interop diagram are quoted (`NGINX[("nginx:alpine :8080")]` and MOSQUITTO/REDIS/POSTGRES) — unquoted colons/parens in cylinder labels break GitHub's mermaid rendering.
+
+### Verification
+- Repo-wide mermaid scan (unquoted special-char node labels across all mermaid blocks) — 0 remaining.
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (the CI-run ID parenthetical in the dependency-mirror rule); run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `README.md` — the 48-cell matrix script path corrected to `interop-tests/scripts/ssh-interop.sh`.
+- `doc/ci-groups.md` — the local OpenSSH container comes from `docker-compose.ssh.yml` (the `docker-compose.core.yml` file has no `sshd` service).
+- `doc/ARCHITECTURE.md` — the Docker infrastructure rewritten to the current per-group compose layout (core = artemis/rabbitmq/mosquitto, kafka, wamp = crossbar, ssh = `docker/sshd` on 2222); the stale nginx/redis/postgres compose table + "Custom Nginx Endpoints" removed (the interop-rest group runs local-only against system-property-addressed servers); the CI Integration section now matches the `run-interop`-gated jobs.

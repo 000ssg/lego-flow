@@ -23,17 +23,59 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+/**
+ * Single-selector channel manager. The selector thread drives connects,
+ * accepts, reads and writes for every registered channel; protocol work is
+ * dispatched off the loop on the connection/processing pools.
+ *
+ * <h2>Select poll modes (P0-2)</h2>
+ * <ul>
+ *   <li><b>No-timeout (default):</b> the loop parks in unbounded
+ *   {@code select()}. Every cross-thread state change that the loop must
+ *   observe calls {@code selector.wakeup()} explicitly (registration sites,
+ *   {@link #updateChannelOps}, the transport's OP_WRITE edge-wake), and a
+ *   backstop scheduler wakes the loop once per second so a LOST wakeup
+ *   costs at most one tick and the loop always re-checks
+ *   {@code running} for teardown. Measured: an unbounded-parked selector
+ *   wakes on a {@code wakeup()} in ~µs, while a stranded interest-set or
+ *   registration change under the bounded poll cost the FULL poll window
+ *   (the dns service-branch p99 sat in the ~60 ms regime — opt_2 WIP B-2).
+ *   JDK 25 rationale (opt_2 WIP O2-6): on kqueue a virtual thread in
+ *   unbounded {@code select()} parks via the JDK poller and is woken by any
+ *   kqueue event, but cross-thread {@code register()}/{@code interestOps()}
+ *   queue their change and are installed only at the next select entry —
+ *   with no event or explicit wakeup they stay dormant.</li>
+ *   <li><b>Bounded (legacy, {@code selectTimeoutMs > 0}):</b>
+ *   {@code select(timeoutMs)}; the timeout itself is the liveness backstop.
+ *   Documented ladder: {@link #LATENCY_SENSITIVE_SELECT_TIMEOUT_MS} for
+ *   latency-sensitive groups, {@value #DEFAULT_SELECT_TIMEOUT_MS} ms
+ *   otherwise.</li>
+ * </ul>
+ */
 public class SelectableChannelManager extends AbstractServicesManager {
 
     private static final Logger LOG = LoggerFactory.getLogger(SelectableChannelManager.class);
     private static final int DEFAULT_BUFFER_SIZE = 8192;
-    private static final long DEFAULT_SELECT_TIMEOUT_MS = 100;
+    /** Default bounded select timeout (the legacy ladder's general rung). */
+    public static final long DEFAULT_SELECT_TIMEOUT_MS = 100;
+    /** Bounded-select ladder rung for latency-sensitive groups
+     *  (dns, one-shot connect-then-exchange protocols). */
+    public static final long LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10;
+    /** {@code selectTimeoutMs == 0} selects the no-timeout mode
+     *  (unbounded select + the 1 s backstop wakeup scheduler). */
+    public static final long NO_TIMEOUT_SELECT = 0;
+    /** Backstop tick of the no-timeout mode: bounds a lost wakeup at one
+     *  tick and lets the loop observe {@code running} for teardown.
+     *  Per-tick cost is one µs-scale idle wake (wakeup → select return →
+     *  re-park), so 1 s keeps stop() well inside its join deadline. */
+    static final long SCHEDULER_WAKEUP_INTERVAL_MS = 1000;
 
     private final Selector selector;
     private final ExecutorService connectionPool;
     private final ExecutorService processingPool;
     private final int bufferSize;
     private final long selectTimeoutMs;
+    private final boolean noTimeoutSelect;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Map<String, DataChannel> channelsByService = new ConcurrentHashMap<>();
     private final Map<String, ChannelPipeline> pipelinesByService = new ConcurrentHashMap<>();
@@ -47,15 +89,33 @@ public class SelectableChannelManager extends AbstractServicesManager {
     private final Set<DataChannel> auxiliaryChannels = ConcurrentHashMap.newKeySet();
     private final Set<ServerDataChannel> auxiliaryServerChannels = ConcurrentHashMap.newKeySet();
     private volatile Thread selectorThread;
+    private volatile Thread schedulerThread;
 
+    /**
+     * Default constructor — the no-timeout select mode (P0-2): unbounded
+     * {@code select()} with the 1 s backstop scheduler, the documented
+     * default for data selection.
+     */
     public SelectableChannelManager(ServiceContext context) {
-        this(context, DEFAULT_BUFFER_SIZE, DEFAULT_SELECT_TIMEOUT_MS);
+        this(context, DEFAULT_BUFFER_SIZE, NO_TIMEOUT_SELECT);
     }
 
+    /**
+     * @param selectTimeoutMs the bounded select timeout in ms;
+     *        {@link #NO_TIMEOUT_SELECT} (0) selects the no-timeout mode,
+     *        a positive value the legacy bounded poll (ladder:
+     *        {@link #LATENCY_SENSITIVE_SELECT_TIMEOUT_MS} /
+     *        {@link #DEFAULT_SELECT_TIMEOUT_MS}), negative is rejected
+     */
     public SelectableChannelManager(ServiceContext context, int bufferSize, long selectTimeoutMs) {
+        if (selectTimeoutMs < 0) {
+            throw new IllegalArgumentException(
+                    "selectTimeoutMs must be 0 (no-timeout mode) or a positive timeout: " + selectTimeoutMs);
+        }
         super(context);
         this.bufferSize = bufferSize;
         this.selectTimeoutMs = selectTimeoutMs;
+        this.noTimeoutSelect = selectTimeoutMs == NO_TIMEOUT_SELECT;
         try {
             this.selector = Selector.open();
         } catch (IOException e) {
@@ -88,6 +148,11 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 var key = udp.getDatagramChannel().register(selector, SelectionKey.OP_READ, reg);
                 udp.setSelectionKey(key);
             }
+            // JDK 25: a cross-thread registration queues its interest change,
+            // installed only at the next select entry — in no-timeout mode
+            // this wakeup is what delivers the new channel's first event
+            // (opt_2 WIP O2-6); in bounded mode it only shortens the poll.
+            selector.wakeup();
         } catch (IOException e) {
             channelsByService.remove(name);
             pipelinesByService.remove(name);
@@ -126,6 +191,7 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 key.attach(new ServerChannelRegistration(channel, pipeline));
             }
             channel.setSelectionKey(key);
+            selector.wakeup(); // O2-6 — deliver the listener's first accept
             LOG.debug("Registered server channel for service: {} with OP_ACCEPT", name);
         } catch (IOException e) {
             serverChannelsByService.remove(name);
@@ -212,6 +278,7 @@ public class SelectableChannelManager extends AbstractServicesManager {
                         "Unsupported auxiliary channel type: " + channel.getClass().getName());
             }
             auxiliaryChannels.add(channel);
+            selector.wakeup(); // O2-6 — deliver the data channel's first event
         } catch (IOException e) {
             try { channel.close(); } catch (IOException ignored) {}
             throw new UncheckedIOException("Failed to register auxiliary channel for service: " + name, e);
@@ -261,6 +328,7 @@ public class SelectableChannelManager extends AbstractServicesManager {
             }
             channel.setSelectionKey(key);
             auxiliaryServerChannels.add(channel);
+            selector.wakeup(); // O2-6 — deliver the listener's first accept
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to register auxiliary server channel for service: " + name, e);
         }
@@ -298,6 +366,16 @@ public class SelectableChannelManager extends AbstractServicesManager {
 
     public void startEventLoop() {
         if (running.compareAndSet(false, true)) {
+            if (noTimeoutSelect) {
+                // No-timeout mode backstop (P0-2 / O2-6): the loop parks in
+                // an unbounded select(); the normal wakeup paths are
+                // explicit at every registration site, and this scheduler
+                // bounds any LOST wakeup at one tick and keeps the loop
+                // re-checking `running` even if stop()'s wakeup is missed.
+                schedulerThread = Thread.ofVirtual()
+                        .name("selector-scheduler")
+                        .start(this::schedulerLoop);
+            }
             selectorThread = Thread.ofVirtual()
                     .name("selector-loop")
                     .start(this::eventLoop);
@@ -305,8 +383,26 @@ public class SelectableChannelManager extends AbstractServicesManager {
         }
     }
 
+    /** Backstop tick of the no-timeout mode: wake the selector once per
+     *  {@link #SCHEDULER_WAKEUP_INTERVAL_MS} while the loop runs. */
+    private void schedulerLoop() {
+        while (running.get()) {
+            try {
+                Thread.sleep(SCHEDULER_WAKEUP_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            selector.wakeup();
+        }
+    }
+
     public void stopEventLoop() {
         running.set(false);
+        var scheduler = schedulerThread;
+        if (scheduler != null) {
+            scheduler.interrupt(); // wake it from the sleep so it exits at once
+        }
         selector.wakeup();
         var t = selectorThread;
         if (t != null) {
@@ -316,6 +412,14 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 Thread.currentThread().interrupt();
             }
         }
+        if (scheduler != null) {
+            try {
+                scheduler.join(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        schedulerThread = null;
         LOG.info("Selector event loop stopped");
     }
 
@@ -326,7 +430,12 @@ public class SelectableChannelManager extends AbstractServicesManager {
     private void eventLoop() {
         while (running.get()) {
             try {
-                int selected = selector.select(selectTimeoutMs);
+                // No-timeout mode parks until an event (or the backstop
+                // scheduler / stop() wakes it); bounded mode keeps the
+                // legacy poll window (P0-2, O2-6).
+                int selected = noTimeoutSelect
+                        ? selector.select()
+                        : selector.select(selectTimeoutMs);
                 if (selected == 0) continue;
 
                 var selectedKeys = selector.selectedKeys();
@@ -490,13 +599,25 @@ public class SelectableChannelManager extends AbstractServicesManager {
 
             // OP_WRITE: first retry flushing any TCP remainder the protocol may have consumed since
             // the last attempt (the protocol drains its ring buffer while producing writes),
-            // then fire the write async — the handler drains its outbound queue in order.
+            // then drain the outbound queue INLINE on the selector thread (opt_2 P0-1): the
+            // drain is a non-blocking channel.write loop bounded by socket readiness — the
+            // same discipline the inline fireRead above runs — so the processingPool hop
+            // (measured ~6.8 µs/op task-handoff, JMH drainViaPool) is gone. Coalescing falls
+            // out: a key is dispatched once per select iteration, and a drain that empties
+            // the queue disarms OP_WRITE via the transport's registerOps, so a channel
+            // drains at most once per cycle. Error containment matches the old pool task
+            // (log + fireError, no loop kill).
             if (key.isWritable()) {
                 if (channel instanceof TcpDataChannel && reg.tcpBufHasData) {
                     pipeline.fireRead(channel, reg.tcpBuf); // retry flush; no new TCP read — not readable
                     reg.tcpBufHasData = reg.tcpBuf.hasRemaining();
                 }
-                processingPool.submit(() -> pipeline.fireWrite(channel));
+                try {
+                    pipeline.fireWrite(channel);
+                } catch (Exception e) {
+                    LOG.error("Error processing write on {}", channel, e);
+                    pipeline.fireError(channel, e);
+                }
             }
         } catch (CancelledKeyException e) {
             // Key was cancelled between selection and this code running — ignore.
@@ -551,6 +672,7 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 var reg = new ChannelRegistration(clientChannel, pipeline, bufferSize);
                 var key = clientChannel.getSocketChannel().register(selector, SelectionKey.OP_READ, reg);
                 clientChannel.setSelectionKey(key);
+                selector.wakeup(); // O2-6 — the accepted client's first read
                 pipeline.fireConnect(clientChannel);
                 LOG.debug("Accepted client connection");
             }

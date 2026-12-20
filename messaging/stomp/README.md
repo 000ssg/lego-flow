@@ -1,5 +1,11 @@
 # Lego Flow STOMP -- Simple Text Oriented Messaging Protocol
 
+[![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
+[![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)]
+[![Tests](https://img.shields.io/badge/Tests-264-brightgreen.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0--SNAPSHOT-blue.svg)]()
+
 A complete STOMP 1.2 implementation with transport-agnostic invariant core, service-layer TCP support, and WebSocket adapter. Provides both broker and client implementations.
 
 ## Architecture
@@ -144,24 +150,24 @@ client.subscribe("/topic/individual", "client-individual", msg -> {
 
 ## Test Coverage
 
-**242 tests** covering:
-- StompCodec (43 tests): parse/serialize all commands, header escaping, binary body, round-trips
-- StompFrameCodec (18 tests): frame send/receive over transport, stream reassembly (batched/split frames, heartbeat, timeout, close)
-- StompHeaders (14 tests): put/get, case sensitivity, standard constants
-- StompFrame (10 tests): construction, text body, heartbeat
-- StompCommand (5 tests): client vs server, parsing
-- StompSession (10 tests): lifecycle, subscriptions, transactions, receipts
-- StompTransaction (9 tests): buffer, commit, abort, error handling
-- StompEventListener (10 tests): event firing, latch factories
-- HeartbeatMonitor (17 tests): parsing, negotiation, timer management
-- StompBroker (20 tests): pub/sub, ack modes, transactions, receipts, error handling
-- StompAuth (4) / StompAcl (4): login/passcode validation, destination ACL checks
-- StompPersistence (5 tests): persistence adapter round-trips
-- StompSelector (5 tests): message selector filtering
-- StompClient (14 tests): connect, subscribe, transactions, disconnect
-- StompMessage + message codec (15 tests): application message type and codec
-- InMemoryTransport (8) / PipelineTransport (8): transport pairs, stream reassembly
-- Service layer (23 tests): client/server channel handlers and services
+The suite (current count in the Tests badge) covers:
+- StompCodec: parse/serialize all commands, header escaping, binary body, round-trips
+- StompFrameCodec: frame send/receive over transport, stream reassembly (batched/split frames, heartbeat, timeout, close)
+- StompHeaders: put/get, case sensitivity, standard constants
+- StompFrame: construction, text body, heartbeat
+- StompCommand: client vs server, parsing
+- StompSession: lifecycle, subscriptions, transactions, receipts
+- StompTransaction: buffer, commit, abort, error handling
+- StompEventListener: event firing, latch factories
+- HeartbeatMonitor: parsing, negotiation, timer management
+- StompBroker: pub/sub, ack modes, transactions, receipts, error handling
+- StompAuth / StompAcl: login/passcode validation, destination ACL checks
+- StompPersistence: persistence adapter round-trips
+- StompSelector: message selector filtering
+- StompClient: connect, subscribe, transactions, disconnect
+- StompMessage + message codec: application message type and codec
+- InMemoryTransport / PipelineTransport: transport pairs, stream reassembly
+- Service layer: client/server channel handlers and services
 
 ## Documentation
 

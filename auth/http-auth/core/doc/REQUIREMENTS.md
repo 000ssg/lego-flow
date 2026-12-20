@@ -40,3 +40,7 @@ run-verified number.
 ### Verification
 
 - `auth/http-auth/core` suite green; per-class test-results sum to 132.
+
+## 2026-12-18: docs — code-vs-doc verification sweep + badge sync
+
+- `README.md` — Tests badge synced to 132. `AGENTS.md` — the test-count lines removed.

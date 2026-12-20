@@ -35,9 +35,15 @@ class ImapTransportStreamAdapterTest {
             // InputStream contract: len == 0 reads no bytes. readNBytes also
             // uses a zero-length read as its loop-termination sentinel.
             assertThat(adapter.getInputStream().read(new byte[16], 0, 0)).isZero();
+            // Wall-clock sanity ceiling, not a latency contract: the
+            // trivial constant-return read is load-sensitive under a full
+            // -T 1C parallel local run (the smtp/mysql copies measured
+            // 149/119 ms on 2026-12-16) — JVM load, not adapter behavior.
+            // 1 s stays 5x below the 5 s transport attempt a genuine
+            // blocking regression would exhibit (no peer data).
             assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start))
                     .describedAs("zero-length read must not block")
-                    .isLessThan(100);
+                    .isLessThan(1_000);
         } finally {
             pair[0].close();
             pair[1].close();

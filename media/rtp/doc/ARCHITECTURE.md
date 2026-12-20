@@ -16,7 +16,7 @@ graph TD
     L2["Session Management<br/>(participant table, SSRC tracking,<br/>collision detection/resolution, sender/receiver stats)"]
     L3["Jitter Buffer<br/>(adaptive playout delay, packet reordering,<br/>duplicate/late detection, overflow handling)"]
     L4["Packet Codec<br/>(RTP: header + payload + extensions<br/>RTCP: SR/RR/SDES/BYE/APP + compound)"]
-    L5["UDP Transport<br/>(paired RTP/RTCP ports, DatagramChannel,<br/>non-blocking I/O, 1500-byte MTU)"]
+    L5["UDP Transport<br/>(paired RTP/RTCP ports, DatagramChannel,<br/>blocking I/O on virtual threads, 1500-byte MTU)"]
     L6["service module<br/>(lifecycle, virtual threads)"]
     L7["blocks module<br/>(DP&lt;I,O&gt;, DF&lt;T&gt;, Context, State, Statistics)"]
 
@@ -145,7 +145,7 @@ graph TD
     Accept -.-> Adapt
 ```
 
-- **Data Structure**: `TreeMap<Integer, RtpPacket>` with custom comparator for 16-bit sequence number wrap-around
+- **Data Structure**: fixed-capacity circular buffer — `RtpPacket[]` plus a parallel `int[]` sequence array (chosen over a `TreeMap` for performance)
 - **Thread Safety**: `ReentrantLock` for concurrent producer (receiver) and single consumer (playout)
 - **Sequence Wrap-Around**: comparator computes `(a - b) & 0xFFFF` and checks if delta < 0x8000
 - **Adaptive Delay**: EWMA with alpha=1/16 per RFC 3550 Appendix A.8, clamped to [minDelay, maxDelay]
@@ -235,7 +235,7 @@ sequenceDiagram
 | `RtpSession.participants` | `ConcurrentHashMap` -- lock-free concurrent reads/writes |
 | `RtpSession.collisionCount` | `AtomicLong` |
 | `RtpParticipant` fields | `AtomicLong`, `AtomicReference`, `volatile` |
-| `JitterBuffer.buffer` | `ReentrantLock` guarding `TreeMap` |
+| `JitterBuffer.buffer` | `ReentrantLock` guarding the fixed-size circular buffer arrays |
 | `RtpTransport.closed` | `volatile boolean` |
 | `RtpReceiver.running` | `AtomicBoolean` |
 | `RtpSender` counters | `AtomicLong` |

@@ -12,7 +12,7 @@ VT400 terminal emulator with workstation capabilities.
 
 - All VT200 features (inherited)
 - Extended SGR codes (82–89 foreground, 92–99 background)
-- Multiple window support (2 windows)
+- Multiple window support (4 windows)
 - Scroll history buffer
 - Window selection (CSI n t)
 

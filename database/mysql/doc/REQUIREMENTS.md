@@ -218,6 +218,19 @@ See WIP.md Phase 9, D-25, and the mysql measurement table.
 
 ---
 
+## 2026-12-16: Zero-length-read assertion budget 100 ms → 1 s (mvn -T 1C load flake)
+
+### Background
+A local `mvn -T 1C clean install` (full parallel load) failed `MysqlTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`: the wall-clock measurement of the zero-length `read()` came back **119 ms** against the 100 ms ceiling. The adapter's zero-length path is a constant return that cannot block — the 119 ms is JVM load from 10+ parallel forks, not adapter behavior (isolated run: 5/5 green).
+
+### Changes
+- **`MysqlTransportStreamAdapterTest.zeroLengthReadReturnsZeroImmediately`** — ceiling raised 100 ms → 1 s (still 5x below the 5 s transport attempt a genuine blocking regression would exhibit). Sibling copies changed in the same commit: smtp (the 149 ms observation), imap, redis, postgresql.
+
+### Verification
+- `MysqlTransportStreamAdapterTest` — 5/5 (isolated and full-class runs, 2026-12-16).
+
+- REFERENCES: the sibling module entries (2026-12-16) — the same fix in their `*TransportStreamAdapterTest` copies.
+
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Compliance](COMPLIANCE.md)
@@ -226,3 +239,48 @@ See WIP.md Phase 9, D-25, and the mysql measurement table.
 ---
 
 **Last Updated**: 2026-12-07
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — A/B pointer re-scope
+
+- `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer at doc/ARCHITECTURE.md, Transport Branches.
+
+## 2026-12-19: Deterministic branch-coverage lift — 81.85% → 85.31%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — nine new test methods in four EXISTING classes
+(the module's uncovered lines were pure protocol logic, not E2E timing).
+
+- `protocol/MysqlPacketTest` +3 — the >16MB chunked framing had only `split()`
+  covered: `writeTo` multi-chunk stream writing (incl. sequence-ID wrap 254→255)
+  + `readFullFrom` reassembly round-trip, the exact-multiple `writeTo` arm that
+  emits the empty terminator packet, and `encode()` concatenating the split
+  packets (header inspection of the raw first/second packets).
+- `protocol/MysqlCodecTest` +3 — `commandName` switch arms (9 of 14 were
+  untested), and the two non-lenenc `HandshakeResponse41` auth-encoding arms:
+  `CLIENT_SECURE_CONNECTION` (1-byte auth length) and legacy pre-4.1 raw auth.
+  Gotcha: the legacy DECODE arm (`readRestOfPacketBytes`) retains the
+  null-terminator byte the encoder wrote — encoder/decoder asymmetry in the
+  pre-4.1 path (production left as-is; the test pins the current behavior and
+  this observation is recorded here).
+- `server/ResultSetWriterTest` +2 — binary-protocol row round-trips for every
+  numeric `ColumnType` arm of `encodeBinaryValue`/`decodeBinaryValue`
+  (TINY/SHORT/YEAR/INT24/LONG/LONGLONG/FLOAT/DOUBLE) and the `decodeBinaryRow`
+  null-bitmap arm with interleaved nulls.
+- `server/InMemoryDatabaseTest` +1 — the `Table` CRUD arms never exercised
+  through SQL: selectWhere (match + no-match), update, updateAll, deleteWhere,
+  deleteAll, rowCount.
+
+**Result**: 365 tests (was 356), 0 failures; line coverage 81.85% → 85.31%
+(2538/2975) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 356 → 365.
+
+## 2026-12-19: CI 136515663532 family fix — the session-teardown test drives the removal deterministically
+
+- `MysqlServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — this module's 30 s teardown latch was the SAME shape as the pg one that starved both the 30 s scale (run 134701147783, macos: exactly 30.02 s) and the 90 s scale (run 136515663532, macos: 90.09 s): the awaited FIN round-trip (client close → manager EOF dispatch → handler `onDisconnect` → listener) is 3–4 sequential manager-thread hops riding machine load, and no latch budget outlasts the documented 3-min whole-machine stall — this module passed 136515663532 only because its latch window did not overlap the worst storm window (the pg entry in database/postgresql/doc/REQUIREMENTS.md carries the mechanism + the log evidence). Fix: the test now drives the removal through the handler's public `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change); the listener fires on the test thread, the handler's first-caller-wins idempotency makes the real background FIN a no-op, and the 30 s latch degrades to a race fallback.
+- Verification: the E2E class clean locally (8/8, 0 failures); concurrent 8-suite load (the six family E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green; the mutation arm was verified on the telnet sibling (neutralized `onDisconnect` → red in 34 s).

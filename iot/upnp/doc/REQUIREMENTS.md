@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: May 2026
-- **Tests**: 526
+- **Tests**: 529
 - **Dependencies**: service (UDP), http (server), web-services (XML endpoints)
 - **Standards**: UPnP Device Architecture 1.0/2.0, DLNA Guidelines
 
@@ -999,7 +999,210 @@ with `max-age: 1800`.
   4) green. Coverage 82.28 % LINE (CI-mode) — above the module's 82 %
   floor with the new refresh/rescan lines in.
 
+## 2026-12-16: SO_REUSEPORT platform resilience + complete L3 E2E environment gates (CI run 134111499609)
+
+### Background
+CI run 134111499609 (a labelled PR run — the first in which the upnp L3 suites ran on the windows agent) exposed two environment failures the module's "measure or skip" contract did not cover. (1) windows (17 failures incl. the demos module): `SsdpService.openMulticastChannel` set `SO_REUSEPORT` unconditionally, which the Windows JDK does not expose (`UnsupportedOperationException: 'SO_REUSEPORT' not supported`) — every rig constructing a real `SsdpService`/`SsdpServiceService` failed. (2) macOS (18 failures incl. demos): the agent exposed a multicast-capable interface and the :1900 bind + group join succeeded, but no multicast route existed — the first SEND threw `NoRouteToHostException` mid-test and the latches/assertions failed. The documented gates covered interface presence and connect/bind refusal (`SsdpServiceBranchE2ETest` try/catch) and the eval's send side (`TransportEvaluationTest` egress probe), but not the `ControlPointSsdpE2ETest` / `MediaServerDeviceSsdpE2ETest` setups — and not the send side of any suite other than the eval.
+
+### Changes
+- **`SsdpService.openMulticastChannel`** (socket branch) and **`SsdpServiceService.doConnect`** (service branch): `SO_REUSEPORT` is now set best-effort — the `UnsupportedOperationException` from a platform that does not expose the option (Windows JDK) is caught and the channel proceeds with `SO_REUSEADDR` alone. A single service still binds the fixed :1900 there; a second co-located service gets a `BindException` — the honest signal that the environment cannot host two (the two-services-per-host contract is unchanged on supporting platforms).
+- **`SsdpMulticastEnv`** (new shared test helper, `ssg.legoflow.upnp.ssdp`): `reusePortSupported()` — the setOption capability probe (false on the Windows JDK); `assumeMulticastEgress(iface)` — binds :1900 and sends one probe datagram to the group, aborting the test as a SKIP on a bind refusal (a foreign holder of the port) or a send failure (no multicast route).
+- **`ControlPointSsdpE2ETest` / `MediaServerDeviceSsdpE2ETest`**: the setups now gate on REUSEPORT support + the egress probe before wiring the rig, and the pre-existing :1900 + group-join probe `SsdpService` is wrapped in the skip-on-failure try/catch (it was unguarded — a bind refusal there failed the test).
+- **`SsdpServiceBranchE2ETest`**: the same two gates (its connect try/catch is retained for bind/group-join refusal).
+- **`TransportEvaluationTest.firehoseChannel`**: no longer sets `SO_REUSEPORT` — the sender binds an ephemeral port and joins nothing, so the option only added a setOption failure surface on non-supporting platforms (the eval's egress probe is unchanged).
+
+### Verification
+- `:lego-flow-upnp:test --tests "*SsdpE2ETest" --tests "*SsdpServiceBranchE2ETest" --tests "*TransportEvaluationTest"` — 24/0 locally (macOS, multicast available: the gates pass and the resilient REUSEPORT path carries the two/three-socket rigs; 0 skipped). `:demos:test --tests "*DlnaDiscoveryDemoTest"` — 1/0.
+- The windows/macOS agents cannot be reproduced locally; the skip conditions are the exact mechanisms observed in run 134111499609 (setOption UOE, NoRouteToHost on send) — the egress-probe pattern is the same one that turned run 130410383915's macOS regime into skips.
+
+## 2026-12-16: SSDP L3 E2E discovery latches 30 s → 90 s (D-39 shape) — local 18-fork `mvn -T 1C` regime starved a discovery for its full budget
+
+### Background
+A local `mvn -T 1C clean install` (18 parallel forks) failed `iot/upnp` 1/526: `MediaServerDeviceSsdpE2ETest.scpddocumentServedOverTheDeviceHost` — the UDN discovery latch `await(30, SECONDS)` returned false after **30.03 s** while the sibling tests of the same class each discovered in ~200 ms (class total 30.20 s). The failure log rules out a broken fork (the siblings ran fine in the same class) and a single slow fetch (the ControlPoint's description fetch is bounded at 5 s — it is a bounded read inside the discovery path, not a budget consumer). Within the 30 s window the test had ~4 discovery opportunities (one-shot M-SEARCH at start + the 10 s periodic re-scan, plus the device's early-refresh NOTIFY and M-SEARCH answers); all of them lost/delayed for one full budget in that one instance — a transient anomaly window wider than the documented whole-JVM stall regime the 30 s scale was sized for. This is the D-38 flake list's `ssdp` regime meeting a heavier load than the ten CI runs (18 local forks vs 4 CI workers) — the D-39 precedent (db/mail 90 s latch over the contained 30 s reads) is the documented remedy.
+
+### Changes
+- **`MediaServerDeviceSsdpE2ETest`** (6 latches: 3 discovery, GENA delivery, added/removed), **`ControlPointSsdpE2ETest`** (10 latches), **`SsdpServiceBranchE2ETest`** (4 latches) — the positive-path discovery/delivery latches raised 30 s → 90 s; class backstops `@Timeout(90)` → `@Timeout(120)` (ControlPoint, SsdpServiceBranch; MediaServer was already 120 s). All three suites run the same `:1900` real-multicast regime, so the scale follows the class, per D-38's "follow the scale" rule. Fast-fail negative budgets and the 5 s description-fetch bound are untouched. The demos `DlnaDiscoveryDemoTest` is left at the 30 s scale — it never flaked (SKIPPED in the failing run; 1/0 in the green run) and its latches live in demo production code.
+- Class headers + `iot/upnp/AGENTS.md` (L3 E2E lines) + root `AGENTS.md` D-38 bullet carry the new scale.
+
+### Verification
+- `:lego-flow-upnp:test --tests "*SsdpE2ETest" --tests "*SsdpServiceBranchE2ETest"` — 2 consecutive runs, 22/22 (12+4+6), 0 skipped (gates pass — multicast available), 0 failures.
+- `:lego-flow-upnp:test` full module — 526/0.
+
+## 2026-12-16: SSDP E2E window recovery — drive the reliable group-delivery NOTIFY leg (CI 134593700627 starved the 90 s latch)
+
+### Background
+CI run 134593700627 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the discovery latch `await(90, SECONDS)` returned false after the FULL budget (STARTED 12:15:54.737 → FAILED 12:17:24.731) while the sibling tests of the same class discovered in ~200 ms. The previous entry's 30 s → 90 s scale change widened the budget but not the recovery: inside the window, after the start-time NOTIFYs and the t≈5 s early refresh (`SSDP_MAX_AGE = 1800` → refresh interval `max(30, 1800/2) = 900 s`), the ONLY remaining in-window path is the control point's M-SEARCH re-scan (10 s), answered with a 200 OK that is an UNSOLICITED UNICAST to (hostIp, 1900) — on the same host, the kernel delivers that unicast to ONE of the co-located :1900 sockets (probed on macOS; on Linux with SO_REUSEPORT the receive side hashes the tuple), so a window in which every group NOTIFY is dropped and the unicast lands on the device-side socket starves for the ENTIRE budget regardless of latch scale. Scaling the latch again would only turn a 90 s starve into a 300 s starve — the fix is structural: feed the window on the RELIABLE group-delivery NOTIFY leg (group delivery reaches EVERY joined :1900 socket; the sibling tests' ~200 ms discoveries are this leg working).
+
+### Changes
+- **`MediaServerDevice.reAdvertise()`** (new public seam): re-sends the NOTIFY ssdp:alive for every advertised identity — the group-delivery leg only; the identities stay registered for M-SEARCH answers (UDA §1.5.2). Idempotent; a no-op while stopped or without an injected `SsdpService`. The half-max-age refresh (900 s) stays spec-correct for a real device; the seam is for tighter cadences (a network change, a test discovery window).
+- **`MediaServerDeviceSsdpE2ETest`**: a 5 s periodic `device.reAdvertise()` for the whole rig (daemon executor, shut down first in teardown; ticks after `stop()` are no-ops via the running gate) — discovery no longer depends on the start-time NOTIFYs surviving.
+- **`ControlPointSsdpE2ETest`**: `announce()` now returns a 5 s periodic re-announce handle for its USN — the suite's device core has NO registered identities (it cannot answer M-SEARCH), so the periodic is its ONLY in-window recovery. The handle is cancelled before every phase that asserts the device is GONE: `udnMismatch...` (before `removeDevice`), `notifyByebye...` (before `sendByebye`), and `fetchFailure...` (before `refresh()` — with a bounded re-clear-until-stable drain, since an in-flight re-announce's failure record lands a few ms BEHIND the datagram, after the clear).
+- **`SsdpServiceBranchE2ETest`**: per-test 5 s `periodicAnnounce()` for the two discovery-latch tests (gated on `isConnected`); the byebye test cancels the periodic + a 100 ms stabilization before `sendByebye` — its re-cache path is a bare datagram (no HTTP fetch), so a late alive could land under the `doesNotContainKey` assertion.
+- The 90 s latches / 120 s class backstops (previous entry, D-38/D-39) are UNCHANGED — with the driven recovery they bound a genuinely broken multicast environment instead of a delivery-hashing lottery.
+
+### Verification
+- E2E classes — 22/22, 0 skipped, 0 failures; ×3 `--rerun` stress green.
+- `:lego-flow-upnp:test` full module — 526/0, 0 skipped.
+- Full local `mvn -T 1C clean install` (the 18-fork regime that first starved a discovery) — BUILD SUCCESS 5:46, upnp 526/0, zero failing modules.
+
+## 2026-12-16: deterministic M-SEARCH response path in the SsdpService core (CI 134701147783 starved BOTH in-window legs)
+
+### Background
+CI run 134701147783 failed part c 2/524 (upnp), both in `MediaServerDeviceSsdpE2ETest` (`scpddocumentServedOverTheDeviceHost`, `genaSubscribePublishNotifyRoundTrip`) — the discovery latches starved their FULL 90 s budget at 15:32:56→15:35:48 (~172 s of group traffic lost on the machine, two consecutive full-budget starves) while `ControlPointSsdpE2ETest` 12/12 passed 29 s earlier and the next two `MediaServerDevice` tests passed immediately after. The previous entry's driven 5 s re-announce was firing THROUGHOUT the window (a normal action, the datagrams simply were not delivered) — a whole-machine multicast blackout no in-test recovery can feed. The second, structural defect the run exposed: the in-window M-SEARCH 200-OK leg that was supposed to backstop the group leg is itself machine-constant — the M-SEARCH egress is (hostIp, 1900) → the 200 OK unicast returns to (hostIp, 1900) → identical 4-tuple every time → under Linux SO_REUSEPORT receive-side hashing ONE socket always wins, and on the part-c machine the DEVICE-side socket won, so the search leg was dead for the whole run. With both legs structurally dependent, the run had no second path at all.
+
+### Changes
+- **`SsdpService.search()`** — the deterministic response path: the M-SEARCH goes out with an EPHEMERAL source port (RFC 6331 does not fix the source port) and the 200 OK answers are collected on a transient ephemeral-port `DatagramChannel` bound to that port — the unsolicited unicast lands on (hostIp, <ephemeral>), the SINGLE socket bound to that port, deterministically, instead of in the SO_REUSEPORT delivery lottery of the co-located :1900 sockets. The collector is pinned to the egress interface (`IP_MULTICAST_IF`) but NEVER joined to the group (macOS delivers stray group traffic to unjoined wildcard sockets — the receiver filters to `M_SEARCH_RESPONSE` only); its receive loop is `Selector.select(bounded-remaining)` on a non-blocking channel — a standalone probe (/tmp/ssdpprobe) proved JDK 25 / Darwin 25.6 ignores `SO_TIMEOUT` on a quiet `DatagramChannel.receive` (set returns 100, the read blocks indefinitely past the deadline). Fallback when the port cannot be opened (exhaustion): the legacy :1900 egress + sleep. Protocol-internal, not a branch transport change — both branches share the core.
+- **`SsdpServiceBranchE2ETest`** — `testMsearchRequestReachesServiceBranchDevice` → `testMsearchRoundTripSameHost`: now asserts the FULL round trip (request-leg latch + `search(nt, 2)` returns exactly the device's 200 OK with the registered LOCATION/USN) — the leg is deterministic on every machine, so it is L3-testable (previously asserted request-leg only, 200 OK logic L1, because the response round trip was a kernel lottery).
+- **`ControlPointSsdpE2ETest`** — real-LAN noise is FILTERED, not forbidden: with the deterministic path, real UPnP stacks on the LAN (the run's failure evidence registered the Archer AX1500 router next to the rig proxy) are RELIABLY discovered and legitimately share the CP's views — topology assertions filter the rig UDN out of the views (`rigDevices`), removal assertions assert UDN ABSENCE (a LAN device may legitimately remain). A starved discovery/byebye latch fails with the CP message-log state as the diagnostic (`expectLatch` — NOTIFY alive / M-SEARCH arm counts: group leg dead vs pipeline stuck); the message log is enabled for it.
+- **`MediaServerDeviceSsdpE2ETest`** — the same `expectLatch` starve diagnostic on all five discovery/byebye latches (CP message log enabled in the rig).
+
+### Verification
+- `:lego-flow-upnp:test --rerun` — 526/0, 0 skipped (×5 consecutive runs this round, incl. the pre-fix 3-failure baseline: 2 search hangs → fixed by the Selector loop, 1 LAN size → fixed by the UDN filters).
+
+## 2026-12-17: time-bounded failed-device retry backoff in ControlPoint (CI 135085157416 — both transport legs alive, the device unregistrable for the whole run)
+
+### Background
+CI run 135085157416 failed part c 1/524: `MediaServerDeviceSsdpE2ETest.genaSubscribePublishNotifyRoundTrip` — the discovery latch starved its FULL 90 s budget while the previous entry's starve diagnostic fired with "4 NOTIFY alive(s), 46 M-SEARCH arm(s) — NOTIFYs reached the CP but the description fetch/classify pipeline never registered the device". Both transport legs are demonstrably alive (NOTIFYs delivered; the 46 M-SEARCH arms ≈ the CP's own ~9 re-scans + real CI-LAN control-point searches), so the failure is INSIDE the description pipeline. The code path: one transient `fetchAndRegisterDevice` failure (a whole-machine stall outlasting the 5 s wall-clock description-fetch timeout — the documented 30 s–3 min stall regime on these runners) records `failedDeviceCache.put(udn, FailedDevice(…, timestamp))`; BOTH event guards (`handleDeviceDiscovered`, `handleSearchResponse`) skip on `failedDeviceCache.containsKey(udn)`, and the periodic re-scan is deliberately a pure `searchAll()` (a full `refresh()` would race in-flight fetches) that never clears the cache — so every later 5 s re-announce and M-SEARCH response for that UDN early-returns and the UDN is structurally unregistrable until a manual `refresh()` (the tests never call one). The deterministic M-SEARCH response path (previous entry) makes the trap more reachable: real UPnP stacks on the LAN are now RELIABLY discovered and their description fetches share the same 5 s budget over the real network. A second gap the run exposed: the diagnostic's 4/46 counts are WHOLE-LOG — they are all real-LAN devices' (the rig's USN is filtered nowhere) and prove nothing about the rig.
+
+### Changes
+- **`ControlPoint`** — the negative cache is time-bounded: `FAILED_RETRY_AFTER` (30 s, the D-38 scale) + `isFetchCoolingDown(udn)` (a failure record exists AND `now − FailedDevice.timestamp < backoff`); both event guards replace `failedDeviceCache.containsKey(udn)` with it. A genuinely dead device is still not re-fetched on every 5 s re-announce / 10 s re-scan (the retry storm), and a transient failure self-heals within the E2E 90 s discovery latch (the next SSDP event after the backoff retries the fetch; success removes the record via the existing `failedDeviceCache.remove`); `refresh()` keeps its immediate full clear. `failedRetryAfter()` is the package-private test seam; `handleSsdpEvent` became package-private so the unit tests drive the event pipeline directly (test-injection seam — the E2E suites exercise the real multicast path). `FailedDevice` is unchanged (the `timestamp` field predates this fix).
+- **`ControlPointFailedRetryTest`** (new, 3): a failed fetch is NOT retried inside the backoff (two further driven events add no second "GET description" entry); the next event after the backoff retries and registers (fetch count 2, record cleared); `refresh()` lifts the backoff immediately. Drives `handleSsdpEvent` with `DeviceDiscovered` records; the fetch runs over loopback HTTP against a dead port (failure) or a self-started `HttpServer` (success).
+- **`expectLatch` diagnostics, both L3 E2E suites** — now RIG-SPECIFIC: per rig UDN, "NOTIFY alive" entries containing it (the media suite additionally counts "M-SEARCH response" entries containing it — its device core HAS registered identities and answers the re-scan), total "GET description" attempts, and — the smoking gun — the rig's `FailedDevice` record (errorMessage @ location) from `getFailedDevices()`. Diagnosis branches: no leg delivered the rig (environment multicast dead / rig egress starved) → the rig's fetch FAILED (the 135085157416 mode, with the exact error) → a leg delivered it but a guard blocked the fetch → the fetch ran but classify/notify never registered. The LAN-wide counts stay as context. `MediaServerDeviceSsdpE2ETest` gains a separate `expectByebyeLatch` for the removal latch (rig-specific "NOTIFY byebye" counts — the discovery diagnostic was misdirected at a removal starve). The UDN-mismatch / byebye rigs filter on the ANNOUNCED UDN (the USN's UDN part — the negative-cache key), which is the SSDP UDN, not the description UDN the latch awaits.
+- `iot/upnp/AGENTS.md` (ControlPoint bullet, both L3 E2E bullets, the new unit-test bullet, test count 526 → 529), `iot/upnp/doc/ARCHITECTURE.md` (Failed Device Tracking section), root `AGENTS.md` D-38 bullet (TWO → THREE structural fixes; the starve diagnostic is now rig-specific).
+
+### Verification
+- `:lego-flow-upnp:test` full module — 529/0, 0 skipped (local, UPnP-active LAN — the deterministic search path exercises real-device fetches for free).
+- Both E2E suites (`MediaServerDeviceSsdpE2ETest` + `ControlPointSsdpE2ETest`, 16 tests) — 3 consecutive clean runs, 16/0 each, 0 skipped.
+- `ControlPointFailedRetryTest` — 3/3.
+
+## 2026-12-17: documentation re-scope — AGENTS.md strategic/tactical only; README.md carries the actualized overall info
+
+### Background
+The module's AGENTS.md had accumulated per-commit/volatile content — a total test count, per-suite counts, and per-run rationale with CI run numbers — duplicating what doc/ARCHITECTURE.md (design rationale) and this document (run history) already own, contrary to the new root documentation scoping convention (root AGENTS.md, Documentation Scoping).
+
+### Flake-fix lesson (the five E2E fixes of 2026-12-16/17)
+The five consecutive fixes (SO_REUSEPORT best-effort + full environment gates → discovery latches 30 s → 90 s → driven 5 s periodic re-announce → deterministic M-SEARCH response path → time-bounded failed-fetch backoff) cycled because each patched a SYMPTOM of an environmental coupling (real multicast + shared CI LAN + whole-JVM stalls + SO_REUSEPORT receive hashing + 5 s fetch timeout + unbounded negative cache) rather than the coupling itself. The convergence point: the pipeline logic is unit-drivable through the package-private `handleSsdpEvent` seam (`ControlPointFailedRetryTest` — no real multicast), and the L3 E2E suites stay thin (generous budgets, driven recovery, unique-per-run identities, rig-specific starve diagnostics). Forward rule (root AGENTS.md, Flake-Fix Discipline): the same module flaking more than twice in a short window means the test's environmental assumptions are wrong — stop patching and redesign the isolation before the next fix.
+
+### Changes
+- `AGENTS.md` — removed the test count, per-suite counts, and CI run narratives (kept: key interfaces, invariants, budget policy, suite names + the invariants they pin); the Transport Branches and Testing Practices bullets are trimmed to tactical content with pointers to doc/ARCHITECTURE.md for the rationale.
+- `README.md` — Tests badge 523 → 529 (the badge is the count's home per the new convention); the Unrecognized-devices feature line states the time-bounded retry.
+- `doc/ARCHITECTURE.md` — Failed Device Tracking: the CI run number is removed, the rationale stays distilled (both legs alive, the UDN parked); the transport-branch A/B rationale is unchanged (it was already the evidence home).
+
+### Verification
+- Docs-only change; `:lego-flow-upnp:test` unchanged (529/0 — the badge matches the suite).
+
 ## Document Maintenance
 
 - This document is append-only for commit sections
 - Requirements updated with each feature addition
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the Key Interfaces `TransportState` bullet corrected: it is an ENUM of the AVTransport states (not a state-machine class).
+- `README.md` — "30+ profiles" → "24 profiles" (`DlnaMediaFormat` has 24 constants).
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.61% → 84.22%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom.
+upnp is the module with the widest variance band (81.7–82.6 local/CI) because
+its SSDP E2E classes (`SsdpServiceBranchE2ETest`, `ControlPointSsdpE2ETest`,
+`MediaServerDeviceSsdpE2ETest`) cover lines that only exist in good-multicast
+runs. Per the Flake-Fix Discipline the fix is to LIFT THE BASELINE with
+deterministic tests so the E2E variance no longer crosses the floor — the
+pure-logic lines below were never E2E-only, they were simply untested:
+
+- `device/DeviceDescriptionTest` +7 — parseXml error arms (no `<device>`
+  element, malformed XML), the friendlyName→deviceType fallback, the
+  missing-fields service skip, the malformed-icon skip, embedded-device
+  parse + malformed-embedded skip, and the no-namespace tag-name fallback.
+- `soap/SoapMessageTest` +9 — the namespace-fallback arms of parseRequest
+  (no-namespace action → "" service type; unused xmlns:* attribute; no
+  SOAP namespace → findSoapBody local-name fallback), the no-action /
+  malformed-XML rejections, parseResponse no-response-element rejection,
+  fault parsing with/without UPnP detail, and the standalone parseFault
+  entry (with fault / no fault / malformed).
+  Gotchas: `extractNamespaceFromAttributes` returns `""` (not null) when no
+  xmlns attribute matches; a parsed request's values are in `arguments()`
+  (a SoapMessage's `outputArguments()` is the response-side map).
+- `mediaserver/DidlLiteParserTest` +3 — the public `serializeItem` entry
+  (container + item with protocolInfo/size/duration), the res-attribute
+  skip arms (invalid protocolInfo/size/duration/resource URL), and the
+  no-namespace `getElementsByTagName("item")` fallback.
+- `dlna/DlnaHeadersTest` +1 — the DlnaFlags varargs toHexString (incl. the
+  empty-set arm), fromHexString round-trip + invalid-input rejections, the
+  bitMask accessor, and interactiveFlags.
+
+**Result**: 549 tests (was 529), 0 failures; line coverage 82.61% → 84.22%
+(3549/4214) on a single local run. The good-run baseline moved +1.6%, so a
+bad-multicast run (worst observed ≈ −1.5%) now lands ≈ 82.7% instead of
+81.7% — the E2E variance still exists but no longer approaches the floor.
+
+README Tests badge: 529 → 549.
+
+## 2026-12-19: pending-fetch claim made time-bounded — the in-flight sibling of the failed-device backoff (CI 136301938294)
+
+### Background
+CI 136301938294 (ubuntu part c): `MediaServerDeviceSsdpE2ETest` starved the
+90 s discovery latch with the rig's diagnostic showing BOTH transport legs
+alive — 4 NOTIFY alive, 36 M-SEARCH responses (= 9 rescans × 4 USN, the
+legs were alive the whole run), exactly 1 description-fetch attempt, NO
+FailedDevice record, the device never registered. Mechanism: one
+description fetch hung in `httpClient.send` under a machine stall; the
+in-flight marker (`pendingFetches` — a `Set`, added by the guard, removed
+only in `fetchAndRegisterDevice`'s finally) was never released; every
+subsequent SSDP event for the UDN early-returned at the pending guard
+(~35 events over the 90 s window) and the latch starved.
+
+### Root cause (Flake-Fix classification)
+Environmental coupling, structurally fixable — the 2026-12-18/19
+D-55/135085157416 work made the FAILED state time-bounded
+(`FAILED_RETRY_AFTER` backoff) but never the IN-FLIGHT state: a stalled
+fetch outlives every event cadence, and a guard cleared only by the
+stalled operation's finally parks the key behind a dead claim. The E2E
+test itself violated no guideline (D-38 scale, driven recovery, and the
+rig-specific diagnostic correctly localized the stage: "legs alive + 1
+attempt + no FailedDevice" points exactly at the in-flight guard). The
+MISSING guideline: in-flight/pending guard states must be time-bounded
+like the negative cache (now a root AGENTS.md Testing rule + upnp
+AGENTS.md note).
+
+### Changes
+- `controlpoint/ControlPoint` — `pendingFetches` Set → UDN → claim-
+  timestamp (epoch ms) `ConcurrentHashMap`; new `claimFetch(udn)` guard
+  shared by `handleDeviceDiscovered` and `handleSearchResponse`: refuses
+  when cached / inside the failed-fetch backoff / behind a FRESH claim;
+  a claim older than `PENDING_STALE_AFTER` (30 s, the D-38 scale — must
+  outlast the 5 s `HTTP_TIMEOUT` + stall headroom, stay inside the 90 s
+  E2E latch) belongs to a stalled fetch and is RECLAIMED (re-stamped);
+  each claim is unique (a reclaim is ≥ the window newer than the stamp
+  it replaces) and the fetch's finally removes exactly its own stamp
+  (`remove(udn, stamp)`) so a concurrent stale-reclaim in flight survives
+  the old fetch's finally. New package-private `pendingStaleAfter()`
+  seam mirroring `failedRetryAfter()` (testability only, no behavior
+  change).
+- `ControlPointFailedRetryTest` +2 pins (no new class — the sibling guard
+  lives in the same rig): `freshPendingClaimSuppressesConcurrentEvents`
+  (a fresh claim — fetch in flight against a self-started HOLDING
+  `HttpServer`, 2 s hold inside the 5 s HTTP_TIMEOUT — suppresses the
+  duplicate SearchResponse; after the fetch fails and releases the claim,
+  the next event fetches again) and
+  `stalePendingClaimIsReclaimedByTheNextEvent` (shrunken 300 ms window +
+  guaranteed-elapse 500 ms lower-bound sleep — the duplicate event
+  starts a SECOND fetch while the first is still in flight; pre-fix the
+  marker suppressed it forever). Mutation-verified: removing the stale
+  branch from `claimFetch` fails the reclaim pin.
+- The `SearchResponse` path is the deterministic test seam: it claims
+  synchronously on the driving thread; `DeviceDiscovered` claims on a
+  virtual thread (the marker is not guaranteed held when
+  `handleSsdpEvent` returns).
+
+### Verification
+- `./gradlew :lego-flow-upnp:test` — full suite green on macOS (L3 E2E
+  environment-gated as designed), including `MediaServerDeviceSsdpE2ETest`
+  (the class that starved on CI).
+- Coverage run (`rm test.exec && ./gradlew :lego-flow-upnp:test --rerun
+  :lego-flow-upnp:jacocoTestReport -PenableCoverage=true`): line
+  coverage 84.22% → 84.26% (3560/4225) — above the 0.81 floor with the
+  new lines covered by the pins.
+- README Tests badge: 549 → 551.

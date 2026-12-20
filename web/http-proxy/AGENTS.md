@@ -66,5 +66,4 @@ Demo applications (`DemoHttpProxyAll`, `SimpleForwardProxyDemo`, `ReverseProxyDe
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ
-- **237 tests passing**
 - Test classes cover: forward proxy (real HttpClient forwarding), CONNECT tunnel, access control, reverse proxy, load balancers, health checker, routes, caching, cache store, auth, demos (including DemoHttpProxyAll), headers, filters, error handling

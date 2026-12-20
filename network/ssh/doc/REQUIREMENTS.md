@@ -155,3 +155,73 @@ suite kept flaking the per-platform full-graph `--parallel` runs.
   OpenSSH interop, no local sshd)
 
 See WIP.md D-33.
+
+---
+
+## 2026-12-15: D-16 accept-path race — idempotent per-channel transport creation (opt_2 WIP O2-11)
+
+### Background
+The manager's accept path is not ordered with the first read (enforce_dpdf WIP D-16): the accepted channel is registered and the selector woken **before** `fireConnect` runs, so a fast client's first bytes can be dispatched as `onRead` before `onConnect` creates the per-channel transport. The dns one-shot TC→TCP path hit exactly this in the opt_2 Phase 3 full-suite regression (opt_2 WIP O2-11) and dropped the bytes on the null map lookup; `SshServerServiceHandler` carried the same `get()` + drop shape.
+
+### Changes
+- **`SshServerServiceHandler`** — the per-channel `PipelineByteTransport` is created through `transportByChannel.computeIfAbsent(channel, PipelineByteTransport::new)` from **both** `onConnect` and `onRead`: whichever event wins the race, the transport exists exactly once and the early read is buffered, not dropped.
+
+### Verification
+- `./gradlew :lego-flow-ssh:test --rerun` — 940 tests, 0 failures (33 skips = OpenSSH interop, no local sshd). D-16 battery: dns 520 / ssh 940 / amqp 446 / stomp 258 / kafka 1321 / mqtt 363 — 0 failures.
+
+See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept Path Contract (D-16)".
+
+## 2026-12-17: docs — mermaid node label quoting (doc/ARCHITECTURE.md)
+
+### Changes
+- `doc/ARCHITECTURE.md` — the transport-branch diagram's `P[Protocol core: KEX, auth, connection, channels]` label is quoted (`P["Protocol core: …"]`) — an unquoted colon in a node label breaks GitHub's mermaid rendering.
+
+### Verification
+- Repo-wide mermaid scan (unquoted special-char node labels across all mermaid blocks) — 0 remaining.
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count; per-suite counts in the D-41 contract-suite bullet; the Gradle-project path line; the module line-coverage-floor line); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `doc/ARCHITECTURE.md` — the version string is `SSH-2.0-legoflow_1.0`; the SFTP packet permits 27 record types; auth failure counting is a `ConcurrentHashMap` with atomic merge (not a ReentrantLock).
+- `AGENTS.md` — the window-adjust threshold is a quarter (25%) of the window; the package table gained the `transport.spi` and `service` rows.
+- `README.md` — the `lego-flow-gssapi` dependency + the `service/` package line added to the module tree.
+
+## 2026-12-18: legacy SshService E2E — first service-branch lifecycle test (coverage lift)
+
+### Background
+The legacy `SshService` (package `service`) had no test that drove the
+service-branch lifecycle: `SshServiceTest` covers pre-connect state only.
+Module line coverage sat at 81.42 % (CI fail-run 135790202944 gate), with
+the legacy service class (≈81 lines) and `SshChannelHandler` (≈28 lines)
+the largest uncovered surface. The coverage-variance effort
+(doc/plans/coverage/WIP_COVERAGE.md) lifts it with a deterministic E2E
+rather than more unit tests.
+
+### Changes
+- **`SshServiceEndToEndTest`** (new, 2 tests) — `testServiceBranchConnectsAuthenticatesAndExecs`:
+  full handshake (version exchange, KEXINIT + ECDH, password authentication,
+  ssh-connection accept) through the production `SelectableChannelManager`
+  selector against an in-process `SshServer`, then a raw-payload
+  CHANNEL_OPEN + exec round trip with the exec output pumped back through
+  `consume()` and the channel-data handler; `testPreConnectBranches`: the
+  pre-connect no-throw / guard arms incl. the handler fallback arms.
+
+### Verification
+- `./gradlew :lego-flow-ssh:test` — 942 tests, 0 failures (33 skips =
+  OpenSSH interop, no local sshd); the E2E completes in ~0.3 s.
+- Line coverage 81.42 % → 83.29 % (4702/5645) with `-PenableCoverage=true`.
+
+### Diagnosis note (no production change)
+The first draft of the E2E starved its 30 s pump deterministically. The
+root cause was in the new test's CHANNEL_DATA parse (the packet layout is
+[1B type][4B channel][4B length][data]; the lambda misaligned both reads by
+1 byte, threw on the first data packet, and the pump's `ssh.error` stash
+masked it). A diagnostic pass (slf4j-simple debug + netstat kernel-queue
+polling + `connectionCount` polling) confirmed the production service
+branch, channel manager, and server all behaved correctly — including that
+`jstack` on JDK 25/macOS does not list virtual threads, which had voided an
+earlier "threads vanished" hypothesis. No protocol or service code was
+changed; the frozen FREEZE-F1..F13 registry is untouched.

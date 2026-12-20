@@ -54,7 +54,23 @@ import org.slf4j.LoggerFactory;
  */
 public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuffer> {
 
-    private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 5000;
+    /** One-shot TCP read/flush budget: the SERVER read must outlast the
+     *  CLIENT's legitimate worst case (the query bytes stuck in the
+     *  client's outbound queue past a selector-drain starvation), and the
+     *  flush-before-close (D-12) must outlast the writable-event drain
+     *  starving — both ride the 90 s E2E scale (D-38/D-39, the db/mail
+     *  precedent): under full parallel-suite load the drain tasks can be
+     *  starved for the documented whole-JVM stall regime, and a 30 s
+     *  budget failed in exactly that regime — run 134701147783's 3000-
+     *  exchange one-shot loop failed with a bare EOF ("Connection closed
+     *  before message length") inside a ~3-min whole-machine stall window
+     *  where the client's query write was starved past the 30 s server
+     *  read deadline. A vanished peer does NOT hold either budget: the
+     *  read fails at its deadline and the drain's write fails fast,
+     *  latching the transport closed so the flush returns false at its
+     *  open check. The client pairs this with bounded exchange retries
+     *  ({@code DnsClientService}). */
+    private static final long DEFAULT_TCP_READ_TIMEOUT_MS = 90_000;
     private static final Logger LOG = LoggerFactory.getLogger(DnsServerService.class);
 
     private final String bindHost;
@@ -100,9 +116,16 @@ public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuff
             // kernel-assigned port — the same fix the socket branch's
             // DnsServer.start() carries (run 129734488109); the channels are
             // registered only after BOTH binds succeeded, so no loop ever runs
-            // against a doomed channel.
+            // against a doomed channel. The retries carry the same growing
+            // backoff DnsServer.start() applies (bindBackoff) — three
+            // immediate retries collided in a row on the windows agent under
+            // parallel load (run 134111499609); the next attempt needs the
+            // sibling's allocation to settle first.
             IOException last = null;
-            for (int attempt = 1; attempt <= 3; attempt++) {
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                if (attempt > 1) {
+                    DnsServer.bindBackoff(attempt);
+                }
                 UdpDataChannel udp = null;
                 ServerDataChannel tcp = null;
                 try {
@@ -260,7 +283,8 @@ public final class DnsServerService extends AbstractService<ByteBuffer, ByteBuff
 
         public Builder(String h, int p) { this.host = h; this.port = p; }
         public Builder name(String n) { this.name = n; return this; }
-        /** Per-connection TCP read timeout (default 5 s). */
+        /** Per-connection TCP read/flush timeout (default 90 s, the 90 s
+         *  E2E scale — see {@code DEFAULT_TCP_READ_TIMEOUT_MS}). */
         public Builder timeout(Duration t) { this.tcpReadTimeout = t; return this; }
         public Builder handler(DnsHandler h) { this.dnsHandler = h; return this; }
         public Builder zones(AuthoritativeZone... zs) {

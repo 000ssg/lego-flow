@@ -161,4 +161,35 @@ class ResultSetWriterTest {
         var decoded = ResultSetWriter.decodeTextRow(encoded, 1);
         assertThat(decoded).containsExactly("single");
     }
+
+    @Test void testEncodeDecodeBinaryRowAllNumericTypes() {
+        var cols = List.of(
+                ColumnDefinition.of("t", ColumnType.TINY, 4),
+                ColumnDefinition.of("s", ColumnType.SHORT, 8),
+                ColumnDefinition.of("y", ColumnType.YEAR, 4),
+                ColumnDefinition.of("i24", ColumnType.INT24, 8),
+                ColumnDefinition.of("l", ColumnType.LONG, 8),
+                ColumnDefinition.of("ll", ColumnType.LONGLONG, 16),
+                ColumnDefinition.of("f", ColumnType.FLOAT, 8),
+                ColumnDefinition.of("d", ColumnType.DOUBLE, 16));
+        var values = List.of("-7", "12345", "2026", "1000000", "321",
+                "9000000000", "1.5", "2.25");
+
+        byte[] encoded = ResultSetWriter.encodeBinaryRow(values, cols);
+        assertThat(ResultSetWriter.decodeBinaryRow(encoded, cols)).isEqualTo(values);
+    }
+
+    @Test void testDecodeBinaryRowWithNullValues() {
+        var cols = List.of(
+                ColumnDefinition.of("a", ColumnType.LONG, 8),
+                ColumnDefinition.of("b", ColumnType.VAR_STRING, 16),
+                ColumnDefinition.of("c", ColumnType.DOUBLE, 16));
+        var values = new ArrayList<String>();
+        values.add(null);
+        values.add("x");
+        values.add(null);
+
+        byte[] encoded = ResultSetWriter.encodeBinaryRow(values, cols);
+        assertThat(ResultSetWriter.decodeBinaryRow(encoded, cols)).isEqualTo(values);
+    }
 }

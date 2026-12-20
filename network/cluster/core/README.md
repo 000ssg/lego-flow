@@ -26,7 +26,7 @@ Application
 
 - **ClusterNode** — Immutable node descriptor (ID, host, port, role, status, metadata)
 - **ClusterNodeStatus** — Lifecycle enum: `ACTIVE → SUSPECT → FAILED` (failure), `FAILED → ACTIVE` (recovery)
-- **ClusterRole** — Node role: `PRIMARY`, `REPLICA`, `BOTH`
+- **ClusterRole** — Node role: `SERVER`, `CLIENT`, `BOTH`
 - **ClusterConfig** — Runtime configuration: heartbeat interval, failure threshold, timeouts
 - **ClusterStatus** — Snapshot of cluster state (members + leader)
 - **ClusterMembership** — SPI for membership management (join, leave, status, events)
@@ -46,29 +46,33 @@ var config = ClusterConfig.builder()
     .heartbeatFailureThreshold(3)
     .build();
 
-var membership = new DnsSdDiscovery("my-cluster", 8001);
-var manager = new ClusterManager(membership, config, new TcpHealthChecker());
+var localNode = ClusterNode.builder()
+    .id("node-1").host("host1").port(8001)
+    .role(ClusterRole.SERVER).status(ClusterNodeStatus.ACTIVE)
+    .build();
 
-manager.onEvent(event -> {
+// ClusterTransport SPI: a TCP/UDP/NATS implementation supplied by the consumer
+var manager = new ClusterManager(localNode, config, transport,
+    ClusterHealthChecker.simple(Duration.ofSeconds(5), Duration.ofSeconds(1)));
+
+manager.addListener(event -> {
     switch (event) {
         case NodeJoined nj -> log.info("Node joined: {}", nj.node().id());
         case NodeFailed nf -> log.warn("Node failed: {}", nf.node().id());
     }
 });
 
-manager.start(new DefaultContext());
+manager.start();
 ```
 
 ### Consistent Hashing
 
 ```java
-var ring = new ConsistentHashRing(160); // 160 virtual replicas per node
-ring.add(new ClusterNode("node-1", "host1", 8001, ClusterRole.PRIMARY,
-    ClusterNodeStatus.ACTIVE, Map.of()));
-ring.add(new ClusterNode("node-2", "host2", 8002, ClusterRole.PRIMARY,
-    ClusterNodeStatus.ACTIVE, Map.of()));
+var ring = new ConsistentHashRing(160, new MurmurHash3()); // 160 virtual replicas per node
+ring.add(ClusterNode.builder().id("node-1").host("host1").port(8001).build());
+ring.add(ClusterNode.builder().id("node-2").host("host2").port(8002).build());
 
-String node = ring.getNode("some-key"); // → "node-1" or "node-2"
+ClusterNode node = ring.getNode("some-key"); // → node-1 or node-2
 ```
 
 ## Dependencies

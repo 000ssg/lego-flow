@@ -31,15 +31,6 @@ lego-flow (root)
       -> lego-flow-sip (media/sip/pom.xml)
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| common | 20 |
-| rtsp | 22 |
-| rtp | 10 |
-| sip | 20 |
-
 ## Build Commands
 
 ```bash

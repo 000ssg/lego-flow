@@ -28,7 +28,7 @@ The web-services module provides web service components that plug into the HTTP 
     - EndpointInvoker — endpoint execution logic
     - AsyncEndpointInvoker — async wrapper for endpoint invocation
 
-Demo applications live in the top-level `demos` module (`ssg.legoflow.ws.demo`): HelloWorldService (minimal), TodoApiService (CRUD), UserApiService (JSON + XML codecs), MultiFormatService (Accept-based negotiation), CompositeApiServer (multiple services, one registry), DemoWebServicesAll (full tour). Three of them (`HelloWorldService`, `TodoApiService`, `EchoWebService`) also exist as test-scope copies in this module's `src/test` tree.
+Demo applications live in the top-level `demos` module (`ssg.legoflow.ws.demo`): HelloWorldService (minimal), TodoApiService (CRUD), UserApiService (JSON + XML codecs), MultiFormatService (Accept-based negotiation), EchoWebService, CompositeApiServer (multiple services, one registry), DemoWebServicesAll (full tour). Three of them (`HelloWorldService`, `TodoApiService`, `EchoWebService`) also exist as test-scope copies in this module's `src/test` tree.
 ```
 
 ## Data Flow

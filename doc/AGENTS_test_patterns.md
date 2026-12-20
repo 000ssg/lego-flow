@@ -224,62 +224,247 @@ public void send(ByteBuffer data) {
 }
 ```
 
-### Correct Pattern ✅: Enqueue + selector-driven write
+### Correct Pattern ✅: Enqueue a COPY + selector-driven write
+The queued element must be a COPY, not a `duplicate()` view. The drain happens LATER, on the selector's write event, in another thread — a queued view holds whatever the array contains AT DRAIN TIME, not at send time. Stream-based protocol cores write through a working buffer that is re-filled on every flush, so a batch of enqueued views all alias one array and the drain writes near-identical copies of the last flush (enforce_dpdf Phase 10, PostgreSQL: a startup batch drained as duplicates — the copy is exactly the fix).
+
 ```java
 public void send(ByteBuffer data) {
-    // 1. Consume caller's buffer (advance position to limit)
-    int pos = data.position();
-    int lim = data.limit();
-    var dup = data.duplicate();
-    dup.position(pos);
-    dup.limit(lim);
-    // 2. Enqueue for selector thread
-    outboundQueue.offer(dup);
-    // 3. Drain caller's buffer
-    data.position(lim);
-    registerOps();
+    int n = data.remaining();
+    // Pool-sourced copy (≤ 64 KiB = BufferPool.MAX_POOLABLE_CAPACITY;
+    // larger copies allocate directly) — returned in onWrite after its
+    // LAST byte is written (a partial write keeps it checked out via the
+    // head-requeue), and in close() for whatever the queue still holds.
+    var copy = BufferPool.getBuffer(n);
+    copy.put(data);   // reads from data's position → caller's position
+                      // advances to the limit (the consume contract)
+    copy.flip();
+    // Enqueue for the selector thread; drain happens in onWrite, under
+    // the write lock, with the D-4 head requeue for partial writes.
+    outbound.offer(copy);
+    registerWriteInterest();
 }
 ```
 
 ### Test Implications
-- Unit tests must call `onWrite()` to trigger actual channel writes
-- Integration tests must wait for outbound queue drain before assuming data is on the wire
+- Unit tests must call `onWrite()` to trigger actual channel writes (manual pump rigs over a queue-backed fake channel need no production selector)
+- Integration tests must wait for outbound queue drain before assuming data is on the wire (one-shot connections that close right after their final message need `flush(timeout)` before `close()` — `close()` discards unflushed bytes)
 - Never assert `channel.written()` immediately after `send()` — it will be empty
 
 ### Reference
-- `PipelineByteTransport.send()` — canonical implementation
+- `PipelineByteTransport.send()` — canonical implementation (copy-at-enqueue, BufferPool, D-4 head requeue; full rationale in `service/AGENTS.md`, Channel Transports)
 - `KafkaTransportTest.testPipelineSendEnqueues` — correct enqueue-only test pattern
 
 ## 14. send(ByteBuffer) Contract: Must Consume Caller's Buffer
 
 `ByteTransport.send(ByteBuffer)` must advance the caller's buffer position to limit. This is the standard Java I/O contract (mirroring `OutputStream.write()` and `SocketChannel.write()`).
 
-### Anti-Pattern ❌: Duplicate without consuming
+### Anti-Pattern ❌: Enqueue without consuming
 ```java
 public void send(ByteBuffer data) {
-    outboundQueue.offer(data.duplicate()); // BUG: caller's position unchanged
+    outbound.offer(data.duplicate()); // BUG: caller's position unchanged
 }
 ```
 
-### Correct Pattern ✅: Duplicate + consume
+### Correct Pattern ✅: Copy + consume
 ```java
 public void send(ByteBuffer data) {
-    int pos = data.position();
-    int lim = data.limit();
-    var dup = data.duplicate();
-    dup.position(pos);
-    dup.limit(lim);
-    outboundQueue.offer(dup);
-    data.position(lim); // CONSUME
+    var copy = BufferPool.getBuffer(data.remaining());
+    copy.put(data);   // consumes: caller's position advances to limit
+    copy.flip();
+    outbound.offer(copy);
 }
 ```
 
 ### Why This Matters
-Without consuming the caller's buffer, repeated sends in a loop will enqueue the same data indefinitely. This caused silent protocol corruption in earlier implementations.
+Without consuming the caller's buffer, repeated sends in a loop will enqueue the same data indefinitely. This caused silent protocol corruption in earlier implementations. (The legacy `duplicate()`-without-consume shape was the original bug; the current production shape consumes via the copy's `put`.)
+
+## 15. Coverage Variance: Deterministic Pin Tests (D-55)
+
+Real-socket E2E tests with wall-clock deadlines (`soTimeout` / `latch.await` /
+read-timeout arms) cross the **TIMEOUT branch instead of the SUCCESS branch
+under CI load** — so the covered-line set shifts between runs on byte-identical
+code (CI 135283030509 → 135790202944: service 81.2 % → 80.8 % flipped the
+Coverage Gate; stomp 83.3 % → 82.0 %). This is a MEASUREMENT coupling, not a
+regression, and the fix is structural (root AGENTS.md, CI Workflow, D-55):
+
+- **Pin both arms deterministically.** For every timing-flipping branch, a
+  deterministic test exercises BOTH arms unconditionally — expired-deadline
+  injection, closed/stalled peers, guaranteed-elapse budgets — so the
+  covered-line set is stable regardless of which arm the E2E run takes.
+- **Extend the existing test class.** A new test class is justified only where
+  the branch has zero module coverage (the owner directive: do not grow the
+  test count).
+- **When the gate flips on byte-identical code:** diff the per-module %
+  against the previous run's gate log — a module moving a few % with unchanged
+  code is variance, not a regression: add pin tests for the flipping branches.
+  Do NOT lower the floor (the ratchet only climbs) and do NOT widen budgets
+  (Flake-Fix Discipline: classify before fixing).
+- Reference effort: `doc/plans/coverage/WIP_COVERAGE.md` (the 14-module lift,
+  2026-12-18/19) + the per-module `doc/REQUIREMENTS.md` entries.
+
+## 16. Timing-Threshold Tests: Explicit Clock, Never Sleep Stimuli
+
+A test that asserts a time-based branch (a threshold, a backoff, a staleness
+window) is DECIDED by a ratio of wall-clock quantities — "the 60 ms aging
+must exceed 9/8 × max(smoothed RTT, latest RTT)" — where both sides come
+from `Thread.sleep`s. A sleep is only a **lower bound** on elapsed time:
+under CI load the macOS/Windows overshoot (50 ms+, item 4 below) inflates
+whatever the sleep "samples" (the RTT here), the threshold grows, and the
+branch flips on ONE platform while passing locally (CI 136301938294:
+`QuicLossDetectionTest.testTimeThresholdLossDetection` red on macOS, green
+everywhere else — the sleep-stimulus margin was sized against machine
+speed).
+
+### Correct Pattern ✅: inject the clock, drive explicit timestamps
+A package-private clock seam in the class under test (no public API
+change, no behavior change — the default stays `System::nanoTime`), and
+the test advances an `AtomicLong` with exact values. Zero sleeps, exact
+expected values, deterministic on every platform:
+
+```java
+// Production: package-private seam (public no-arg delegates to System::nanoTime)
+QuicLossDetection(LongSupplier clock) { this.clock = clock; ... }
+
+// Test: every timestamp is explicit — no wall clock anywhere
+var clock = new AtomicLong(0);
+var ld = new QuicLossDetection(clock::get);
+ld.onPacketSent(space, 0, true, 10);          // sent(0) @ 0 ms
+clock.addAndGet(15_000_000L);                 // t = 15 ms — the RTT sample IS 15 ms, on every machine
+ld.onAckReceived(space, 0, Set.of(0L), 0);
+...
+var lost = ld.detectLostPackets(space);
+assertThat(lost).containsExactly(2L);         // exact, not isPositive()
+```
+
+The D-55 pin convention applies to the DETECTION ARMS too: exercise the
+not-lost arm (loss-time candidate recorded) and the lost arm in the same
+test, each at an explicit timestamp.
+
+### When a sleep is still legitimate
+A **guaranteed-elapse budget** where overshoot only helps: "sleep 500 ms
+to make a 300 ms staleness window elapse" — the sleep can only make the
+claim older, never younger (the upnp `stalePendingClaimIsReclaimedByTheNextEvent`
+pin). The anti-pattern is a sleep whose SAMPLED VALUE feeds an assertion
+ratio, or a sleep used as the synchronization itself.
+
+- References: `QuicLossDetection` + `QuicLossDetectionTest` (web/http3 —
+  the clock seam), `ControlPointFailedRetryTest` (iot/upnp — the
+  guaranteed-elapse pin), root AGENTS.md Testing rules.
+
+---
+
+## 17. Wait Budgets Ride the Load Regime, Not the Suite Label
+
+A test's wait budgets must outlast the regime its worker ACTUALLY runs in —
+not a presumed "load-free micro-suite". A vthread-handoff micro-suite inside
+a full-graph part-c worker runs under the documented 5–15 s virtual-thread
+dispatch regime (a 3 min whole-machine stall has been observed, run
+134701147783) plus JaCoCo in coverage runs: a per-call wait budget shorter
+than the regime does not detect a hang, it fails under load. CI
+136373492986: `PipelineByteTransportSpscHandoffTest`'s 5 s consumer budget
+expired while the producer vthread was mid-stall and the test read the stall
+as a lost wake (exactly one 1024-byte chunk short — the handoff code was
+never at fault; the budgets were the defect).
+
+### Correct Pattern ✅: budgets on the scale, latency pins against the budget
+- The D-38 30 s scale applies to every test that waits on a vthread in a
+  full-graph worker — micro-suite or E2E alike. Where one side must
+  outlast the PEER's own budget, the D-39 90 s shape (a lockstep pair: a
+  whole-machine stall burns BOTH budgets at once, so both sides ride 90 s).
+- The class join backstop outlasts a single 90 s stall regime plus the
+  run's remaining work (the 90 s latch / 120 s backstop upnp shape,
+  applied per run size — 180 s for the 100k-iteration run).
+- **Wake/interrupt latency pins assert against the BUDGET with regime
+  headroom, not against a µs-scale local number.** A lost wake or a lost
+  interrupt burns the full budget and reads indistinguishably from a
+  genuine-but-slow wake (`−1` for both, timeout for both) — so the pin
+  asserts `latency < budget − headroom` (e.g. `< 25 s` against a 30 s
+  budget) rather than a "prompt" threshold the regime would break.
+
+### The same discipline for stress counts
+A stress loop's COUNT (N real-socket exchanges, N iterations) is a
+MACHINE-LOAD parameter, sized to the pin's DEMONSTRATED strength — never
+to machine load. Run 136453263455: the dns one-shot loop's 3000 real-
+socket exchanges were the heaviest per-connection churn in its CI part,
+and the machine-wide memory crisis that killed the worker was silently
+amplified by the count — while the race the loop pins (D-16) fails pre-fix
+at ~1 %/exchange (failures within the first ~100), so 500 exchanges
+preserve ≈ 99.4 % pre-fix failure probability at 1/6 the churn. When a
+churn-heavy loop is implicated in a machine-level failure (OOM, fd
+exhaustion, port contention), resize the count to the pin's demonstrated
+strength before touching budgets or floors — and record the strength
+calculation in the class javadoc (the
+`DnsOneShotTcpConnectRaceTest` shape).
+
+- References: `PipelineByteTransportSpscHandoffTest` (service — the scaled
+  budgets + the pin-against-budget shape; the class javadoc carries the
+  run-136373492986 analysis), `DnsOneShotTcpConnectRaceTest` (network/dns
+  — the machine-load count), root AGENTS.md Testing rule, §16 (the
+  sibling rule for timing THRESHOLDS; this §17 is the rule for wait
+  BUDGETS and stress COUNTS).
+
+## 18. Multi-Hop Dispatch Chains: Drive the Logic, Don't Await the Round Trip
+
+A test that awaits an EVENT requiring N sequential dispatches through the
+service manager's event loop (client close → manager close/FIN → manager
+EOF read → handler callback → listener) couples the assertion's fate to
+N × machine-load dispatch latency. The dispatch regime under full-graph
+load is 5–15 s per hop and has been observed at ~30 s per hop (CI
+136515663532, macos: sibling E2Es pacing ~30 s per dispatch while the
+pg teardown chain starved 90.09 s); the documented worst whole-machine
+stall is 3 min (run 134701147783). NO fixed latch budget outlasts that:
+the budget ladder (30 s → 90 s) starved on the SAME chain, on the SAME
+platform, with a "correct" 90 s scale in between.
+
+### Correct Pattern ✅: drive the logic under test through its public seam
+Identify what the test actually verifies — usually the protocol
+module's handler logic (state removal, ring close, listener fire,
+session unlist), NOT the manager's dispatch machinery (which the
+service module tests itself). Drive that logic from the test thread
+through the handler's public entry point on the rig's real
+channel/ring/session:
+
+```java
+client.disconnect(ctx);   // real client-side teardown (test thread)
+// Drive the server-side removal DETERMINISTICALLY — the listener
+// fires on THIS thread, no FIN round-trip through the manager:
+for (var ch : server.clients()) {
+    server.createChannelHandler().onDisconnect(ch);
+}
+assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue(); // RACE FALLBACK
+```
+
+- The handler's first-caller-wins idempotency (`clients.remove` null
+  guard / `active` CAS) makes the real background event (the FIN the
+  client still sends) a no-op — exactly one of the drive or the manager
+  dispatch fires the listener, so the assertion is deterministic in
+  EITHER race outcome.
+- The latch degrades to a race fallback (the manager already took the
+  state: microseconds of work + one stall window) — the §17 scale still
+  applies to that residual wait, but it is no longer load-bearing.
+- The E2E stays E2E: real connect, real session, real teardown
+  mechanics — only the load-coupled round trip stops being the
+  assertion's fate.
+- Verify the drive has teeth with a mutation check: neutralizing the
+  handler's `onDisconnect` must turn the test red (the telnet arm of the
+  136515663532 fix: red in 34 s).
+
+- References: the six service-branch E2E
+  `testSessionDisconnectRemovesClientState` tests (pg, mysql, redis,
+  imap, smtp, telnet — the 136515663532 family fix; pg starved 30.02 s
+  at the 30 s scale in run 134701147783 and 90.09 s at the 90 s scale
+  in 136515663532), the upnp deterministic M-SEARCH response path (root
+  AGENTS.md, D-38 — the same principle in a production core), §17 (the
+  budget rule this one complements).
 
 ---
 
 ## Timeout Guidelines
+
+These are MINIMUMS for unit / in-memory tests. **Service-branch E2E tests
+follow the one 30 s policy scale (D-38)** — and the heavier 90 s scales where
+a client-side detector must outlast the server's legitimate per-exchange
+worst case (D-39) — see root AGENTS.md, CI Workflow:
 
 | Operation | Minimum Timeout | Polling Interval |
 |-----------|----------------|-----------------|
@@ -293,4 +478,4 @@ Without consuming the caller's buffer, repeated sends in a loop will enqueue the
 1. **Parallel test execution**: 40+ modules test simultaneously → heavy CPU contention
 2. **Virtual-thread delays**: 5-15 seconds under load
 3. **JaCoCo overhead**: Coverage instrumentation slows every method call
-4. **Platform scheduling variance**: macOS/Windows sleeps overshoot by 50ms+
+4. **Platform scheduling variance**: macOS/Windows sleeps overshoot by 50ms+ — never let a sleep's sampled value feed an assertion ratio; drive explicit timestamps through a clock seam (§16)

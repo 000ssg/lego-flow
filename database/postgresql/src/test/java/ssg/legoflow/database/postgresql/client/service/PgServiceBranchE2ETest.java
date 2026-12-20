@@ -41,11 +41,32 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * exchange with "No data received within 3000 ms") and a 90 s
  * connect latch because the startup exchange (backend greeting,
  * auth request, parameter status, ready) runs INSIDE doConnect —
- * the latch must outlast the contained 30 s reads. The class
- * backstop is 120 s (was 90 s). The 500 ms negative-test budget is
- * the fail-fast contract and stays fast.
+ * the latch must outlast the contained 30 s reads. The
+ * session-teardown test drives the removal DETERMINISTICALLY (the
+ * handler's public {@code onDisconnect} on the rig's own accepted
+ * channel — the listener then fires on the test thread, no FIN
+ * round-trip through the manager): the awaited dispatch chain
+ * (client close → manager close/FIN → manager EOF dispatch →
+ * {@code onDisconnect} → listener) is 3–4 sequential manager-
+ * thread hops whose latency rides machine load, and no latch
+ * budget outlasts the documented 3-min whole-machine stall regime —
+ * it starved the 30 s scale (CI run 134701147783, macos: exactly
+ * 30.02 s) and then the 90 s scale (CI run 136515663532, macos:
+ * 90.09 s, sibling imap E2Es pacing ~30 s per dispatch in the same
+ * window). The handler's first-caller-wins idempotency (the
+ * {@code clients.remove} null guard) makes the real FIN, which
+ * still lands in the background, a no-op. The 90 s latch remains
+ * only as the RACE FALLBACK (the manager already took the state and
+ * the listener is mid-dispatch — microseconds of work plus one
+ * stall window), and the class backstop is 180 s (was 120 s): the
+ * teardown test's worst-case sum is the 30 s setup poll + 90 s
+ * latch + 30 s unlist poll (150 s), and the backstop must outlast
+ * it. The 500 ms negative-test budget is the fail-fast contract
+ * and stays fast. The same deterministic drive landed in the five
+ * sibling service-branch E2E teardown tests (mysql, redis, imap,
+ * smtp, telnet — the 136515663532 family fix).
  */
-@Timeout(120)
+@Timeout(180)
 class PgServiceBranchE2ETest {
 
     private DefaultServiceContext ctx;
@@ -195,13 +216,27 @@ class PgServiceBranchE2ETest {
     void testSessionDisconnectRemovesClientState() throws Exception {
         awaitState(() -> server.server().sessionCount() == 1, 30000);
         client.disconnect(ctx);
-        // The server handler tears down the session state on the
-        // selector thread — wait for the disconnect listener, then for
-        // the session vthread's finally to unlist it from the core.
-        // 30 s margin: the listener fires synchronously in one
-        // manager dispatch, so this budget only absorbs a whole-JVM
-        // stall (observed once under full-suite load at 5 s).
-        assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue();
+        // Drive the removal DETERMINISTICALLY from this thread (see the
+        // class javadoc): the pg logic under test is handler.onDisconnect
+        // (state removal + ring close + the disconnect listener), and
+        // running it here makes the listener synchronous — the
+        // load-coupled FIN round-trip (client close → manager EOF
+        // dispatch → onDisconnect) starved both the 30 s (run
+        // 134701147783) and the 90 s (run 136515663532) latch scales on
+        // the loaded macos agent. The real FIN still lands on the
+        // handler in the background: the handler's first-caller-wins
+        // idempotency (clients.remove null guard) makes the losing path
+        // a no-op, so exactly one of this drive or the manager dispatch
+        // fires the listener. The latch is the RACE FALLBACK — the
+        // manager already took the state and its listener call is
+        // microseconds of work plus one stall window.
+        for (var ch : server.clients()) {
+            server.createChannelHandler().onDisconnect(ch);
+        }
+        assertThat(sessionDisconnected.await(90, TimeUnit.SECONDS)).isTrue();
+        // The ring close woke the parked session read with EOF: the
+        // session vthread exits and its finally unlists the session
+        // from the core — one vthread hop, 30 s margin.
         awaitState(() -> server.server().sessionCount() == 0, 30000);
         assertThat(server.sessions()).isEmpty();
     }

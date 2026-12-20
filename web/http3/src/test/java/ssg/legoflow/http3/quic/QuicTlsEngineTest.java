@@ -125,4 +125,74 @@ class QuicTlsEngineTest {
         assertThat(engine).isNotNull();
         assertThat(engine.isServer()).isFalse();
     }
+
+    @Test
+    void testFullHandshakeInMemory() throws Exception {
+        // Client uses the built-in trust-all default context (null), the
+        // server the embedded self-signed key — an in-memory two-engine
+        // handshake with no sockets or timing involved.
+        var client = QuicTlsEngine.forClient("localhost", 4433);
+        var server = QuicTlsEngine.forServer(Http3TestSsl.serverContext());
+        client.beginHandshake();
+        server.beginHandshake();
+
+        for (int i = 0; i < 64; i++) {
+            var cs = client.sslEngine().getHandshakeStatus();
+            var ss = server.sslEngine().getHandshakeStatus();
+            if (cs == SSLEngineResult.HandshakeStatus.NEED_TASK
+                    || ss == SSLEngineResult.HandshakeStatus.NEED_TASK) {
+                client.runDelegatedTasks();
+                server.runDelegatedTasks();
+                continue;
+            }
+            if (cs == SSLEngineResult.HandshakeStatus.NEED_WRAP) {
+                var out = client.produceHandshakeData();
+                if (out.hasRemaining()) {
+                    server.consumeHandshakeData(out);
+                }
+            }
+            if (ss == SSLEngineResult.HandshakeStatus.NEED_WRAP) {
+                var out = server.produceHandshakeData();
+                if (out.hasRemaining()) {
+                    client.consumeHandshakeData(out);
+                }
+            }
+            if (cs == SSLEngineResult.HandshakeStatus.FINISHED
+                    && ss == SSLEngineResult.HandshakeStatus.FINISHED) {
+                break;
+            }
+        }
+
+        assertThat(client.handshakeState()).isEqualTo(HandshakeState.COMPLETED);
+        assertThat(server.handshakeState()).isEqualTo(HandshakeState.COMPLETED);
+        assertThat(client.negotiatedAlpn()).isEqualTo(QuicTlsEngine.ALPN_H3);
+        assertThat(client.negotiatedProtocol()).isEqualTo("TLSv1.3");
+        assertThat(client.cipherSuite()).isNotBlank();
+    }
+
+    @Test
+    void testBeginHandshakeAfterCloseThrows() {
+        var engine = QuicTlsEngine.forClient("localhost", 4433);
+        engine.close();
+
+        assertThatThrownBy(engine::beginHandshake)
+                .isInstanceOf(QuicTlsException.class);
+        assertThat(engine.handshakeState()).isEqualTo(HandshakeState.FAILED);
+    }
+
+    @Test
+    void testProduceConsumeAfterCloseNoThrow() {
+        var engine = QuicTlsEngine.forClient("localhost", 4433);
+        engine.close();
+
+        // close() is terminal but not throwing: produce/consume degrade to
+        // no-ops on the closed engine without surfacing a QuicTlsException,
+        // and the handshake state is not advanced by the degenerate results
+        var produced = engine.produceHandshakeData();
+        assertThat(produced).isNotNull();
+        var consumed = engine.consumeHandshakeData(java.nio.ByteBuffer.allocate(0));
+        assertThat(consumed).isNotNull();
+        assertThat(engine.handshakeState()).isIn(
+                HandshakeState.NOT_STARTED, HandshakeState.FAILED);
+    }
 }

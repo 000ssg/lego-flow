@@ -195,4 +195,23 @@ class DlnaHeadersTest {
         assertThat(DlnaHeaders.parseNptTime("1:01:01")).isCloseTo(3661.0, within(0.01));
         assertThat(DlnaHeaders.parseNptTime("90.5")).isCloseTo(90.5, within(0.01));
     }
+
+    @Test
+    void testDlnaFlags_hexRoundTripAndArms() {
+        // varargs overloads — empty set arm and multi-flag round-trip
+        assertThat(DlnaFlags.toHexString()).isEqualTo("00000000000000000000000000000000");
+        var hex = DlnaFlags.toHexString(DlnaFlags.STREAMING_TRANSFER, DlnaFlags.DLNA_V15);
+        assertThat(DlnaFlags.fromHexString(hex))
+                .containsExactlyInAnyOrder(DlnaFlags.STREAMING_TRANSFER, DlnaFlags.DLNA_V15);
+
+        // bitMask accessor + the interactive preset
+        assertThat(DlnaFlags.STREAMING_TRANSFER.bitMask()).isNotZero();
+        assertThat(DlnaFlags.interactiveFlags()).hasSize(32);
+
+        // invalid inputs
+        assertThatThrownBy(() -> DlnaFlags.fromHexString("12"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DlnaFlags.fromHexString(null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

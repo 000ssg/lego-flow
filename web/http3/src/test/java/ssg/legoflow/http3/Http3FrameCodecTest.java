@@ -211,4 +211,76 @@ class Http3FrameCodecTest {
         assertThatThrownBy(() -> Http3FrameType.fromCode(0xFF))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    // ── Data-filter entry (doFilter) paths ──
+
+    @Test
+    void testFilterEncodeMode() {
+        var codec = new Http3FrameCodec(Http3FrameCodec.Mode.ENCODE);
+        var payload = "filter-encode".getBytes(StandardCharsets.UTF_8);
+        var wire = codec.encodeFrame(Http3Frame.data(ByteBuffer.wrap(payload)));
+
+        var result = codec.filter(new ssg.legoflow.blocks.DefaultContext(),
+                wire.duplicate());
+
+        assertThat(result).hasSize(1);
+        var out = new byte[result[0].remaining()];
+        result[0].get(out);
+        assertThat(out).isEqualTo(wireByteArray(wire));
+    }
+
+    @Test
+    void testFilterDecodeFullFrame() {
+        var codec = new Http3FrameCodec(Http3FrameCodec.Mode.DECODE);
+        var payload = "filter-decode".getBytes(StandardCharsets.UTF_8);
+        var wire = codec.encodeFrame(Http3Frame.data(ByteBuffer.wrap(payload)));
+
+        var frames = codec.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
+
+        assertThat(frames).hasSize(1);
+        var decoded = codec.decodeFrame(frames[0]);
+        assertThat(decoded.type()).isEqualTo(Http3FrameType.DATA);
+        var decodedPayload = new byte[decoded.payload().remaining()];
+        decoded.payload().get(decodedPayload);
+        assertThat(new String(decodedPayload, StandardCharsets.UTF_8))
+                .isEqualTo("filter-decode");
+    }
+
+    @Test
+    void testDecodeAccumulatorAcrossChunks() {
+        var codec = new Http3FrameCodec(Http3FrameCodec.Mode.DECODE);
+        var wire = codec.encodeFrame(Http3Frame.data(
+                ByteBuffer.wrap("split-frame".getBytes(StandardCharsets.UTF_8))));
+        var bytes = wireByteArray(wire);
+        int split = 3; // inside the frame header: incomplete varint
+
+        var first = codec.filter(new ssg.legoflow.blocks.DefaultContext(),
+                ByteBuffer.wrap(java.util.Arrays.copyOfRange(bytes, 0, split)));
+        assertThat(first).isEmpty();
+        assertThat(codec.hasBufferedData()).isTrue();
+
+        var second = codec.filter(new ssg.legoflow.blocks.DefaultContext(),
+                ByteBuffer.wrap(java.util.Arrays.copyOfRange(bytes, split, bytes.length)));
+        assertThat(second).hasSize(1);
+        assertThat(codec.hasBufferedData()).isFalse();
+    }
+
+    @Test
+    void testDecodeFrameInsufficientData() {
+        var codec = new Http3FrameCodec(Http3FrameCodec.Mode.DECODE);
+        // Frame type 0x00 (DATA), payload length 100 (varint 0x64) — but
+        // only 3 payload bytes follow
+        var truncated = ByteBuffer.wrap(new byte[]{0x00, 0x64, 0x00, 0x01, 0x02});
+
+        assertThatThrownBy(() -> codec.decodeFrame(truncated))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Insufficient data");
+    }
+
+    private static byte[] wireByteArray(ByteBuffer wire) {
+        var buf = wire.duplicate();
+        var out = new byte[buf.remaining()];
+        buf.get(out);
+        return out;
+    }
 }

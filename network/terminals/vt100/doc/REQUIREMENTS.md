@@ -63,3 +63,7 @@
 | Lines added/removed | +5612 / -643 |
 | Tests added | 10 (total: 600+) |
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` — the DEC mode table: no DECSLM (mode 4) — the terminal handles only modes 1, 5, 6, 7, 40; mode 40 is DECCOLM (80-column mode: clear screen, reset cursor), not "smooth scroll with wrap".

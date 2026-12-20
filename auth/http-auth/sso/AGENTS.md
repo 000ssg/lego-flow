@@ -31,6 +31,6 @@ Implements Single Sign-On federation, reverse proxy SSO with header injection, a
 - `SamlLogout` — Generate LogoutRequest, parse LogoutResponse with status
 - `SamlEncryptedAssertion` — Decrypt EncryptedAssertion using RSA-OAEP key unwrap + AES-CBC/GCM decryption
 
-## Tests: 151
+## Tests
 
 Run: `mvn test -pl http-auth/sso -am`

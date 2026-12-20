@@ -122,3 +122,11 @@
 ---
 
 **Last Updated**: 2026-07-06
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `doc/ARCHITECTURE.md` — the jitter buffer is a FIXED-CAPACITY circular buffer (`RtpPacket[]` + parallel `int[]` sequence array) with wrap-around-aware duplicate/late checks (`seqCompare`), not a TreeMap; the transport is a BLOCKING `DatagramChannel` for both channels (never reconfigured non-blocking) with the receive loop parked on a virtual thread; the thread-safety table names the `ReentrantLock` guarding the circular-buffer arrays.

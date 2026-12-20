@@ -232,3 +232,30 @@ Migrate the XMPP module to the framework's headless architecture (matching the N
 
 - This document is append-only for commit sections
 - Requirements updated with each feature addition
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-19: Deterministic branch-coverage lift — 82.09% → 85.11%
+
+Part of the coverage-variance effort (CI 135790202944 gate failure on run-to-run
+measurement variance): lift every module ≤ 82.2% above 82% with ≥ 0.5% headroom,
+by DETERMINISTIC tests only — six new methods in TWO new test classes (both
+production classes had ZERO existing coverage, which justifies new classes).
+
+- `core/StanzaErrorTest` (4 tests, new) — the RFC 6120 `StanzaError` record and
+  its `ErrorType`/`ErrorCondition` enums were never exercised: toXml with and
+  without text, and a full `ErrorType × ErrorCondition` sweep that executes
+  every enum constant and pins the `conditionToElement` naming (lowercase,
+  `_` → `-`).
+- `iot/sensor/SensorDataRequestTest` (4 tests, new) — the XEP-0323
+  `SensorDataRequest` record had no tests: toXml with all optional fields
+  (historical/from/to/field list) and the bare self-closing form, the
+  null→empty and defensive-copy `fieldNames` arms, and the null from/nodeId
+  validation.
+
+**Result**: 292 tests (was 284), 0 failures; line coverage 82.09% → 85.11%
+(1863/2189) on a single local run — deterministic, no variance surface.
+
+README Tests badge: 284 → 292.

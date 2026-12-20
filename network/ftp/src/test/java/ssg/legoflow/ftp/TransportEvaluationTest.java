@@ -73,7 +73,9 @@ class TransportEvaluationTest {
     @Test
     void evalServiceBranch() throws Exception {
         var ctx = new DefaultServiceContext(ServiceUser.anonymous());
-        var mgr = new SelectableChannelManager(ctx, 8192, 50);
+        // P0-2: no-timeout select mode (the new default for data selection) —
+        // the baseline row of this eval ran on the bounded 50 ms poll.
+        var mgr = new SelectableChannelManager(ctx, 8192, SelectableChannelManager.NO_TIMEOUT_SELECT);
         ctx.setAttribute("channelManager", mgr);
         mgr.startEventLoop();
         try {

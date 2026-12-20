@@ -112,9 +112,17 @@ public final class DnsServer implements AutoCloseable {
         // the two binds (observed: BindException in start() on a Windows CI
         // runner, run 129734488109). Retry the whole pair with a fresh
         // kernel-assigned port; the vthreads start only after BOTH binds
-        // succeeded so no loop ever runs against a doomed channel.
+        // succeeded so no loop ever runs against a doomed channel. The
+        // retries carry a growing backoff (bindBackoff) — on the windows
+        // agent three immediate retries collided in a row under part-c
+        // parallel load (run 134111499609): the contention window outlives
+        // an immediate re-bind, so the next attempt needs the sibling's
+        // allocation to settle first.
         IOException last = null;
-        for (int attempt = 1; attempt <= 3; attempt++) {
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            if (attempt > 1) {
+                bindBackoff(attempt);
+            }
             DatagramChannel udp = null;
             ServerSocket tcp = null;
             try {
@@ -142,6 +150,27 @@ public final class DnsServer implements AutoCloseable {
             }
         }
         failStart(last);
+    }
+
+    /**
+     * Growing backoff before bind retry {@code attempt} (2..5): 100, 250,
+     * 500, 1000 ms — see the retry loop in {@link #start()}. Package-visible
+     * so the service branch's {@link DnsServerService} retry loop carries the
+     * same schedule.
+     */
+    static void bindBackoff(int attempt) throws IOException {
+        long ms = switch (attempt) {
+            case 2 -> 100;
+            case 3 -> 250;
+            case 4 -> 500;
+            default -> 1000;
+        };
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted during DNS bind retry", e);
+        }
     }
 
     /**

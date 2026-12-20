@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `email/common` module provides shared MIME parsing and construction facilities per RFC 2045-2049. It is used by both the SMTP and IMAP modules as the foundational layer for email message handling. All implementations are JDK-only with no external runtime dependencies.
@@ -80,4 +79,3 @@ The `email/common` module provides shared MIME parsing and construction faciliti
 - Date-time parser tests: RFC 5322 standard and common non-standard formats
 - Parameter parser tests: RFC 2231 continuations and charset encoding
 - All tests use JUnit 5 + AssertJ
-- Test count: 260

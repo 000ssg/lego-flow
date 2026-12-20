@@ -85,7 +85,7 @@ Extends AbstractDataProcessor, adds:
 Composes multiple services into ordered chains with `connectAll`/`disconnectAll` respecting insertion order.
 
 ### Event Loop + Handler Chain (NIO)
-`SelectableChannelManager` runs a single virtual-thread selector loop. On each readable/writable/connectable key it submits a `ProcessingThread` task to a separate virtual-thread pool, keeping the selector loop non-blocking. Each `ProcessingThread` fires the appropriate event through the service's `ChannelPipeline`, which walks its handler chain in order.
+`SelectableChannelManager` runs a single virtual-thread selector loop. TCP data events run INLINE on the loop thread — readable keys read into a per-channel buffer and fire `fireRead` (a remainder flag carries backpressure), writable keys fire `fireWrite` (the non-blocking drain), connectable keys finish the connection and fire `fireConnect` — because a handler's read/write work is a non-blocking drain delegate. Pooled paths: server ACCEPT hops to a dedicated virtual-thread pool (`connectionPool`) to keep connection setup off the loop, and UDP datagram drains run on the `processingPool` (handlers do protocol work per datagram). Each fired event walks the service's `ChannelPipeline` handler chain in order.
 
 ### Multi-Selector Event Loop (ServiceGroup)
 `ServiceGroup` extends the single-selector design to N+1 selectors:
@@ -98,6 +98,32 @@ Composes multiple services into ordered chains with `connectAll`/`disconnectAll`
 - `ChannelRegistration` record associates a `DataChannel` with its `ChannelPipeline` as SelectionKey attachment
 - `UdpDataChannel` supports deferred registration (construct without Selector, register later via `registerWith(Selector)`)
 
+### Select Poll Modes
+Both event loops support two select modes:
+
+- **No-timeout (the data-selection default):** the loop parks in unbounded `select()`. On JDK 25 (kqueue/epoll) a virtual thread in unbounded `select()` parks via the JDK poller and is woken by any readiness event — but a cross-thread `register()` or `interestOps()` only queues its change, installed at the next select entry, so it stays dormant until an event or an explicit `wakeup()`. The loops therefore call `selector.wakeup()` at every cross-thread registration site (and `PipelineByteTransport` edge-wakes when it arms `OP_WRITE`), and a backstop scheduler virtual thread wakes the loop once per second so a LOST wakeup costs at most one tick and the loop always re-checks `running` for teardown. Per-tick cost is µs-scale (measured: `SelectWakeupBenchmark.schedulerTickCost` ≈ 2.7 µs). Measured effect: the dns service-branch A/B p99 left the ~60 ms poll-window regime (60.87 → 0.59 ms) and its throughput went 190 → 8439 queries/s (opt_2 WIP B-2, Phase 1).
+- **Bounded (legacy):** `select(timeoutMs)`; the timeout itself is the liveness backstop. `SelectableChannelManager` takes it in the 3-arg constructor (`0` = no-timeout, negative rejected); `ServiceGroup`'s `selectTimeoutMs(t)` pins it for all selectors, and `dataSelectTimeoutMs(t)` (0 = no-timeout) sets it for the data selectors only. Documented ladder: `LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10` for latency-sensitive groups, `DEFAULT_SELECT_TIMEOUT_MS = 100` otherwise. The `ServiceGroup` connector selector stays bounded (100 ms) in all modes — the connector path is low-rate and the bounded window is its liveness backstop.
+
+### Inbound Handoff (SPSC)
+`PipelineByteTransport` moves bytes from the selector thread to the protocol thread through the growable ring buffer with a strict one-writer / one-reader discipline (writer = `onRead` on the selector thread, reader = `receiveWithTimeout` on the protocol virtual thread). The signaling is a volatile `ready` flag plus a `LockSupport` park of the reader (opt_2 P0-3) — no AQS:
+
+- **Wake:** the writer sets the flag and calls `unpark(readerThread)` on every append; the reader publishes its own thread before parking. The wake is unconditional — a transition guard on the writer races with the reader's pre-park clear and can drop the last wake of a cycle. Batching is realized consumer-side: the reader drains the WHOLE ring per wake, so a burst of fires within one select cycle costs one release.
+- **Re-check:** the reader's pre-park `ready = false` clear can erase a writer's flag write before the writer's unpark lands, so the post-wake re-check trusts the ring as well (`ready || count > 0 || open/eof`).
+- **Slices:** the reader parks in bounded 10 ms slices so an INTERRUPTED reader exits within one slice (the replaced `Semaphore.tryAcquire` returned on interrupt; `LockSupport` park ignores the flag — the slice checks it and preserves it).
+- **Data section:** `add`/`fetch` stay `synchronized` — the monitor is the SPSC guard; the grow/compact path is the fallback the ring's contract already documents.
+
+Measured effect (opt_2 WIP B-1/B-2, Phase 2): the JMH `inboundHandoff` pair is time-neutral (149,041 → 146,554 ops/s per thread, error bands overlap) but halves the allocation traffic (32.0 → 16.0 B/op — the per-wait AQS Park Node is gone), and the ssh service-branch A/B went 419.51 → 900.34 exchanges/s with p50 0.74 → 0.32 ms and p99 19.99 → 9.36 ms (with the P0-2 no-timeout select in the same run). The TLS subclass (`SslPipelineByteTransport`) and the MQTT one-shot receiver (`MqttPipelineTransport`) drive the same `wakeReader()` / `waitForData()` sections. Contract regression: `PipelineByteTransportSpscHandoffTest` (100k-iteration lockstep with per-byte order verification, burst through the grow/compact path, EOF/close/interrupt wakes of a parked reader) alongside the unchanged `PipelineTransportTest` / `PipelineByteTransportShortReadTest`.
+
+### Outbound Dispatch (inline drain)
+Outbound is symmetric with inbound: both managers fire `ChannelPipeline.fireWrite(channel)` inline on the selector thread for writable keys, where `PipelineByteTransport.onWrite` drains the send queue in a non-blocking `channel.write` loop bounded by socket readiness (opt_2 P0-1). That removed the task hop between the writable event and the drain — the VT task handoff measured at ~6.8 µs/op in JMH (`TransportHandoffBenchmark.drainViaPool` vs `drainInline`; production now runs the inline row). Coalescing falls out: a key dispatches once per select iteration, and a drain that empties the queue disarms `OP_WRITE` via `registerOps`, so a duplicate writable event cannot re-run a drain that is in flight. The D-4 FIFO write-ordering invariant is preserved — `onWrite` drains under the transport's lock and re-inserts a partially written buffer at the HEAD of the queue. Error containment matches the removed pool task (handler exception → log + `fireError`, no loop kill; `ServiceGroup.selectorLoop` carries the D-47 `RuntimeException` guard for in-loop dispatch). `ProcessingThread.processWritable()` remains available for direct use as the legacy pool-hop shape; the managers no longer call it.
+
+**Send-copy pooling (opt_2 P1-4).** The mandatory enqueue-time copy in `send()` takes its backing array from `BufferPool` for copies ≤ 64 KiB (`BufferPool.MAX_POOLABLE_CAPACITY`); larger copies allocate directly — the shared pool must not park large buffers (a RAM policy, not a perf one: parking `maxPoolSize` large buffers holds O(maxPoolSize × message size) for no reuse). The buffer is returned at the points where its last byte is consumed: in `onWrite` after the buffer's last byte is handed to the socket (a partial write keeps it checked out — the D-4 head requeue already tracks the live buffer), in `close()` for whatever is still queued, and on the drain's `IOException` path before the transport closes. `InMemoryByteTransport` runs the same scheme (sender pools the send copy and the TCP-semantic chunk splits; the receiver's `receiveWithTimeout` returns the buffer once fully consumed, head-requeued on a partial read; the zero-length poison marker is skipped by a `capacity > 0` guard). Two JDK-25 realities the pooling surfaced: `ByteBuffer.get(ByteBuffer)` is gone (the copy is `put`/`arraycopy` — `put(src)` takes ALL of src's remaining, so the chunk split uses a bounded `copyBounded`), and `BufferPool.getBuffer` enforces its documented `capacity ≥ required` contract — its scan now HOLDS every polled buffer until it ends, because re-offering a too-small buffer mid-scan lets a concurrent getter poll it right back and two scans ping-pong it forever (unbounded livelock — the in-memory transport tests caught it), while the lazy staging list keeps the steady-state hit path allocation-free. Measured (opt_2 WIP B-1 `sendCopyAlloc`, same shape both sides): 1,096 → 24 B/op per 1 KB send (−97.8 %), 55.9 → 36.7 ns/op. The send copy itself is allocation-free in steady state; the residual 24 B is `ConcurrentLinkedQueue` node bookkeeping in the bench's degenerate single-connection regime (its one-element pool queue oscillates empty↔1 — an offer into the empty state allocates a node; in a multi-connection production regime the queue is never empty and the offer appends to the existing tail).
+
+**Idle-Drain Receive (opt_2 P1-5).** `ByteTransport.receiveUntilIdle(dst, idleMs, timeout, unit)` — the quiet-gap read for line/framed protocol readers: the first-byte wait runs the FULL budget (the gate paces delivery, not first-byte latency), then a quiet gap of `idleMs` ends the read; -1 only when nothing arrived and the transport is closed or the budget exhausted; `idleMs == 0` degenerates to a single short read. `PipelineByteTransport` overrides it ring-native (direct `fetch` + the P0-3 wait section) and `SslPipelineByteTransport` mirrors via `observeHandshake()`; `MqttPipelineTransport` is deliberately not overridden (its one-shot receive contract is specific to the legacy path). The facility is for slice-honoring transports: the gate is only as tight as the transport's `receiveWithTimeout` honors the requested slice — for a read that blocks for a FIXED bound (a blocking socket read on a fixed `SO_TIMEOUT`) the gate degrades to that bound, and one call can take up to two of the caller's per-call budgets, so a caller enforcing its own deadline between calls loses that enforcement on a delivered-byte return. Measured (opt_2 WIP O2-13, B-1 burst row, B-2 Phase-5 rows): the microbench park count per line is equal-or-worse (2.004 → 2.990) while call re-entry halves (2.0 → 1.0); the socket-branch reader opt-in (1 ms gate) collapsed the imap socket-server eval to ≈ 1.67 fetches/s in-flight (baseline 8,839), and under concurrent-run load the opt-in run failed 3 of 4 eval cells with 5 s SOTEs and hung the fourth while the same code without the opt-in was 4/4 green in the full-suite run — the opt-in was rejected and the readers reverted; the facility remains available for slice-honoring transports.
+
+### Accept Path Contract (D-16)
+`SelectableChannelManager.handleAccept` runs on the connection pool virtual thread in the order `register(channel, OP_READ) → selector.wakeup() → pipeline.fireConnect(channel)` — the wakeup happens BEFORE `fireConnect`, so the selector thread may read a fast client's bytes and dispatch `fireRead` before the handler's `onConnect` runs. The order is a de-facto contract and must NOT be reordered at the manager level: a handler's first `send()` needs the selection key registered to arm `OP_WRITE` through `registerOps`, and the reordering tried during the original D-16 work broke the dns server deterministically. The discipline lives in the handlers instead: **service-branch handlers create per-client state through the channel-keyed map's `computeIfAbsent` from BOTH `onConnect` and the first `onRead`** — if the first read wins the race its bytes are buffered into the transport, never dropped (a dropped first read dies on the connection's read budget: the one-shot dns TC→TCP exchange lost its query and the client saw a bare EOF — opt_2 WIP O2-11, which full-suite regression caught at a ~1 %-per-exchange rate once the registration-site wakeup made the interleaving systematic). Carrying the discipline: syslog, ftp, modbus, telnet (original D-16) plus, after O2-11, dns (`DnsServerServiceHandler`), ssh (`SshServerServiceHandler`), amqp (`AmqpContainerChannelHandler`), kafka (`KafkaBrokerChannelHandler`), stomp (`StompServerChannelHandler`), mqtt (`MqttBrokerChannelHandler` — its `newTransport` factory wraps TLS initialization in `IllegalStateException` because a `computeIfAbsent` mapping function cannot throw checked exceptions, and `onRead` handles a failure exactly as `onConnect` does: log + close). Regression: `DnsOneShotTcpConnectRaceTest` (3000 one-shot TCP exchanges; pre-fix it failed within the first ~100).
+
 #### UDP Dispatch in ServiceGroup
 ServiceGroup dispatches UDP readable events differently from TCP. For non-UDP channels, `dispatchKey()` submits a `ProcessingThread` task which calls `channel.read(buffer)` and then `ChannelPipeline.fireRead()`. This does not work for UDP because `ProcessingThread` consumes the datagram via `channel.read()`, and then `DatagramHandler.onRead()` tries `receiveDatagram()` on an already-empty channel.
 
@@ -105,12 +131,12 @@ For `UdpDataChannel`, `dispatchKey()` instead:
 1. Calls `receiveDatagram()` directly on the `UdpDataChannel` to get the datagram data and sender address (`DatagramPacketInfo`)
 2. Invokes `ChannelPipeline.fireDatagram(channel, packetInfo)` to dispatch the datagram to all `DatagramHandler` instances in the pipeline
 
-`ChannelPipeline.fireDatagram(DataChannel, DatagramPacketInfo)` iterates all handlers, invoking `onReceive()` on each `DatagramHandler` in the chain. This preserves the sender address metadata that would be lost if the datagram were read as raw bytes through the TCP-oriented `fireRead()` path.
+`ChannelPipeline.fireDatagram(DataChannel, DatagramPacketInfo)` iterates all handlers, invoking `onDatagram()` on each `DatagramHandler` in the chain (non-datagram handlers are skipped). This preserves the sender address metadata that would be lost if the datagram were read as raw bytes through the TCP-oriented `fireRead()` path.
 
 ### ByteBuffer Stream Contract (DP/DF Pipeline)
 The transport layer (`ProcessingThread` + `SelectableChannelManager`) and the codec layer have a clear contract for handling TCP byte streams:
 
-- **Transport does NOT accumulate**: `ProcessingThread.processReadable()` passes a single `read()` worth of data to the pipeline via `ChannelPipeline.fireRead`. It never buffers or coalesces reads across selector wake-ups.
+- **Transport hands chunks, carries only the handler's remainder**: `SelectableChannelManager.dispatchKey()` reads INLINE on the selector thread into the persistent per-channel buffer; any bytes the pipeline did not consume stay in that buffer and are flushed first on the next cycle (the backpressure gate). `ProcessingThread.processReadable()` (the ServiceGroup-only path) does the same with its per-instance buffer — it reads up to the full buffer and holds the unconsumed tail. Protocol-unit accumulation lives in the codec layer.
 - **Codecs DO accumulate**: Codecs in the pipeline (e.g. `Http2FrameCodec`, `RtspCodec`, `SipCodec`, `LdapCodec`) are stateful stream transformers. Each maintains an internal `ByteBuffer` accumulator, combines incoming chunks with previously buffered partial data, extracts complete protocol units, and saves the remainder.
 - **Partial data is normal**: A single `read()` may deliver a fragment of a message, exactly one message, or multiple messages. This is a normal TCP condition, not an error.
 
@@ -141,14 +167,11 @@ graph TD
     Dispatch --> Readable["key.isReadable()"]
     Dispatch --> Writable["key.isWritable()"]
     Dispatch --> Connectable["key.isConnectable()"]
-    Readable --> ReadPool["processingPool.submit<br/>(ProcessingThread::processReadable)"]
-    ReadPool --> ReadCh["channel.read(buffer)"]
-    ReadCh --> FireRead["ChannelPipeline.fireRead<br/>(channel, readOnlyBuffer)"]
+    Readable --> ReadCh["channel.read into the persistent per-channel buffer<br/>(inline on the selector thread)"]
+    ReadCh --> FireRead["ChannelPipeline.fireRead(channel, buffer)<br/>(unconsumed remainder stays — backpressure)"]
     FireRead --> Handlers1["handler1.onRead → handler2.onRead → ..."]
-    Writable --> WritePool["processingPool.submit<br/>(ProcessingThread::processWritable)"]
-    WritePool --> FireWrite["ChannelPipeline.fireWrite(channel)"]
-    Connectable --> ConnPool["connectionPool.submit<br/>(ProcessingThread::processConnectable)"]
-    ConnPool --> FireConn["ChannelPipeline.fireConnect(channel)"]
+    Writable --> FireWrite["ChannelPipeline.fireWrite(channel)<br/>(inline non-blocking drain)"]
+    Connectable --> FireConn["finish connect + ChannelPipeline.fireConnect(channel)<br/>(inline)"]
 ```
 
 ## Dual API Approach
@@ -214,12 +237,12 @@ All scopes use ConcurrentHashMap for thread-safe attribute storage. Each scope h
 | `service` | Service, AsyncService, ServiceState, ServiceContext |
 | `service.user` | ServiceUser, AccessControl |
 | `service.scope` | SiteScope, ApplicationScope, SessionScope, RequestScope |
-| `service.manager` | ServicesManager, AbstractServicesManager, SelectableChannelManager, AsyncServicesManager, ConnectionThread, ProcessingThread, ServiceGroup, ServiceGroupStatistics |
-| `service.channel` | DataChannel, ChannelHandler, ChannelPipeline |
-| `service.channel.udp` | UdpDataChannel, DatagramHandler, MulticastDataChannel, MulticastConfig, DatagramPacketInfo, UdpChannelManager |
+| `service.manager` | ServicesManager, AbstractServicesManager, SelectableChannelManager, UdpChannelManager, AsyncServicesManager, ConnectionThread, ProcessingThread, ServiceGroup, ServiceGroupStatistics |
+| `service.channel` | DataChannel, ChannelHandler, ChannelPipeline, UdpDataChannel, DatagramHandler, MulticastDataChannel, MulticastConfig, DatagramPacketInfo |
 | `service.filter` | ContextPropagationFilter |
 | `service.functional` | ServicePipeline, AsyncServicePipeline, ServiceBuilder, ServiceComposer |
-| `service.demo.*` | Procedural, functional, and combined demos |
+| `service.util` | BufferPool |
+| `service.passthrough` | Pass-through connection infrastructure (BufferUtils, WireCaptureInterceptor, …) |
 
 ## UDP Transport
 
@@ -227,40 +250,40 @@ The service module provides UDP-based communication alongside the existing TCP/N
 
 ### UdpDataChannel
 
-Implements `DataChannel` for UDP datagrams, wrapping a `java.nio.channels.DatagramChannel`. Provides `send(ByteBuffer, SocketAddress)` and `receive(ByteBuffer)` in addition to the standard `read`/`write` from `DataChannel`. Unlike TCP channels, each read/write operates on a complete datagram rather than a byte stream.
+Implements `DataChannel` for UDP datagrams, wrapping a `java.nio.channels.DatagramChannel`. Provides `sendTo(ByteBuffer, SocketAddress)` and `receiveDatagram()` (returns the `DatagramPacketInfo`) in addition to the standard `read`/`write` from `DataChannel` (unconnected `read` discards the sender address — use `receiveDatagram()` to keep it; `write` requires connected mode, use `sendTo()` for unconnected UDP). Unlike TCP channels, each datagram operation operates on a complete datagram rather than a byte stream.
 
 ### DatagramHandler
 
 Event callback interface for datagram I/O events, analogous to `ChannelHandler` for TCP:
-- `onReceive(channel, data, packetInfo)` — called when a datagram is received, with metadata about source address
-- `onSend(channel, packetInfo)` — called after a datagram is sent
+- `onDatagram(channel, packet)` — called when a datagram is received (the `DatagramPacketInfo` carries sender, payload, timestamp)
+- `onSendComplete(channel, target)` — called after a datagram has been sent to `target`
 - `onError(channel, cause)` — called on I/O errors
 
 ### MulticastDataChannel
 
 Extends `UdpDataChannel` with multicast group management:
-- `joinGroup(InetAddress group)` / `leaveGroup(InetAddress group)` — multicast membership
-- Configurable via `MulticastConfig` (group address, network interface, TTL)
+- `joinGroup(MulticastConfig)` / `leaveGroup(MulticastConfig)` — multicast membership (join requires a bound socket)
+- `MulticastConfig(networkInterface, group, ttl, loopback)` — the membership key
 - Supports multiple simultaneous group memberships
 
 ### MulticastConfig
 
-Configuration record for multicast settings:
+Configuration record for multicast settings `(networkInterface, group, ttl, loopback)`:
 - Group address (multicast IP)
 - Network interface selection
-- Time-to-live (TTL) for outgoing datagrams
-- Loopback disable option
+- Time-to-live (TTL) for outgoing datagrams (1-255)
+- Loopback option (whether multicast packets loop back to the sender)
 
 ### DatagramPacketInfo
 
-Metadata record carrying source and destination address/port for each datagram. Passed to `DatagramHandler.onReceive` to identify the sender without parsing the datagram payload.
+Metadata record `(sender, data, timestamp)` — the datagram's sender address, its payload buffer, and the receive timestamp (nanoseconds). Passed to `DatagramHandler.onDatagram` to identify the sender without parsing the datagram payload.
 
 ### UdpChannelManager
 
-Manages UDP channels with virtual-thread receive loops:
-- One virtual thread per registered `UdpDataChannel` running a receive loop
-- Dispatches received datagrams to registered `DatagramHandler` instances
-- Analogous to `SelectableChannelManager` for TCP, but uses blocking receive on virtual threads instead of NIO Selector (UDP does not benefit from selector-based multiplexing in the same way as TCP)
+Selector-driven UDP channel manager extending `SelectableChannelManager`:
+- On each OP_READ, drains the channel's queued datagrams on a dedicated `datagramPool` of virtual threads, invoking `onDatagram` on `DatagramHandler` instances (other handlers get `onRead` with the payload)
+- `registerUdpChannel(service, channel)` / `bindAndRegister(service, address)` are the registration entry points; the event loop starts via the inherited `startEventLoop()` + `startAll()`
+- `processUdpRead` preserves datagram order within one drain task (a re-queued task per packet would let deliveries interleave)
 
 ### ServiceGroup Multi-Selector I/O
 ```mermaid

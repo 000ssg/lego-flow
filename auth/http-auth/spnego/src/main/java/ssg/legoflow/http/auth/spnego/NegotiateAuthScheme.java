@@ -160,10 +160,14 @@ public final class NegotiateAuthScheme implements AuthenticationScheme {
      * Strips the realm portion from a Kerberos principal name.
      * For example, "user@EXAMPLE.COM" becomes "user".
      *
+     * <p>Package-private so the pure realm-stripping contract (both arms)
+     * is testable without a KDC-bound established context — the only
+     * production caller is the success branch of {@link #authenticate}.
+     *
      * @param principal the full principal name
      * @return the principal without the realm
      */
-    private static String stripRealm(String principal) {
+    static String stripRealm(String principal) {
         int atIndex = principal.indexOf('@');
         return atIndex > 0 ? principal.substring(0, atIndex) : principal;
     }

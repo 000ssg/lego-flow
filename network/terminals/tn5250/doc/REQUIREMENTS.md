@@ -31,3 +31,7 @@ RFC 1662).
 
 - `TN5250Terminal`, `TN5250Screen`, `TN5250FieldAttr`
 - Unit test suites for all three classes (75 tests)
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the "Total tests" line removed (the count lives in the `README.md` Tests badge).

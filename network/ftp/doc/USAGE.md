@@ -6,7 +6,10 @@
 data-connection setup, and the service branch's per-exchange channel
 cost moved p99 0.30 → 60.75 ms on the eval workload (300 NLST round
 trips), past the keep-both threshold. The service branch
-(`FtpClientService`/`FtpServerService`) remains the unified default.
+(`FtpClientService`/`FtpServerService`) remains the unified default;
+high-rate LIST/NLST workloads should select the socket branch,
+revisit only if a data-connection reuse protocol (EPSV long-lived)
+appears.
 
 ## Entry Points
 

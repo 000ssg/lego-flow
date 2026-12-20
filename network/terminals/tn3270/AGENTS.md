@@ -22,4 +22,3 @@ Single flat package `ssg.legoflow.network.terminals.tn3270` — all five classes
 
 - Unit tests only, in-memory (no network — the TN3270 Telnet option / gateway layer is out of scope here)
 - `TN3270TerminalTest`, `TN3270ScreenTest`, `TN3270FieldAttrTest`, `TN3270KeyboardMapTest`, `TN3270DataStreamParserTest`
-- Total tests: 121

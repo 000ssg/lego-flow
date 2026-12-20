@@ -89,6 +89,26 @@ subprojects {
             }
         }
 
+        // ── CI test-worker heap cap + OOM diagnostics (run 134111499609) ──
+        // Each worker JVM defaults to a max heap of 1/4 of the agent's
+        // RAM; on the 6-worker part-c agent the E2E load peak let the
+        // workers grow toward that ceiling, and the aggregate demand
+        // (6 × RAM/4 + the 2g daemon) outran the agent's RAM — the OS
+        // then refused NATIVE allocations (JPLISAgent !errorOutstanding,
+        // OutOfMemoryError thrown from the UncaughtExceptionHandler — a
+        // native exhaustion, not a heap-space OOM, and the worker died
+        // with no per-test output). Cap each CI worker at 1g (6 workers
+        // + the daemon fit a typical agent) so no combination of workers
+        // can over-allocate the machine; local dev keeps the default
+        // ceiling (the box has the RAM, and a too-small ceiling would
+        // turn a heavy suite into a heap OOM). Overridable per-run:
+        // -PciTestHeap. The heap dump pinpoints the next real leak
+        // (the "Upload heap dump (on failure)" CI step ships it).
+        if (System.getenv("CI") != null) {
+            maxHeapSize = (findProperty("ciTestHeap") as String?) ?: "1g"
+            jvmArgs("-XX:+HeapDumpOnOutOfMemoryError", "-XX:HeapDumpPath=build/")
+        }
+
         // ── transport-eval exclusion on CI (D-3 clause, run 130688521811) ─
         // The A/B TransportEvaluationTest classes are the WIP.md evidence
         // base — measurements are produced LOCALLY per phase (R-3: decisions
@@ -237,13 +257,17 @@ fun Project.setupBenchmarkModule() {
     tasks.withType<Jar>().configureEach { enabled = false }
     
     // Run benchmarks: ./gradlew :benchmarks:runBenchmarks --args=".*HttpThroughputBenchmark.*"
-    // Note: Uses runtimeClasspath directly — mirrors Maven shade plugin execution
+    // Note: uses the project's own main output + runtimeClasspath — mirrors the Maven
+    // shade plugin execution (the shaded jar bundles the module classes alongside deps;
+    // runtimeClasspath alone omits the module classes, so JMH cannot find BenchmarkList).
+    val benchmarkMainOutput = extensions.getByType(org.gradle.api.tasks.SourceSetContainer::class)
+        .getByName("main").output
     tasks.register<JavaExec>("runBenchmarks") {
         group = "verification"
         description = "Run JMH performance benchmarks (mirrors Maven shade plugin execution)"
         dependsOn("classes")
         mainClass.set("org.openjdk.jmh.Main")
-        classpath = configurations["runtimeClasspath"]
+        classpath = benchmarkMainOutput + configurations["runtimeClasspath"]
     }
 }
 

@@ -14,6 +14,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.fail;
 /**
  * Tests for {@link MqttBroker}.
  *
@@ -208,6 +209,12 @@ class MqttBrokerTest {
             pub.publish("retain/topic", "retained".getBytes(), QoS.AT_MOST_ONCE, true)
                     .get(5, TimeUnit.SECONDS);
         }
+        // QoS 0 has no ack: the publish future completes on the client-side
+        // write, but the broker applies the retain registration on its own
+        // session thread. Wait for the broker-side state this test asserts
+        // on (CI run 134509043768: the subscribe was processed before the
+        // put under 4-worker + JaCoCo load — the subscriber got nothing).
+        awaitRetainPresent("retain/topic");
 
         // Then: new subscriber receives retained message
         var received = new CopyOnWriteArrayList<String>();
@@ -238,6 +245,11 @@ class MqttBrokerTest {
             pub.publish("retain-clear/topic", new byte[0], QoS.AT_MOST_ONCE, true)
                     .get(5, TimeUnit.SECONDS);
         }
+        // Same QoS 0 write-vs-apply window as testRetainMessage, in reverse:
+        // if the subscribe is processed before the removal, the subscriber
+        // correctly (per spec) receives the stale retained message and the
+        // assertion below fails (CI run 134509043768: expected 1, was 0).
+        awaitRetainRemoved("retain-clear/topic");
 
         // Then: new subscriber does not receive retained message
         var received = new CopyOnWriteArrayList<String>();
@@ -343,6 +355,41 @@ class MqttBrokerTest {
         assertThat(broker.getConnectedClients()).isEmpty();
         c1.close();
         c2.close();
+    }
+
+    /**
+     * Waits (bounded) until the broker's retain store holds a message for
+     * the topic. QoS 0 publishes have no acknowledgement: the client's
+     * publish future completes on the client-side write, while the broker
+     * applies the retain registration on its own session thread (the
+     * in-memory transport still crosses the thread via its delivery
+     * queue). A test asserting on retained delivery must wait for the
+     * broker-side state, not a fixed sleep (the fixed 50 ms sleeps after
+     * the subscribe cannot cover this window under CI load).
+     */
+    private void awaitRetainPresent(String topic) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (broker.getRetainStore().get(topic) == null) {
+            if (System.nanoTime() >= deadline) {
+                fail("retained message for " + topic + " not present within 5 s");
+            }
+            Thread.sleep(5);
+        }
+    }
+
+    /**
+     * Waits (bounded) until the broker's retain store no longer holds a
+     * message for the topic — the removal of an empty-payload retained
+     * publish (see {@link #awaitRetainPresent(String)} for the window).
+     */
+    private void awaitRetainRemoved(String topic) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (broker.getRetainStore().get(topic) != null) {
+            if (System.nanoTime() >= deadline) {
+                fail("retained message for " + topic + " not removed within 5 s");
+            }
+            Thread.sleep(5);
+        }
     }
 
     private MqttClient createClient(String clientId) throws Exception {

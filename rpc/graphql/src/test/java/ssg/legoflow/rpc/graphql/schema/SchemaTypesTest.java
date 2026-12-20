@@ -110,4 +110,60 @@ class SchemaTypesTest {
         iface.addImplementation(user);
         assertThat(iface.implementations()).contains(user);
     }
+
+    @Test void testScalarCoercionArms() {
+        // Int serialize: Integer / Long / other Number / String ± / non-Number
+        assertThat(ScalarType.INT.serialize(7)).isEqualTo(7);
+        assertThat(ScalarType.INT.serialize(8L)).isEqualTo(8);
+        assertThat(ScalarType.INT.serialize(9.7)).isEqualTo(9);
+        assertThat(ScalarType.INT.serialize("42")).isEqualTo(42);
+        assertThat(ScalarType.INT.serialize("abc")).isNull();
+        assertThat(ScalarType.INT.serialize(true)).isNull();
+
+        // Float serialize: Double / Float / String ± / non-Number
+        assertThat(ScalarType.FLOAT.serialize(1.5)).isEqualTo(1.5);
+        assertThat(ScalarType.FLOAT.serialize(1.5f)).isEqualTo(1.5);
+        assertThat(ScalarType.FLOAT.serialize(3)).isEqualTo(3.0);
+        assertThat(ScalarType.FLOAT.serialize("2.25")).isEqualTo(2.25);
+        assertThat(ScalarType.FLOAT.serialize("zz")).isNull();
+        assertThat(ScalarType.FLOAT.serialize(true)).isNull();
+    }
+
+    @Test void testScalarParseLiteralArms() {
+        // Int literal: Integer / Long in-range / Long out-of-range / String ± / other
+        assertThat(ScalarType.INT.parseLiteral(1)).isEqualTo(1);
+        assertThat(ScalarType.INT.parseLiteral(2L)).isEqualTo(2);
+        assertThat(ScalarType.INT.parseLiteral(5_000_000_000L)).isNull();
+        assertThat(ScalarType.INT.parseLiteral("3")).isEqualTo(3);
+        assertThat(ScalarType.INT.parseLiteral("x")).isNull();
+        assertThat(ScalarType.INT.parseLiteral(1.5)).isNull();
+
+        // Float literal: every arm
+        assertThat(ScalarType.FLOAT.parseLiteral(1.25)).isEqualTo(1.25);
+        assertThat(ScalarType.FLOAT.parseLiteral(1.5f)).isEqualTo(1.5);
+        assertThat(ScalarType.FLOAT.parseLiteral(2)).isEqualTo(2.0);
+        assertThat(ScalarType.FLOAT.parseLiteral(3L)).isEqualTo(3.0);
+        assertThat(ScalarType.FLOAT.parseLiteral(java.math.BigDecimal.valueOf(4.5))).isEqualTo(4.5);
+        assertThat(ScalarType.FLOAT.parseLiteral("5.5")).isEqualTo(5.5);
+        assertThat(ScalarType.FLOAT.parseLiteral("nope")).isNull();
+        assertThat(ScalarType.FLOAT.parseLiteral(true)).isNull();
+
+        // Boolean literal: Boolean / non-Boolean
+        assertThat(ScalarType.BOOLEAN.parseLiteral(true)).isEqualTo(true);
+        assertThat(ScalarType.BOOLEAN.parseLiteral("true")).isNull();
+
+        // String / ID literal lambdas
+        assertThat(ScalarType.STRING.parseLiteral("s")).isEqualTo("s");
+        assertThat(ScalarType.STRING.parseLiteral(1)).isNull();
+        assertThat(ScalarType.ID.parseLiteral("id")).isEqualTo("id");
+        assertThat(ScalarType.ID.parseLiteral(5L)).isEqualTo("5");
+        assertThat(ScalarType.ID.parseLiteral(true)).isNull();
+    }
+
+    @Test void testScalarEqualsHashCode() {
+        var other = new ScalarType("Int", "custom", v -> v, v -> v);
+        assertThat(other).isEqualTo(ScalarType.INT);
+        assertThat(other.hashCode()).isEqualTo(ScalarType.INT.hashCode());
+        assertThat(other).isNotEqualTo(ScalarType.STRING);
+    }
 }

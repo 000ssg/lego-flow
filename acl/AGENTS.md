@@ -10,6 +10,8 @@
 - `ssg.legoflow.acl.cert` — Certificate generation (CertificateFactory, DomainCerts)
 - `ssg.legoflow.acl.config` — Configuration loaders (Properties, JSON, YAML, XML)
 - `ssg.legoflow.acl.ssl` — SSL/TLS utilities (SslContexts)
+- `ssg.legoflow.acl.key` — SSH key generation (SshKeyGenerator, SshKeyPair)
+- `ssg.legoflow.acl.sasl` — SASL/protocol auth helpers (SaslUtilities)
 - `ssg.legoflow.acl` — Builder, TestDomain
 
 ## Model Invariants
@@ -47,11 +49,10 @@
 - Model tests: role resolution, group inheritance, ACL rule evaluation
 - Certificate tests: self-signed, CA-signed, PKCS12 generation
 - SSL tests: full handshake with SSLEngine (client + server)
-- Config loader contract suites (D-41 heavy tier, 24 tests): full-schema
+- Config loader contract suites (D-41 heavy tier): full-schema
   parses asserting the whole object graph (roles with permission sets, groups
   with roles + members, ACLs incl. DENY-over-ALLOW precedence, users with
   password hashing + role/group wiring, end-to-end `isAllowed`), the
   defaults arms, the error branches (missing `domain` section / `domain.name` /
   `<acl>.uri` / `<user>.password`), withCerts (CA + one signed cert per user),
   and the File/Path load bridges.
-- Test count: 129

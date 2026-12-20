@@ -6,13 +6,12 @@
 [![Tests](https://img.shields.io/badge/Tests-31-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 
-VT200 terminal emulator with video reverse and function key support.
+VT200 terminal emulator with video reverse.
 
 ## Features
 
 - All VT100 features (inherited)
 - SGR code 52 (video reverse) and 55 (video normal)
-- Function key support (PF1–PF3, PL1–PL6)
 
 ## Compatibility
 

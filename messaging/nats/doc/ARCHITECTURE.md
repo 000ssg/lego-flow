@@ -146,7 +146,7 @@ graph TD
 - Subscriptions stored in ConcurrentHashMap keyed by string SID
 - Auto-unsubscribe: subscription deactivates after receiving maxMessages
 - Request/reply: creates temp inbox subscription (auto-unsub after 1), publishes with reply-to, waits on CompletableFuture with timeout
-- Thread-safe writes via synchronized block on BufferedWriter
+- Writes go through the `ByteTransport` SPI (`transport.send`)
 
 ## JetStream Architecture
 

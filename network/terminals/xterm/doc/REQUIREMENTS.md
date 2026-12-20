@@ -32,3 +32,7 @@
 ---
 
 **Last Updated**: 2026-08-17
+
+## 2026-12-18: docs — code-vs-doc verification sweep
+
+- `AGENTS.md` / `README.md` — bracketed paste mode is DECSET 2004 (not 2024).

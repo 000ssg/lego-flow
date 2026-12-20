@@ -58,34 +58,6 @@ lego-flow (root)
           -> lego-flow-telnet-base, lego-flow-telnet-negotiation, lego-flow-telnet-gateway
 ```
 
-## Test Counts
-
-| Module | Test Files |
-|--------|------------|
-| common | 9 |
-| dns | 53 |
-| ldap | 23 |
-| snmp | 27 |
-| syslog | 19 |
-| modbus | 15 |
-| ssh | 99 |
-| ftp | 31 |
-| telnet-base | 5 |
-| telnet-negotiation | 9 |
-| telnet-gateway | 7 |
-| terminals-base | 13 |
-| terminals/vt52 | 1 |
-| terminals/vt100 | 1 |
-| terminals/vt200 | 1 |
-| terminals/vt400 | 1 |
-| terminals/vt500 | 1 |
-| terminals/ansi | 1 |
-| terminals/xterm | 2 |
-| terminals/tn3270 | 5 |
-| terminals/tn5250 | 3 |
-| cluster/core | 13 |
-| cluster/discovery | 12 |
-
 ## Build Commands
 
 ```bash

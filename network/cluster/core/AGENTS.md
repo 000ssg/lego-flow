@@ -16,7 +16,7 @@ The `cluster-core` module provides foundational abstractions for multi-node clus
 Primary extension point. Implementations provide node discovery, membership tracking, and event broadcasting. Concrete implementations live in separate modules (`cluster-discovery`, `cluster-coordination`).
 
 ### ClusterNode
-Immutable record: `id`, `host`, `port`, `role`, `status`, `metadata`. Status transitions: `ACTIVE → SUSPECT → FAILED` (failure detection), `FAILED → ACTIVE` (recovery).
+Immutable class (builder): `id`, `host`, `port`, `role`, `status`, `metadata`. Status transitions: `ACTIVE → SUSPECT → FAILED` (failure detection), `FAILED → ACTIVE` (recovery).
 
 ### ClusterEvent
 Sealed interface hierarchy: `NodeJoined`, `NodeLeft`, `NodeFailed`, `NodeRecovered`, `LeaderChanged`. All extend `ClusterEvent` with node + timestamp.
@@ -28,7 +28,7 @@ Default implementation combining heartbeat scheduling, health checking, failure 
 SPI for inter-node messaging. Decouples clustering logic from networking — any transport (TCP, UDP, NATS, etc.) can be plugged in.
 
 ### ClusterHealthChecker
-SPI for probing remote node health. Default implementation uses simple TCP probes.
+SPI for probing remote node health (HTTP, gRPC, TCP, …). `simple(interval, timeout)` is the built-in factory; its default reports always-healthy — a placeholder until a protocol-specific checker is supplied.
 
 ### ConsistentHashRing
 Ketama-style consistent hashing with configurable virtual node replicas. Each physical node maps to N virtual nodes on a 32-bit hash ring. Key lookups find the next virtual node clockwise.
@@ -36,7 +36,7 @@ Ketama-style consistent hashing with configurable virtual node replicas. Each ph
 ## Design Decisions
 
 - **Transport abstraction** — `ClusterTransport` decouples clustering logic from networking
-- **Health checking** — `ClusterHealthChecker` is pluggable; default uses TCP probes
+- **Health checking** — `ClusterHealthChecker` is pluggable; `simple(...)` factory, always-healthy default
 - **Thread safety** — All state uses concurrent collections (`ConcurrentHashMap`, `CopyOnWriteArrayList`, `AtomicReference`)
 - **Leader tracking** — Manager tracks a leader node via `AtomicReference`; leader is set via `setLeader()` by coordination protocols (e.g., etcd, Raft)
 - **No embedded transport** — This module does not implement a transport; consumers provide one via SPI
@@ -53,7 +53,7 @@ All mutable state uses concurrent primitives:
 
 ```
 ssg.legoflow.network.cluster.core/
-  ClusterNode              — Immutable node descriptor (record)
+  ClusterNode              — Immutable node descriptor (builder-based class)
   ClusterNodeStatus        — Lifecycle status enum
   ClusterRole              — Node role enum
   ClusterConfig            — Runtime configuration (record + builder)
@@ -68,14 +68,14 @@ ssg.legoflow.network.cluster.core/
     ConsistentHashRing     — Ketama-style consistent hash ring
     ConsistentHasher       — SPI for consistent hashing
     HashFunction           — SPI for hash computation
-    MurmurHash3            — MurmurHash3 128-bit implementation
+    MurmurHash3            — MurmurHash3 32-bit implementation
     KetamaNodeAddress      — Virtual node address with hash precomputation
 ```
 
 ## Testing
 
 - **Framework**: JUnit 5 + AssertJ + Mockito
-- **116 tests passing** (plus the 9-test `ClusterMembershipContractTest` SPI contract base — abstract, not extended by any concrete test yet)
+- `ClusterMembershipContractTest` — the SPI contract base (abstract, not extended by any concrete test yet)
 - Tests use `InMemoryClusterTransport` for transport-agnostic verification
 
 ## Dependencies

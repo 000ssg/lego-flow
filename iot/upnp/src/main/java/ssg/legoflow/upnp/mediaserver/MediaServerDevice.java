@@ -223,6 +223,42 @@ public class MediaServerDevice {
     }
 
     /**
+     * Re-sends the NOTIFY ssdp:alive for every advertised identity.
+     *
+     * <p>The refresh scheduled by {@code SsdpService.registerDevice} runs
+     * at half the max-age (900 s at the 1800 s max-age here), so a
+     * discovery window that missed the start-time NOTIFYs has no
+     * group-delivered recovery for 15 minutes — only the control point's
+     * own M-SEARCH re-scan, whose 200 OK answers are an unsolicited
+     * unicast to (hostIp, 1900) that the kernel may deliver to a
+     * different co-located :1900 socket on the same host. This seam
+     * sends the reliable group-delivery leg on demand, for environments
+     * that need a tighter re-announcement cadence (a network change, a
+     * test discovery window); the identities stay registered for
+     * M-SEARCH answers (UDA §1.5.2).
+     *
+     * <p>Idempotent; a no-op while stopped or without an injected
+     * {@link SsdpService}.
+     *
+     * @since 0.2.0
+     */
+    public void reAdvertise() {
+        if (!running || ssdpService == null || advertised.isEmpty()) {
+            return;
+        }
+        var location = getDescriptionUrl();
+        for (var identity : advertised) {
+            try {
+                ssdpService.advertise(location, identity[0], identity[1],
+                        SSDP_SERVER_ID, SSDP_MAX_AGE);
+            } catch (IOException e) {
+                LOG.debug("SSDP re-advertisement failed for {}: {}", identity[1],
+                        e.getMessage());
+            }
+        }
+    }
+
+    /**
      * Returns whether the server is running.
      *
      * @return true if running

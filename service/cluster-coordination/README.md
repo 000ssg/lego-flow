@@ -13,30 +13,30 @@ Distributed coordination primitives built on etcd and Raft consensus. Provides s
 
 This module provides two layers of coordination:
 
-1. **etcd Client API** — Full client for etcd's HTTP API (KV store, leases, watches, locks, elections, sessions, transactions)
+1. **etcd Client API** — SPI-level client for the etcd primitive set (KV store, leases, watches, locks, elections, sessions, transactions) — an in-memory simulation, not an HTTP/gRPC wire client
 2. **Raft Leader Election** — Lightweight Raft-style leader election simulation for in-process or in-cluster coordination
 
 ```
 Application (leader election, config store, locks)
-  -> etcd Client (KV, leases, watches, locks, elections)
-    -> HTTP Transport (endpoints, auth, TLS, reconnect)
-  
-  -> Raft Leader Election (term-based, vote, log)
+  -> etcd primitives (KV, leases, watches, locks, elections)
+    -> in-memory simulation (ConcurrentHashMap store, completed futures)
+
+  -> Raft Leader Election (term-based, CAS vote)
     -> RaftLogEntry (NORMAL, NOOP, CONFIG_CHANGE)
 ```
 
 ## Key Classes
 
-- **EtcdClient** — Connection to etcd cluster (endpoints, leader detection, reconnect)
-- **EtcdKVStore** — Key-value operations (get, put, delete, range scan)
-- **EtcdLease** — TTL-based lease (grant, revoke, renew, keep-alive)
-- **EtcdLock** — Distributed mutex (acquire, extend, release via revkeys)
+- **EtcdClient** — Connection to the configured etcd endpoints (endpoint selection, state-change events)
+- **EtcdKVStore** — Key-value operations (get, put, delete, range scan) over the in-memory store
+- **EtcdLease** — TTL-based lease (grant, revoke, keep-alive)
+- **EtcdLock** — Distributed mutex (lock()/unlock() over a leased CAS key)
 - **EtcdElection** — Leader election (campaign, resign, leadership check)
-- **EtcdSession** — Session bound to a lease (liveness tracking)
+- **EtcdSession** — Session bound to a lease (liveness tracking, scheduled keep-alive)
 - **EtcdTransaction** — Compare-and-swap transactions (conditional put)
-- **EtcdWatcher** — Key prefix watch (event stream with reconnection)
+- **EtcdWatcher** — Key prefix watch (polls the store revision, emits events)
 - **EtcdDiscovery** — `ClusterMembership` via etcd endpoint registrations
-- **RaftLeaderElection** — Lightweight Raft leader election (term, vote, log)
+- **RaftLeaderElection** — Lightweight Raft leader election (term, CAS-implicit vote, log)
 - **RaftLogEntry** — Raft log entry model (term, index, type, data)
 
 ## Quick Start
@@ -45,22 +45,23 @@ Application (leader election, config store, locks)
 
 ```java
 var config = EtcdConfig.builder()
-    .endpoints(List.of("http://localhost:2379"))
+    .endpoints(List.of(new InetSocketAddress("localhost", 2379)))
     .dialTimeout(Duration.ofSeconds(5))
     .build();
 
 var client = new EtcdClient(config);
-var store = client.getKVStore();
+client.connect().join();
+var store = new EtcdKVStore(client);
 
-store.put("my-key", "my-value").join();
-String value = store.get("my-key").join();  // → "my-value"
+store.put("my-key", "my-value".getBytes(StandardCharsets.UTF_8)).join();
+String value = store.getAsString("my-key").join();  // → "my-value"
 ```
 
 ### Leader Election
 
 ```java
-var election = client.newElection("my-service", "node-1");
-election.campaign().join();  // Become leader
+var election = new EtcdElection(client, store, "my-service", "node-1");
+election.campaign(30).join();  // Become leader (30 s lease TTL)
 
 if (election.isLeader()) {
     // Perform leader-only work
@@ -72,31 +73,30 @@ election.resign().join();  // Step down
 ### Distributed Lock
 
 ```java
-var lock = client.newLock("my-resource", "node-1");
-lock.acquire().join();
+var lease = EtcdLease.grant(client, 30).join();
+var lock = new EtcdLock(store, lease, "my-resource");
+lock.lock().join();
 try {
     // Critical section
 } finally {
-    lock.release().join();
+    lock.unlock().join();
 }
 ```
 
 ### Watch for Changes
 
 ```java
-var watcher = client.newWatcher("/config/");
-watcher.watch(events -> {
-    for (var event : events) {
-        log.info("Config changed: {} → {}", event.key(), event.value());
-    }
-}).join();
+var watcher = new EtcdWatcher(store, "/config/");
+watcher.onEvent(event ->
+    log.info("Config changed: {} → {}", event.key(), event.value()));
+watcher.start();
 ```
 
-## etcd API Compliance
+## Primitive Coverage (etcd API mapping)
 
-- **KV Store** — Range, Put, DeleteRange with revision tracking
+- **KV Store** — put, delete, prefix range with revision tracking
 - **Leases** — Grant, revoke, keep-alive, TTL management
-- **Locks** — Revkey-based distributed mutex with CAS
+- **Locks** — Leased-CAS distributed mutex
 - **Elections** — Campaign, resign, leadership observation
 - **Sessions** — Lease-bound session with automatic renewal
 - **Transactions** — Compare-and-swap with multi-op support
@@ -104,12 +104,12 @@ watcher.watch(events -> {
 
 ## Design Decisions
 
-- **etcd as primary backend** — Provides all standard coordination primitives backed by Raft consensus
+- **SPI-level simulation** — the etcd primitives (KV, leases, locks, watches) are in-memory simulations of the etcd API surface; a wire-backed implementation slots into the same class set
 - **Separate Raft simulation** — `RaftLeaderElection` for environments without etcd (demos, testing, embedded)
-- **Connection lifecycle** — `EtcdClient` handles endpoint failover, leader detection, auto-reconnect
+- **Connection lifecycle** — `EtcdClient` selects the first reachable endpoint and fires state-change events (no auto-reconnect at SPI level)
 - **Lease-based liveness** — Leases and sessions are the building blocks; locks and elections built on top
-- **Async API** — All operations return `CompletableFuture` for non-blocking execution
-- **Testcontainers** — Integration tests use testcontainers for real etcd validation
+- **Async API** — All operations return `CompletableFuture` (synchronous ops wrapped in completed futures)
+- **Simulation-first tests** — the suites run against the in-memory store (no real etcd server required)
 
 ## Dependencies
 

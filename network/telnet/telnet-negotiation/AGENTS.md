@@ -32,4 +32,3 @@ OFF → OFF_DEF (tentative OFF → ON) → ON_DEF (tentative ON → OFF) → ON
 - Test negotiator default behavior
 - Test TTYPE, NAWS, Speed handlers
 
-Test count: 104 (9 test files)

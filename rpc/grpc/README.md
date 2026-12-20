@@ -54,7 +54,7 @@ Implemented from scratch, supporting:
 - Response: HTTP/2 200 with length-prefixed messages, then trailers with `grpc-status` and `grpc-message`
 - Message framing: 1-byte compressed flag + 4-byte big-endian length + protobuf bytes
 - Compression: identity, gzip, deflate
-- Timeout: `grpc-timeout` header in nS/nM/nH format
+- Timeout: `grpc-timeout` header as value + unit suffix (n, u, m, S, M, H), e.g. `300n`, `30M`, `2H`
 - All 17 gRPC status codes
 
 ## Usage

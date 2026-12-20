@@ -502,4 +502,65 @@ class DidlLiteParserTest {
         assertThat(items.get(0).getTitle()).isEqualTo("Rock & Roll");
         assertThat(items.get(1).getTitle()).isEqualTo("Tom & Jerry \"Episode 1\"");
     }
+
+    @Test
+    void testSerializeItemSingle() {
+        var parser = new DidlLiteParser();
+
+        var container = new ContentItem("2", "0", "Music", ContentItemType.CONTAINER);
+        container.setCreator("alice");
+        var containerXml = parser.serializeItem(container);
+        assertThat(containerXml).contains("<container id=\"2\" parentID=\"0\"");
+        assertThat(containerXml).contains("<dc:creator>alice</dc:creator>");
+
+        var track = new ContentItem("7", "2", "Song", ContentItemType.AUDIO_ITEM);
+        track.setProtocolInfo(DlnaProtocolInfo.parse("http-get:*:audio/mp3:"));
+        track.setSize(123456L);
+        track.setDuration(Duration.ofSeconds(30));
+        var trackXml = parser.serializeItem(track);
+        assertThat(trackXml).contains("<item id=\"7\" parentID=\"2\"");
+        assertThat(trackXml).contains("protocolInfo=\"");
+        assertThat(trackXml).contains("size=\"123456\"");
+    }
+
+    @Test
+    void testResInvalidAttributesSkipped() {
+        var xml = """
+                <?xml version="1.0"?>
+                <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"
+                    xmlns:dc="http://purl.org/dc/elements/1.1/"
+                    xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+                <item id="1" parentID="0">
+                <dc:title>bad</dc:title>
+                <upnp:class>object.item.audioItem.musicTrack</upnp:class>
+                <res protocolInfo="garbage" size="abc" duration="junk">not a valid url</res>
+                </item>
+                </DIDL-Lite>
+                """;
+        var items = new DidlLiteParser().parse(xml);
+
+        assertThat(items).hasSize(1);
+        var item = items.get(0);
+        assertThat(item.getProtocolInfo()).isNull();
+        assertThat(item.getSize()).isZero();
+        assertThat(item.getResourceUrl()).isNull();
+    }
+
+    @Test
+    void testItemWithoutNamespaceFallback() {
+        // no namespaces at all → the getElementsByTagName("item") fallback
+        var xml = """
+                <?xml version="1.0"?>
+                <DIDL-Lite>
+                <item id="3" parentID="0">
+                <title>plain</title>
+                </item>
+                </DIDL-Lite>
+                """;
+        var items = new DidlLiteParser().parse(xml);
+
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0).getId()).isEqualTo("3");
+        assertThat(items.get(0).getTitle()).isEqualTo("plain");
+    }
 }

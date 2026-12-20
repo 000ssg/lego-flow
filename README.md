@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-15015-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-16121-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 A composable data processing framework for Java built on JDK 25, providing layered abstractions from low-level data blocks to high-level protocol implementations.
@@ -190,6 +190,7 @@ flowchart LR
 |----------|--------|----------|-------------|
 | **core** | blocks | lego-flow-blocks | Core data processing: `DP<I,O>` processors, `DF<T>` filters, Context, State, Statistics |
 | **core** | service | lego-flow-service | Service-oriented framework: lifecycle, scoped contexts, users/roles, channel management |
+| **core** | acl | lego-flow-acl | Access control & certificate management: domain-scoped users, groups, roles, named access rules, certificates, SASL/TLS utilities |
 | **web** | http | lego-flow-http | HTTP/1.1 (RFC 2616): pluggable features, SSL/HSTS, WebSocket, response caching, static content |
 | **web** | http2 | lego-flow-http2 | HTTP/2 (RFC 9113): binary framing, HPACK, stream multiplexing, flow control, server push |
 | **web** | http3 | lego-flow-http3 | HTTP/3 (RFC 9114): QUIC transport (RFC 9000), QPACK compression, 0-RTT, connection migration |
@@ -237,24 +238,21 @@ flowchart LR
 <a id="jdk-25-features"></a>
 ## JDK 25 Features
 
-Lego Flow targets JDK 25 and leverages all stable features from JDK 21–25:
+Lego Flow targets JDK 25 and builds on the stable language features below
+(usage verified in the source tree):
 
 | JDK | Feature | Usage in Lego Flow |
 |-----|---------|-------------------|
-| 21 | **Virtual Threads** (JEP 444) | SelectableChannelManager uses virtual threads for connection/processing pools; all Service thread pools default to virtual threads |
-| 21 | **Record Patterns** (JEP 440) | Pattern matching on HttpRequest, WampMessage, Scope records in switch expressions |
-| 21 | **Pattern Matching for switch** (JEP 441) | Message type dispatch (WampMessageType switch), HttpMethod routing, ProcessorState transitions |
-| 21 | **Sequenced Collections** (JEP 431) | Filter chains (SequencedCollection<DataFilter>), header ordering, service dependency lists |
-| 22 | **Unnamed Variables** (JEP 456) | `var _ = ...` in lambda expressions, catch blocks, and pattern matches where value unused |
-| 22 | **Statements before super()** (JEP 447) | Validation in AbstractDataProcessor/AbstractService constructors before super() call |
-| 23 | **Primitive Types in Patterns** (JEP 455) | Switch over int status codes, byte opcodes in WebSocket frames |
-| 23 | **Structured Concurrency** (JEP 480) | ServicesManager.startAll() uses StructuredTaskScope for parallel service startup with dependency ordering |
-| 23 | **Scoped Values** (JEP 481) | ServiceContext scope propagation (SiteScope, SessionScope, RequestScope) across virtual threads — replaces ThreadLocal |
-| 24 | **Stream Gatherers** (JEP 485) | Custom stream operations for filter chains, statistics aggregation, message routing |
-| 24 | **Flexible Constructor Bodies** (JEP 482) | Validation and computation before super() in deep hierarchies (AbstractService, HttpServer) |
-| 25 | **Compact Source Files / Module Import** (JEP 494) | `import module java.base;` for cleaner imports across all modules |
-| 25 | **Enhanced Pattern Matching** | Exhaustive switch over sealed interfaces (WampMessage, HttpMethod) with compiler-verified completeness |
-| 25 | **Stable Foreign Function & Memory API** (JEP 454→) | Potential zero-copy buffer handling in DataProcessor for high-performance I/O |
+| 21 | **Virtual Threads** (JEP 444) | All server accept loops and per-session threads; `SelectableChannelManager` connection/processing pools — `Executors.newVirtualThreadPerTaskExecutor()` throughout |
+| 21 | **Pattern Matching for switch** (JEP 441) | Message dispatch over sealed hierarchies — `WampSerializer`'s `switch` over `WampMessage` subtypes (`case WampMessage.Hello m ->`); int-code switches in protocol codecs (Kafka `ApiVersionsCodec`) |
+| 17+ | **Sealed Types + Exhaustive Switch** | 45 sealed interfaces across the protocol message hierarchies (`WampMessage`, `PgMessage`, `RespType`, search criteria, …) with compiler-verified exhaustive dispatch |
+| 25 | **Foreign Function & Memory API** (JEP 454→) | Potential zero-copy buffer handling in DataProcessor for high-performance I/O |
+
+Features introduced in JDK 22–25 — Structured Concurrency (JEP 480), Scoped
+Values (JEP 481), Stream Gatherers (JEP 485), unnamed variables (JEP 456) —
+are not yet used in production code paths: context propagation is done by
+explicit `Context` passing (the DP/DF design), and service startup is a
+sequential dependency-ordered loop in `AbstractServicesManager.startAll()`.
 
 ---
 
@@ -309,10 +307,27 @@ utilization compared to fixed thread pools.
 
 All protocol modules follow the `DP<I,O>` (DataProcessor) and `DF<T>` (DataFilter) abstractions
 from the `blocks` module, providing:
-- Uniform filter chains via `SequencedCollection<DataFilter>`
+- Uniform filter chains via `List<DataFilter<T>>` (thread-safe `CopyOnWriteArrayList` in `AbstractDataProcessor`)
 - Consistent state management with `ProcessorState` and `StateListener`
 - Built-in statistics collection via `ProcessorStatistics`
-- Scoped contexts (`ApplicationScope`, `SessionScope`, `RequestScope`) propagated via JEP 481 Scoped Values
+- Scoped contexts (`ApplicationScope`, `SessionScope`, `RequestScope`) carried on the `Context` object and propagated by passing it through the pipeline
+
+### Transport Path Optimizations
+
+The service transport path (selector loop ↔ protocol cores) is measured with the
+JMH suite (`benchmarks`) and a per-protocol A/B `TransportEvaluationTest` suite:
+- **Inline outbound drain** — writable events dispatch on the selector thread, no
+  virtual-thread task hop
+- **No-timeout data select** — unbounded `select()` plus a 1 s backstop wakeup
+  scheduler; cross-thread registration sites wake the selector explicitly (no
+  poll-window tail)
+- **Wait-free inbound handoff** — the inbound ring signals its reader with a
+  volatile flag + `LockSupport` park (no AQS semaphore)
+- **Pooled send-copy** — outbound copies return to the shared `BufferPool`
+- **Statistics fast path** — `ProcessorStatistics` records through a per-direction
+  resolved counter pair and falls back to the full map when multiple types appear
+- **Single-item DP/DF forms** — `consumeSingle`/`submitSingle` build the
+  single-element array in one place
 
 
 <a id="dual-api-design"></a>
@@ -366,35 +381,8 @@ mvn clean install
 > ```
 
 
-### Build Profiles
-
-The project supports Maven profiles for targeted builds. This speeds up development
-when you only need to work on specific protocol categories:
-
-```bash
-# Build all modules (default)
-mvn clean install
-
-# Build only web protocols (HTTP/1.1, HTTP/2, HTTP/3, Web Services, HTTP Proxy)
-mvn -Pweb-only clean install
-
-# Build only messaging protocols (Kafka, AMQP, MQTT, STOMP, NATS, XMPP, WAMP)
-mvn -Pmessaging-only clean install
-
-# Build only network protocols (DNS, LDAP, SNMP, SSH, FTP, Syslog, Modbus)
-mvn -Pnetwork-only clean install
-
-# Build only authentication modules (GSSAPI, HTTP Auth, SSO, SPNEGO, OAuth)
-mvn -Pauth-only clean install
-
-# Build only database protocols (PostgreSQL, Redis, MySQL)
-mvn -Pdatabase-only clean install
-
-# Minimal build — core blocks and service framework only (fastest)
-mvn -Pminimal clean install
-```
-
-All profiles include the required `blocks` and `service` dependencies.
+To build a subset of modules, restrict the reactor with `-pl`/`-am`
+(Maven) or address a specific project (Gradle, below).
 
 ### Build with Gradle
 ```bash
@@ -409,7 +397,7 @@ Gradle builds with parallel execution (up to 10 workers) and build caching enabl
 mvn compile -pl blocks -am
 
 # Gradle
-./gradlew :blocks:build
+./gradlew :lego-flow-blocks:build
 ```
 
 ---
@@ -444,10 +432,10 @@ mvn test -pl blocks
 ./gradlew test
 
 # Build specific module
-./gradlew :service:build
+./gradlew :lego-flow-service:build
 
 # Run tests for a specific module
-./gradlew :blocks:test
+./gradlew :lego-flow-blocks:test
 ```
 
 ---
@@ -461,7 +449,9 @@ Each module includes:
 - **API style tests** covering procedural sync, procedural async, functional sync, functional async
 - **Interoperability integration tests** validating protocols against real servers (requires Docker)
 
-Current test count: **15,015** across 42 leaf modules in 9 categories
+Current test count: **16,121** across 61 source modules — 55 protocol leaves
+in 9 categories, plus core (blocks, service, acl, cluster-coordination),
+demos, and benchmarks
 
 ---
 
@@ -496,12 +486,16 @@ java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar ".*HttpThrou
 
 ### Benchmark Categories
 
-| Benchmark | Mode | Measures |
-|-----------|------|----------|
-| HttpThroughputBenchmark | Throughput (ops/ms) | HTTP request/response serialization, roundtrip performance |
-| MqttLatencyBenchmark | AverageTime (µs) | MQTT packet encoding/decoding for QoS 0/1/2 |
-| AuthHandshakeBenchmark | AverageTime (µs) | Basic auth validation against user store |
-| CodecSerializationBenchmark | Throughput (ops/ms) | HTTP vs RESP codec serialization/deserialization |
+| Package | Benchmarks |
+|---------|------------|
+| `http` | `HttpThroughputBenchmark` — request/response serialization, roundtrip performance |
+| `messaging` | `MqttLatencyBenchmark` — packet encoding/decoding for QoS 0/1/2 |
+| `auth` | `AuthHandshakeBenchmark` — Basic auth validation against user store |
+| `codec` | `CodecSerializationBenchmark` — HTTP vs RESP codec serialization/deserialization |
+| `service` | `PipelineOverhead`, `SelectWakeup`, `ServiceComposition`, `SslFilter`, `TransportHandoff` — the service transport path |
+| `blocks` | `DpDfOverheadBenchmark` — DP/DF invocation overhead |
+| `comparison` | A/B protocol suites: CoAP, DNS, HTTP, MQTT, Redis, SMTP |
+| root | `BufferPoolingBenchmark` — `BufferPool` throughput |
 
 See [benchmarks/README.md](benchmarks/README.md) for details.
 
@@ -516,9 +510,11 @@ Each interop group has its **own** Docker Compose file — start only the group 
 
 | Group | Compose file |
 |-------|--------------|
-| `interop-messaging-core` | `interop-tests/docker-compose.core.yml` |
-| `interop-kafka` | `interop-tests/docker-compose.kafka.yml` |
-| `interop-wamp` | `interop-tests/docker-compose.wamp.yml` |
+| `interop-messaging-core` | `interop-tests/docker-compose.core.yml` (artemis, rabbitmq, mosquitto) |
+| `interop-kafka` | `interop-tests/docker-compose.kafka.yml` (kafka) |
+| `interop-wamp` | `interop-tests/docker-compose.wamp.yml` (crossbar) |
+| `interop-ssh` | cells 2–4 in-process; cell 1 uses the `interop-tests/docker/sshd` OpenSSH image (port 2222) |
+| `interop-rest` | local-only (no CI job) — the remaining reference services, per [ci-groups.md](interop-tests/doc/ci-groups.md) |
 
 ### Maven
 ```bash
@@ -538,30 +534,31 @@ docker compose -f interop-tests/docker-compose.core.yml down
 ### Gradle
 ```bash
 # Run all interoperability tests (Docker services must be running)
-# Note: Tests are skipped by default; use -DskipInteropTests=false to enable
-./gradlew :interop-tests:test -DskipInteropTests=false
+# Note: Tests are skipped by default; use -PskipInteropTests=false to enable
+./gradlew :interop-tests:test -PskipInteropTests=false
+
+# Run a single group
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
 
 # Run specific test class
-./gradlew :interop-tests:test -DskipInteropTests=false --tests "ssg.legoflow.interop.http.HttpNginxInteropTest"
+./gradlew :interop-tests:test -PskipInteropTests=false --tests "ssg.legoflow.interop.http.HttpNginxInteropTest"
 
-# Run with custom server addresses
-./gradlew :interop-tests:test -DskipInteropTests=false   -Dinterop.nginx.host=myhost -Dinterop.nginx.port=80   -Dinterop.mosquitto.host=mqtt.local -Dinterop.mosquitto.port=1883
+# Run with custom server addresses (Gradle properties are forwarded to the test JVM)
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.nginx.host=myhost -Pinterop.nginx.port=80 -Pinterop.mosquitto.host=mqtt.local -Pinterop.mosquitto.port=1883
 
 # Verify results: check test report
 open interop-tests/build/reports/tests/test/index.html
-# Expected: 21 tests passed, 0 failures
 ```
 
-### Test Matrix
+### Test Coverage
 
-| Protocol | Reference Server | Tests |
-|----------|-----------------|-------|
-| HTTP/1.1 | nginx:alpine | 4 tests (health, JSON API, echo, HTML) |
-| MQTT v3.1.1/v5.0 | eclipse-mosquitto | 4 tests (connect, publish/subscribe, wildcards, retain) |
-| Redis RESP2/3 | redis:7-alpine | 7 tests (PING, SET/GET, INCR, HSET/HGETALL, RPUSH/LPOP, KEYS) |
-| PostgreSQL v3 wire | postgres:17-alpine | 6 tests (version, DDL/DML, aggregates, transactions, params, connect) |
-
-See [interop-tests/README.md](interop-tests/README.md) for details.
+The suite covers 33 test classes and ~279 tests across HTTP, MQTT, AMQP,
+STOMP, Kafka, WAMP, DNS, Redis, PostgreSQL, MySQL, LDAP, SMTP, FTP, IMAP,
+NATS, XMPP, Telnet, terminal emulators, CoAP, gRPC, RTP, RTSP, SIP, and
+Syslog — plus the SSH interop cells (CI: 30 + 4 + 4 + 5; local-only: 21 + 1).
+Group scope, reference services, and run commands:
+[interop-tests/README.md](interop-tests/README.md) and
+[interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md).
 
 ---
 
@@ -645,7 +642,7 @@ Multi-node clustering support for deploying Lego Flow services across multiple n
 - **dns/** — [README](network/dns/README.md) | [Architecture](network/dns/doc/ARCHITECTURE.md) | [Requirements](network/dns/doc/REQUIREMENTS.md) | [Compliance](network/dns/doc/COMPLIANCE.md)
 - **ldap/** — [README](network/ldap/README.md) | [Architecture](network/ldap/doc/ARCHITECTURE.md) | [Requirements](network/ldap/doc/REQUIREMENTS.md) | [Compliance](network/ldap/doc/COMPLIANCE.md)
 - **snmp/** — [README](network/snmp/README.md) | [Architecture](network/snmp/doc/ARCHITECTURE.md) | [Requirements](network/snmp/doc/REQUIREMENTS.md) | [Compliance](network/snmp/doc/COMPLIANCE.md)
-- **syslog/** — [README](network/syslog/README.md) | [Architecture](network/syslog/doc/ARCHITECTURE.md) | [Requirements](network/syslog/doc/REQUIREMENTS.md) | [Compliance](network/syslog/COMPLIANCE.md)
+- **syslog/** — [README](network/syslog/README.md) | [Architecture](network/syslog/doc/ARCHITECTURE.md) | [Requirements](network/syslog/doc/REQUIREMENTS.md) | [Compliance](network/syslog/doc/COMPLIANCE.md)
 - **terminals/** — [README](network/terminals/README.md)
   - **terminals-base/** — [README](network/terminals/terminals-base/README.md) | [Architecture](network/terminals/terminals-base/doc/ARCHITECTURE.md) | [Requirements](network/terminals/terminals-base/doc/REQUIREMENTS.md) | [Compliance](network/terminals/terminals-base/doc/COMPLIANCE.md)
   - **vt52/** — [README](network/terminals/vt52/README.md) | [Architecture](network/terminals/vt52/doc/ARCHITECTURE.md) | [Requirements](network/terminals/vt52/doc/REQUIREMENTS.md) | [Compliance](network/terminals/vt52/doc/COMPLIANCE.md)

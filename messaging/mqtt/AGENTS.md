@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscribe messaging. It provides both broker and client implementations, built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -12,7 +11,7 @@ The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscrib
 ## Key Interfaces
 
 - `MqttBroker` — broker with client registry, topic tree, session store, message routing, TLS, keep-alive, session expiry
-- `MqttClient` — client with connect, subscribe, publish, auto-reconnect, keep-alive
+- `MqttClient` — client with connect, subscribe, publish, keep-alive (PINGREQ/PINGRESP), inflight tracking
 - `MqttCodec` — binary codec for all 15 MQTT control packet types with stream-oriented accumulator
 - `MqttTransport` — byte-level transport SPI (extends `ByteTransport`): in-memory, pipeline TCP, TLS, WebSocket implementations
 - `MqttBrokerService` / `MqttClientService` — service-layer wrappers for integration with `service` module
@@ -24,13 +23,13 @@ The `mqtt` module implements MQTT v3.1.1 and v5.0 protocols for publish/subscrib
 
 | Package | Purpose |
 |---------|---------|
-| `broker` | Broker: client registry, connection handling, message routing, session store, will delivery, session expiry sweep, keep-alive monitoring |
+| `broker` | Broker: client registry, connection handling, message routing, session store, will delivery, session expiry sweep, keep-alive monitoring, retained message store (`RetainStore`) |
 | `broker.service` | `MqttBrokerService` + `MqttBrokerChannelHandler` — service-layer integration |
-| `client` | Client: CONNECT/DISCONNECT lifecycle, subscribe/unsubscribe, publish, auto-reconnect, keep-alive (PINGREQ/PINGRESP) |
+| `client` | Client: CONNECT/DISCONNECT lifecycle, subscribe/unsubscribe, publish, keep-alive (PINGREQ/PINGRESP) |
 | `client.service` | `MqttClientService` + `MqttClientChannelHandler` — service-layer integration |
 | `codec` | Stream-oriented packet codec: fixed header, variable header, payload encode/decode, internal accumulator for TCP stream reassembly |
 | `protocol` | Packet types (15), QoS enum, ReasonCode, MqttProperties, MqttVersion, TopicSubscription, WillMessage |
-| `topic` | Topic tree data structure, wildcard matching (+ single-level, # multi-level), retained message store (`RetainStore`) |
+| `topic` | Topic tree data structure, wildcard matching (+ single-level, # multi-level), shared subscription registry |
 | `transport` | `MqttTransport` SPI (extends `ByteTransport`): `InMemoryMqttTransport`, `MqttPipelineTransport`, `MqttTlsTransport`, `MqttWebSocketTransport` |
 | `bridge` | `MqttBridge` + `InMemoryMqttBridge` — cross-broker message bridging |
 | `persistence` | `MqttPersistenceAdapter` + `InMemoryPersistenceAdapter` — durable offline queues for persistent sessions |
@@ -85,7 +84,6 @@ This pattern is common across Lego Flow protocol codecs that operate over TCP by
 - QoS downgrade tests: broker delivers at min(pub QoS, subscriber max QoS)
 - Keep-alive timeout tests: broker disconnects silent clients after 1.5x interval
 - All tests use loopback transport (no external broker required)
-- Test count: 363
 
 ### MQTT-Specific Testing
 

@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 /**
  * QUIC loss detection per RFC 9002 Sections 5-6.
  *
@@ -50,6 +51,15 @@ public final class QuicLossDetection {
     private int ptoCount = 0;
 
     /**
+     * Monotonic nanosecond clock. Injectable so the loss-detection branches
+     * can be pinned with EXPLICIT timestamps — wall-clock sleep stimuli are
+     * only lower bounds (macOS/Windows sleep overshoot inflates the RTT
+     * samples and shifts the 9/8 threshold past a fixed aging budget —
+     * CI 136301938294).
+     */
+    private final LongSupplier clock;
+
+    /**
      * Packet number spaces per RFC 9002 Section 4.
      *
      * @since 0.1.0
@@ -69,7 +79,7 @@ public final class QuicLossDetection {
      * @param packetNumber the packet number
      * @param ackEliciting whether this packet elicits an ACK
      * @param sentBytes    the number of bytes in the packet
-     * @param timeSent     the time the packet was sent (System.nanoTime())
+     * @param timeSent     the time the packet was sent (monotonic ns clock)
      * @since 0.1.0
      */
     public record SentPacketInfo(long packetNumber, boolean ackEliciting,
@@ -77,11 +87,24 @@ public final class QuicLossDetection {
     }
 
     /**
-     * Creates a new loss detection instance.
+     * Creates a new loss detection instance (System.nanoTime clock).
      *
      * @since 0.1.0
      */
     public QuicLossDetection() {
+        this(System::nanoTime);
+    }
+
+    /**
+     * Creates a new loss detection instance with an injected monotonic
+     * nanosecond clock — the deterministic-test seam (no behavior change
+     * for the default {@code System::nanoTime}).
+     *
+     * @param clock the monotonic nanosecond clock source
+     * @since 0.1.0
+     */
+    QuicLossDetection(LongSupplier clock) {
+        this.clock = clock;
         for (var space : PacketNumberSpace.values()) {
             sentPackets.put(space, new ConcurrentHashMap<>());
             largestAckedPacket.put(space, -1L);
@@ -100,7 +123,7 @@ public final class QuicLossDetection {
      */
     public void onPacketSent(PacketNumberSpace space, long packetNumber,
                              boolean ackEliciting, int sentBytes) {
-        var info = new SentPacketInfo(packetNumber, ackEliciting, sentBytes, System.nanoTime());
+        var info = new SentPacketInfo(packetNumber, ackEliciting, sentBytes, clock.getAsLong());
         sentPackets.get(space).put(packetNumber, info);
     }
 
@@ -127,7 +150,7 @@ public final class QuicLossDetection {
         // Update RTT from the largest newly acknowledged packet
         var largestAckedInfo = sentPackets.get(space).get(largestAcked);
         if (largestAckedInfo != null && largestAcked > prevLargest) {
-            long now = System.nanoTime();
+            long now = clock.getAsLong();
             long rttSampleNs = now - largestAckedInfo.timeSent();
             long rttSampleMs = Math.max(1, rttSampleNs / 1_000_000);
             updateRtt(rttSampleMs, ackDelay / 1000); // Convert ack_delay from us to ms
@@ -170,7 +193,7 @@ public final class QuicLossDetection {
         }
 
         var lost = new ArrayList<Long>();
-        long now = System.nanoTime();
+        long now = clock.getAsLong();
         long timeThresholdNs = timeThresholdMs * 1_000_000;
         long earliestLossTime = Long.MAX_VALUE;
 

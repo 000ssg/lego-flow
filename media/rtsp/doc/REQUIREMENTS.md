@@ -117,3 +117,7 @@ endings, writer-tested in that module); the handler now calls
 - Found by the new `RtspRtpMediaDemo` composite in the demos module, which
   asserts DESCRIBE returns SDP text with the RTP/AVP media line and rtpmap
   (the model dump failed that assertion, exposing the stub).
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.

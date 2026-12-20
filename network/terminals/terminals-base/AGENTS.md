@@ -12,7 +12,7 @@ The `terminals-base` module provides the core abstractions for terminal emulatio
 
 - `Terminal` — core contract: feed, render, cursor, config, events
 - `AbstractTerminal` — base class with escape parser, control char handling, CSI routing, event system
-- `TerminalConfig` — immutable config: rows, cols, colorDepth, autoWrap, originMode, tabStops
+- `TerminalConfig` — immutable config: rows, cols, scrollHistory, colorDepth, title, iconTitle, autoWrap, originMode (tab stops are per-terminal `BitSet` state in `AbstractTerminal`, not config)
 - `DisplayModel` — mutable state: screen, cursor, current attributes, scroll region, title, iconTitle
 - `Screen` — 2D char buffer with scroll region, insert/delete operations, rendering
 - `Cursor` — 1-based position (row, col) with relative movement
@@ -37,23 +37,22 @@ The `terminals-base` module provides the core abstractions for terminal emulatio
 
 - `fgMode()`/`bgMode()`: 0=8-color, 1=256-color, 2=RGB
 - `fgColor()`/`bgColor()`: 256-color index (0-255) or 0xRRGGBB
-- `foreground()`/`background()`: 0-7 for 8-color mode
+- `foreground()`/`background()`: 0-15 (0-7 base, 8-15 bright; clamped to 0..15, `fgMode`/`bgMode` = 0)
 - Builder: `foreground(int)`, `foreground256(int)`, `foregroundRgb(int)` (same for bg)
 
 ## Escape Parser States
 
-- `INITIAL` — waiting for ESC (0x1B)
-- `ESCAPE` — received ESC, waiting for intro char (`[`, `P`, `]`, etc.)
-- `CSI` — parsing CSI parameters (digits, semicolons, colons for subparams)
-- `CSI_INTERMEDIATE` — parsing intermediate bytes (0x20-0x2F)
-- `CSI_FINAL` — received final byte (0x40-0x7E), dispatch handler
-- `DCS_INTERMEDIATE` — parsing DCS intermediate bytes
-- `DCS_DATA` — accumulating DCS data until ST (ESC \)
-- `OSC` — parsing OSC string until BEL (0x07) or ST
+- `GROUND` — normal character data (printable bytes emitted; control chars ignored)
+- `ESC` — received ESC, waiting for intro char (`[`, `P`, `]`, `_`, `^`, `#`, `(`, `)`, etc.)
+- `CSI` — parsing CSI parameters: digits, semicolons, colons for subparams, intermediate bytes (0x20-0x2F); the final byte (0x40-0x7E) dispatches the handler
+- `DCS` / `OSC` / `APC` / `PM` — accumulating the respective string until BEL (OSC) or ST (ESC \)
+- `ST_ESCAPE` — saw ESC inside a string, expecting `\` for ST
+- `ESC_SEQUENCE` — ESC `#` — waiting for the VT52 hash digit
+- `ESC_CHARSET` — ESC `(` or `)` — waiting for the charset selector letter
 
 ## Sentinel Convention
 
-CSI parameters use `-1` as an internal sentinel for "not specified". When parameters are accessed via `CSIParams.get(index, default)`, a sentinel (-1) resolves to the provided default. This matches VT100 terminal behavior where omitted parameters use defaults.
+CSI parameters use `-1` (the `UNSET` sentinel) as an internal marker for "not specified". At the final byte, sentinels resolve to 0 **before** `CSIParams` is constructed, so `CSIParams.get(index, default)` applies the default only for out-of-range indices. This matches VT100 terminal behavior where omitted parameters default to 0.
 
 ## Testing Practices
 
@@ -63,7 +62,7 @@ CSI parameters use `-1` as an internal sentinel for "not specified". When parame
 - Test boundary conditions (row 1, row max, col 1, col max)
 - Test scroll region boundaries
 
-## Test Counts
+## Test Suites
 
 - `TerminalConfigTest` — config builder, defaults
 - `ScreenTest` — 2D buffer, scroll, insert/delete
@@ -78,5 +77,3 @@ CSI parameters use `-1` as an internal sentinel for "not specified". When parame
 - `TerminalEventTest` — display/cursor/title event callbacks
 - `TerminalFactoryTest` — registry and terminal instance creation
 - `TerminalsBaseCoverageTest` — value-object contracts (TermAttr/Character/Cursor equals/hashCode/toString/clone), KeyTranslator keypad + control-key tables, small accessor branches
-
-Total tests: 176

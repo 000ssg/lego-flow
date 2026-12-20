@@ -28,3 +28,7 @@
 - 8 test classes, 103 tests total
 - SAML XML parsing uses simple string searching (no external XML library)
 - Supports saml:, saml2:, and unprefixed namespace variants
+
+## 2026-12-18: docs — volatile-content removal
+
+- `AGENTS.md` — the test-count lines removed; the count lives in the `README.md` Tests badge.

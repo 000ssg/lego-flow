@@ -22,7 +22,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -66,7 +65,14 @@ public class ControlPoint implements AutoCloseable {
     private final Map<String, MediaServerProxy> serverCache = new ConcurrentHashMap<>();
     private final Map<String, MediaRendererProxy> rendererCache = new ConcurrentHashMap<>();
     private final Map<String, FailedDevice> failedDeviceCache = new ConcurrentHashMap<>();
-    private final Set<String> pendingFetches = ConcurrentHashMap.newKeySet();
+    /**
+     * In-flight description-fetch claims: UDN → claim timestamp (epoch ms).
+     * The timestamp bounds the claim's lifetime ({@link #pendingStaleAfter()})
+     * so a fetch stalled beyond it cannot park the UDN behind a dead claim —
+     * the marker is cleared only in the fetch's finally, and a stalled fetch
+     * outlives every event cadence by then (CI 136301938294).
+     */
+    private final Map<String, Long> pendingFetches = new ConcurrentHashMap<>();
     private final List<DeviceListener> listeners = new CopyOnWriteArrayList<>();
 
     private final List<NetworkInterface> networkInterfaces;
@@ -85,6 +91,43 @@ public class ControlPoint implements AutoCloseable {
      * @since 0.2.0
      */
     static final long RESCAN_PERIOD_SECONDS = 10;
+
+    /**
+     * Backoff before a UDN whose description fetch FAILED may be fetched
+     * again from a subsequent SSDP event (NOTIFY alive / M-SEARCH 200 OK).
+     * The negative cache (failedDeviceCache) must suppress a re-fetch
+     * storm against a genuinely dead device — every 5 s re-announce and
+     * 10 s re-scan would otherwise burn a fetch attempt — but it must not
+     * hold a UDN unregistrable for the whole run: the periodic re-scan is
+     * deliberately a pure searchAll (a full refresh() would race in-flight
+     * fetches) and never clears the cache, so pre-D-38 one transient
+     * failure (a whole-machine stall outlasting the 5 s fetch timeout)
+     * parked the UDN forever — CI 135085157416: the 90 s discovery latch
+     * starved with BOTH transport legs demonstrably alive (NOTIFYs
+     * received, M-SEARCH answers logged) yet the device never registered.
+     * 30 s (the D-38 scale) bounds the retry storm while self-healing
+     * within the E2E 90 s discovery latch.
+     * @since 0.2.0
+     */
+    static final Duration FAILED_RETRY_AFTER = Duration.ofSeconds(30);
+
+    /**
+     * Staleness window for an in-flight description-fetch claim
+     * (pendingFetches): a claim older than this belongs to a fetch that
+     * outlived its expected duration (the 5 s HTTP_TIMEOUT stretched by a
+     * whole-machine stall) and the next SSDP event reclaims the UDN.
+     * 30 s (the D-38 scale) must outlast a legitimate fetch plus stall
+     * headroom, yet stay inside the E2E 90 s discovery latch so a stalled
+     * fetch self-heals within the run. CI 136301938294: the unbounded
+     * pre-fix marker (a Set, cleared only in the fetch's finally) held the
+     * UDN at the guard after one stalled fetch — every re-announce and
+     * re-scan event early-returned until the 90 s latch starved with both
+     * transport legs alive. The in-flight sibling of the 135085157416
+     * negative-cache fix: that bounded the FAILED state, this bounds the
+     * IN-FLIGHT state.
+     * @since 0.2.0
+     */
+    static final Duration PENDING_STALE_AFTER = Duration.ofSeconds(30);
     private volatile ScheduledExecutorService rescanScheduler;
     private volatile ScheduledFuture<?> rescanTask;
 
@@ -506,9 +549,12 @@ public class ControlPoint implements AutoCloseable {
      * <p>Device description fetches are dispatched to virtual threads so that
      * this callback returns immediately without blocking the SSDP receiver.
      *
+     * <p>Package-private: the unit tests drive the event pipeline directly
+     * (test-injection seam; the E2E suites exercise the real multicast path).
+     *
      * @param event the SSDP event to process
      */
-    private void handleSsdpEvent(SsdpEvent event) {
+    void handleSsdpEvent(SsdpEvent event) {
         switch (event) {
             case SsdpEvent.DeviceDiscovered discovered -> {
                 messageLog.logIncoming("SSDP", "NOTIFY alive: " + discovered.usn(),
@@ -557,19 +603,15 @@ public class ControlPoint implements AutoCloseable {
             return;
         }
 
-        // Skip if we already know this device (success, failure, or in-flight fetch)
-        if (deviceCache.containsKey(udn) || failedDeviceCache.containsKey(udn)) {
-            LOG.trace("Device already cached: UDN={}", udn);
+        // Claim the UDN for a fetch — refused when cached, inside the
+        // failed-fetch backoff, or behind a fresh in-flight claim (see claimFetch)
+        var stamp = claimFetch(udn);
+        if (stamp == null) {
+            LOG.trace("Device already cached or fetch in progress: UDN={}", udn);
             return;
         }
 
-        // Atomic check-and-mark to prevent duplicate concurrent fetches
-        if (!pendingFetches.add(udn)) {
-            LOG.trace("Device fetch already in progress: UDN={}", udn);
-            return;
-        }
-
-        fetchAndRegisterDevice(udn, location);
+        fetchAndRegisterDevice(udn, location, stamp);
     }
 
     /**
@@ -586,18 +628,20 @@ public class ControlPoint implements AutoCloseable {
         }
 
         var udn = extractUdn(usn);
-        if (udn == null || deviceCache.containsKey(udn) || failedDeviceCache.containsKey(udn)) {
+        if (udn == null) {
             return;
         }
 
-        // Atomic check-and-mark to prevent duplicate concurrent fetches
-        if (!pendingFetches.add(udn)) {
+        // Claim the UDN for a fetch — refused when cached, inside the
+        // failed-fetch backoff, or behind a fresh in-flight claim (see claimFetch)
+        var stamp = claimFetch(udn);
+        if (stamp == null) {
             return;
         }
 
         Thread.ofVirtual()
                 .name("cp-fetch-sr-", 0)
-                .start(() -> fetchAndRegisterDevice(udn, location));
+                .start(() -> fetchAndRegisterDevice(udn, location, stamp));
     }
 
     /**
@@ -614,6 +658,78 @@ public class ControlPoint implements AutoCloseable {
         }
     }
 
+    /**
+     * True while the UDN's last FAILED description fetch is inside the
+     * retry backoff ({@link #FAILED_RETRY_AFTER}): the negative cache
+     * suppresses a re-fetch storm against a dead device, but a transient
+     * failure must not hold the UDN unregistrable for the whole run (CI
+     * 135085157416 — see the constant's javadoc). A manual
+     * {@link #refresh()} lifts the backoff immediately (it clears the
+     * whole cache).
+     *
+     * @param udn the extracted UDN
+     * @return true if a retry of the failed fetch would be suppressed now
+     */
+    private boolean isFetchCoolingDown(String udn) {
+        var failed = failedDeviceCache.get(udn);
+        if (failed == null) {
+            return false;
+        }
+        return System.currentTimeMillis() - failed.timestamp()
+                < failedRetryAfter().toMillis();
+    }
+
+    /**
+     * The failed-fetch retry backoff; the package-private override is
+     * the unit-test seam (a test rig shrinks it to zero).
+     */
+    Duration failedRetryAfter() {
+        return FAILED_RETRY_AFTER;
+    }
+
+    /**
+     * The pending-claim staleness window; the package-private override is
+     * the unit-test seam (a test rig shrinks it so a held fetch can outlive
+     * the window deterministically).
+     */
+    Duration pendingStaleAfter() {
+        return PENDING_STALE_AFTER;
+    }
+
+    /**
+     * Claims the UDN for a description fetch.
+     *
+     * <p>A claim is refused (null) when a fetch must not start: the device
+     * is already cached, the last failed fetch is still inside its retry
+     * backoff ({@link #isFetchCoolingDown}), or an in-flight fetch's claim
+     * is still fresh. A claim older than {@link #pendingStaleAfter()}
+     * belongs to a stalled fetch and is RECLAIMED (re-stamped) — the UDN
+     * must not be parked behind a dead claim.
+     *
+     * @param udn the extracted UDN
+     * @return the claim's timestamp stamp on success — the fetch's finally
+     *         removes exactly this stamp, so a concurrent reclaim in flight
+     *         is never removed by the old fetch — or null when the event
+     *         must be a no-op
+     */
+    private Long claimFetch(String udn) {
+        if (deviceCache.containsKey(udn) || isFetchCoolingDown(udn)) {
+            return null;
+        }
+        var now = System.currentTimeMillis();
+        Long[] claimed = new Long[1];
+        // A reclaim is ≥ the staleness window newer than the stamp it
+        // replaces, so every claim stamp is unique per in-flight fetch.
+        pendingFetches.compute(udn, (k, stamp) -> {
+            if (stamp == null || now - stamp >= pendingStaleAfter().toMillis()) {
+                claimed[0] = now;
+                return now;
+            }
+            return stamp;
+        });
+        return claimed[0];
+    }
+
     // -----------------------------------------------------------------------
     // Device description fetching and classification
     // -----------------------------------------------------------------------
@@ -625,8 +741,11 @@ public class ControlPoint implements AutoCloseable {
      *
      * @param udn      the extracted UDN for cache keying
      * @param location the HTTP URL to the device description XML
+     * @param stamp    the pending-claim timestamp this fetch holds — the
+     *                 finally removes exactly this stamp (a concurrent
+     *                 stale-reclaim in flight is never removed by this fetch)
      */
-    private void fetchAndRegisterDevice(String udn, String location) {
+    private void fetchAndRegisterDevice(String udn, String location, long stamp) {
         String responseXml = null;
         try {
             messageLog.logOutgoing("HTTP", "GET description " + location, null);
@@ -697,8 +816,10 @@ public class ControlPoint implements AutoCloseable {
                     e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
                     responseXml, System.currentTimeMillis()));
         } finally {
-            // Always clean up pending marker so a retry is possible after refresh
-            pendingFetches.remove(udn);
+            // Always release this fetch's claim (remove(udn, stamp) is
+            // conditional — a stale-reclaim that re-stamped the UDN in
+            // flight keeps ITS claim, so a retry is still possible)
+            pendingFetches.remove(udn, stamp);
         }
     }
 

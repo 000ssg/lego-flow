@@ -158,8 +158,36 @@ class InMemoryDatabaseTest {
     @Test void testEmptySelectAll() {
         var cols = new LinkedHashMap<String, ColumnType>();
         cols.put("x", ColumnType.VAR_STRING);
-        
+
         var table = new InMemoryDatabase.Table("t", cols);
+        assertThat(table.selectAll()).isEmpty();
+    }
+
+    @Test void testTable_selectWhereUpdateDeleteArms() {
+        var db = new InMemoryDatabase("testdb");
+        var cols = new LinkedHashMap<String, ColumnType>();
+        cols.put("id", ColumnType.VAR_STRING);
+        cols.put("status", ColumnType.VAR_STRING);
+        db.createTable("t", cols);
+        var table = db.getTable("t");
+        table.insert(Map.of("id", "1", "status", "active"));
+        table.insert(Map.of("id", "2", "status", "active"));
+        table.insert(Map.of("id", "3", "status", "inactive"));
+        assertThat(table.rowCount()).isEqualTo(3);
+
+        assertThat(table.selectWhere("status", "active")).hasSize(2);
+        assertThat(table.selectWhere("status", "nope")).isEmpty();
+
+        assertThat(table.update("status", "inactive", "id", "1")).isEqualTo(1);
+        var updated = table.selectWhere("id", "1");
+        assertThat(updated.get(0).get("status")).isEqualTo("inactive");
+
+        assertThat(table.updateAll("status", "zombie")).isEqualTo(3);
+        assertThat(table.deleteWhere("status", "zombie")).isEqualTo(3);
+        assertThat(table.rowCount()).isEqualTo(0);
+
+        table.insert(Map.of("id", "9", "status", "x"));
+        assertThat(table.deleteAll()).isEqualTo(1);
         assertThat(table.selectAll()).isEmpty();
     }
 }

@@ -149,6 +149,42 @@ Readout:
 3. **coap/upnp show the delta can fall below the keep-both threshold**
    (UDP, per-message, no long-lived session coupling).
 
+### 2.1 Post-optimization re-run (opt_2 Phase F, final)
+
+The full 14-module set was re-run after the cumulative P0/P1 changes
+(quiet machine, 5-run medians, the same run shape as the baseline — the
+per-run detail is in doc/plans/opt_2/WIP.md, B-2 Phase-F rows). Ratios
+are same-phase — service ÷ socket WITHIN the same run, so the ratios
+(not the absolute medians) are the regime-independent ledger measure;
+Phase-F ratios are compared against the B-day ratios.
+
+| Module (cell) | B-day Δ (tp / p50 / p99) | Phase-F Δ (tp / p50 / p99) | Read |
+|---|---|---|---|
+| dns | 0.07× / 0.4× / 55× | **1.29× / 0.4× / 1.0×** | the −98.4 % regime closed (P0-2); p99 60.87 → 1.82 ms |
+| ssh | 0.72× / 1.9× / 1.2× | **1.54× / 0.75× / 0.56×** | the D-6 gap closed; service leads all three |
+| ftp | 0.16× / 1.6× / 102× | **0.92× / 1.1× / 0.56×** | near parity on throughput; per-exchange tail gone (p99 57.04 → 2.50 ms); P2-9: high-rate LIST/NLST still selects the socket branch |
+| smtp (client) | 1.08× / 1.1× / 0.44× | **1.34× / 1.0× / 0.37×** | service-favor, widened |
+| imap (client) | 0.53× / 1.9× / 2.4× | **1.08× / 1.3× / 0.6×** | narrowed to parity+ |
+| coap (client) | 1.06× / 0.9× / 0.8× | **1.75× / 0.7× / 0.26×** | service-favor widened (the service-default verdict reinforced) |
+| redis (client) | 0.35× / 2.5× / 5.0× | **0.71× / 1.7× / 1.4×** | improved; the D-6-shape anchor the P2-10 drift detector now polices on master |
+| postgresql (client) | 0.48× / 2.0× / 4.0× | 0.60× / 1.9× / 1.8× | improved |
+| mysql (client) | 0.51× / 2.1× / 2.9× | 0.32× / 3.4× / 3.8× | regime-sensitive cell; keep-both stands |
+| modbus (client) | 0.68× / 1.6× / 1.2× | 0.89× / 1.8× / 0.9× | improved |
+| telnet (client) | 0.43× / 1.7× / 3.4× | 0.85× / 1.3× / 0.8× | improved |
+| snmp (agent) | 0.89× / 1.2× / 1.25× | 1.01× / 0.9× / 1.1× | parity |
+| snmp (manager) | 0.60× / 1.6× / 3.3× | 0.29× / 2.4× / 14.8× | the ledger's most regime-sensitive cell (single long-lived client); keep-both stands |
+| upnp | 0.95× / 2× / 0.83× | 0.62× / 1.5× / 1.4× | bursty M-SEARCH regime; the D-32 directional verdict unchanged |
+| syslog | 0.24× / tied / 18× | 0.67× / tied / 12× | improved; socket-branch winner stands |
+
+Readout: the three regimes that motivated this effort — the dns tail
+(−98.4 %), the ssh gap (−15.7 %), the ftp per-exchange tail (p99 ≈200×)
+— are closed or at near parity in the final re-run, in the same run
+shape as the baseline. On the OLTP small-message workloads the socket
+branch still leads on throughput (redis 0.71× / mysql 0.32× /
+postgresql 0.60×) — the per-exchange channel cost behind the D-25/26/27
+keep-both decisions; the redis subset is now policed on master by the
+P2-10 drift detector.
+
 ---
 
 ## 3. Proposals

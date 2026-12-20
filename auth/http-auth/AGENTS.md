@@ -49,7 +49,6 @@ ssg.legoflow.http.auth.saml/       — SamlAssertionParser, SamlConfig, SamlAuth
 
 ## Testing
 
-- **Total tests**: 647 (core: 134, basic-digest: 87, oauth: 205, spnego: 70, sso: 151)
 - Run all tests: `mvn test -pl http-auth/core,http-auth/basic-digest,http-auth/oauth,http-auth/spnego,http-auth/sso -am`
 - Run single module: `mvn test -pl http-auth/core -am`
 

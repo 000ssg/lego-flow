@@ -22,7 +22,7 @@ public final class MqttPipelineTransport extends PipelineByteTransport implement
 
     /**
      * Restore original simple receive behavior: return immediately if data available,
-     * otherwise wait once for the semaphore. Does NOT loop to fill the buffer.
+     * otherwise wait once for the inbound wake. Does NOT loop to fill the buffer.
      */
     @Override
     public int receiveWithTimeout(ByteBuffer buffer, long timeout, TimeUnit unit) {
@@ -30,12 +30,7 @@ public final class MqttPipelineTransport extends PipelineByteTransport implement
         if (peek() > 0) {
             return fetch(buffer);
         }
-        try {
-            if (!available.tryAcquire(timeout, unit)) return -1;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return -1;
-        }
+        if (!waitForData(unit.toMillis(timeout))) return -1;
         return fetch(buffer);
     }
 }

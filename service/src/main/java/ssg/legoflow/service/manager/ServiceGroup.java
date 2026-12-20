@@ -30,18 +30,29 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Each selector runs in its own virtual thread. Key dispatch creates new
  * {@link ProcessingThread} instances on a virtual-thread-per-task executor.
  *
- * <h2>Usage</h2>
+ * <h2>Select poll modes (P0-2)</h2>
+ * <p>The <b>data selectors</b> default to the no-timeout mode: each parks in
+ * unbounded {@code select()} and is woken by events, the explicit
+ * {@code wakeup()} calls at the registration sites, and a 1 s backstop
+ * scheduler (a lost wakeup costs at most one tick; the loop always
+ * re-checks {@code running} for teardown). The <b>connector selector</b>
+ * keeps the bounded 100 ms poll — the connector path is low-rate
+ * (accepts/connects) and a bounded window is its liveness backstop.
  * <pre>{@code
  * try (var group = ServiceGroup.builder("my-group")
  *         .dataSelectorCount(2)
- *         .bufferSize(8192)
- *         .selectTimeoutMs(100)
+ *         .bufferSize(8192)                     // no-timeout data selectors
  *         .build()) {
  *     group.start();
  *     // register channels, process I/O...
  *     group.stop();
  * }
  * }</pre>
+ * <p>Legacy bounded form (all selectors poll with the same window):
+ * {@code .selectTimeoutMs(100)}; bounded data selectors only:
+ * {@code .dataSelectTimeoutMs(10)} — documented ladder:
+ * {@link #LATENCY_SENSITIVE_SELECT_TIMEOUT_MS} ms for latency-sensitive
+ * groups, {@value #DEFAULT_SELECT_TIMEOUT_MS} ms otherwise.
  *
  * @since 0.1.0
  */
@@ -50,7 +61,17 @@ public class ServiceGroup implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(ServiceGroup.class);
     private static final int DEFAULT_DATA_SELECTOR_COUNT = 2;
     private static final int DEFAULT_BUFFER_SIZE = 8192;
-    private static final long DEFAULT_SELECT_TIMEOUT_MS = 100;
+    /** Default bounded select timeout (connector default, bounded ladder rung). */
+    public static final long DEFAULT_SELECT_TIMEOUT_MS = 100;
+    /** Bounded-select ladder rung for latency-sensitive groups
+     *  (dns, one-shot connect-then-exchange protocols). */
+    public static final long LATENCY_SENSITIVE_SELECT_TIMEOUT_MS = 10;
+    /** {@code dataSelectTimeoutMs == 0} selects the no-timeout mode for the
+     *  data selectors (unbounded select + the 1 s backstop scheduler). */
+    public static final long NO_TIMEOUT_SELECT = 0;
+    /** Backstop tick of the no-timeout mode: bounds a lost wakeup at one
+     *  tick and lets the loop observe {@code running} for teardown. */
+    static final long SCHEDULER_WAKEUP_INTERVAL_MS = 1000;
 
     private final String name;
     private final int dataSelectorCount;
@@ -59,17 +80,23 @@ public class ServiceGroup implements AutoCloseable {
     private final AtomicInteger nextSelectorIndex = new AtomicInteger(0);
     private final ServiceGroupStatistics statistics;
     private final int bufferSize;
-    private final long selectTimeoutMs;
+    private final long connectorSelectTimeoutMs;
+    private final long dataSelectTimeoutMs;
+    private final boolean dataNoTimeout;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final List<Thread> selectorThreads = new ArrayList<>();
+    private volatile Thread[] schedulerThreads;
     private final ExecutorService processingPool;
     private final CopyOnWriteArrayList<DataChannel> registeredChannels = new CopyOnWriteArrayList<>();
 
-    private ServiceGroup(String name, int dataSelectorCount, int bufferSize, long selectTimeoutMs) {
+    private ServiceGroup(String name, int dataSelectorCount, int bufferSize,
+                         long connectorSelectTimeoutMs, long dataSelectTimeoutMs) {
         this.name = Objects.requireNonNull(name, "name must not be null");
         this.dataSelectorCount = dataSelectorCount;
         this.bufferSize = bufferSize;
-        this.selectTimeoutMs = selectTimeoutMs;
+        this.connectorSelectTimeoutMs = connectorSelectTimeoutMs;
+        this.dataSelectTimeoutMs = dataSelectTimeoutMs;
+        this.dataNoTimeout = dataSelectTimeoutMs == NO_TIMEOUT_SELECT;
         this.statistics = new ServiceGroupStatistics(dataSelectorCount + 1);
         this.processingPool = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -111,15 +138,39 @@ public class ServiceGroup implements AutoCloseable {
                     .start(() -> selectorLoop(connectorSelector, 0));
             selectorThreads.add(connThread);
 
-            // Data selector threads (index 1..N)
+            // Data selector threads (index 1..N), plus the no-timeout-mode
+            // backstop schedulers (one per data selector, P0-2 / O2-6)
+            if (dataNoTimeout) {
+                schedulerThreads = new Thread[dataSelectorCount];
+            }
             for (int i = 0; i < dataSelectorCount; i++) {
                 final int selectorIndex = i + 1;
+                final var dataSelector = dataSelectors[i];
+                if (dataNoTimeout) {
+                    schedulerThreads[i] = Thread.ofVirtual()
+                            .name(name + "-scheduler-" + selectorIndex)
+                            .start(() -> schedulerLoop(dataSelector));
+                }
                 var thread = Thread.ofVirtual()
                         .name(name + "-data-" + selectorIndex)
                         .start(() -> selectorLoop(dataSelectors[selectorIndex - 1], selectorIndex));
                 selectorThreads.add(thread);
             }
             LOG.info("ServiceGroup '{}' started with {} data selectors", name, dataSelectorCount);
+        }
+    }
+
+    /** Backstop tick of the no-timeout mode: wake one data selector once
+     *  per {@link #SCHEDULER_WAKEUP_INTERVAL_MS} while the group runs. */
+    private void schedulerLoop(Selector selector) {
+        while (running.get()) {
+            try {
+                Thread.sleep(SCHEDULER_WAKEUP_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            selector.wakeup();
         }
     }
 
@@ -130,6 +181,12 @@ public class ServiceGroup implements AutoCloseable {
      */
     public void stop() {
         if (running.compareAndSet(true, false)) {
+            var schedulers = schedulerThreads;
+            if (schedulers != null) {
+                for (var scheduler : schedulers) {
+                    if (scheduler != null) scheduler.interrupt(); // exit the sleep at once
+                }
+            }
             connectorSelector.wakeup();
             for (var sel : dataSelectors) {
                 sel.wakeup();
@@ -142,6 +199,18 @@ public class ServiceGroup implements AutoCloseable {
                 }
             }
             selectorThreads.clear();
+            if (schedulers != null) {
+                for (var scheduler : schedulers) {
+                    if (scheduler != null) {
+                        try {
+                            scheduler.join(5000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+                schedulerThreads = null;
+            }
             LOG.info("ServiceGroup '{}' stopped", name);
         }
     }
@@ -284,10 +353,16 @@ public class ServiceGroup implements AutoCloseable {
 
     private void selectorLoop(Selector selector, int selectorIndex) {
         statistics.setSelectorIndex(selectorIndex);
+        boolean dataNoTimeout = selectorIndex > 0 && this.dataNoTimeout;
+        long timeout = selectorIndex > 0 ? dataSelectTimeoutMs : connectorSelectTimeoutMs;
         while (running.get()) {
             try {
                 long cycleStart = System.nanoTime();
-                int selected = selector.select(selectTimeoutMs);
+                // Data selectors default to the no-timeout mode (P0-2 /
+                // O2-6); the connector keeps its bounded poll window.
+                int selected = dataNoTimeout
+                        ? selector.select()
+                        : selector.select(timeout);
                 if (selected == 0) continue;
 
                 var it = selector.selectedKeys().iterator();
@@ -301,6 +376,16 @@ public class ServiceGroup implements AutoCloseable {
             } catch (ClosedSelectorException e) {
                 LOG.debug("Selector closed in group '{}', index {}", name, selectorIndex);
                 break;
+            } catch (RuntimeException e) {
+                // D-47 (same guard as SelectableChannelManager): a
+                // non-IOException escaping dispatchKey (handler bug, null
+                // attachment, ...) must not kill the loop — an uncaught
+                // exception in the selector-loop virtual thread dies
+                // SILENTLY and takes every channel of this selector with
+                // it. Required now that the write drain runs inline on
+                // the loop thread (P0-1).
+                LOG.error("Error in selector loop for group '{}', index {} — continuing",
+                        name, selectorIndex, e);
             } catch (IOException e) {
                 if (running.get()) {
                     LOG.error("Error in selector loop for group '{}', index {}", name, selectorIndex, e);
@@ -344,12 +429,19 @@ public class ServiceGroup implements AutoCloseable {
             }
         }
         if (key.isWritable()) {
+            // P0-1: drain INLINE on the selector thread (see
+            // SelectableChannelManager.dispatchKey for the rationale) —
+            // this path also drops the second hop that
+            // ProcessingThread.processWritable() added via its own
+            // PROCESSING_POOL.
             long started = System.nanoTime();
-            var processingThread = new ProcessingThread(channel, pipeline, bufferSize);
-            processingPool.submit(() -> {
-                processingThread.processWritable();
-                statistics.addKeyProcessed(ServiceGroupStatistics.WRITE, System.nanoTime() - started);
-            });
+            try {
+                pipeline.fireWrite(channel);
+            } catch (Exception e) {
+                LOG.error("Error processing write in group '{}'", name, e);
+                pipeline.fireError(channel, e);
+            }
+            statistics.addKeyProcessed(ServiceGroupStatistics.WRITE, System.nanoTime() - started);
         }
         if (key.isAcceptable()) {
             long started = System.nanoTime();
@@ -418,7 +510,9 @@ public class ServiceGroup implements AutoCloseable {
         private final String name;
         private int dataSelectorCount = DEFAULT_DATA_SELECTOR_COUNT;
         private int bufferSize = DEFAULT_BUFFER_SIZE;
-        private long selectTimeoutMs = DEFAULT_SELECT_TIMEOUT_MS;
+        private long connectorSelectTimeoutMs = DEFAULT_SELECT_TIMEOUT_MS;
+        /** Data selectors default to the no-timeout mode (P0-2). */
+        private long dataSelectTimeoutMs = NO_TIMEOUT_SELECT;
 
         private Builder(String name) {
             this.name = name;
@@ -451,7 +545,10 @@ public class ServiceGroup implements AutoCloseable {
         }
 
         /**
-         * Sets the select timeout in milliseconds.
+         * Sets the select timeout in milliseconds for <b>all</b> selectors
+         * (connector AND data) — the legacy bounded form. The data
+         * selectors then poll with this window instead of the default
+         * no-timeout mode.
          *
          * @param timeoutMs the timeout in milliseconds (must be positive)
          * @return this builder
@@ -459,7 +556,30 @@ public class ServiceGroup implements AutoCloseable {
          */
         public Builder selectTimeoutMs(long timeoutMs) {
             if (timeoutMs <= 0) throw new IllegalArgumentException("selectTimeoutMs must be positive: " + timeoutMs);
-            this.selectTimeoutMs = timeoutMs;
+            this.connectorSelectTimeoutMs = timeoutMs;
+            this.dataSelectTimeoutMs = timeoutMs;
+            return this;
+        }
+
+        /**
+         * Sets the select timeout for the <b>data selectors only</b> (the
+         * connector keeps its bounded default). {@link #NO_TIMEOUT_SELECT}
+         * (0) selects the no-timeout mode — unbounded select with the 1 s
+         * backstop scheduler — the documented default for data selection.
+         * Bounded ladder: {@link #LATENCY_SENSITIVE_SELECT_TIMEOUT_MS} ms
+         * for latency-sensitive groups, {@link #DEFAULT_SELECT_TIMEOUT_MS}
+         * ms otherwise.
+         *
+         * @param timeoutMs the timeout in milliseconds; 0 = no-timeout mode
+         * @return this builder
+         * @since 0.3.0
+         */
+        public Builder dataSelectTimeoutMs(long timeoutMs) {
+            if (timeoutMs < 0) {
+                throw new IllegalArgumentException(
+                        "dataSelectTimeoutMs must be 0 (no-timeout mode) or a positive timeout: " + timeoutMs);
+            }
+            this.dataSelectTimeoutMs = timeoutMs;
             return this;
         }
 
@@ -470,7 +590,8 @@ public class ServiceGroup implements AutoCloseable {
          * @since 0.1.0
          */
         public ServiceGroup build() {
-            return new ServiceGroup(name, dataSelectorCount, bufferSize, selectTimeoutMs);
+            return new ServiceGroup(name, dataSelectorCount, bufferSize,
+                    connectorSelectTimeoutMs, dataSelectTimeoutMs);
         }
     }
 }

@@ -163,4 +163,56 @@ class MysqlPacketTest {
         assertThat(new String(MysqlPacket.readFrom(bais).payload())).isEqualTo("second");
         assertThat(new String(MysqlPacket.readFrom(bais).payload())).isEqualTo("third");
     }
+
+    @Test
+    void testLargePayload_writeTo_readFullFrom_roundTrip() throws IOException {
+        byte[] payload = new byte[MysqlPacket.MAX_PAYLOAD_SIZE + 100];
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] = (byte) (i & 0xFF);
+        }
+        var packet = new MysqlPacket(254, payload);
+
+        var baos = new ByteArrayOutputStream();
+        packet.writeTo(baos);
+        // two raw packets: MAX_PAYLOAD_SIZE + 100, sequence IDs 254 and 255 (wrap)
+        assertThat(baos.size()).isEqualTo(2 * MysqlPacket.HEADER_SIZE + payload.length);
+
+        var full = MysqlPacket.readFullFrom(new ByteArrayInputStream(baos.toByteArray()));
+        assertThat(full.sequenceId()).isEqualTo(254);
+        assertThat(full.payload()).isEqualTo(payload);
+    }
+
+    @Test
+    void testExactMultiplePayload_writeTo_emitsEmptyTerminator() throws IOException {
+        byte[] payload = new byte[2 * MysqlPacket.MAX_PAYLOAD_SIZE];
+        var packet = new MysqlPacket(1, payload);
+
+        var baos = new ByteArrayOutputStream();
+        packet.writeTo(baos);
+        // three raw packets: MAX + MAX + empty terminator (payload % MAX == 0)
+        assertThat(baos.size()).isEqualTo(3 * MysqlPacket.HEADER_SIZE + payload.length);
+
+        var full = MysqlPacket.readFullFrom(new ByteArrayInputStream(baos.toByteArray()));
+        assertThat(full.sequenceId()).isEqualTo(1);
+        assertThat(full.payload()).hasSize(payload.length);
+    }
+
+    @Test
+    void testEncode_multiplePackets_concatenatesSplitPackets() {
+        byte[] payload = new byte[MysqlPacket.MAX_PAYLOAD_SIZE + 100];
+        var packet = new MysqlPacket(7, payload);
+
+        byte[] encoded = packet.encode();
+        assertThat(encoded.length).isEqualTo(2 * MysqlPacket.HEADER_SIZE + payload.length);
+
+        // first raw packet: length = MAX_PAYLOAD_SIZE, sequence = 7
+        int firstLen = (encoded[0] & 0xFF) | ((encoded[1] & 0xFF) << 8) | ((encoded[2] & 0xFF) << 16);
+        assertThat(firstLen).isEqualTo(MysqlPacket.MAX_PAYLOAD_SIZE);
+        assertThat(encoded[3] & 0xFF).isEqualTo(7);
+
+        // second raw packet: length = 100, sequence = 8
+        int second = MysqlPacket.HEADER_SIZE + MysqlPacket.MAX_PAYLOAD_SIZE;
+        assertThat((encoded[second] & 0xFF)).isEqualTo(100);
+        assertThat(encoded[second + 3] & 0xFF).isEqualTo(8);
+    }
 }

@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `xmpp` module implements XMPP core (RFC 6120) and XMPP IM (RFC 6121) with IoT extensions for real-time communication and machine-to-machine interaction. It builds on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -92,4 +91,3 @@ This pattern is common across Lego Flow protocol codecs that operate over TCP by
 - IoT extension tests: sensor data read/subscribe, control set, device discovery
 - Stream management tests: ack counting, resume after disconnect
 - All tests use in-memory transport (no external XMPP server required)
-- Test count: 284

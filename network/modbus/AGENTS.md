@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device communication. It provides both client and server implementations, built on the `service` module for TCP transport and `blocks` for data processing primitives.
@@ -49,7 +48,7 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 
 ### Transport Branches (D-23: keep both)
 - **One core, two byte paths**: `ModbusClient` (client) and `RequestHandler`/`DeviceMemory` (server) are shared; the socket branch feeds them `Socket` streams, the service branch feeds them `PipelineByteTransport`-backed streams / `ModbusFrameAccumulator`. Never duplicate protocol logic per branch.
-- **Why both**: the SCADA-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured the socket branch ≈2.0× (client) / ≈1.7× (server) better in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake. The socket branch stays as the high-rate alternative; the service branch is the unified default.
+- **Why both**: the SCADA-polling A/B (`TransportEvaluationTest`, tag `transport-eval`) measured a consistent socket-branch lead in every run of every metric — synchronous request/response with zero thread hops vs selector → ring → parked-reader wake (the measurements are in doc/ARCHITECTURE.md, Transport Branches). The socket branch stays as the high-rate alternative; the service branch is the unified default.
 - **Service-branch reads are bounded** (`readTimeout`, default 30 s) — do NOT simplify the client to `receive`+`SO_TIMEOUT`-style blocking on the channel (D-13a); the stream adapter's SOTE-on-timeout is the contract.
 - **Malformed inbound frame = connection ends**: the accumulator clears its buffer and throws; the pipeline routes it to `onError` → `onDisconnect` — parity with the socket branch's catch-and-`return` in `serveConnection`.
 - **Per-client state from BOTH `onConnect` and first `onRead`** (D-16 — the manager may deliver the first read before the connect callback); `onDisconnect` removes state and closes the transport.
@@ -92,4 +91,3 @@ The `modbus` module implements Modbus TCP (MBAP/TCP) for industrial device commu
 - Service-branch unit suites: `ModbusClientServiceTest` / `ModbusServerServiceTest` (builder, state, descriptor; bounded-failure covered by the E2E rig)
 - L3 E2E: `ModbusServiceBranchE2ETest` — service client ↔ service server over loopback, all 9 FCs, exception propagation, bounded connect failure (manager rig: `SelectableChannelManager` on `DefaultServiceContext`, clients torn down BEFORE the rig)
 - A/B transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — evidence for D-23, asserts correctness/sanity only, never an A/B ordering
-- Test count: 131 (15 files)

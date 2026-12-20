@@ -4,7 +4,6 @@
 >
 > This file only covers module-specific details not covered by the root guide.
 
-
 ## Module Purpose
 
 The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with extensions for DNSSEC (RFC 4033-4035), DNS-over-HTTPS (RFC 8484), and DNS-over-TLS (RFC 7858). It provides a complete DNS stack: wire-format codec, authoritative server, recursive and stub resolvers, a high-level lookup client, and four transport implementations (UDP, TCP, DoH, DoT).
@@ -18,8 +17,8 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 - `AuthoritativeZone` — zone with SOA, record storage indexed by name+type, wildcard lookup, CNAME chasing
 - `ZoneFile` — BIND-format zone file parser ($ORIGIN, $TTL, multi-line parentheses)
 - `DnsClient` — UDP-first client with TCP fallback on truncation; sync + async
-- `DnsClientService` — DP/DF/service branch client: manager-driven bound UDP channel + TC→TCP fallback over `PipelineByteTransport`
-- `DnsServerService` — DP/DF/service branch server: manager-driven bound UDP + accept path, per-connection `PipelineByteTransport` into the shared `DnsServer` core
+- `DnsClientService` — DP/DF/service branch client: manager-driven bound UDP channel + TC→TCP fallback over `PipelineByteTransport`; the one-shot TCP exchange retries up to 3 attempts on any pre-response failure (idempotent DNS read — a bare EOF, a truncation, or a read/connect timeout produced nothing to re-deliver)
+- `DnsServerService` — DP/DF/service branch server: manager-driven bound UDP + accept path, per-connection `PipelineByteTransport` into the shared `DnsServer` core; the one-shot TCP read/flush budget rides the 90 s scale (it must outlast the client's legitimate write-delivery worst case — the D-38 client-outlasts-server rule)
 - `DnsLookup` — high-level convenience: resolveA, resolveAAAA, lookupMx, lookupSrv, lookupTxt, reverseLookup
 - `DnsResolver` — resolver interface with `StubResolver` (forwarding+caching) and `RecursiveResolver` (iterative from root hints)
 - `DnsCache` — TTL-based cache with ConcurrentHashMap, automatic expiry, TTL adjustment on read
@@ -77,6 +76,32 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
   legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
   loopback traffic loses response datagrams on that platform (WIP.md D-13b).
+- **One-shot TCP rides the 90 s scale + bounded retries**: a
+  whole-machine stall can starve the client's query write past the server
+  read deadline (a bare EOF mid-exchange), and a queued response can be
+  discarded by the flush-before-close. The service-branch server's
+  per-connection read/flush budget is 90 s (D-38/D-39, the db/mail
+  precedent — a client-side detector must outlast the server's legitimate
+  per-exchange worst case, here the client's write delivery), and the
+  client retries the one-shot exchange up to 3 attempts — a DNS query is a
+  pure read, and an exchange that failed before a full response consumed
+  nothing the server could double-answer.
+- **One-shot per-connection state is budgeted**: the per-connection ring
+  starts at 4 KB on BOTH sides (`DnsServerServiceHandler.TCP_RING_INITIAL`,
+  `DnsClientService.TCP_FALLBACK_RING_INITIAL` — a ~60 B query, the ring
+  grows on demand for a large response), and the server handler closes the
+  accepted socket deterministically at exchange COMPLETION (the
+  `onConnect` finally, after the flush — the kernel orders the FIN after
+  the response data; `onDisconnect`/`onError` keep the backstop close) —
+  waiting for the client's FIN + the manager's EOF dispatch held each
+  connection's state open for the whole stall window, and that backlog is
+  what killed the 1 g CI worker on the one-shot loop (run 136453263455);
+  the one-shot server owns that socket's lifecycle. The
+  `DnsOneShotTcpConnectRaceTest` loop count (500 exchanges) is a
+  machine-load parameter sized to the D-16 pin's demonstrated strength
+  (~1 %/exchange pre-fix failure rate), never to machine load — if the
+  loop's churn matters in a CI failure, resize the count first
+  (`doc/REQUIREMENTS.md`, 2026-12-19).
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`
@@ -105,10 +130,13 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
 - **`DnsServer.start()` bind-pair retry (D-31)** — the UDP bind allocates
   an ephemeral port, then the TCP bind to that port is not atomic: under
   parallel load another socket can take the port in the gap. `start()`
-  retries the whole pair up to 3 times
-  with a fresh kernel-assigned port; the vthreads start only after BOTH
-  binds succeeded, and a final failure rolls back the state (running flag
-  + executor) so `start()` can be retried.
+  retries the whole pair up to 5 times with a fresh kernel-assigned port
+  and a growing backoff between attempts (100/250/500/1000 ms — `bindBackoff`;
+  the contention window outlives an immediate re-bind, so the backoff must
+  beat it), and the service branch's `DnsServerService.doConnect()` retry
+  loop carries the same schedule (the method is package-shared); the
+  vthreads start only after BOTH binds succeeded, and a final failure rolls
+  back the state (running flag + executor) so `start()` can be retried.
 - **Eval deadline is a hang detector** — `TransportEvaluationTest`'s
   per-query `QUERY_DEADLINE` is 60 s, not a rate limit: whole-JVM stalls
   under loaded CI runners can exceed 30 s, while the class-level
@@ -119,17 +147,15 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   emits greppable `EVAL dns <branch> <metric> <value> <unit>` lines; it
   asserts correctness + sanity only, never an A/B ordering — the numbers in
   `doc/plans/enforce_dpdf/WIP.md` are the decision evidence.
-- **D-41 contract suites** — 77 tests in 10 suites, all
-  against self-started loopback servers or hand-rolled spec data:
-  `DnsCodecWireRoundTripTest` (17 — DNSKEY/RRSIG/DS/NSEC/NSEC3/NSEC3PARAM/
+- **D-41 contract suites** — the wire-contract pins, all against
+  self-started loopback servers or hand-rolled spec data:
+  `DnsCodecWireRoundTripTest` (DNSKEY/RRSIG/DS/NSEC/NSEC3/NSEC3PARAM/
   CAA/NAPTR/OPT/ANY round-trips, canonical lowercase encoding, pointer +
-  truncation guards), `DnssecValidatorCryptoTest` (8 — verification
+  truncation guards), `DnssecValidatorCryptoTest` (verification
   against signatures the test HAND-ROLLS per RFC 4035 §6.2, independent
-  of the validator's construction), `DnssecValidatorEdgeTest` (5),
-  `RecursiveResolverWireTest` (8), `DnsLookupE2ETest` (7),
-  `ZoneFileParseContentTest` (15 — parsed zone content; well-formed SOA
-  lines must be accepted), `AuthoritativeZoneEdgeTest` (6),
-  `RDataEqualityTest` (4), `DnsServerRobustnessTest` (6 — contested-port
-  rollback, SERVFAIL paths, TC→TCP fallback), `UdpTransportStrayDatagramTest`
-  (1). Module line-coverage floor 0.83 (CI mode).
-- Test count: 519 (53 files)
+  of the validator's construction), `DnssecValidatorEdgeTest`,
+  `RecursiveResolverWireTest`, `DnsLookupE2ETest`,
+  `ZoneFileParseContentTest` (parsed zone content; well-formed SOA
+  lines must be accepted), `AuthoritativeZoneEdgeTest`,
+  `RDataEqualityTest`, `DnsServerRobustnessTest` (contested-port
+  rollback, SERVFAIL paths, TC→TCP fallback), `UdpTransportStrayDatagramTest`.

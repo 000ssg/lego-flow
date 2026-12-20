@@ -77,3 +77,11 @@
 
 - This document is append-only for commit sections
 - Requirements updated with each feature addition
+
+## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
+
+- `AGENTS.md` — volatile per-commit info removed (test count; per-suite counts); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-18: docs — badge sync
+
+- `README.md` — the missing Tests badge added (192).
