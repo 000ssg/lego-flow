@@ -40,6 +40,23 @@ import static org.assertj.core.api.Assertions.*;
  * wake-latency pins assert against the BUDGET (a lost wake burns the
  * full budget) with regime headroom, not against a µs-scale local
  * number.
+ *
+ * <p><b>The endpoint never reads -1 as EOF blindly.</b> The SPI's -1
+ * is ambiguous (timeout OR EOF); the lockstep consumer distinguishes
+ * via {@code isOpen()} and retries a timeout-while-open (a stalled
+ * handoff, not the end of the stream). Run 136648972422's same
+ * one-chunk-short signature was the SECOND shape of this coupling:
+ * the producer's final {@code onRead} + {@code close()} ran in the
+ * consumer's between-call gap under load (a vthread deschedule of
+ * milliseconds, no 90 s stall — the whole job ran 2 m 55 s), the
+ * consumer re-entered after the close, and the transport's entry
+ * check returned -1 with 1024 bytes still buffered in the ring —
+ * read as clean EOF, tail discarded. The transport now drains a
+ * closed ring before -1 (pinned in
+ * {@code PipelineByteTransportEofTest}), so this loop's retry path
+ * terminates on the close's -1 with every byte delivered; a genuine
+ * hang still burns the 180 s JOIN backstop instead of reading as a
+ * shortfall.
  */
 class PipelineByteTransportSpscHandoffTest {
 
@@ -151,7 +168,20 @@ class PipelineByteTransportSpscHandoffTest {
                     // read a mid-stall producer as EOF (run
                     // 136373492986: one chunk short).
                     int n = transport.receiveWithTimeout(dst, LOCKSTEP_WAIT_BUDGET_S, TimeUnit.SECONDS);
-                    if (n < 0) break; // EOF after close — all bytes delivered
+                    if (n < 0) {
+                        if (!transport.isOpen()) break; // closed — the close
+                        // drain delivered every byte; this is the end
+                        // (the SPI contract: -1 is ambiguous, callers
+                        // distinguish via isOpen()).
+                        // Timeout-while-open: a whole-machine stall burned
+                        // the wait budget mid-handoff — NOT EOF. Retry: the
+                        // producer's own 90 s window bounds its next
+                        // handoff, the stalled chunk lands, and the
+                        // close's tail drain delivers it before the next
+                        // -1. A genuine hang burns the 180 s JOIN backstop
+                        // instead of reading as a one-chunk shortfall.
+                        continue;
+                    }
                     pattern.check(dst);
                     consumed.addAndGet(n);
                     window.release();

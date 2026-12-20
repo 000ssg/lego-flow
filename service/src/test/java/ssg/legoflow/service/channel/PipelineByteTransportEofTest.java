@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.*;
  * {@link PipelineByteTransport} and its stream view
  * ({@link ByteTransportStreamAdapter}).
  *
- * <p>Two production bugs are pinned here:
+ * <p>Three production bugs are pinned here:
  * <ol>
  *   <li>A peer that closes the connection right after the final message
  *       (DNS-over-TCP: one request/response per connection, server closes
@@ -30,6 +30,15 @@ import static org.assertj.core.api.Assertions.*;
  *       return 0 for a zero-length read per the {@code InputStream}
  *       contract — treating the 0 as "timed out while open" threw
  *       {@code SocketTimeoutException} after the data had been delivered.</li>
+ *   <li>A writer whose {@code close()} lands in the reader's between-call
+ *       gap (after its final {@code onRead}) flipped {@code open} while
+ *       bytes were still buffered in the ring — the reader's next
+ *       {@code receiveWithTimeout} entered after the close and its entry
+ *       check returned -1 (clean EOF) without draining the tail (run
+ *       136648972422: the 100k-iteration SPSC lockstep's final 1024-byte
+ *       chunk). The same early return sat in the adapter's {@code read}.
+ *       close() latches eof, so the buffered bytes are FINAL data — drain
+ *       them, then -1.</li>
  * </ol>
  */
 class PipelineByteTransportEofTest {
@@ -62,6 +71,50 @@ class PipelineByteTransportEofTest {
 
         // All data delivered — the next read is true EOF, not a timeout.
         assertThat(in.read(buf, 0, 1)).isEqualTo(-1);
+    }
+
+    @Test
+    @DisplayName("Writer close after the final onRead: a reader that re-enters drains the tail, then EOF")
+    void testCloseAfterBufferedDataDeliversThenEnds() throws Exception {
+        // The writer's final onRead lands the last chunk, then close()
+        // flips `open` — a reader whose next call ENTERS after the close
+        // must still drain the buffered bytes before the -1 (the eof
+        // contract: buffered bytes stay deliverable until drained — close
+        // latches eof, so the tail is final data). The entry -1
+        // short-circuit read that close as clean EOF and silently
+        // discarded the tail: run 136648972422's 100k-iteration SPSC
+        // lockstep lost its final 1024-byte chunk exactly there (the
+        // producer's onRead + close ran in the consumer's between-call
+        // gap under full-graph load). The markEof variant above never
+        // reached this path — markEof leaves `open` set.
+        transport.onRead(channel, ByteBuffer.wrap("the-final-tail".getBytes()));
+        transport.close();
+
+        var buf = ByteBuffer.allocate(14);
+        int n = transport.receiveWithTimeout(buf, 5000, TimeUnit.MILLISECONDS);
+        assertThat(n).as("tail drains before the close -1").isEqualTo(14);
+        buf.flip();
+        assertThat(new String(buf.array(), 0, 14)).isEqualTo("the-final-tail");
+
+        assertThat(transport.receiveWithTimeout(buf.clear(), 5000, TimeUnit.MILLISECONDS))
+                .as("then immediate -1").isEqualTo(-1);
+    }
+
+    @Test
+    @DisplayName("Adapter read after writer close drains the tail, then EOF (socket semantics)")
+    void testAdapterCloseAfterBufferedDataDeliversThenEnds() throws Exception {
+        // The same close-after-data race through the stream view: read()
+        // must deliver the buffered tail before -1 (the adapter's
+        // documented socket contract: -1 only once all buffered bytes are
+        // delivered), not short-circuit on isOpen() before the receive.
+        var in = adapter(5000).getInputStream();
+        transport.onRead(channel, ByteBuffer.wrap("tail-bytes".getBytes()));
+        transport.close();
+
+        var buf = new byte[10];
+        assertThat(in.read(buf, 0, 10)).as("tail drains before the close -1").isEqualTo(10);
+        assertThat(new String(buf)).isEqualTo("tail-bytes");
+        assertThat(in.read(buf, 0, 1)).as("then immediate -1").isEqualTo(-1);
     }
 
     @Test

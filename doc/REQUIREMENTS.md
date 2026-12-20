@@ -7475,3 +7475,18 @@ The run's single failure: the macos job's `PgServiceBranchE2ETest.testSessionDis
 - database/mysql, database/redis, email/imap, email/smtp, network/telnet/telnet-gateway doc/REQUIREMENTS.md — the family entries (each scoped to its own module's test change).
 - doc/AGENTS_test_patterns.md §18 — the multi-hop dispatch chain guideline.
 - Root AGENTS.md, CI Workflow — the corrected D-38 bullet.
+
+## 2026-12-20: CI 136648972422 (ubuntu part c) — closed ring must drain before -1: the SPSC lockstep's second one-chunk-short shape
+
+### Summary
+The run's single failure (otherwise-green pipeline, master): part c's `:lego-flow-service:test` — `PipelineByteTransportSpscHandoffTest.lockstepHandoff100kIterationsKeepsOrderAndNoLostWake` expected 102400000 L, got 102398976 L — the SAME one-1024-byte-chunk-short signature as run 136373492986, ONE DAY AFTER the D-38/D-39 budget scale had already been applied to this class. The evidence ruled out a budget burn (the whole job ran 2 m 55 s, maximum log gap 21 s — no 90 s stall window; the producer finished without a window-budget error; both vthreads completed inside the 180 s backstop). The demonstrated mechanism (pinned red first): the producer's FINAL `onRead` + `close()` ran in the consumer's between-call gap under the full-graph dispatch regime (a vthread deschedule of milliseconds), the consumer re-entered `receiveWithTimeout` AFTER the close, and the entry check (`if (!open.get()) return -1`) returned -1 with 1024 bytes still buffered in the ring — read as clean EOF, tail silently discarded, consumed one chunk short, no error on either side. The `eof` field's own contract ("buffered bytes stay deliverable until drained") and the in-loop exit (-1 only with an empty ring) contradict the entry check; `receiveUntilIdle` already drains the same tail — the entry check was the lone violator. The same early return sat in `ByteTransportStreamAdapter.Input.read` before its receive (the "similar case" of the same shape — the adapter is the seam ftp/ssh/dns/modbus/ldap read through). Structural fix in the service module: `PipelineByteTransport.receiveWithTimeout`'s closed entry now drains the ring before -1 (fast-fail preserved — closed + empty returns -1 immediately), the adapter's early `isOpen()` return is removed (its post-receive mapping already discriminates all four cases), the lockstep consumer loop no longer reads -1 as EOF blindly (SPI contract: -1 is ambiguous — distinguish via `isOpen()`, retry a timeout-while-open; a genuine hang still burns the 180 s backstop), and two deterministic pins landed in the existing `PipelineByteTransportEofTest` (the markEof variant it already pins never reached this path — markEof leaves `open` set).
+- **doc/AGENTS_test_patterns.md §19** — the receive-1-ambiguity guideline (an endpoint that reads -1 as EOF without the `isOpen()` distinction turns a between-calls close race into silent tail loss; the deterministic pin shape).
+
+### Verification
+- `PipelineByteTransportEofTest` RED→GREEN across the fix (2 new pins red pre-fix, green after; 4 pre-existing pins green throughout); mutation check per-fix (transport fix reverted → both pins red; adapter fix reverted → adapter pin red alone).
+- Full channel-package run 162/0; concurrent 7-suite load run (service + smtp/imap/mysql/redis/postgresql/telnet-gateway, `--no-build-cache`) green; adapter-consumer sweep (ftp/dns/ldap/modbus/kafka/amqp/stomp/rtsp/rtp/ssh — the other users of the changed transport/adapter) green — ~5.6k tests, 0 failures; Maven graph compile green.
+
+### REFERENCES
+
+- service/doc/REQUIREMENTS.md — "closed ring drains before -1" entry (the full mechanism, the evidence, the four changes).
+- doc/AGENTS_test_patterns.md §19 — the receive-1-ambiguity guideline.

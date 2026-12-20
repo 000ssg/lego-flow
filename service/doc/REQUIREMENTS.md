@@ -777,3 +777,76 @@ never at fault — the fix is the test's budgets, not the transport.
   `testInitialRingCapacityValidation` (restored).
 
 README Tests badge: 487 → 489.
+
+## 2026-12-20: closed ring drains before -1 — the SPSC lockstep's second one-chunk-short shape (CI run 136648972422)
+
+### Background
+CI run 136648972422 (master, full pipeline otherwise green) failed
+`:lego-flow-service:test` in part c:
+`PipelineByteTransportSpscHandoffTest.lockstepHandoff100kIterationsKeepsOrderAndNoLostWake`
+expected 102400000 L but was 102398976 L — the SAME one-1024-byte-chunk-short
+signature as run 136373492986, one day after the D-38/D-39 budgets had already
+been applied to this class. The evidence ruled out a budget burn: the whole job
+ran 2 m 55 s with a maximum 21 s log gap (no 90 s stall window), the producer
+finished without a window-budget error, and both vthreads completed inside the
+180 s backstop. The demonstrated mechanism (pinned red first, below): the
+producer's FINAL `onRead` + `close()` ran in the consumer's between-call gap
+under the full-graph dispatch regime — the consumer vthread was descheduled
+for the milliseconds it takes the producer to finish the last handoff — then
+re-entered `receiveWithTimeout` AFTER the close. The entry check
+(`if (!open.get()) return -1`) returned -1 with 1024 bytes still buffered in
+the ring — read as clean EOF, tail silently discarded, consumed one chunk
+short, no error on either side. The `eof` field's own contract ("buffered
+bytes stay deliverable until drained") and the in-loop exit (-1 only with an
+empty ring) both contradict the entry check; `receiveUntilIdle` already drains
+the same tail — the entry check was the lone violator. The same early return
+sat in `ByteTransportStreamAdapter.Input.read` before its receive (the
+adapter's documented socket contract: -1 only once all buffered bytes are
+delivered) — the "similar case" of the same shape.
+
+### Changes
+- **`PipelineByteTransport.receiveWithTimeout`** — the closed entry now
+  DRAINS the ring before the -1 (`fetch` then `n > 0 ? n : -1`): a writer's
+  final `onRead` that lands after `close()` flips `open` is final data (close
+  latches eof) and stays deliverable, mirroring the in-loop exit and the
+  `receiveUntilIdle` tail drain. A re-entering reader gets the tail, then -1.
+  Fast-fail is preserved: closed + empty ring returns -1 immediately (fetch 0),
+  no timeout burn. `SslPipelineByteTransport` inherits the fix.
+- **`ByteTransportStreamAdapter.Input.read`** — the early
+  `if (!transport.isOpen()) return -1` is removed; the post-receive mapping
+  (SOTE when open && !eof, -1 when closed/eof) already discriminates all four
+  cases, and the transport's closed receive fast-fails — so a close-after-data
+  read now drains the tail per the socket contract instead of short-circuiting.
+- **`PipelineByteTransportEofTest`** — +2 deterministic pins in the EXISTING
+  class (the markEof variant it already pins never reached this path — markEof
+  leaves `open` set): `testCloseAfterBufferedDataDeliversThenEnds` (onRead +
+  close + re-entering receive must return the 14-byte tail, then -1) and
+  `testAdapterCloseAfterBufferedDataDeliversThenEnds` (the same race through
+  the stream view). Both ran RED against the pre-fix code (evidence gate).
+- **`PipelineByteTransportSpscHandoffTest`** — the lockstep consumer loop no
+  longer reads -1 as EOF blindly (the SPI contract: -1 is ambiguous, callers
+  distinguish via `isOpen()`): a timeout-while-open is a stalled handoff —
+  retry (the producer's own 90 s window bounds its next handoff; the close's
+  tail drain delivers it before the next -1); a -1 on a closed transport
+  exits. A genuine hang still burns the 180 s JOIN backstop instead of
+  reading as a one-chunk shortfall. Class javadoc carries the mechanism.
+
+### Verification
+- `PipelineByteTransportEofTest` RED→GREEN across the fix (2 new pins red on
+  the pre-fix code, green after; the 4 pre-existing pins green throughout).
+- Mutation check: reverting ONLY the transport fix fails BOTH pins (the
+  adapter rides the transport receive); reverting ONLY the adapter fix fails
+  the adapter pin alone — each pin protects its own line.
+- Full channel-package run: 162 tests, 0 failures.
+- Concurrent parallel load run (the part c worker shape —
+  `org.gradle.parallel`, `--no-build-cache`): service 491, smtp 478,
+  imap 484, mysql 365, redis 403, postgresql 337, telnet-gateway 104 —
+  0 failures.
+- Adapter-consumer sweep (the other users of the changed
+  `ByteTransportStreamAdapter` / transport, fresh result XMLs verified):
+  ftp 548, dns 521, ldap 262, modbus 131, kafka 1321, amqp 446, stomp 264,
+  rtsp 262, rtp 108, ssh 942 — 0 failures (~5.6k tests total across the
+  19-module matrix).
+- Maven graph compile (`mvn compile -DskipTests -pl '!benchmarks'`) green.
+
+README Tests badge: 489 → 491.

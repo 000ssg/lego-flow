@@ -354,7 +354,20 @@ public class PipelineByteTransport implements ByteTransport {
 
     @Override
     public int receiveWithTimeout(ByteBuffer buffer, long timeout, TimeUnit unit) {
-        if (!open.get()) return -1;
+        if (!open.get()) {
+            // Closed: the writer's final onRead can land bytes AFTER the
+            // close flips `open` (a writer's last loop iteration + the
+            // close in its finally — the SPSC handoff's last round).
+            // close() latches eof, so those bytes are FINAL data — drain
+            // them before the -1 (the eof contract: buffered bytes stay
+            // deliverable until drained; the in-loop exit returns -1 only
+            // with an empty ring, and receiveUntilIdle drains the same
+            // tail). An entry -1 reads as clean EOF and silently
+            // discards the tail (run 136648972422: the 100k-iteration
+            // lockstep's final chunk, one 1024-byte short).
+            int n = fetch(buffer);
+            return n > 0 ? n : -1;
+        }
 
         long deadline = System.currentTimeMillis() + unit.toMillis(timeout);
         int fetched = 0;

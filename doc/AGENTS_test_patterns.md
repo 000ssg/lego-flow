@@ -457,6 +457,40 @@ assertThat(sessionDisconnected.await(30, TimeUnit.SECONDS)).isTrue(); // RACE FA
   AGENTS.md, D-38 — the same principle in a production core), §17 (the
   budget rule this one complements).
 
+## 19. Receive -1 Is Ambiguous: Distinguish via isOpen(), and a Closed Ring Drains Before -1
+
+A `ByteTransport.receiveWithTimeout` -1 means **timeout OR EOF** (the SPI
+contract) — an endpoint that breaks its loop on -1 without the
+`isOpen()` distinction turns a BETWEEN-CALLS close race into silent data
+loss: the writer's final `onRead` + `close()` can land in the reader's
+gap between calls (a vthread deschedule of milliseconds under full-graph
+load — no 90 s stall required), the reader re-enters after the close, and
+the pre-fix entry check returned -1 with the tail still buffered in the
+ring — read as clean EOF, silently discarded (CI 136648972422: the
+SPSC lockstep's 100kth 1024-byte chunk, the second shape of the
+one-chunk-short signature after §17's budget shape). Two rules:
+
+1. **Endpoints distinguish**: `if (n < 0) { if (!transport.isOpen())
+   break; continue; }` — a -1 on a closed transport is the end (after the
+   close drain); a timeout-while-open is a stalled peer/handoff — retry
+   (bounded by the §17 backstop, which still catches a genuine hang).
+2. **The transport drains a closed ring**: close latches eof, so buffered
+   bytes are FINAL data — a re-entering reader gets them before the -1
+   (fast-fail preserved: closed + empty ring returns -1 immediately, no
+   timeout burn). `PipelineByteTransport.receiveWithTimeout` and the
+   `ByteTransportStreamAdapter` read path carry this contract; pinned
+   deterministically in `PipelineByteTransportEofTest`
+   (`testCloseAfterBufferedDataDeliversThenEnds` + the adapter arm — the
+   single-threaded onRead → close → receive shape needs no race to
+   reproduce; the markEof variant never reached this path because markEof
+   leaves `open` set).
+
+- References: `PipelineByteTransportSpscHandoffTest` (the load-exposed
+  lockstep; its consumer loop applies rule 1), `PipelineByteTransportEofTest`
+  (the deterministic pins), service doc/REQUIREMENTS.md 2026-12-20 entry
+  (the mechanism + evidence), §17 (the budget rule this one complements —
+  the same failure signature, a different mechanism).
+
 ---
 
 ## Timeout Guidelines

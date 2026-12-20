@@ -86,6 +86,16 @@ Protocol cores plug into the service layer through `ByteTransport`:
   the queue and discards unflushed bytes (WIP.md D-12). The drain resolves
   its transport through the handler's channel→transport map, so the map
   entry must outlive the flush (flush → remove → close).
+  A reader that re-enters `receiveWithTimeout` AFTER `close()` drains the
+  bytes buffered before the close before the -1: the writer's final
+  `onRead` can land in the reader's between-call gap (a vthread
+  deschedule of milliseconds under full-graph load), and close latches
+  eof, so the tail is final data — the entry -1 read that close as clean
+  EOF and silently discarded the tail (CI 136648972422: the SPSC
+  lockstep's final 1024-byte chunk, the second shape of the one-chunk-
+  short signature). Fast-fail is preserved (closed + empty ring returns
+  -1 immediately, no timeout burn); `receiveUntilIdle` drains the same
+  tail; `PipelineByteTransportEofTest` pins both arms.
 - `InMemoryByteTransport` — connected pair for tests without sockets.
   `createPair()` uses **four distinct queues** (one per direction); do not
   re-share a queue between a transport's outbound and the peer's inbound —
@@ -125,7 +135,12 @@ Protocol cores plug into the service layer through `ByteTransport`:
   for stream-oriented protocol cores (e.g. ssh). Contract: `read` throws
   `SocketTimeoutException` on timeout-while-open and returns `-1` only once
   closed — mirrors `SO_TIMEOUT` so stream-based protocol code treats both
-  transport branches identically.
+  transport branches identically. No early `isOpen()` short-circuit in
+  `read`: a close that lands after the writer's final `onRead` leaves the
+  tail buffered — the read must drain it before the -1 (socket semantics:
+  -1 only once ALL buffered bytes are delivered; the pre-fix early return
+  discarded the tail, the caller-side mirror of the transport's entry -1,
+  CI 136648972422).
 - `SslByteFilter` — the shared TLS **data filter** (enforce_dpdf R-4):
   a stateful `SSLEngine` wrap/unwrap transform
   between a byte producer and a byte consumer — TLS as a DF, not a
@@ -202,7 +217,10 @@ data-then-EOF order is pinned on DEFAULT-async),
 lockstep iterations with per-byte order verification, a burst through
 the ring's grow/compact path, paced fires while the reader is parked,
 markEof/close/interrupt wakes of a parked reader — the lost-wake window
-of the flag/park shape is the regression risk it pins).
+of the flag/park shape is the regression risk it pins; the consumer's -1
+arm distinguishes via `isOpen()` and retries a timeout-while-open — the
+SPI's -1 is ambiguous, and a -1 on a between-calls close race read as
+clean EOF and discarded the tail, CI 136648972422, doc/AGENTS_test_patterns.md §19).
 
 ## Dependencies
 - blocks (core DP/DF framework)
