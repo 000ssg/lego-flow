@@ -2,8 +2,8 @@
   "ubuntu": {
     "redis": {
       "bandPct": 8,
-      "serviceClientP50Ms": 0.24,
-      "serviceServerP50Ms": 0.15,
+      "serviceClientP50Ms": 0.15,
+      "serviceServerP50Ms": 0.10,
       "updatedAt": "2026-12-20"
     }
   }
