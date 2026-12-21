@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.*;
  * Interoperability test: Lego Flow RTSP client ↔ real RTSP server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Disabled("No practical Docker reference for RTSP server")
+@Disabled("Reference: bluenviron/mediamtx v1.22.1 — needs Docker compose + test enable")
 @Tag("interop-rest")
 class RtspInteropTest {
 

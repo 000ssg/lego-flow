@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.*;
  * Interoperability test: Lego Flow SIP client ↔ real SIP server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Disabled("No practical Docker reference for SIP server")
+@Disabled("Reference: andrius/asterisk (123 stars) — needs Docker compose + test enable")
 @Tag("interop-rest")
 class SipInteropTest {
 
