@@ -74,8 +74,9 @@ class KafkaKRaftInteropTest {
      * Waits until the broker has fully initialized its internal topics
      * (__transaction_state, __consumer_offsets) and can serve coordinator
      * requests.  The Docker healthcheck only verifies TCP listen; KRaft
-     * needs a few extra seconds for the transaction coordinator to come
-     * online and for auto-created topics to be governed.
+     * needs a few extra seconds for the transaction coordinator and
+     * consumer group coordinator to come online and for auto-created
+     * topics to be governed.
      */
     private static void waitForBrokerReady() throws Exception {
         KafkaClientService probe = KafkaClientService.builder(HOST, PORT)
@@ -84,19 +85,23 @@ class KafkaKRaftInteropTest {
         ctx.setAttribute("channelManager", channelManager);
         probe.connect(ctx);
         try {
-            var admin = new KafkaAdminClient(probe.getTransport(), "interop-kafka-probe-admin");
             long deadline = System.currentTimeMillis() + 30_000;
             while (System.currentTimeMillis() < deadline) {
                 try {
-                    // Trigger auto-creation of __transaction_state if needed,
-                    // then verify the producer can init (which requires the
-                    // transaction coordinator to be ready).
+                    // 1. Verify transaction coordinator is ready (InitProducerId).
                     String tmpTxnId = "probe-" + System.nanoTime();
                     var producer = new KafkaProducer(probe.getTransport(), "interop-kafka-probe-txn",
                             null, (short) 1, 0, 0,
                             ssg.legoflow.messaging.kafka.record.Compression.NONE, true, tmpTxnId);
                     producer.init();
-                    System.out.println("Broker ready (transaction coordinator online)");
+
+                    // 2. Verify consumer group coordinator is ready (JoinGroup with empty member).
+                    String tmpGroup = "probe-group-" + System.nanoTime();
+                    var consumer = new KafkaConsumer(probe.getTransport(), "interop-kafka-probe-cons", tmpGroup);
+                    consumer.subscribe(List.of());
+                    consumer.close();
+
+                    System.out.println("Broker ready (transaction + group coordinators online)");
                     return;
                 } catch (Exception e) {
                     if (System.currentTimeMillis() >= deadline - 2_000) {

@@ -324,10 +324,31 @@ public final class KafkaConsumer implements AutoCloseable {
     // --- Group protocol ---
 
     private void joinGroup() throws IOException {
-        // Find the group coordinator first
-        FindCoordinatorResponse coordResp = findCoordinator(groupId, FindCoordinatorRequest.KEY_TYPE_GROUP);
-        if (coordResp.errorCode() != KafkaErrors.NONE.code()) {
-            throw new IOException("FindCoordinator failed: " + KafkaErrors.forCode(coordResp.errorCode()));
+        // Find the group coordinator first — COORDINATOR_NOT_AVAILABLE is transient
+        // during broker startup / rebalance, so retry a few times.
+        FindCoordinatorResponse coordResp = null;
+        IOException lastCoordError = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            coordResp = findCoordinator(groupId, FindCoordinatorRequest.KEY_TYPE_GROUP);
+            if (coordResp.errorCode() == KafkaErrors.NONE.code()) {
+                break;
+            }
+            KafkaErrors error = KafkaErrors.forCode(coordResp.errorCode());
+            if (error != KafkaErrors.COORDINATOR_NOT_AVAILABLE) {
+                throw new IOException("FindCoordinator failed: " + error.message());
+            }
+            lastCoordError = new IOException("FindCoordinator failed: " + error.message()
+                    + " — retrying (" + (attempt + 1) + "/5)");
+            try {
+                Thread.sleep(500L * (attempt + 1));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw lastCoordError;
+            }
+        }
+        if (coordResp == null || coordResp.errorCode() != KafkaErrors.NONE.code()) {
+            throw new IOException("FindCoordinator failed: "
+                    + (coordResp != null ? KafkaErrors.forCode(coordResp.errorCode()).message() : "null response"));
         }
 
         // Encode subscription metadata

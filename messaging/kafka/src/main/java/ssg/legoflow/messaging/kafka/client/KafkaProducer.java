@@ -126,7 +126,8 @@ public final class KafkaProducer implements AutoCloseable {
             }
         }
 
-        // Retry loop: COORDINATOR_LOAD_IN_PROGRESS is transient during broker startup / rebalance.
+        // Retry loop: COORDINATOR_LOAD_IN_PROGRESS and NOT_COORDINATOR are transient
+        // during broker startup / rebalance / leader election.
         IOException lastError = null;
         for (int attempt = 0; attempt < 5; attempt++) {
             short version = connection.getNegotiatedVersion(ApiKey.INIT_PRODUCER_ID.key());
@@ -143,7 +144,8 @@ public final class KafkaProducer implements AutoCloseable {
             }
 
             KafkaErrors error = KafkaErrors.forCode(response.errorCode());
-            if (error != KafkaErrors.COORDINATOR_LOAD_IN_PROGRESS) {
+            if (error != KafkaErrors.COORDINATOR_LOAD_IN_PROGRESS
+                    && error != KafkaErrors.NOT_COORDINATOR) {
                 throw new IOException("InitProducerId failed: " + error.message());
             }
             lastError = new IOException("InitProducerId failed: " + error.message()
