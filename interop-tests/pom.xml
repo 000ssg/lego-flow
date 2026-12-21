@@ -389,6 +389,26 @@
                         <interop.ftp.port>21</interop.ftp.port>
                         <interop.smtp.host>localhost</interop.smtp.host>
                         <interop.smtp.port>25</interop.smtp.port>
+                        <!-- REST protocols -->
+                        <interop.mysql.host>localhost</interop.mysql.host>
+                        <interop.mysql.port>3306</interop.mysql.port>
+                        <interop.mysql.user>root</interop.mysql.user>
+                        <interop.mysql.password>root</interop.mysql.password>
+                        <interop.mysql.db>legoflow_test</interop.mysql.db>
+                        <interop.imap.host>localhost</interop.imap.host>
+                        <interop.imap.port>143</interop.imap.port>
+                        <interop.imap.user>test</interop.imap.user>
+                        <interop.imap.password>test</interop.imap.password>
+                        <interop.syslog.host>localhost</interop.syslog.host>
+                        <interop.syslog.port>514</interop.syslog.port>
+                        <interop.coap.host>localhost</interop.coap.host>
+                        <interop.coap.port>5683</interop.coap.port>
+                        <interop.rtsp.host>localhost</interop.rtsp.host>
+                        <interop.rtsp.port>554</interop.rtsp.port>
+                        <interop.sip.host>localhost</interop.sip.host>
+                        <interop.sip.port>5060</interop.sip.port>
+                        <interop.http.host>localhost</interop.http.host>
+                        <interop.http.port>80</interop.http.port>
                         <!-- Phase 6 groups -->
                         <interop.kafka.host>localhost</interop.kafka.host>
                         <interop.kafka.port>9092</interop.kafka.port>
@@ -453,6 +473,26 @@
                         <interop.ftp.port>21</interop.ftp.port>
                         <interop.smtp.host>localhost</interop.smtp.host>
                         <interop.smtp.port>25</interop.smtp.port>
+                        <!-- REST protocols -->
+                        <interop.mysql.host>localhost</interop.mysql.host>
+                        <interop.mysql.port>3306</interop.mysql.port>
+                        <interop.mysql.user>root</interop.mysql.user>
+                        <interop.mysql.password>root</interop.mysql.password>
+                        <interop.mysql.db>legoflow_test</interop.mysql.db>
+                        <interop.imap.host>localhost</interop.imap.host>
+                        <interop.imap.port>143</interop.imap.port>
+                        <interop.imap.user>test</interop.imap.user>
+                        <interop.imap.password>test</interop.imap.password>
+                        <interop.syslog.host>localhost</interop.syslog.host>
+                        <interop.syslog.port>514</interop.syslog.port>
+                        <interop.coap.host>localhost</interop.coap.host>
+                        <interop.coap.port>5683</interop.coap.port>
+                        <interop.rtsp.host>localhost</interop.rtsp.host>
+                        <interop.rtsp.port>554</interop.rtsp.port>
+                        <interop.sip.host>localhost</interop.sip.host>
+                        <interop.sip.port>5060</interop.sip.port>
+                        <interop.http.host>localhost</interop.http.host>
+                        <interop.http.port>80</interop.http.port>
 
                     </systemPropertyVariables>
                 </configuration>

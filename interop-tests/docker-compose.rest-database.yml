@@ -1,0 +1,50 @@
+# Reference servers for the `interop-rest-database` group ONLY
+# (Redis, PostgreSQL, MySQL).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-database.yml up -d
+# Verify:    docker compose -f docker-compose.rest-database.yml ps
+# Teardown:  docker compose -f docker-compose.rest-database.yml down
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: redis-test
+    ports:
+      - "6379:6379"  # Redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres-test
+    ports:
+      - "5432:5432"  # PostgreSQL
+    environment:
+      POSTGRES_USER: legoflow
+      POSTGRES_PASSWORD: legoflow
+      POSTGRES_DB: legoflow_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U legoflow -d legoflow_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mysql:
+    image: mysql:8.0
+    container_name: mysql-test
+    ports:
+      - "3306:3306"  # MySQL
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: legoflow_test
+    volumes:
+      - ./docker/mysql-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

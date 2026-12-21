@@ -980,14 +980,19 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 3. Interoperability tests (Gradle + Docker Compose) — 3 active jobs
+  # 3. Interoperability tests (Gradle + Docker Compose) — 10 active jobs
   #    Each active group runs in its own job against the reference brokers its
   #    protocols need (see interop-tests/doc/ci-groups.md):
-  #      interop-messaging-core: MQTT, STOMP, AMQP — mosquitto, rabbitmq, artemis
-  #      interop-kafka:          Kafka composite tests — kafka (KRaft broker)
-  #      interop-wamp:           WAMP composite tests — crossbar (WAMP router)
-  #    interop-rest has existing tests (re-tagged) but its CI job is disabled
-  #    until proper rest interop is implemented (see the plan tracker).
+  #      interop-messaging-core:   MQTT, STOMP, AMQP  — mosquitto, rabbitmq, artemis
+  #      interop-kafka:            Kafka               — kafka (KRaft)
+  #      interop-wamp:             WAMP                — crossbar
+  #      interop-rest-web:         HTTP                — nginx
+  #      interop-rest-database:    Redis, PG, MySQL    — redis, postgres, mysql
+  #      interop-rest-email:       SMTP                — mailpit
+  #      interop-rest-directory:   LDAP                — openldap
+  #      interop-rest-filetransfer: FTP, Telnet        — vsftpd, telnetd
+  #      interop-rest-messaging:   NATS, XMPP          — nats, prosody
+  #      interop-rest-infra:       Syslog, CoAP        — rsyslog, californium
   #    SSH interop lives in the separate ssh-interop job below (4 cells).
   #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
@@ -1007,9 +1012,16 @@ jobs:
         include:
           # Per-group compose files — each group owns EXACTLY the reference
           # services it needs; files never share services across groups:
-          #   core  -> artemis + rabbitmq + mosquitto
-          #   kafka -> kafka
-          #   wamp  -> crossbar
+          #   core              -> artemis + rabbitmq + mosquitto
+          #   kafka             -> kafka
+          #   wamp              -> crossbar
+          #   rest-web          -> nginx
+          #   rest-database     -> redis + postgres + mysql
+          #   rest-email        -> mailpit
+          #   rest-directory    -> openldap
+          #   rest-filetransfer -> vsftpd + telnetd
+          #   rest-messaging    -> nats + prosody
+          #   rest-infra        -> rsyslog + californium (coap)
           - group: interop-messaging-core
             file: docker-compose.core.yml
             containers: "artemis-test rabbitmq-test mosquitto-test"
@@ -1022,6 +1034,34 @@ jobs:
             file: docker-compose.wamp.yml
             containers: "wamp-router-test"
             failIfNoTests: "false"
+          - group: interop-rest-web
+            file: docker-compose.rest-web.yml
+            containers: "nginx-test"
+            failIfNoTests: "true"
+          - group: interop-rest-database
+            file: docker-compose.rest-database.yml
+            containers: "redis-test postgres-test mysql-test"
+            failIfNoTests: "true"
+          - group: interop-rest-email
+            file: docker-compose.rest-email.yml
+            containers: "mailpit-test"
+            failIfNoTests: "true"
+          - group: interop-rest-directory
+            file: docker-compose.rest-directory.yml
+            containers: "openldap-test"
+            failIfNoTests: "true"
+          - group: interop-rest-filetransfer
+            file: docker-compose.rest-filetransfer.yml
+            containers: "ftp-test telnet-test"
+            failIfNoTests: "true"
+          - group: interop-rest-messaging
+            file: docker-compose.rest-messaging.yml
+            containers: "nats-test prosody-test"
+            failIfNoTests: "true"
+          - group: interop-rest-infra
+            file: docker-compose.rest-infra.yml
+            containers: "rsyslog-test coap-test"
+            failIfNoTests: "true"
 
     steps:
       - name: Checkout repository

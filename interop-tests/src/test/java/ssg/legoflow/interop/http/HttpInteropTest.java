@@ -8,13 +8,10 @@ import ssg.legoflow.http.core.HttpRequest;
 import ssg.legoflow.http.core.HttpMethod;
 import java.io.IOException;
 import static org.assertj.core.api.Assertions.*;
-import org.junit.jupiter.api.Disabled;
-
 /**
  * Interoperability test: Lego Flow HTTP client ↔ real HTTP server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Disabled("Requires external HTTP server: docker compose -f interop-tests/docker-compose.core.yml up -d nginx")
 @Tag("interop-rest")
 class HttpInteropTest {
 

@@ -1,0 +1,22 @@
+# Reference servers for the `interop-rest-email` group ONLY
+# (SMTP via Mailpit).
+# IMAP is excluded pending a working Docker reference (Dovecot config
+# compatibility issues with the official image on non-x86 platforms).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-email.yml up -d
+# Verify:    docker compose -f docker-compose.rest-email.yml ps
+# Teardown:  docker compose -f docker-compose.rest-email.yml down
+
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: mailpit-test
+    ports:
+      - "25:1025"    # SMTP (mailpit defaults to 1025)
+      - "8025:8025"  # Web UI (not used by tests)
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8025/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

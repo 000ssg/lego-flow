@@ -35,10 +35,13 @@ runs) start in isolation and never mix instances across groups.
 | `docker-compose.core.yml` | `interop-messaging-core` | artemis (5675, 8161), rabbitmq (5672, 61613, 15672), mosquitto (1883) |
 | `docker-compose.kafka.yml` | `interop-kafka` | kafka (9092) |
 | `docker-compose.wamp.yml` | `interop-wamp` | crossbar (8081) |
-
-The `interop-rest` group's services (nginx, redis, postgres, nats, xmpp,
-openldap, smtp, ftp, sshd, telnet, dns, ...) are provisioned separately for
-local runs — see [ci-groups.md](doc/ci-groups.md).
+| `docker-compose.rest-web.yml` | `interop-rest-web` | nginx (8080) |
+| `docker-compose.rest-database.yml` | `interop-rest-database` | redis (6379), postgres (5432), mysql (3306) |
+| `docker-compose.rest-email.yml` | `interop-rest-email` | mailpit (25) |
+| `docker-compose.rest-directory.yml` | `interop-rest-directory` | openldap (389) |
+| `docker-compose.rest-filetransfer.yml` | `interop-rest-filetransfer` | vsftpd (21), telnetd (2223) |
+| `docker-compose.rest-messaging.yml` | `interop-rest-messaging` | nats (4222), prosody (5222) |
+| `docker-compose.rest-infra.yml` | `interop-rest-infra` | rsyslog (514/udp), coap (5683/udp) |
 
 ## SSH interop scope
 
@@ -87,6 +90,20 @@ docker compose -f docker-compose.core.yml up -d
 docker compose -f docker-compose.kafka.yml up -d
 # wamp group
 docker compose -f docker-compose.wamp.yml up -d
+# web group (HTTP/nginx)
+docker compose -f docker-compose.rest-web.yml up -d
+# database group (Redis, PostgreSQL, MySQL)
+docker compose -f docker-compose.rest-database.yml up -d
+# email group (SMTP)
+docker compose -f docker-compose.rest-email.yml up -d
+# directory group (LDAP)
+docker compose -f docker-compose.rest-directory.yml up -d
+# file transfer group (FTP, Telnet)
+docker compose -f docker-compose.rest-filetransfer.yml up -d
+# messaging group (NATS, XMPP)
+docker compose -f docker-compose.rest-messaging.yml up -d
+# infra group (Syslog, CoAP)
+docker compose -f docker-compose.rest-infra.yml up -d
 ```
 
 Wait for the health checks to pass (each file's own `ps` shows `healthy`):
@@ -106,6 +123,8 @@ cd /path/to/lego-flow
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
 # SSH cells 2-4 (no Docker needed):
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh
+# All REST groups:
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-rest-web
 ```
 
 #### Maven
@@ -128,6 +147,13 @@ cd interop-tests
 docker compose -f docker-compose.core.yml down
 docker compose -f docker-compose.kafka.yml down
 docker compose -f docker-compose.wamp.yml down
+docker compose -f docker-compose.rest-web.yml down
+docker compose -f docker-compose.rest-database.yml down
+docker compose -f docker-compose.rest-email.yml down
+docker compose -f docker-compose.rest-directory.yml down
+docker compose -f docker-compose.rest-filetransfer.yml down
+docker compose -f docker-compose.rest-messaging.yml down
+docker compose -f docker-compose.rest-infra.yml down
 ```
 
 ## Custom Configuration
@@ -144,7 +170,7 @@ The SSH cell 1 target is addressed via `interop.sshd.host` /
 
 ## Test Coverage
 
-33 test classes, ~275 tests. SSH classes:
+33 test classes, ~300 tests. SSH classes:
 
 | Test class | Tests | Reference | Scope |
 |------------|-------|-----------|-------|
@@ -163,7 +189,7 @@ Terminal emulators, COAP, gRPC, RTP, RTSP, SIP, Syslog) are listed in
 ## CI Integration
 
 Interoperability tests run against Docker containers in GitHub Actions CI.
-Tests are split into 5 groups for parallel execution — see
+Tests are split into 10 groups for parallel execution — see
 [ci-groups.md](doc/ci-groups.md) for details:
 
 | Group | CI job | Services |
@@ -171,8 +197,14 @@ Tests are split into 5 groups for parallel execution — see
 | `interop-messaging-core` | `interoperability-tests` ✅ | mosquitto, rabbitmq, artemis |
 | `interop-kafka` | `interoperability-tests` ✅ (failIfNoTests=false) | kafka |
 | `interop-wamp` | `interoperability-tests` ✅ (failIfNoTests=false) | crossbar |
+| `interop-rest-web` | `interoperability-tests` ✅ | nginx |
+| `interop-rest-database` | `interoperability-tests` ✅ | redis, postgres, mysql |
+| `interop-rest-email` | `interoperability-tests` ✅ | mailpit |
+| `interop-rest-directory` | `interoperability-tests` ✅ | openldap |
+| `interop-rest-filetransfer` | `interoperability-tests` ✅ | vsftpd, telnetd |
+| `interop-rest-messaging` | `interoperability-tests` ✅ | nats, prosody |
+| `interop-rest-infra` | `interoperability-tests` ✅ | rsyslog, coap |
 | `interop-ssh` | `ssh-interop` ✅ | OpenSSH Docker + in-process |
-| `interop-rest` | no CI job — local only | (existing services) |
 
 Each CI job starts **only its group's** containers, health-checks them, and
 stops them after the tests complete (even on failure).

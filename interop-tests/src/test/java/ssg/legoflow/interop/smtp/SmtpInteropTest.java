@@ -9,8 +9,6 @@ import ssg.legoflow.email.smtp.protocol.SmtpExtension;
 import java.time.Duration;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
-import org.junit.jupiter.api.Disabled;
-
 /**
  * Interoperability test: Lego Flow SMTP client ↔ real SMTP server.
  *
@@ -31,7 +29,6 @@ import org.junit.jupiter.api.Disabled;
  *   mvn verify -Dinterop.smtp.host=localhost
  */
     @Tag("interop-rest")
-@Disabled("Requires external SMTP server: docker compose -f interop-tests/docker-compose.core.yml up -d smtp")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SmtpInteropTest {
 
@@ -91,8 +88,8 @@ class SmtpInteropTest {
     void testVrfy() throws Exception {
         try {
             SmtpReply reply = client.verify("root");
-            // 250 = user exists, 550 = user not found, 500 = command not implemented (e.g. MailHog)
-            assertThat(reply.code()).isIn(250, 500, 550);
+            // 250 = user exists, 550 = user not found, 500/502 = command not implemented (e.g. Mailpit)
+            assertThat(reply.code()).isIn(250, 500, 502, 550);
         } catch (Exception e) {
             // Some servers disable VRFY entirely - acceptable
             assertThat(e.getMessage()).containsAnyOf("500", "550");

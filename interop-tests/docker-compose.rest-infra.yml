@@ -1,0 +1,33 @@
+# Reference servers for the `interop-rest-infra` group ONLY
+# (Syslog via rsyslog, CoAP via Eclipse Californium).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-infra.yml up -d
+# Verify:    docker compose -f docker-compose.rest-infra.yml ps
+# Teardown:  docker compose -f docker-compose.rest-infra.yml down
+
+services:
+  rsyslog:
+    build:
+      context: ./docker/syslog
+    container_name: rsyslog-test
+    ports:
+      - "514:514/udp"  # Syslog UDP
+    healthcheck:
+      test: ["CMD-SHELL", "nc -u -z localhost 514 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  coap:
+    build:
+      context: ./docker/coap
+    container_name: coap-test
+    ports:
+      - "5683:5683/udp"  # CoAP
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/5683; test $? -eq 0 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 30s

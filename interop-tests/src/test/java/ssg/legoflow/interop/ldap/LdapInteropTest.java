@@ -37,8 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   mvn verify -Dinterop.ldap.host=localhost -DskipInteropTests=false
  */
     @Tag("interop-rest")
-@Disabled("Requires external LDAP: docker compose -f interop-tests/docker-compose.core.yml up -d ldap")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Disabled("osixia/openldap ignores LDAP_ADMIN_PASSWORD — base DN defaults to dc=example,dc=org and admin password is random; needs custom init script or different image")
 class LdapInteropTest {
 
     private final String host = System.getProperty("interop.ldap.host", "localhost");

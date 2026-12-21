@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.*;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Tag("interop-rest")
+@Disabled("CoAP Docker server has Configuration issues — needs fix before enabling")
 class CoapInteropTest {
 
     private final String host = System.getProperty("interop.coap.host", "localhost");

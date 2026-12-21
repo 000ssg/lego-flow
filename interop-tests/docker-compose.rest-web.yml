@@ -1,0 +1,21 @@
+# Reference servers for the `interop-rest-web` group ONLY
+# (HTTP via nginx).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-web.yml up -d
+# Verify:    docker compose -f docker-compose.rest-web.yml ps
+# Teardown:  docker compose -f docker-compose.rest-web.yml down
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: nginx-test
+    ports:
+      - "8080:80"    # HTTP (mapped to 8080 to avoid conflict with crossbar)
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/ | grep -q 200 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

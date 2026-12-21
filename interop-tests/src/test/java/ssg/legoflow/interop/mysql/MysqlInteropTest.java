@@ -5,13 +5,10 @@ import ssg.legoflow.database.mysql.client.MysqlClient;
 import ssg.legoflow.database.mysql.client.MysqlResult;
 import java.io.IOException;
 import static org.assertj.core.api.Assertions.*;
-import org.junit.jupiter.api.Disabled;
-
 /**
  * Interoperability test: Lego Flow MySQL client ↔ real MySQL server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Disabled("Requires external MySQL: docker compose -f interop-tests/docker-compose.core.yml up -d mysql")
 @Tag("interop-rest")
 class MysqlInteropTest {
 

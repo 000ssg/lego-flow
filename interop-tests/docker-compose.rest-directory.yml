@@ -1,0 +1,31 @@
+# Reference servers for the `interop-rest-directory` group ONLY
+# (LDAP via OpenLDAP).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-directory.yml up -d
+# Verify:     docker compose -f docker-compose.rest-directory.yml ps
+# Teardown:  docker compose -f docker-compose.rest-directory.yml down
+
+services:
+  openldap:
+    image: osixia/openldap:latest
+    container_name: openldap-test
+    ports:
+      - "389:3890"   # OpenLDAP listens on 3890 internally
+    environment:
+      LDAP_ADMIN_PASSWORD: admin
+      LDAP_DOMAIN: example.com
+      LDAP_CONFIG_ADMIN_PASSWORD: admin
+    volumes:
+      - openldap-data:/var/lib/ldap
+      - openldap-config:/etc/ldap/slapd.d
+    healthcheck:
+      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost:3890 -b 'dc=example,dc=com' -D 'cn=admin,dc=example,dc=com' -w admin >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+volumes:
+  openldap-data:
+  openldap-config:

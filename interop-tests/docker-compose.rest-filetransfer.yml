@@ -1,0 +1,33 @@
+# Reference servers for the `interop-rest-filetransfer` group ONLY
+# (FTP via vsftpd, Telnet via telnetd).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-filetransfer.yml up -d
+# Verify:    docker compose -f docker-compose.rest-filetransfer.yml ps
+# Teardown:  docker compose -f docker-compose.rest-filetransfer.yml down
+
+services:
+  ftp:
+    build:
+      context: ./docker/ftp-server
+    container_name: ftp-test
+    ports:
+      - "21:21"            # FTP control
+      - "30000-30009:30000-30009"  # FTP passive data ports
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/21; test $? -eq 0 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  telnet:
+    build:
+      context: ./docker/telnetd
+    container_name: telnet-test
+    ports:
+      - "2223:23"    # Telnet (mapped to 2223 to avoid conflict)
+    healthcheck:
+      test: ["CMD-SHELL", "nc -w 1 -z localhost 23 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

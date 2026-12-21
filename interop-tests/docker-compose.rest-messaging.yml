@@ -1,0 +1,35 @@
+# Reference servers for the `interop-rest-messaging` group ONLY
+# (NATS, XMPP via Prosody).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rest-messaging.yml up -d
+# Verify:    docker compose -f docker-compose.rest-messaging.yml ps
+# Teardown:  docker compose -f docker-compose.rest-messaging.yml down
+
+services:
+  nats:
+    build:
+      context: ./docker/nats
+    container_name: nats-test
+    ports:
+      - "4222:4222"  # NATS client
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 4222 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  prosody:
+    image: prosody/prosody:latest
+    container_name: prosody-test
+    ports:
+      - "5222:5222"  # XMPP client
+    volumes:
+      - ./docker/prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro
+      - ./docker/localhost.crt:/etc/prosody/certs/localhost.crt:ro
+      - ./docker/localhost.key:/etc/prosody/certs/localhost.key:ro
+    healthcheck:
+      test: ["CMD-SHELL", "prosodyctl status 2>/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

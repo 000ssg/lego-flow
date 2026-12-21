@@ -20,13 +20,19 @@ Each group is a JUnit `@Tag`. Gradle maps `-Pinterop.group=<group>` onto a
 JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 `<groups>` filter.
 
-| Group | CI job | Reference services | Scope |
-|-------|--------|--------------------|-------|
+| Group | CI job | Reference services | Protocols |
+|-------|--------|--------------------|-----------|
 | `interop-messaging-core` | `interoperability-tests` (active) | artemis, rabbitmq, mosquitto | MQTT, STOMP, AMQP 1.0 |
-| `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | composite tests pending |
-| `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | composite tests pending |
-| `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH — see below |
-| `interop-rest` | **no CI job — local-only** | nginx, redis, postgres, nats, xmpp, openldap, smtp, ftp, sshd, telnet, dns, ... | all remaining existing interop tests |
+| `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | Kafka |
+| `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
+| `interop-rest-web` | `interoperability-tests` (active) | nginx | HTTP |
+| `interop-rest-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
+| `interop-rest-email` | `interoperability-tests` (active) | mailpit | SMTP |
+| `interop-rest-directory` | `interoperability-tests` (active) | openldap | LDAP |
+| `interop-rest-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
+| `interop-rest-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
+| `interop-rest-infra` | `interoperability-tests` (active) | rsyslog, californium | Syslog, CoAP |
+| `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
 `interop-kafka` / `interop-wamp` pass
 `-Pinterop.failIfNoTests=false` (Gradle) / `-Dinterop.failIfNoTests=false`
@@ -77,17 +83,18 @@ The frozen wire-format formulas these cells validate live in
 
 # A single group
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-rest-web
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh
-./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-kafka -Pinterop.failIfNoTests=false
 ```
 
 Broker services come from the per-group compose files
 (`docker-compose.core.yml`, `docker-compose.kafka.yml`,
-`docker-compose.wamp.yml` — each file contains exactly that group's
-services, so groups never share containers). The `interop-ssh` group needs
-no compose file of its own: cells 2-4 are in-process, and cell 1's OpenSSH
-container is the `interop-tests/docker/sshd` image used by the `ssh-interop`
-CI job (start it manually for local cell 1 runs).
+`docker-compose.wamp.yml`, `docker-compose.rest-*.yml` — each file contains
+exactly that group's services, so groups never share containers). The
+`interop-ssh` group needs no compose file of its own: cells 2-4 are
+in-process, and cell 1's OpenSSH container is the
+`interop-tests/docker/sshd` image used by the `ssh-interop` CI job (start
+it manually for local cell 1 runs).
 
 ## Service isolation
 
@@ -101,7 +108,26 @@ host without port conflicts.
 | interop-messaging-core | docker-compose.core.yml | artemis-test, rabbitmq-test, mosquitto-test |
 | interop-kafka | docker-compose.kafka.yml | kafka-test |
 | interop-wamp | docker-compose.wamp.yml | wamp-router-test |
+| interop-rest-web | docker-compose.rest-web.yml | nginx-test |
+| interop-rest-database | docker-compose.rest-database.yml | redis-test, postgres-test, mysql-test |
+| interop-rest-email | docker-compose.rest-email.yml | mailpit-test |
+| interop-rest-directory | docker-compose.rest-directory.yml | openldap-test |
+| interop-rest-filetransfer | docker-compose.rest-filetransfer.yml | ftp-test, telnet-test |
+| interop-rest-messaging | docker-compose.rest-messaging.yml | nats-test, prosody-test |
+| interop-rest-infra | docker-compose.rest-infra.yml | rsyslog-test, coap-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
 with nginx (8080).
+
+## Disabled tests
+
+The following tests remain disabled pending further work:
+
+| Test | Group | Reason |
+|------|-------|--------|
+| `KafkaKRaftInteropTest` | `interop-kafka` | Broker version incompatibility — needs protocol fix |
+| `WampInteropTest` | `interop-wamp` | Needs Crossbar router verification |
+| `ImapInteropTest` | `interop-rest-email` | Dovecot config compatibility issues |
+| `RtspInteropTest` | `interop-rest-infra` | No practical Docker reference |
+| `SipInteropTest` | `interop-rest-infra` | No practical Docker reference |

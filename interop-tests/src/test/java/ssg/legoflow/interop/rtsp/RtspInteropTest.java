@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.*;
  * Interoperability test: Lego Flow RTSP client ↔ real RTSP server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Disabled("No practical Docker reference for RTSP server")
 @Tag("interop-rest")
 class RtspInteropTest {
 
