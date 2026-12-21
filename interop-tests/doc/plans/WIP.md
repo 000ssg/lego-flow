@@ -26,7 +26,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `interop-rest-filetransfer` | FTP, Telnet | ✅ CI active |
 | `interop-rest-messaging` | NATS, XMPP/prosody | ✅ CI active |
 | `interop-rest-infra` | Syslog, CoAP | ✅ CI active (CoAP disabled) |
-| `interop-kafka` | Kafka | ⛔ @Disabled (broker version incompatibility) |
+| `interop-kafka` | Kafka | 🟦 correlation ID fix applied; version negotiation Capped — needs more work |
 | `interop-wamp` | WAMP | ✅ CI active (3 pass, 1 disabled — RPC request ID mismatch with Crossbar) |
 
 ### SSH (separate `ssh-interop` job, NOT touched)
@@ -44,7 +44,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `CoapInteropTest` | `interop-rest-infra` | Californium server Configuration API issues — needs fix |
 | `LdapInteropTest` | `interop-rest-directory` | osixia/openldap ignores `LDAP_ADMIN_PASSWORD` — base DN defaults to `dc=example,dc=org` and admin password is random |
 | `ImapInteropTest` | `interop-rest-email` | Dovecot config compatibility issues |
-| `KafkaKRaftInteropTest` | `interop-kafka` | Broker version incompatibility — needs protocol fix |
+| `KafkaKRaftInteropTest` | `interop-kafka` | 🟦 Correlation ID fix applied; KRaft version negotiation needs more work (FindCoordinator/JoinGroup protocol gaps) |
 | `WampInteropTest.testRpcCall` | `interop-wamp` | @Disabled — Crossbar uses different request ID for INVOCATION than CALL (protocol deviation) |
 | `RtspInteropTest` | `interop-rest-infra` | No practical Docker reference |
 | `SipInteropTest` | `interop-rest-infra` | No practical Docker reference |
@@ -176,16 +176,25 @@ mvn install -DskipTests -pl '!benchmarks'
 1. **CoAP**: Californium 3.12 `CoapServer` constructor requires a valid `Configuration` object. The `Configuration.createWithContents("")` API doesn't exist in this version. Needs a proper config file or different server approach.
 2. **LDAP**: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars. Base DN defaults to `dc=example,dc=org` and admin password is randomly generated. Needs a different image or custom init script.
 3. **IMAP**: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.
-4. **Kafka**: Broker version incompatibility — needs protocol fix in lego-flow Kafka client (correlation ID mismatch, NOT_COORDINATOR).
+4. **Kafka**: 🟦 Fixed correlation ID thread-safety bug (`KafkaConnection.sendAndReceive` now `synchronized`). Added version capping to avoid KIP-482 flexible encoding gaps. Remaining: FindCoordinator v2 `COORDINATOR_NOT_AVAILABLE` and JoinGroup v5 `UNKNOWN_SERVER_ERROR` against Confluent KRaft — needs deeper protocol investigation.
 5. **WAMP RPC**: Crossbar uses different request ID for INVOCATION than the original CALL — test disabled. The WAMP 2.0 spec says they should match, but Crossbar 20.12.3 assigns a new ID when forwarding across sessions.
 6. **RTSP/SIP**: No practical Docker reference implementations found.
+
+### 2026-12-21 — Kafka correlation ID + version negotiation fix
+- **Root cause (correlation ID)**: `KafkaConnection.correlationIdCounter` was shared between the heartbeat thread (`kafka-heartbeat-0`) and the poll thread. Both called `sendAndReceive()` without synchronization, so the heartbeat could increment the counter while the poll was mid-request, causing `expected 8822, got 8823`.
+- **Fix**: Made `KafkaConnection.sendAndReceive()` `synchronized` — serializes request-response cycles per connection.
+- **Root cause (NOT_COORDINATOR / version)**: Client hardcoded v0 for all Kafka APIs. Confluent KRaft rejects v0 for `OffsetFetch` and `OffsetCommit` (`UnsupportedVersionException`). Also, flexible encoding (KIP-482, v9+ for Metadata) had decode bugs (`IllegalCapacity: -1` from N+1 varint offset on response arrays).
+- **Fix**: Added `KafkaConnection.ensureNegotiated()` to auto-negotiate API versions on first use. Added version capping in `getNegotiatedVersion()` to stay on the last non-flexible version except where KRaft requires flexible (OffsetFetch/OffsetCommit ≥ v5).
+- **Remaining issues**: FindCoordinator at v2 returns `COORDINATOR_NOT_AVAILABLE` from Confluent KRaft even though ApiVersions advertises v0-v4. JoinGroup at v5 returns `UNKNOWN_SERVER_ERROR`. These suggest deeper protocol or state-machine gaps in the lego-flow Kafka client vs. KRaft's transaction/group coordinator.
+- **Files changed**: `messaging/kafka/.../KafkaConnection.java` (+synchronized, +ensureNegotiated, +version capping)
 
 ## Full Test Results (2026-12-21)
 
 ```
 WAMP interop: 4 tests, 3 passed, 1 disabled
 WAMP unit: all passed
+Kafka interop: correlation ID fix applied; transaction/group tests still failing against Confluent KRaft
 ```
 
-Skipped suites: CoAP, LDAP, IMAP, Kafka, RTSP, SIP, SSH local-only (21 tests)
+Skipped suites: CoAP, LDAP, IMAP, Kafka (partial), RTSP, SIP, SSH local-only (21 tests)
 Disabled: WampInteropTest.testRpcCall (Crossbar request ID deviation)
