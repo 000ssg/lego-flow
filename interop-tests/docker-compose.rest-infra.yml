@@ -14,7 +14,7 @@ services:
     ports:
       - "514:514/udp"  # Syslog UDP
     healthcheck:
-      test: ["CMD-SHELL", "nc -u -z localhost 514 || exit 1"]
+      test: ["CMD-SHELL", "pgrep rsyslogd >/dev/null 2>&1 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10

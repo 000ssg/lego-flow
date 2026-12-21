@@ -20,7 +20,7 @@ services:
       - openldap-data:/var/lib/ldap
       - openldap-config:/etc/ldap/slapd.d
     healthcheck:
-      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost:3890 -b 'dc=example,dc=com' -D 'cn=admin,dc=example,dc=com' -w admin >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "ldapsearch -x -H ldap://localhost:3890 -b 'dc=example,dc=com' >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 15

@@ -15,10 +15,11 @@ services:
       - "21:21"            # FTP control
       - "30000-30009:30000-30009"  # FTP passive data ports
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/21; test $? -eq 0 || exit 1"]
+      test: ["CMD-SHELL", "apt-get install -y netcat-openbsd >/dev/null 2>&1 && nc -w 1 -z localhost 21 || exit 1"]
       interval: 5s
-      timeout: 3s
-      retries: 10
+      timeout: 5s
+      retries: 15
+      start_period: 10s
 
   telnet:
     build:
