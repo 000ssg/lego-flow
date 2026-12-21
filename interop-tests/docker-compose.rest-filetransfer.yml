@@ -15,7 +15,11 @@ services:
       - "21:21"            # FTP control
       - "30000-30009:30000-30009"  # FTP passive data ports
     healthcheck:
-      test: ["CMD-SHELL", "apt-get install -y netcat-openbsd >/dev/null 2>&1 && nc -w 1 -z localhost 21 || exit 1"]
+      # bash /dev/tcp probe (no nc in the ubuntu image; apt-get inside a
+      # healthcheck is not viable — it races dpkg and fails with exit 100).
+      # 127.0.0.1 explicitly: `localhost` can resolve ::1 first and the
+      # probe would miss the IPv4-only listener.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/21' || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 15
@@ -28,7 +32,11 @@ services:
     ports:
       - "2223:23"    # Telnet (mapped to 2223 to avoid conflict)
     healthcheck:
-      test: ["CMD-SHELL", "nc -w 1 -z localhost 23 || exit 1"]
+      # 127.0.0.1 explicitly: the container's busybox nc resolves `localhost`
+      # to ::1 first (RFC 6724) and does not fall back to IPv4, while telnetd
+      # listens on 0.0.0.0:23 only — the probe failed every interval (CI
+      # 137260197649: telnet-test unhealthy, job aborted before tests).
+      test: ["CMD-SHELL", "nc -z -w1 127.0.0.1 23 || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10

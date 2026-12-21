@@ -7508,3 +7508,24 @@ The run's single failure: part c `:lego-flow-upnp:test`, `MediaServerDeviceSsdpE
 ### REFERENCES
 
 - iot/upnp/doc/REQUIREMENTS.md — the lead entry (background, both blind spots, the changes, the verification incl. the load-run race and its fix).
+
+## 2026-12-22: interops-ext — Kafka transaction interop fixed (inverted isolation semantics + missing client-side aborted-range filter + invalid ListOffsets byte); SelectableChannelManager collision guard; CI healthcheck repairs
+
+### Summary
+The `interops-ext` effort to fix ALL kafka interops (including the previously-disabled transaction tests) and the remaining disabled interop tests reached a milestone: the kafka interop group is now 7/7 against the live Confluent cp-kafka 7.6.1 KRaft broker. Two cross-module protocol defects surfaced and were fixed, both against the "the reference broker is broken" hypothesis that this effort briefly entertained (now RETRACTED — the broker was healthy all along; every raw-Fetch probe had carried wire byte 0 = READ_UNCOMMITTED by the canonical enum, and the broker answered each correctly):
+- **Inverted isolation-level semantics** (messaging/kafka): lego's `FetchRequest` javadoc documented `0=read_committed, 1=read_uncommitted`, the OPPOSITE of the spec (`READ_UNCOMMITTED=0, READ_COMMITTED=1`), so the consumer sent read_uncommitted while believing it asked for read_committed. A new `common.IsolationLevel` pins the correct values (spec text quoted); the consumer now defaults to READ_COMMITTED (the reference client's default) and exposes `setIsolationLevel()`.
+- **Missing client-side aborted-range filter** (messaging/kafka): the reference client's `CompletedFetch` hides aborted batches (window opens when an aborted-list entry's `firstOffset <= batch.lastOffset`, closes at the producer's ABORT marker batch; control record key type 0 = ABORT). `KafkaConsumer.poll()` now mirrors that rule exactly. A third, smaller defect: `ListOffsetsCodec` wrote an invalid default isolation byte -1 (0xFF) at v2+ (the spec defines exactly 0/1); corrected to 0, with the pin tests (which had pinned the bug) updated.
+- **SelectableChannelManager name-collision guard** (service): the transaction tests' silent hang was a service-name collision that cross-wired event pipelines (the consumer's handler appended to the producer's pipeline; the first handler drained the shared response buffer, the consumer parked forever). `registerChannel` now fails fast on a primary-name collision instead of silently cross-wiring.
+- **CI healthcheck repairs** (interop-tests): four compose healthchecks that made the CI jobs die before any test ran (an in-healthcheck `apt-get install`, a TCP probe against a UDP-only CoAP server, `localhost`→`::1` first-resolution on IPv4-only listeners, a `prosodyctl status` with no pidfile) are fixed and verified in-container.
+- **Strengthened abort interop test** (interop-tests): `testTransactionAbort` is now a 3-evidence test (admin `ListOffsets` LEO==2 proving the ABORT marker was appended; read_committed consumer sees empty; read_uncommitted consumer sees the record — proving the hiding is isolation-driven, not absence).
+
+### Verification
+- interop-kafka: 7/7 against live cp-kafka KRaft; `:lego-flow-kafka:test` 1321/1321; `:lego-flow-service:test` green; kafka demo tests green.
+- The four repaired healthcheck containers observed `healthy` via compose.
+
+### REFERENCES
+
+- messaging/kafka/doc/REQUIREMENTS.md — lead entry (all three protocol defects, the retracted hypothesis, the known in-house-broker marker gap).
+- service/doc/REQUIREMENTS.md — the SelectableChannelManager collision guard + the vthread-jstack caveat.
+- interop-tests/doc/REQUIREMENTS.md — the 3-evidence abort test + the four healthcheck repairs.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.2/§8.3/§8.4 (the full trace, incl. the retracted "broken reference broker" hypothesis).

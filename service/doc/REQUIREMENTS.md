@@ -850,3 +850,17 @@ delivered) — the "similar case" of the same shape.
 - Maven graph compile (`mvn compile -DskipTests -pl '!benchmarks'`) green.
 
 README Tests badge: 489 → 491.
+
+## 2026-12-22: interops-ext — SelectableChannelManager: fail fast on a primary-channel name collision
+
+### Background
+`KafkaKRaftInteropTest`'s transaction tests hung silently against cp-kafka: the consumer's first request (ApiVersions in `subscribe()`) was written to the socket queue but its response never arrived, while the selector loop stayed alive and healthy. Root cause (proven by code analysis + a standalone no-JUnit repro): the test class named EVERY service `"interop-kafka-" + System.identityHashCode(this)` — one name for all services of the PER_CLASS instance. The manager keys `channelsByService` AND `pipelinesByService` by that name (1:1 primary maps). When the verification consumer registered under the still-connected producer's name, `channelsByService.put` orphaned the producer's entry and `pipelinesByService.computeIfAbsent` returned the producer's existing pipeline — the consumer's handler was appended to it, `fireRead` fanned out to BOTH handlers, and the first handler (the producer's) drained the shared response buffer into the producer's ring. The consumer parked in `waitForData` forever; the producer ring filled unread. A secondary bug: the producer's later `disconnect` removed the CONSUMER's channel (the last put under that name). The loop was never dead — jstack/`Thread.getAllStackTraces()` on this JDK 25.0.3 do NOT list virtual threads, so the earlier "vthread died" inference was void (vthread state must be captured from inside the JVM).
+
+### Changes
+- `SelectableChannelManager.registerChannel` — fail fast: `channelsByService.put` returns the previous holder; non-null ⇒ `IllegalStateException` with the collision diagnostic (never hide — the old behavior silently cross-wired event pipelines). Auxiliary (dual-channel) registrations are unaffected (separate method, shared pipeline by design).
+- Permanent instrumentation kept (D-47 class hardening): uncaught-exception handler on both loop vthreads, `catch (Throwable)` + "EXITED while running" finally around `eventLoop()`, idempotent `stopEventLoop()` (the double stopEventLoop+close double-log had muddied the diagnosis), warn-level "Selector closed, exiting event loop".
+
+### Verification
+- Standalone repro: pre-fix shape hangs; post-guard it fails fast in < 1 s with the diagnostic.
+- `:lego-flow-service:test` green (the guard changes no legitimate path — the adapter-consumer sweep of the 12-20 entry is the prior green baseline; no new unit test: the collision is a test-harness misconfiguration, and the interop suite is the regression surface).
+- `:interop-tests` interop-kafka group — 7/7 against the live broker (the tests' `connectService()` now uses a unique name per service, pinning the 1:1-name contract in a comment).

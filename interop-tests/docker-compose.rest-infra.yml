@@ -26,8 +26,14 @@ services:
     ports:
       - "5683:5683/udp"  # CoAP
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/5683; test $? -eq 0 || exit 1"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+      # CoAP is UDP-only — a TCP probe (the old /dev/tcp check) can never
+      # succeed. Send a real CoAP GET (0x61 0x01 0x00 0x01 0x00) and require
+      # a non-empty response (Californium answers 2.05 with its banner).
+      # busybox nc exits only after TWO -w read windows (~2x -w + response,
+      # measured 4.1 s with -w 2), so the timeout must exceed that.
+      # Verified in-container: exit 0 with the server up, exit 1 when not.
+      test: ["CMD-SHELL", "printf '\\x61\\x01\\x00\\x01\\x00' | nc -u -w 2 127.0.0.1 5683 > /tmp/coap_health 2>/dev/null; test -s /tmp/coap_health || exit 1"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
       start_period: 30s

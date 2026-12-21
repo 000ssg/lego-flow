@@ -160,3 +160,24 @@
 - `README.md` — the 48-cell matrix script path corrected to `interop-tests/scripts/ssh-interop.sh`.
 - `doc/ci-groups.md` — the local OpenSSH container comes from `docker-compose.ssh.yml` (the `docker-compose.core.yml` file has no `sshd` service).
 - `doc/ARCHITECTURE.md` — the Docker infrastructure rewritten to the current per-group compose layout (core = artemis/rabbitmq/mosquitto, kafka, wamp = crossbar, ssh = `docker/sshd` on 2222); the stale nginx/redis/postgres compose table + "Custom Nginx Endpoints" removed (the interop-rest group runs local-only against system-property-addressed servers); the CI Integration section now matches the `run-interop`-gated jobs.
+
+## 2026-12-22: interops-ext — Kafka transaction tests fixed + enabled; CI healthchecks repaired
+
+### Kafka transaction interop (`KafkaKRaftInteropTest`)
+The 2 disabled transaction tests are enabled and pass 7/7 against live cp-kafka 7.6.1 KRaft. The hang (WIP Phase 8 §8.3) was a service-name collision in SelectableChannelManager (fixed in the service module + unique service names here). The residual `testTransactionAbort` failure (WIP §8.4) was lego's INVERTED isolation-level semantics (the consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering — the reference broker was healthy all along. `testTransactionAbort` is strengthened into a 3-evidence test:
+1. admin `ListOffsets` log-end offset == 2 (the aborted record @ 0 + the ABORT marker @ 1; EndTxn success guarantees the marker append, so LEO<2 is a real protocol failure, not a visibility flake);
+2. a read_committed consumer sees EMPTY (the client-side filter hides the aborted batch);
+3. a read_uncommitted consumer sees the record (durably stored — the hiding is isolation-driven, not absence).
+Each consumer runs on its OWN `KafkaClientService` (closing a consumer closes its service's shared transport). `connectService()` also uses a unique name per service instance (the 1:1-name contract pinned in a comment).
+
+### CI healthcheck repairs (WIP §8.2)
+Four compose healthchecks that made the CI jobs die before any test ran (unhealthy for 180 s) are fixed and verified in-container:
+- `ftp` — the probe ran `apt-get install netcat-openbsd` inside the healthcheck (apt fails exit 100); replaced with `bash -c 'exec 3<>/dev/tcp/127.0.0.1/21'`.
+- `telnet` — busybox `nc -z localhost 23` resolves `localhost`→`::1` first (RFC 6724) with no IPv4 fallback while telnetd listens IPv4-only; pinned to `127.0.0.1`.
+- `prosody` — `prosodyctl status` requires a `pidfile` the minimal config lacks (image runs foreground); replaced with a `/dev/tcp/127.0.0.1/5222` probe.
+- `coap` — a TCP probe against a UDP-only CoAP server can never succeed; replaced with a real CoAP GET over `nc -u` + non-empty-response check, docker timeout 8 s / interval 10 s.
+Lesson: never run package installs inside a healthcheck; never probe UDP over TCP; always use `127.0.0.1` (not `localhost`) in container healthchecks.
+
+### Verification
+- interop-kafka group: 7/7 pass against the live Confluent KRaft broker.
+- The four repaired containers recreated via compose and observed `healthy` (ftp/telnet/prosody <10 s, coap <10 s after start period).

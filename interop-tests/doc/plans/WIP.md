@@ -26,7 +26,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `interop-rest-filetransfer` | FTP, Telnet | ✅ CI active |
 | `interop-rest-messaging` | NATS, XMPP/prosody | ✅ CI active |
 | `interop-rest-infra` | Syslog, CoAP | ✅ CI active (CoAP disabled) |
-| `interop-kafka` | Kafka | ✅ 5/7 tests pass (2 transaction tests disabled — hang vs Confluent KRaft in suite) |
+| `interop-kafka` | Kafka | ✅ 7/7 tests pass (2026-12-22 — transaction tests fixed, §8.3 + §8.4) |
 | `interop-wamp` | WAMP | ✅ CI active (3 pass, 1 disabled — RPC request ID mismatch with Crossbar) |
 
 ### SSH (separate `ssh-interop` job, NOT touched)
@@ -44,8 +44,6 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `CoapInteropTest` | `interop-rest-infra` | Californium server Configuration API issues — needs fix |
 | `LdapInteropTest` | `interop-rest-directory` | osixia/openldap ignores `LDAP_ADMIN_PASSWORD` — base DN defaults to `dc=example,dc=org` and admin password is random |
 | `ImapInteropTest` | `interop-rest-email` | Dovecot config compatibility issues |
-| `KafkaKRaftInteropTest.testTransactionCommit` | `interop-kafka` | ⛔ Hangs vs Confluent KRaft in full suite — protocol works in isolation (TxnSimpleTest) and vs in-house broker |
-| `KafkaKRaftInteropTest.testTransactionAbort` | `interop-kafka` | ⛔ Same as above |
 | `WampInteropTest.testRpcCall` | `interop-wamp` | @Disabled — Crossbar uses different request ID for INVOCATION than CALL (protocol deviation) |
 | `RtspInteropTest` | `interop-rest-infra` | No practical Docker reference |
 | `SipInteropTest` | `interop-rest-infra` | No practical Docker reference |
@@ -178,12 +176,222 @@ mvn install -DskipTests -pl '!benchmarks'
 - **Health checks**: Replaced `nc -z` with working alternatives (`curl`, `wget --spider`, bash `/dev/tcp`, `nc -w 1 -z` after installing netcat-openbsd)
 - **Telnet**: Added `netcat-openbsd` to Dockerfile for health check support
 
+## Phase 8 (2026-12-21, after CI run 137260197649)
+
+**Context**: user directive — prior fixes keep failing in the pipeline (3×); do a
+thorough evidence-based investigation; fix ALL kafka interops (including the
+transaction tests — no unfixed leftovers); fix the remaining disabled interop
+tests (CoAP, LDAP, IMAP, WAMP-RPC, RTSP, SIP) with reference/implementation
+investigation; design+implement RTSP and SIP interops now that reference
+images are known (mediamtx / asterisk). Track everything here.
+
+### 8.1 What CI 137260197649 actually tested
+
+| Job | Result | Cause (evidence) |
+|-----|--------|------------------|
+| interop-kafka | ❌ `testProduceAndFetchRoundTrip` | `FindCoordinator failed: COORDINATOR_NOT_AVAILABLE` thrown from `joinGroup` — **bare message, no "retrying" suffix** |
+| interop-rest-filetransfer | ❌ died before tests | `ftp-test` unhealthy 180 s (healthcheck: `apt-get install` inside the probe — exit 100) |
+| interop-rest-messaging | ❌ died before tests | `prosody-test` unhealthy 180 s (healthcheck: `prosodyctl status` — no `pidfile` in config, server runs foreground) |
+| interop-rest-infra | ❌ died before tests | `coap-test` unhealthy 180 s (healthcheck: **TCP** probe against a **UDP-only** CoAP server) |
+| all other jobs | ✅ | — |
+
+**Critical**: the CI commit was PR #8 head `99a1a075` merged into `b663a122`
+(`bc1b9e0`). It does **NOT** contain `9ac52ff8` (coordinator retry + broker
+readiness) — the kafka retry loop was committed AFTER this run. The healthchecks
+that died are the ones introduced by `d4a71f38`. So the run is consistent with
+"old kafka code + broken healthchecks", not with a flaw in the latest retry
+code — but the latest retry code has NEVER been verified against the real
+Confluent broker (evidence gate: must run it).
+
+### 8.2 Healthcheck fixes (evidence-based, verified in-container)
+
+Reproduced all four unhealthy states locally. Root causes + fixes:
+
+| Service | Old probe (why broken) | New probe (verified) |
+|---------|------------------------|----------------------|
+| ftp | `apt-get install netcat-openbsd && nc -z localhost 21` — apt fails (exit 100, no lists/lock races), nc never installed; also `localhost` risk | `bash -c 'exec 3<>/dev/tcp/127.0.0.1/21'` — verified exit 0 open / 1 closed |
+| telnet | `nc -z -w1 localhost 23` — busybox nc resolves `localhost`→`::1` first (RFC 6724) and does not fall back; telnetd listens IPv4-only `0.0.0.0:23` | `nc -z -w1 127.0.0.1 23` — verified |
+| prosody | `prosodyctl status` — requires `pidfile` config option; minimal `prosody.cfg.lua` has none and the image runs prosody foreground (no pidfile ever) | `bash -c 'exec 3<>/dev/tcp/127.0.0.1/5222'` — verified exit 0/1 |
+| coap | TCP `/dev/tcp/localhost/5683` — CoAP is UDP-only, can never succeed | real CoAP GET `printf '\x61\x01\x00\x01\x00' \| nc -u -w 2 127.0.0.1 5683` + non-empty response check (Californium answers 2.05 + banner, 427 B). busybox nc exits after ~2×`-w` read windows (measured 4.1 s with `-w 2`) → docker timeout raised to 8 s, interval 10 s |
+
+All four containers recreated via compose and observed `healthy`:
+ftp/telnet/prosody in <10 s, coap in <10 s after start period.
+
+Lesson recorded: **never run package installs inside a healthcheck; never
+probe UDP services over TCP; always use `127.0.0.1` (not `localhost`) in
+container healthchecks** (busybox nc + RFC 6724 makes `localhost` fail
+intermittently by design).
+
+### 8.3 Kafka transactions — ROOT CAUSE FOUND + FIXED (2026-12-21)
+
+**Symptom**: `testTransactionCommit`/`testTransactionAbort` (enabled with
+`@Timeout(120 s, SEPARATE_THREAD)`) hang: the consumer-side
+`subscribe()` → `ensureNegotiated()` → ApiVersions request is written to the
+socket queue but the response never arrives; `KafkaConnection.readFully`
+loops `receiveWithTimeout` → `-1` + `isOpen()` → `continue` forever. The
+producer leg of the SAME test (InitProducerId → AddPartitionsToTxn → Produce
+→ EndTxn) completes fine seconds earlier. CI 137260197649 showed the same
+signature on the pre-retry code; the hang is a SEPARATE bug from the
+coordinator-retry issue.
+
+**Dead-end eliminated (evidence, not assumption)**: jstack/readFull analysis
+first suggested "the selector-loop vthread died mid-suite" (D-47 class).
+Instrumented `SelectableChannelManager` (uncaughtExceptionHandler on both
+vthreads, `catch (Throwable)` + finally-exit log around `eventLoop()`,
+idempotent `stopEventLoop()`, warn-level ClosedSelectorException) and re-ran:
+**zero death evidence** — the loop starts once, stops once (at @AfterAll),
+no abnormal termination, no uncaught exception, no select-loop exit while
+running. **The loop is alive; it just never dispatches the new channel's
+write — and the bytes never leave the client.**
+
+**Tooling trap (why the death theory looked true)**: on this JDK 25.0.3,
+**`jstack` and `Thread.getAllStackTraces()` do NOT list virtual threads**
+(verified: a JVM with a live named vthread dumps only platform threads, 15
+entries). Any "vthread absent from jstack" inference on this toolchain is
+void. Vthread state must be captured from INSIDE the JVM (logging/instrumentation).
+
+**Root cause (proven by code + standalone repro)**: service-name collision
+in `SelectableChannelManager`:
+
+1. `KafkaKRaftInteropTest` (PER_CLASS lifecycle) named EVERY service
+   `"interop-kafka-" + System.identityHashCode(this)` — one name for all
+   services of the class.
+2. The manager keys `channelsByService` AND `pipelinesByService` by that
+   name (1:1 primary maps; multi-channel services must use
+   `registerAuxiliaryChannel`).
+3. The txn tests open the verification consumer **while the producer service
+   is still connected** (prodSvc is disconnected only in the outer finally).
+   `registerChannel` for the consumer: `channelsByService.put(name, consCh)`
+   orphans the producer's entry, and
+   `pipelinesByService.computeIfAbsent(name)` returns the **producer's
+   existing pipeline** — `pipeline.addLast(consHandler)` appends the
+   consumer's handler to it.
+4. The consumer channel's `ChannelRegistration` now carries that SHARED
+   pipeline; `ChannelPipeline.fireRead` fans out to ALL handlers.
+   `KafkaClientChannelHandler.onRead` routes bytes into ITS OWN service's
+   transport, and `PipelineByteTransport.add()` **consumes the shared
+   ByteBuffer** (`src.get(...)` advances position to limit) — so the FIRST
+   handler in the pipeline (the producer's) drains the response into the
+   producer's ring and the consumer's own handler receives an empty buffer.
+   The consumer parks in `waitForData` forever; the producer ring fills
+   un-read; the selector loop stays alive and healthy — a fully silent hang.
+5. Same-collision secondary bug: the outer `disconnect(prodSvc)` would then
+   `unregisterChannel` → `channelsByService.remove(name)` → cancel+close the
+   CONSUMER's channel (the last put under that name), not the producer's.
+
+**Standalone repro** (`/tmp/txnrepro/TxnRepro.java`, no JUnit): the exact
+sequence (admin createTopic → producer txn/abort → consumer subscribe with
+prod still open, same service name) reproduces the hang pre-fix shape;
+post-guard it fails fast with the diagnostic below in <1 s.
+
+**Fix (two parts)**:
+- `service/.../SelectableChannelManager.registerChannel`: fail fast —
+  `channelsByService.put` returns the previous holder; non-null ⇒
+  `IllegalStateException` with the collision diagnostic (never hide — the
+  old behavior silently cross-wired event pipelines). Auxiliary (dual-channel)
+  registrations are unaffected (separate method, shared pipeline by design).
+- `KafkaKRaftInteropTest.connectService`: unique name per service instance
+  (`System.nanoTime()`), with a comment pinning the 1:1-name contract.
+
+**Permanent instrumentation kept** (D-47 class hardening): uncaught-exception
+handler on both loop vthreads, `catch (Throwable)` + "EXITED while running"
+finally around `eventLoop()`, idempotent `stopEventLoop()` (the double
+stopEventLoop+close double-log had muddied the diagnosis), warn-level
+"Selector closed, exiting event loop".
+
+**Verification**: interop-kafka group re-run (run5) — must be 7/7 pass
+against the live Confluent KRaft broker.
+
+### 8.4 Kafka transactions — the REAL remaining root causes (2026-12-22)
+
+After 8.3's fix the txn tests ran but `testTransactionAbort` still failed:
+the read_committed consumer saw the aborted record. The follow-up
+investigation found the reference broker is NOT broken (an earlier
+hypothesis in this effort, now RETRACTED) — the defects were all in lego:
+
+**Root cause A — inverted isolation-level semantics.** The Kafka spec
+(verified against apache/kafka 3.6.0 `FetchRequest.json` text) defines
+`READ_UNCOMMITTED = 0`, `READ_COMMITTED = 1`. lego's `FetchRequest`
+javadoc documented the OPPOSITE ("0=read_committed, 1=read_uncommitted"),
+so `KafkaConsumer` — using the 4-arg compat ctor, isolationLevel=0 — was
+sending **read_uncommitted** while believing it asked for read_committed.
+Every "aborted record visible / no aborted list / LSO not clamped"
+observation from the raw-Fetch probes was correct read_uncommitted
+broker behavior. Proof on disk: the probe run labeled "uncommitted"
+(`fetch-uncommitted.bin`) actually carried wire byte 1 (read_committed)
+and its response contains `abortedCount=1 {producerId=2018,
+firstOffset=0}` + the full 161 B of records (data batch + marker) — the
+canonical read_committed shape (broker returns records + aborted list;
+hiding is the client's job).
+
+**Root cause B — no client-side aborted-range filtering.** The reference
+client's `CompletedFetch.nextFetchedRecord` hides aborted batches
+(window opens when an aborted-list entry's firstOffset ≤
+batch.lastOffset, closes at that producer's ABORT marker batch; control
+record key = {version int16, type int16}, ABORT type = 0). lego's
+`KafkaConsumer.poll()` skipped control batches but surfaced every data
+batch.
+
+**Root cause C — invalid ListOffsets isolation byte.** `ListOffsetsCodec`
+wrote default isolationLevel = -1 (0xFF) at v2+. The spec defines exactly
+0/1; the reference client sends 0 (read_uncommitted) for offset lookups.
+A strict broker rejects the undefined byte.
+
+**Fixes (all verified)**:
+- New `common/IsolationLevel` (0/1, spec text quoted in javadoc).
+- `KafkaConsumer`: `isolationLevel` field defaulting to READ_COMMITTED
+  (the reference client's consumer default) + `setIsolationLevel()`;
+  poll() filter mirroring `CompletedFetch` (pointer over the
+  firstOffset-sorted aborted list; ABORT-marker close; skip-advance past
+  aborted batches; positions advanced).
+- `FetchRequest`/`FetchCodec` javadocs corrected (5 sites).
+- `ListOffsetsCodec` default 0 + pin tests updated (they had pinned the
+  invalid -1 byte — pinning a bug).
+- `testTransactionAbort` strengthened into a 3-evidence test: (1) admin
+  ListOffsets LEO == 2 (aborted record @ 0 + ABORT marker @ 1 — EndTxn
+  success guarantees the marker append, so LEO<2 is a real protocol
+  failure, not a visibility flake); (2) read_committed consumer sees
+  EMPTY; (3) read_uncommitted consumer sees the record (durably stored;
+  the hiding is isolation-driven, not absence). Each consumer on its OWN
+  service — closing a consumer closes its service's shared transport.
+
+**Verification (2026-12-22, live cp-kafka 7.6.1 KRaft)**:
+- interop-kafka: **7/7 pass** (ApiVersions, ProduceAndFetchRoundTrip,
+  MultiPartitionStreaming, CreateTopic, Produce, TransactionAbort,
+  TransactionCommit).
+- `:lego-flow-kafka:test` 1321/1321; `:lego-flow-service:test` green
+  (SelectableChannelManager guard from 8.3); kafka demo tests green.
+
+**Known gap (in-house broker, tracked, NOT fixed this phase)**:
+`KafkaBroker.handleWriteTxnMarkers` appends a `new byte[0]` placeholder
+instead of a real control marker batch (and swallows the append failure),
+and the in-house Fetch path has no aborted-list/LSO support — so
+read_committed visibility is unimplemented against lego's OWN broker.
+Interops run against the reference broker; the gap affects in-house
+unit/demo transaction visibility only. Requires: real marker-batch append
+(ControlBatch v0: 49 B header, attr 0x30, key {0, type}, 6 B value
+{version, coordinatorEpoch}) + txnindex/aborted-list in the Fetch
+response + client-side LSO clamp is the client's job (8.5-B filter
+already in place to consume it).
+
+### 8.5 Disabled tests to fix (scope of this phase)
+
+| Test | Plan |
+|------|------|
+| `KafkaKRaftInteropTest.testTransaction*` | ✅ DONE 2026-12-22 — root causes A/B/C in §8.4; 7/7 pass; 3-evidence abort test |
+| `CoapInteropTest` | re-enable; suspected: `localhost` IPv6-first in the test client (same 8.2 failure mode), not a real Configuration API issue — verify |
+| `LdapInteropTest` | osixia/openldap env-var handling — pin base DN + password with a custom config volume |
+| `ImapInteropTest` | Dovecot config compatibility — custom docker config for the official image |
+| `WampInteropTest.testRpcCall` | verify the Crossbar request-ID deviation against the WAMP spec + Crossbar source; fix test or implementation |
+| `RtspInteropTest` | design + implement vs `bluenviron/mediamtx` |
+| `SipInteropTest` | design + implement vs `andrius/asterisk` |
+
 ## Known Issues / Blockers
 
 1. **CoAP** ⛔ disabled: Californium 3.12 `CoapServer` constructor requires a valid `Configuration` object. The `Configuration.createWithContents("")` API doesn't exist in this version. Fixed server startup but UDP reachability from JDK client to Docker container fails — likely IPv4/IPv6 dual-stack issue on macOS Docker. Needs either a different CoAP server implementation or a native macOS CoAP server.
 2. **LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars. Base DN defaults to `dc=example,dc=org` and admin password is randomly generated. Needs a different image or custom init script.
 3. **IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.
-4. **Kafka transactions** ⛔ disabled: `testTransactionCommit` and `testTransactionAbort` hang against Confluent KRaft when run as part of the full test suite. The transaction protocol works correctly in isolation (`TxnSimpleTest` passes) and against the in-house broker. Root cause appears to be a timing/state interaction with KRaft after the first 5 tests complete — `InitProducerId` succeeds but subsequent `AddPartitionsToTxn`/`EndTxn` requests are not responded to. Added `NOT_COORDINATOR` retry in `initProducerId()` and `COORDINATOR_NOT_AVAILABLE` retry in `joinGroup()` + extended `waitForBrokerReady()` to verify both coordinators. Still disabled pending deeper investigation.
+4. ~~**Kafka transactions** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.4): the hang was a service-name collision in SelectableChannelManager (§8.3); the residual failure was lego's INVERTED isolation-level semantics (consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering + an invalid ListOffsets isolation byte. The reference broker was healthy all along. 7/7 interop pass; abort test now asserts LEO==2 marker proof + read_committed empty + read_uncommitted visible.
 5. **WAMP RPC** ⛔ disabled: Crossbar uses different request ID for INVOCATION than the original CALL — test disabled. The WAMP 2.0 spec says they should match, but Crossbar 20.12.3 assigns a new ID when forwarding across sessions.
 6. **RTSP** ⛔ disabled: `bluenviron/mediamtx` (v1.22.1) is a viable Docker reference — replaces deprecated `aler9/rtsp-simple-server`. Needs Docker compose + test enabled.
 7. **SIP** ⛔ disabled: `andrius/asterisk` (123 stars) or `mlan/asterisk` are viable Docker references. Needs Docker compose + test enabled.
@@ -223,4 +431,17 @@ Full suite: 252 tests, 0 failed, 37 skipped
 ```
 
 Skipped suites: LDAP, IMAP, RTSP, SIP, SSH local-only (21 tests)
+
+## Kafka transaction fixes (2026-12-22)
+
+```
+Kafka interop: 7 tests, 7 passed (transaction commit + abort now pass)
+  testTransactionAbort: LEO==2 (record+marker) + read_committed empty
+    + read_uncommitted visible (3-evidence, §8.4)
+lego-flow-kafka unit: 1321 passed
+lego-flow-service unit: green (SelectableChannelManager guard, §8.3)
+kafka demo tests: green
+```
+
+Remaining disabled interop: CoAP, LDAP, IMAP, WAMP-RPC, RTSP, SIP (§8.5).
 Disabled: CoapInteropTest.testObserve (Californium Configuration API), LdapInteropTest (openldap config), ImapInteropTest (Dovecot config), KafkaKRaftInteropTest.transaction* (hang in suite), RtspInteropTest (no Docker ref), SipInteropTest (no Docker ref), WampInteropTest.testRpcCall (Crossbar request ID deviation)

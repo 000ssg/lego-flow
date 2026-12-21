@@ -29,7 +29,12 @@ services:
       - ./docker/localhost.crt:/etc/prosody/certs/localhost.crt:ro
       - ./docker/localhost.key:/etc/prosody/certs/localhost.key:ro
     healthcheck:
-      test: ["CMD-SHELL", "prosodyctl status 2>/dev/null || exit 1"]
+      # `prosodyctl status` requires a `pidfile` option in the config (the
+      # minimal prosody.cfg.lua does not set one, and the image runs
+      # prosody in the foreground — no pidfile is ever written), so it fails
+      # forever (CI 137260197649: unhealthy after 180 s). Probe the c2s port
+      # instead; prosody accepts the TCP connection once the port is bound.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/5222' || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10

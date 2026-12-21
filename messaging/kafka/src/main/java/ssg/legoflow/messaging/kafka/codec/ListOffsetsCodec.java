@@ -1,5 +1,6 @@
 package ssg.legoflow.messaging.kafka.codec;
 
+import ssg.legoflow.messaging.kafka.common.IsolationLevel;
 import ssg.legoflow.messaging.kafka.protocol.ListOffsetsRequest;
 import ssg.legoflow.messaging.kafka.protocol.ListOffsetsResponse;
 import ssg.legoflow.service.util.BufferPool;
@@ -47,8 +48,12 @@ public final class ListOffsetsCodec {
 
     /** Request {@code ReplicaId} default — -1 selects the coordinator/leader. */
     private static final int DEFAULT_REPLICA_ID = -1;
-    /** Request {@code IsolationLevel} default — -1 (read_uncommitted). */
-    private static final int DEFAULT_ISOLATION_LEVEL = -1;
+    /** Request {@code IsolationLevel} default — 0 (read_uncommitted). The v2+ field
+     *  carries exactly the two spec values 0/1 (see {@link IsolationLevel}); the
+     *  reference client sends 0 for offset lookups (the true log end, markers
+     *  included). -1 (0xFF) was once written here — an undefined value a strict
+     *  broker rejects. */
+    private static final int DEFAULT_ISOLATION_LEVEL = 0;
     /** Request {@code CurrentLeaderEpoch} default — -1 (unknown). */
     private static final int DEFAULT_LEADER_EPOCH = -1;
     /** Request {@code MaxNumOffsets} default — 1 (single offset to report). */

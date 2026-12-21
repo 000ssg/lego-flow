@@ -7,6 +7,7 @@ import ssg.legoflow.messaging.kafka.client.KafkaConsumer;
 import ssg.legoflow.messaging.kafka.client.KafkaProducer;
 import ssg.legoflow.messaging.kafka.common.TopicPartition;
 import ssg.legoflow.messaging.kafka.protocol.ApiVersionsResponse;
+import ssg.legoflow.messaging.kafka.protocol.ListOffsetsRequest;
 import ssg.legoflow.messaging.kafka.service.KafkaClientService;
 import ssg.legoflow.messaging.kafka.transport.PipelineKafkaTransport;
 import ssg.legoflow.service.DefaultServiceContext;
@@ -125,10 +126,21 @@ class KafkaKRaftInteropTest {
         }
     }
 
-    /** Opens a fresh connected client service (its own TCP connection + transport). */
+    /**
+     * Opens a fresh connected client service (its own TCP connection + transport).
+     *
+     * <p>The descriptor name MUST be unique per service instance: the
+     * {@code SelectableChannelManager} keys its primary channel/pipeline maps
+     * by name (1:1). Two concurrently-registered services sharing a name
+     * cross-wire their event pipelines (the consumer's responses would be
+     * consumed into the producer's ring) — the old
+     * {@code identityHashCode(this)} name was identical for every service of
+     * this PER_CLASS instance and hung the transaction tests' verification
+     * consumers.
+     */
     private KafkaClientService connectService() {
         KafkaClientService service = KafkaClientService.builder(HOST, PORT)
-                .name("interop-kafka-" + System.identityHashCode(this))
+                .name("interop-kafka-" + System.nanoTime())
                 .timeoutMs(10_000)
                 .build();
         var ctx = new DefaultServiceContext(ServiceUser.anonymous());
@@ -349,7 +361,7 @@ class KafkaKRaftInteropTest {
     }
 
     @Test
-    @Disabled("Hangs against Confluent KRaft broker in full suite — transaction protocol works in isolation (TxnSimpleTest) and against in-house broker")
+    @Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testTransactionCommit() throws Exception {
         String tp = topic("legoflow-interop-txn-commit");
         String transactionalId = "interop-txn-commit-" + System.nanoTime();
@@ -409,7 +421,7 @@ class KafkaKRaftInteropTest {
     }
 
     @Test
-    @Disabled("Hangs against Confluent KRaft broker in full suite — transaction protocol works in isolation (TxnSimpleTest) and against in-house broker")
+    @Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void testTransactionAbort() throws Exception {
         String tp = topic("legoflow-interop-txn-abort");
         String transactionalId = "interop-txn-abort-" + System.nanoTime();
@@ -436,25 +448,83 @@ class KafkaKRaftInteropTest {
             producer.addPartitionsToTransaction(List.of(new TopicPartition(tp, 0)));
             producer.send(tp, "k1", "should-not-appear");
             producer.abortTransaction();
-
-            // Verify no messages are visible after abort
-            KafkaClientService consSvc = connectService();
-            KafkaConsumer consumer = null;
-            try {
-                consumer = new KafkaConsumer(consSvc.getTransport(), "interop-kafka-abort-cons",
-                        "legoflow-interop-abort-group-" + System.nanoTime());
-                consumer.subscribe(List.of(tp));
-
-                List<ConsumerRecord> batch = consumer.poll(2_000);
-                assertThat(batch)
-                        .as("no messages should be visible after transaction abort")
-                        .isEmpty();
-            } finally {
-                if (consumer != null) { try { consumer.close(); } catch (Exception ignored) {} }
-                disconnect(consSvc);
-            }
         } finally {
             disconnect(prodSvc);
+        }
+
+        // Evidence 1: the aborted record AND its ABORT marker are durably stored
+        // — log-end offset must be 2 (data record @ 0 + marker @ 1). EndTxn
+        // success guarantees the marker was appended before the response, so
+        // LEO==1 (marker missing) or 0 (record never accepted) is a real
+        // protocol failure, not a visibility flake.
+        KafkaClientService checkSvc = connectService();
+        try {
+            var admin = new KafkaAdminClient(checkSvc.getTransport(), "interop-kafka-abort-check");
+            var loResp = admin.listOffsets(new ListOffsetsRequest(
+                    List.of(new ListOffsetsRequest.TopicOffsets(tp,
+                            List.of(new ListOffsetsRequest.PartitionOffsets(
+                                    0, ListOffsetsRequest.LATEST_TIMESTAMP))))));
+            assertThat(loResp.topics()).hasSize(1);
+            var loPart = loResp.topics().get(0).partitions().get(0);
+            assertThat(loPart.errorCode()).as("ListOffsets must succeed").isEqualTo((short) 0);
+            assertThat(loPart.offset())
+                    .as("log-end offset must be 2 (aborted record + ABORT marker)")
+                    .isEqualTo(2L);
+        } finally {
+            disconnect(checkSvc);
+        }
+
+        // Evidence 2: a read_committed consumer sees NO record. The reference
+        // broker returns the aborted data batch PLUS the aborted-transaction
+        // list; hiding it is the CLIENT'S job (lego's consumer mirrors the
+        // reference client's CompletedFetch: window opens at firstOffset <=
+        // batch.lastOffset, closes at the producer's ABORT marker batch).
+        // Evidence 3: the SAME record is visible to a read_uncommitted consumer
+        // — proving the data is durably stored and the hiding above is
+        // isolation-driven, not an artifact of the record never arriving.
+        // Each consumer gets its OWN service: closing a consumer closes the
+        // shared transport of its service.
+        KafkaClientService committedSvc = connectService();
+        try {
+            KafkaConsumer committed = new KafkaConsumer(committedSvc.getTransport(),
+                    "interop-kafka-abort-cons-committed",
+                    "legoflow-interop-abort-committed-group-" + System.nanoTime());
+            try {
+                committed.subscribe(List.of(tp));
+                List<ConsumerRecord> batch = committed.poll(2_000);
+                assertThat(batch)
+                        .as("read_committed consumer must not see the aborted record")
+                        .isEmpty();
+            } finally {
+                committed.close();
+            }
+        } finally {
+            disconnect(committedSvc);
+        }
+
+        KafkaClientService uncommittedSvc = connectService();
+        try {
+            KafkaConsumer uncommitted = new KafkaConsumer(uncommittedSvc.getTransport(),
+                    "interop-kafka-abort-cons-uncommitted",
+                    "legoflow-interop-abort-uncommitted-group-" + System.nanoTime());
+            try {
+                uncommitted.setIsolationLevel(ssg.legoflow.messaging.kafka.common.IsolationLevel.READ_UNCOMMITTED);
+                uncommitted.subscribe(List.of(tp));
+                boolean seen = false;
+                long deadline = System.currentTimeMillis() + 10_000;
+                while (System.currentTimeMillis() < deadline && !seen) {
+                    for (var rec : uncommitted.poll(2_000)) {
+                        if ("should-not-appear".equals(rec.valueAsString())) seen = true;
+                    }
+                }
+                assertThat(seen)
+                        .as("read_uncommitted consumer must see the aborted record (durably stored)")
+                        .isTrue();
+            } finally {
+                uncommitted.close();
+            }
+        } finally {
+            disconnect(uncommittedSvc);
         }
     }
 }

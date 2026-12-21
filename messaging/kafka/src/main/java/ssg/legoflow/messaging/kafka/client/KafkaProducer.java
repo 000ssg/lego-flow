@@ -229,7 +229,14 @@ public final class KafkaProducer implements AutoCloseable {
                                          List<ssg.legoflow.messaging.kafka.record.Header> headers)
             throws IOException {
 
-        // Build record batch
+        // Build record batch. A batch produced while a transaction is open
+        // MUST carry the IS_TRANSACTION attribute (0x10) with its
+        // producerId/epoch/sequence: without the bit the broker stores it as
+        // a plain (non-transactional) record — EndTxn(ABORT) then writes the
+        // marker but the record was never registered in the transaction's
+        // offset range, so it is served to read_committed consumers too.
+        // (Verified live against cp-kafka KRaft: a batch stored without the
+        // bit bypasses the txnindex/LSO machinery entirely.)
         long now = System.currentTimeMillis();
         RecordBatch batch = new RecordBatch()
                 .baseOffset(0)
@@ -237,7 +244,8 @@ public final class KafkaProducer implements AutoCloseable {
                 .maxTimestamp(now)
                 .compression(compression)
                 .producerId(producerId)
-                .producerEpoch(producerEpoch);
+                .producerEpoch(producerEpoch)
+                .transactional(inTransaction);
 
         if (idempotent) {
             TopicPartition tp = new TopicPartition(topic, partition);

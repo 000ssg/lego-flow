@@ -1117,3 +1117,27 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `doc/ARCHITECTURE.md` — the `receiveWithTimeout` contract restated: `-1` for BOTH timeout and EOF (the service-module `ByteTransport` contract); the broker loop distinguishes the two via `isOpen()`.
+
+## 2026-12-22: interops-ext — transaction interop root causes: inverted isolation semantics, missing client-side aborted-range filter, invalid ListOffsets byte
+
+### Background
+`KafkaKRaftInteropTest.testTransactionAbort` failed against cp-kafka 7.6.1 KRaft even after the consumer-side fixes (rejoin loop, partitions.add in the Fetch decode, the SelectableChannelManager collision guard, unique service names). The investigation first concluded the REFERENCE broker ignored transaction state (served aborted data, no aborted list, no LSO clamp under "read_committed"). That conclusion is RETRACTED — the probe requests on disk prove every probe carried wire byte 0, i.e. READ_UNCOMMITTED by the canonical enum, and the broker answered each correctly.
+
+### Root causes (all in lego, verified against apache/kafka 3.6.0 spec text + cp-kafka classes)
+1. **Inverted isolation-level semantics.** The spec (`FetchRequest.json`, quoted in the new `IsolationLevel` javadoc) defines `READ_UNCOMMITTED = 0`, `READ_COMMITTED = 1`. lego's `FetchRequest` javadoc documented the opposite, so `KafkaConsumer` (4-arg compat ctor → isolationLevel 0) sent read_uncommitted while believing it asked for read_committed. The "aborted record visible / no aborted list / no LSO clamp" observations were all correct read_uncommitted behavior. Proof: the probe run labeled "uncommitted" actually sent byte 1 and received the canonical read_committed response — `abortedCount=1 {producerId=2018, firstOffset=0}` + the full 161 B (data batch + ABORT marker batch).
+2. **No client-side aborted-range filtering.** The reference client's `CompletedFetch.nextFetchedRecord` hides aborted batches: a producer's window opens when an aborted-list entry's `firstOffset <= batch.lastOffset` and closes when that producer's ABORT marker batch is seen (control record key = {version int16, type int16}; ABORT type = 0 — verified against `ControlRecordType`: ABORT=0, COMMIT=1; marker value v0 = 6 bytes {version, coordinatorEpoch}). lego's `KafkaConsumer.poll()` skipped control batches but surfaced every data batch.
+3. **Invalid ListOffsets isolation byte.** `ListOffsetsCodec` wrote default isolationLevel -1 (0xFF) at v2+; the spec defines exactly 0/1 and the reference client sends 0 (read_uncommitted) for offset lookups. The pin tests pinned the invalid byte.
+
+### Changes
+- New `common/IsolationLevel` (0/1, spec text quoted).
+- `KafkaConsumer` — `isolationLevel` field defaulting to `READ_COMMITTED` (the reference client's consumer default) + `setIsolationLevel()`/`isolationLevel()`; poll() decode loop now mirrors `CompletedFetch`: pointer over the firstOffset-sorted aborted list (advance for EVERY batch carrying a producerId, data and control alike), ABORT-marker close on the control batch's first record key, skip-whole-batch with position advanced past it.
+- `FetchRequest`/`FetchCodec` javadocs corrected (5 sites); `ListOffsetsCodec` default 0; `ListOffsetsCodecTest` pins updated to the valid byte (they had pinned the bug).
+- `KafkaProducer` — the IS_TRANSACTION comment corrected (the earlier "verified under BOTH isolation levels" claim was based on the mislabeled probes; the bit requirement itself stands: a batch stored without it bypasses the txnindex/LSO machinery entirely).
+
+### Known gap (in-house broker, tracked, NOT fixed)
+`KafkaBroker.handleWriteTxnMarkers` appends a `new byte[0]` placeholder instead of a real control marker batch, and the in-house Fetch path has no aborted-list/LSO support — read_committed visibility is unimplemented against lego's own broker (affects in-house unit/demo visibility only; interops run against the reference broker).
+
+### Verification
+- `:lego-flow-kafka:test` — 1321/1321 (incl. the two corrected pins).
+- `:interop-tests` interop-kafka group vs live cp-kafka 7.6.1 KRaft — 7/7, incl. the strengthened `testTransactionAbort` (LEO==2 marker proof via ListOffsets + read_committed empty + read_uncommitted visible).
+- `:demos` kafka demo tests green (consumer default flipped to read_committed).

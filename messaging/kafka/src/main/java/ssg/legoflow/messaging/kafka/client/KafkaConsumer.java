@@ -64,6 +64,11 @@ public final class KafkaConsumer implements AutoCloseable {
     // Assignment strategy
     private volatile String assignmentStrategy = "range";
 
+    // Fetch isolation level. Default READ_COMMITTED — the reference client's
+    // consumer default (isolation.level). READ_UNCOMMITTED fetches no
+    // aborted-transaction list and the client-side filter below is a no-op.
+    private volatile int isolationLevel = IsolationLevel.READ_COMMITTED;
+
     // State
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private volatile RebalanceListener rebalanceListener;
@@ -142,6 +147,25 @@ public final class KafkaConsumer implements AutoCloseable {
     }
 
     /**
+     * Sets the fetch isolation level (effective from the next {@link #poll(long)}).
+     *
+     * @param level {@link IsolationLevel#READ_UNCOMMITTED} (0) or
+     *              {@link IsolationLevel#READ_COMMITTED} (1)
+     */
+    public void setIsolationLevel(int level) {
+        this.isolationLevel = level;
+    }
+
+    /**
+     * Returns the current fetch isolation level.
+     *
+     * @return the isolation level
+     */
+    public int isolationLevel() {
+        return isolationLevel;
+    }
+
+    /**
      * Subscribes to topics and joins the consumer group.
      *
      * @param topics the topics to subscribe to
@@ -188,7 +212,7 @@ public final class KafkaConsumer implements AutoCloseable {
             topics.add(new FetchRequest.TopicFetch(entry.getKey(), entry.getValue()));
         }
 
-        FetchRequest request = new FetchRequest((int) timeoutMs, 1, 10485760, topics);
+        FetchRequest request = new FetchRequest(-1, (int) timeoutMs, 1, 10485760, isolationLevel, topics);
         short fetchVersion = connection.getNegotiatedVersion(ApiKey.FETCH.key());
         byte[] payload = KafkaCodec.encodeFetchRequest(fetchVersion, request);
         ByteBuffer resp = connection.sendAndReceive(ApiKey.FETCH.key(), fetchVersion, payload);
@@ -213,11 +237,65 @@ public final class KafkaConsumer implements AutoCloseable {
                 if (pr.errorCode() != KafkaErrors.NONE.code()) continue;
                 if (pr.records() == null || pr.records().length == 0) continue;
 
+                // Decode record batches. For read_committed the fetch response
+                // carries the aborted-transaction list {producerId, firstOffset};
+                // hiding the aborted data is the CLIENT's job (mirrors the
+                // reference client's CompletedFetch): a producer's window opens
+                // when an entry's firstOffset <= batch.lastOffset and closes when
+                // that producer's ABORT marker batch is seen. Batches inside an
+                // open window are skipped whole, with the position advanced past
+                // them.
+                var abortedProducers = new HashSet<Long>();
+                var pendingAborts = new ArrayList<FetchResponse.AbortedTransaction>(
+                        pr.abortedTransactions() != null ? pr.abortedTransactions() : List.of());
+                pendingAborts.sort(Comparator.comparingLong(FetchResponse.AbortedTransaction::firstOffset));
+                int abortPtr = 0;
+
                 // Decode record batches
                 ByteBuffer recBuf = ByteBuffer.wrap(pr.records());
                 while (recBuf.hasRemaining() && records.size() < maxPollRecords) {
                     try {
                         RecordBatch batch = RecordBatch.decode(recBuf);
+                        // Control batches (txn commit/abort markers, attributes
+                        // bit 0x20) are never surfaced as data — the reference
+                        // client skips them (a leaked marker would reach
+                        // poll() output as an empty-key garbage-value record).
+                        long lastOffset = batch.baseOffset() + batch.lastOffsetDelta();
+                        if (batch.producerId() != -1) {
+                            // Mirror of the reference client's
+                            // consumeAbortedTransactionsUpTo(batch.lastOffset()):
+                            // run for EVERY batch that carries a producer id
+                            // (data and control alike) before the batch's own
+                            // transaction checks.
+                            while (abortPtr < pendingAborts.size()
+                                    && pendingAborts.get(abortPtr).firstOffset() <= lastOffset) {
+                                abortedProducers.add(pendingAborts.get(abortPtr).producerId());
+                                abortPtr++;
+                            }
+                            if (batch.controlBatch()) {
+                                // An ABORT marker batch (control record key is
+                                // {version int16, type int16}; type 0 = ABORT)
+                                // closes the producer's aborted window.
+                                if (!batch.records().isEmpty()) {
+                                    byte[] key = batch.records().get(0).key();
+                                    if (key != null && key.length >= 4
+                                            && ByteBuffer.wrap(key).getShort(2) == 0) {
+                                        abortedProducers.remove(batch.producerId());
+                                    }
+                                }
+                                continue;
+                            }
+                            if (abortedProducers.contains(batch.producerId())) {
+                                // Aborted batch: skip whole, advance past it
+                                // (isBatchAborted — the batch is transactional
+                                // by construction: it has a producer id).
+                                TopicPartition tp = new TopicPartition(tr.name(), pr.partitionIndex());
+                                currentPositions.put(tp, lastOffset + 1);
+                                continue;
+                            }
+                        } else if (batch.controlBatch()) {
+                            continue;
+                        }
                         for (var rec : batch.records()) {
                             long offset = batch.baseOffset() + rec.offsetDelta();
                             records.add(new ConsumerRecord(
