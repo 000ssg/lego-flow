@@ -68,6 +68,7 @@ public class WampWebSocketClient {
                     public CompletionStage<?> onText(WebSocket ws, CharSequence text, boolean last) {
                         try {
                             String json = text.toString();
+                            LOG.info("Received WAMP: {}", json);
                             WampMessage msg = serializer.deserialize(json);
                             messageQueue.add(msg);
                             Consumer<WampMessage> handler = messageHandler.get();
@@ -101,8 +102,14 @@ public class WampWebSocketClient {
         }
 
         // Send HELLO
-        WampMessage.Hello hello = new WampMessage.Hello(realm, Map.of());
+        WampMessage.Hello hello = new WampMessage.Hello(realm, Map.of(), Map.of(
+                "publisher", Map.of(),
+                "subscriber", Map.of(),
+                "caller", Map.of(),
+                "callee", Map.of()
+        ));
         String helloJson = serializer.serialize(hello);
+        LOG.info("Sending HELLO: {}", helloJson);
         webSocket.sendText(helloJson, true);
 
         // Wait for WELCOME
@@ -222,11 +229,12 @@ public class WampWebSocketClient {
         }
     }
 
-    private void send(WampMessage msg) {
+    public void send(WampMessage msg) {
         if (webSocket == null) {
             throw new IllegalStateException("WebSocket not connected");
         }
         String json = serializer.serialize(msg);
+        LOG.info("Sending: {}", json);
         try {
             webSocket.sendText(json, true);
         } catch (Exception e) {

@@ -54,7 +54,7 @@ import org.junit.jupiter.api.Assumptions;
  *   mvn verify -DskipInteropTests=false -Dinterop.group=interop-kafka
  */
 @Tag("interop-kafka")
-@Disabled("Kafka KRaft broker version incompatibility — needs protocol fix")
+
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class KafkaKRaftInteropTest {
 

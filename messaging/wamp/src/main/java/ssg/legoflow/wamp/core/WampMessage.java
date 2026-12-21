@@ -26,7 +26,7 @@ public sealed interface WampMessage {
      * @param realm   the realm to join
      * @param details client role and feature details
      */
-    record Hello(String realm, Map<String, Object> details) implements WampMessage {
+    record Hello(String realm, Map<String, Object> details, Map<String, Object> roles) implements WampMessage {
         @Override public WampMessageType type() { return WampMessageType.HELLO; }
     }
 

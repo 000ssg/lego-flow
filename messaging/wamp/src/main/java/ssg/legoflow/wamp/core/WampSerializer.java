@@ -31,7 +31,12 @@ public class WampSerializer {
         switch (msg) {
             case WampMessage.Hello m -> {
                 sb.append(',').append(quote(m.realm()));
-                sb.append(',').append(toJson(m.details()));
+                // Crossbar/autobahn expects [1, realm, {details, roles}] (3 elements)
+                // not [1, realm, details, roles] (4 elements per WAMP 2.0 spec)
+                var combined = new HashMap<String, Object>();
+                if (m.details() != null) combined.putAll(m.details());
+                if (m.roles() != null) combined.put("roles", m.roles());
+                sb.append(',').append(toJson(combined));
             }
             case WampMessage.Welcome m -> {
                 sb.append(',').append(m.sessionId());
@@ -167,9 +172,14 @@ public class WampSerializer {
         int typeCode = ((Number) array.get(0)).intValue();
         var type = WampMessageType.fromCode(typeCode);
         return switch (type) {
-            case HELLO -> new WampMessage.Hello(
-                    (String) array.get(1),
-                    asMap(array.get(2)));
+            case HELLO -> {
+                Map<String, Object> details = new HashMap<>(asMap(array.get(2)));
+                Map<String, Object> roles = (Map<String, Object>) details.remove("roles");
+                yield new WampMessage.Hello(
+                        (String) array.get(1),
+                        details,
+                        roles != null ? roles : Map.of());
+            }
             case WELCOME -> new WampMessage.Welcome(
                     asLong(array.get(1)),
                     asMap(array.get(2)));
