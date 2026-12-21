@@ -3,9 +3,11 @@ import org.eclipse.californium.core.CoapServer;
 import org.eclipse.californium.core.CoapResource;
 import org.eclipse.californium.core.coap.CoAP.ResponseCode;
 import org.eclipse.californium.core.server.resources.CoapExchange;
+import org.eclipse.californium.elements.config.Configuration;
 public class CoapInteropServer {
     public static void main(String[] args) {
-        CoapServer server = new CoapServer();
+        Configuration config = new Configuration();
+        CoapServer server = new CoapServer(config);
         CoapResource test = new CoapResource("test") {
             @Override
             public void handleGET(CoapExchange exchange) {
