@@ -151,6 +151,7 @@ public final class KafkaConsumer implements AutoCloseable {
         if (!connection.isConnected()) {
             throw new IOException("Connection not open");
         }
+        connection.ensureNegotiated();
         subscribedTopics.clear();
         subscribedTopics.addAll(topics);
         joinGroup();
@@ -188,9 +189,23 @@ public final class KafkaConsumer implements AutoCloseable {
         }
 
         FetchRequest request = new FetchRequest((int) timeoutMs, 1, 10485760, topics);
-        byte[] payload = KafkaCodec.encodeFetchRequest((short) 0, request);
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.FETCH.key(), (short) 0, payload);
-        FetchResponse response = KafkaCodec.decodeFetchResponse((short) 0, resp);
+        short fetchVersion = connection.getNegotiatedVersion(ApiKey.FETCH.key());
+        byte[] payload = KafkaCodec.encodeFetchRequest(fetchVersion, request);
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.FETCH.key(), fetchVersion, payload);
+        FetchResponse response = KafkaCodec.decodeFetchResponse(fetchVersion, resp);
+
+        LOG.debug("Fetch v{}: topics={}, partitions={}", fetchVersion,
+                response.topics().size(),
+                response.topics().stream().mapToInt(t -> t.partitions().size()).sum());
+        for (var tr : response.topics()) {
+            for (var pr : tr.partitions()) {
+                LOG.debug("  Topic {} partition {} error={} hwm={} lso={} lstart={} aborted={} recordsLen={}",
+                        tr.name(), pr.partitionIndex(), pr.errorCode(),
+                        pr.highWatermark(), pr.lastStableOffset(),
+                        pr.logStartOffset(), pr.abortedTransactions() != null ? pr.abortedTransactions().size() : 0,
+                        pr.records() != null ? pr.records().length : 0);
+            }
+        }
 
         List<ConsumerRecord> records = new ArrayList<>();
         for (var tr : response.topics()) {
@@ -318,33 +333,57 @@ public final class KafkaConsumer implements AutoCloseable {
         // Encode subscription metadata
         byte[] metadata = ConsumerGroupCoordinator.encodeSubscription(subscribedTopics);
 
-        JoinGroupRequest request = new JoinGroupRequest(
-                groupId, sessionTimeoutMs, sessionTimeoutMs, memberId, "consumer",
-                List.of(new JoinGroupRequest.Protocol(assignmentStrategy, metadata)));
+        // Rejoin loop: the broker may assign a new member id and ask us to rejoin.
+        // We retry with the new memberId until the join succeeds.
+        for (int attempt = 0; attempt < 10; attempt++) {
+            JoinGroupRequest request = new JoinGroupRequest(
+                    groupId, sessionTimeoutMs, sessionTimeoutMs, memberId, "consumer",
+                    List.of(new JoinGroupRequest.Protocol(assignmentStrategy, metadata)));
 
-        byte[] payload = KafkaCodec.encodeJoinGroupRequest((short) 0, request);
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.JOIN_GROUP.key(), (short) 0, payload);
-        JoinGroupResponse response = KafkaCodec.decodeJoinGroupResponse((short) 0, resp);
+            short version = connection.getNegotiatedVersion(ApiKey.JOIN_GROUP.key());
+            byte[] payload = KafkaCodec.encodeJoinGroupRequest(version, request);
+            ByteBuffer resp = connection.sendAndReceive(ApiKey.JOIN_GROUP.key(), version, payload);
+            JoinGroupResponse response = KafkaCodec.decodeJoinGroupResponse(version, resp);
 
-        if (response.errorCode() != KafkaErrors.NONE.code()) {
-            throw new IOException("JoinGroup failed: " + KafkaErrors.forCode(response.errorCode()));
+            LOG.debug("JoinGroup v{}: errorCode={} ({}) memberId='{}' generationId={}",
+                    version, response.errorCode(), KafkaErrors.forCode(response.errorCode()).message(),
+                    response.memberId(), response.generationId());
+
+            if (response.errorCode() == KafkaErrors.REJOIN_GROUP.code()
+                    || (response.errorCode() != KafkaErrors.NONE.code() && !response.memberId().isEmpty())) {
+                // Broker assigned a new member id — update and retry.
+                // Some brokers return UNKNOWN_SERVER_ERROR instead of REJOIN_GROUP when
+                // the member id is empty, but still populate the memberId field.
+                this.memberId = response.memberId();
+                LOG.debug("Rejoining group '{}' with new memberId={} (errorCode={})",
+                        groupId, memberId, KafkaErrors.forCode(response.errorCode()).message());
+                continue;
+            }
+
+            if (response.errorCode() != KafkaErrors.NONE.code()) {
+                throw new IOException("JoinGroup failed: " + KafkaErrors.forCode(response.errorCode())
+                        + " (raw=" + response.errorCode() + ")");
+            }
+
+            this.memberId = response.memberId();
+            this.generationId = response.generationId();
+            this.isLeader = response.leader().equals(memberId);
+
+            LOG.info("Joined group '{}': memberId={}, generationId={}, isLeader={}",
+                    groupId, memberId, generationId, isLeader);
+
+            // Sync group
+            syncGroup(response);
+
+            // Start heartbeat
+            startHeartbeat();
+
+            // Fetch committed offsets
+            fetchCommittedOffsets();
+            return;
         }
 
-        this.memberId = response.memberId();
-        this.generationId = response.generationId();
-        this.isLeader = response.leader().equals(memberId);
-
-        LOG.info("Joined group '{}': memberId={}, generationId={}, isLeader={}",
-                groupId, memberId, generationId, isLeader);
-
-        // Sync group
-        syncGroup(response);
-
-        // Start heartbeat
-        startHeartbeat();
-
-        // Fetch committed offsets
-        fetchCommittedOffsets();
+        throw new IOException("JoinGroup failed: exceeded max rejoin attempts for group '" + groupId + "'");
     }
 
     private void syncGroup(JoinGroupResponse joinResponse) throws IOException {
@@ -356,9 +395,10 @@ public final class KafkaConsumer implements AutoCloseable {
         }
 
         SyncGroupRequest request = new SyncGroupRequest(groupId, generationId, memberId, assignments);
-        byte[] payload = KafkaCodec.encodeSyncGroupRequest((short) 0, request);
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.SYNC_GROUP.key(), (short) 0, payload);
-        SyncGroupResponse response = KafkaCodec.decodeSyncGroupResponse((short) 0, resp);
+        short version = connection.getNegotiatedVersion(ApiKey.SYNC_GROUP.key());
+        byte[] payload = KafkaCodec.encodeSyncGroupRequest(version, request);
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.SYNC_GROUP.key(), version, payload);
+        SyncGroupResponse response = KafkaCodec.decodeSyncGroupResponse(version, resp);
 
         if (response.errorCode() != KafkaErrors.NONE.code()) {
             throw new IOException("SyncGroup failed: " + KafkaErrors.forCode(response.errorCode()));
@@ -421,9 +461,10 @@ public final class KafkaConsumer implements AutoCloseable {
 
     private List<SyncGroupRequest.Assignment> assignPartitions(JoinGroupResponse joinResponse) throws IOException {
         // Fetch metadata for subscribed topics
-        byte[] metaPayload = KafkaCodec.encodeMetadataRequest(MetadataCodec.MIN_VERSION, new MetadataRequest(subscribedTopics));
-        ByteBuffer metaResp = connection.sendAndReceive(ApiKey.METADATA.key(), (short) 0, metaPayload);
-        MetadataResponse metadata = KafkaCodec.decodeMetadataResponse(MetadataCodec.MIN_VERSION, metaResp);
+        short metaVersion = connection.getNegotiatedVersion(ApiKey.METADATA.key());
+        byte[] metaPayload = KafkaCodec.encodeMetadataRequest(metaVersion, new MetadataRequest(subscribedTopics));
+        ByteBuffer metaResp = connection.sendAndReceive(ApiKey.METADATA.key(), metaVersion, metaPayload);
+        MetadataResponse metadata = KafkaCodec.decodeMetadataResponse(metaVersion, metaResp);
 
         // Collect all topic-partitions
         List<TopicPartition> allPartitions = new ArrayList<>();
@@ -477,7 +518,7 @@ public final class KafkaConsumer implements AutoCloseable {
         short offsetFetchVersion = connection.getNegotiatedVersion(ApiKey.OFFSET_FETCH.key());
         byte[] payload = KafkaCodec.encodeOffsetFetchRequest(offsetFetchVersion, request);
         ByteBuffer resp = connection.sendAndReceive(ApiKey.OFFSET_FETCH.key(), offsetFetchVersion, payload);
-        OffsetFetchResponse response = KafkaCodec.decodeOffsetFetchResponse((short) 0, resp);
+        OffsetFetchResponse response = KafkaCodec.decodeOffsetFetchResponse(offsetFetchVersion, resp);
 
         for (var t : response.topics()) {
             for (var p : t.partitions()) {
@@ -501,10 +542,11 @@ public final class KafkaConsumer implements AutoCloseable {
     }
 
     private void sendHeartbeat() throws IOException {
+        short version = connection.getNegotiatedVersion(ApiKey.HEARTBEAT.key());
         byte[] payload = KafkaCodec.encodeHeartbeatRequest(
-                (short) 0, new HeartbeatRequest(groupId, generationId, memberId));
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.HEARTBEAT.key(), (short) 0, payload);
-        HeartbeatResponse response = KafkaCodec.decodeHeartbeatResponse((short) 0, resp);
+                version, new HeartbeatRequest(groupId, generationId, memberId));
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.HEARTBEAT.key(), version, payload);
+        HeartbeatResponse response = KafkaCodec.decodeHeartbeatResponse(version, resp);
 
         if (response.errorCode() == KafkaErrors.REBALANCE_IN_PROGRESS.code()) {
             LOG.info("Rebalance triggered, rejoining group");
@@ -521,9 +563,10 @@ public final class KafkaConsumer implements AutoCloseable {
      */
     public void leaveGroup() throws IOException {
         if (!memberId.isEmpty()) {
+            short version = connection.getNegotiatedVersion(ApiKey.LEAVE_GROUP.key());
             byte[] payload = KafkaCodec.encodeLeaveGroupRequest(
-                    (short) 0, new LeaveGroupRequest(groupId, memberId));
-            connection.sendAndReceive(ApiKey.LEAVE_GROUP.key(), (short) 0, payload);
+                    version, new LeaveGroupRequest(groupId, memberId));
+            connection.sendAndReceive(ApiKey.LEAVE_GROUP.key(), version, payload);
             LOG.info("Left group '{}'", groupId);
         }
     }
@@ -548,8 +591,9 @@ public final class KafkaConsumer implements AutoCloseable {
     }
 
     private FindCoordinatorResponse findCoordinator(String key, byte keyType) throws IOException {
-        byte[] payload = KafkaCodec.encodeFindCoordinatorRequest((short) 0, new FindCoordinatorRequest(key, keyType));
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.FIND_COORDINATOR.key(), (short) 0, payload);
-        return KafkaCodec.decodeFindCoordinatorResponse((short) 0, resp);
+        short version = connection.getNegotiatedVersion(ApiKey.FIND_COORDINATOR.key());
+        byte[] payload = KafkaCodec.encodeFindCoordinatorRequest(version, new FindCoordinatorRequest(key, keyType));
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.FIND_COORDINATOR.key(), version, payload);
+        return KafkaCodec.decodeFindCoordinatorResponse(version, resp);
     }
 }

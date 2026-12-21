@@ -654,6 +654,7 @@ public final class FetchCodec {
                 long highWatermark = buf.getLong();
                 long lastStableOffset = buf.getLong(); // v4+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();
@@ -788,6 +789,7 @@ public final class FetchCodec {
                 long lastStableOffset = buf.getLong(); // v4+
                 long logStartOffset = buf.getLong(); // v5+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();
@@ -965,6 +967,7 @@ public final class FetchCodec {
                 long lastStableOffset = buf.getLong(); // v4+
                 long logStartOffset = buf.getLong(); // v5+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();
@@ -1240,6 +1243,7 @@ public final class FetchCodec {
                 long lastStableOffset = buf.getLong(); // v4+
                 long logStartOffset = buf.getLong(); // v5+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();

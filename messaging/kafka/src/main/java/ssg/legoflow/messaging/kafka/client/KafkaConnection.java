@@ -69,10 +69,16 @@ final class KafkaConnection implements AutoCloseable {
             return stored;
         }
         // Allow flexible versions for APIs that KRaft requires them for.
-        boolean mustBeFlexible = (apiKey == ApiKey.OFFSET_FETCH.key() && stored >= 5)
+        // OffsetFetch/OffsetCommit need >= v5 for KRaft, but flexible encoding
+        // (v6+) has compatibility issues with some brokers — stay at v5.
+        boolean mustBeAtLeast = (apiKey == ApiKey.OFFSET_FETCH.key() && stored >= 5)
                 || (apiKey == ApiKey.OFFSET_COMMIT.key() && stored >= 5);
-        if (mustBeFlexible) {
-            return stored;
+        if (mustBeAtLeast) {
+            return (short) Math.min(stored, (short) 5);
+        }
+        // Cap Fetch to v5 to avoid v11+ decoder bugs with aborted transaction counts.
+        if (apiKey == ApiKey.FETCH.key()) {
+            return (short) Math.min(stored, (short) 5);
         }
         // Cap to the last non-flexible version.
         short capped = (short) Math.min(stored, (short) (flexibleAt - 1));
