@@ -22,7 +22,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `interop-rest-web` | HTTP/nginx | ✅ CI active |
 | `interop-rest-database` | Redis, PostgreSQL, MySQL | ✅ CI active |
 | `interop-rest-email` | SMTP/mailpit | ✅ CI active |
-| `interop-rest-directory` | LDAP/openldap | ✅ CI active (disabled test) |
+| `interop-rest-directory` | LDAP/openldap | ✅ 8/8 tests pass (2026-12-22 — osixia 2.x env contract + flattened filter encoding, §8.7) |
 | `interop-rest-filetransfer` | FTP, Telnet | ✅ CI active |
 | `interop-rest-messaging` | NATS, XMPP/prosody | ✅ CI active |
 | `interop-rest-infra` | Syslog, CoAP | ✅ CI active (CoAP disabled) |
@@ -380,7 +380,7 @@ already in place to consume it).
 |------|------|
 | `KafkaKRaftInteropTest.testTransaction*` | ✅ DONE 2026-12-22 — root causes A/B/C in §8.4; 7/7 pass; 3-evidence abort test |
 | `CoapInteropTest` | ✅ DONE 2026-12-22 — root cause was the socket-branch client's dual-stack socket (D-13b) + `localhost`; retargeted to the service-branch client (family-matched) + `127.0.0.1`; verified against the real Californium reference natively (Docker UDP host→container forwarding is broken on this macOS Docker Desktop — environmental, §8.6) |
-| `LdapInteropTest` | osixia/openldap env-var handling — pin base DN + password with a custom config volume |
+| `LdapInteropTest` | ✅ DONE 2026-12-22 — two root causes: (a) osixia 2.x env contract (1.x `LDAP_*` vars silently ignored — bootstrap reads pre-hashed `OPENLDAP_BOOTSTRAP_*`; stale-volume trap), (b) lego's WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA/AND/OR/extensible flattened; compare/substring verified already correct) — 8/8 pass, §8.7 |
 | `ImapInteropTest` | Dovecot config compatibility — custom docker config for the official image |
 | `WampInteropTest.testRpcCall` | verify the Crossbar request-ID deviation against the WAMP spec + Crossbar source; fix test or implementation |
 | `RtspInteropTest` | design + implement vs `bluenviron/mediamtx` |
@@ -421,10 +421,78 @@ normally, and the service-branch client is already proven there by
 **Verification**: `CoapInteropTest.testGet` PASS against the native Californium
 reference (GET `/test` → 2.05 "Lego Flow CoAP Interop").
 
+### 8.7 LDAP interop — fixed + verified 8/8 (2026-12-22)
+
+**Root cause A — reference environment (osixia/openldap 2.x)**: the 1.x
+`LDAP_*` env vars (LDAP_DOMAIN, LDAP_ADMIN_PASSWORD, LDAP_CONFIG_ADMIN_PASSWORD)
+are SILENTLY IGNORED in 2.x — the bootstrap reads `OPENLDAP_BOOTSTRAP_*` from
+the baked-in `/container/environment/.env.bootstrap` (verified live on 2.6.15:
+1.x vars → default suffix dc=example,dc=org + random passwords). Docker env
+OVERRIDES the baked-in file (probe container). Passwords must be PRE-HASHED
+(`*_PASSWORD_HASHED`; empty → random generated). Compose `$`-segments in the
+argon2 hash must be escaped (`$$`). NO persistence volumes: the bootstrap runs
+only on an empty data dir, so a stale volume traps the first bootstrap's
+suffix/password. The image ACL blocks ANONYMOUS searches → authenticated
+healthcheck on 127.0.0.1 + the test binds the shared client in `@BeforeAll`.
+The admin entry `cn=admin,<suffix>` is ACL-hidden from search results (only
+the base entry returns) — the test asserts the base entry, not the admin.
+
+**Root cause B — lego protocol defect (the real fix)**: lego's filter encoder
+emitted the spec-canonical WRAPPED forms; the OpenLDAP ecosystem (client AND
+server) uses the FLAT form. Evidence (protocol fix discipline gate):
+- **AVA [3]/[5]/[6]/[8]**: libldap `put_simple_filter` `ber_printf "t{soN}"`
+  (libraries/libldap/filter.c) writes the [3] tag then two bare strings;
+  OpenLDAP `servers/slapd/ava.c get_ava` `ber_scanf "{mm}"` parses exactly
+  that. LegO's wrapped bytes (`a3 19 30 17 ...`) made the server consume the
+  inner SEQUENCE as the attribute description and the trailing attribute list
+  as the assertion value → "decoding attrs error" (resultCode 2 protocolError)
+  + disconnect. Live capture: ldap3's accepted search carried
+  `a3 17 04 0b "objectClass" 04 08 "dcObject"`.
+- **AND [0] / OR [1]**: lego wrapped the filter list in a 0x30 SEQUENCE.
+  RFC 4511 `and [0] SEQUENCE OF Filter` is IMPLICIT (flat). OpenLDAP's
+  `get_filter_list` skips the [0] header and iterates filter elements; the
+  0x30 wrapper is an UNKNOWN filter tag — `get_filter0`'s `default:` silently
+  skips it as `SLAPD_COMPARE_UNDEFINED` (zero entries, NO error — the failure
+  mode that hid this deviation from round-trip tests).
+- **ExtensibleMatch [9]**: lego wrapped the [1]/[2]/[3]/[4] components in a
+  0x30. libldap writes them flat (`ber_printf "t{...N}"`); OpenLDAP's
+  `get_mra` (servers/slapd/mra.c) reads them flat (`ber_scanf "{t"` + bare
+  elements). Raw-socket probe: the wrapped MRA → the server drops the
+  connection with NO response; the flat MRA → accepted, clean SearchResultDone.
+- **CompareRequest [55] / Substrings [4] verified CORRECT as-is** (no change):
+  `do_compare` (servers/slapd/compare.c) `"{m"` (DN) + `"{mm}"` — the second
+  `{` skips the AVA's UNIVERSAL 0x30 header (the CompareValue.ava field keeps
+  its SEQUENCE tag); `get_ssa` reads the attribute then `ber_first_element`
+  descends INTO the substrings' 0x30 SEQUENCE OF.
+
+**Fix (network/ldap)**: `LdapFilterCodec` — `encodeAVA(int,String,byte[])`
+emits the flat form (`Asn1ContextSpecific(tag,true,null,raw)`; raw =
+concatenated bare TLVs via new `encodeElements`); AND/OR/ExtensibleMatch
+flattened the same way. `getChildren` gained a raw-content fallback
+(`BerDecoder.decodeAll` on rawBytes) so in-memory round-trips of the flat
+output decode identically. The decoder was already dual-accepting (both wire
+forms). Golden-byte pins added to `LdapFilterCodecRoundTripTest`
+(`equalityWireFormMatchesReferenceCapture` = the live ldap3 bytes,
+`andWireFormIsFlatSequenceOf`, `extensibleWireFormIsFlat`) — the
+round-trip-is-not-proof case: every round-trip passed with the broken wire
+forms.
+
+**Server-side caveat (verified NOT a lego defect)**: in this reference
+configuration the extensible MRA evaluates to zero entries for EVERY client —
+the libldap CLI (`ldapsearch '(2.5.13.2:dc:=example)'`) and a byte-captured
+ldap3 request (byte-IDENTICAL to lego's) both get zero entries, clean
+SUCCESS. The interop test therefore asserts the wire-level contract (request
+accepted, clean result, any returned entry matches the assertion) rather than
+the entry count; the exact bytes are pinned at unit level in the ldap module.
+
+**Verification**: interop-rest-directory 8/8 against osixia/openldap 2.6.15
+(connection, admin bind, search-all, equality, present, extensible, or,
+close); `:lego-flow-ldap:test` 265/265 (was 262; +3 pins).
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL Docker Desktop for macOS finding: UDP host→container port-forwarding does not deliver datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). Local verification runs the real Californium reference natively; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
-2. **LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars. Base DN defaults to `dc=example,dc=org` and admin password is randomly generated. Needs a different image or custom init script.
+2. ~~**LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars.~~ ✅ RESOLVED 2026-12-22 (§8.7): the 1.x `LDAP_*` vars are silently ignored in 2.x — the bootstrap reads PRE-HASHED `OPENLDAP_BOOTSTRAP_*` vars (compose rewritten to the verified 2.x contract: pinned suffix + argon2 hash of "admin", `$$`-escaped, no persistence volumes, authenticated healthcheck). The two failing filter tests were a lego protocol defect: the spec-canonical WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA → "decoding attrs error" + disconnect; AND/OR → silently skipped as an unknown filter tag; extensible → connection dropped). Encoders flattened to the libldap/OpenLDAP wire form (compare/substring verified already correct); golden-byte pins added. 8/8 pass against osixia/openldap 2.6.15. The extensible MRA's zero-entry result is a server-side evaluation property (byte-identical libldap/ldap3 requests get the same) — the test asserts the wire-level contract, the bytes are pinned at unit level.
 3. **IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.
 4. ~~**Kafka transactions** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.4): the hang was a service-name collision in SelectableChannelManager (§8.3); the residual failure was lego's INVERTED isolation-level semantics (consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering + an invalid ListOffsets isolation byte. The reference broker was healthy all along. 7/7 interop pass; abort test now asserts LEO==2 marker proof + read_committed empty + read_uncommitted visible.
 5. **WAMP RPC** ⛔ disabled: Crossbar uses different request ID for INVOCATION than the original CALL — test disabled. The WAMP 2.0 spec says they should match, but Crossbar 20.12.3 assigns a new ID when forwarding across sessions.

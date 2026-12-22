@@ -379,7 +379,7 @@
                         <interop.stomp.vhost>/</interop.stomp.vhost>
                         <interop.stomp.login>guest</interop.stomp.login>
                         <interop.stomp.passcode>guest</interop.stomp.passcode>
-                        <interop.ldap.host>localhost</interop.ldap.host>
+                        <interop.ldap.host>127.0.0.1</interop.ldap.host>
                         <interop.ldap.port>389</interop.ldap.port>
                         <interop.ldap.bindDn>cn=admin,dc=example,dc=com</interop.ldap.bindDn>
                         <interop.ldap.bindPassword>admin</interop.ldap.bindPassword>
@@ -463,7 +463,7 @@
                         <interop.stomp.vhost>/</interop.stomp.vhost>
                         <interop.stomp.login>guest</interop.stomp.login>
                         <interop.stomp.passcode>guest</interop.stomp.passcode>
-                        <interop.ldap.host>localhost</interop.ldap.host>
+                        <interop.ldap.host>127.0.0.1</interop.ldap.host>
                         <interop.ldap.port>389</interop.ldap.port>
                         <interop.ldap.bindDn>cn=admin,dc=example,dc=com</interop.ldap.bindDn>
                         <interop.ldap.bindPassword>admin</interop.ldap.bindPassword>

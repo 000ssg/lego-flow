@@ -79,6 +79,13 @@
 | §3 | Nested filter expressions | ✅ Implemented | Recursive parsing; `FilterParserTest` |
 | §4 | BER encoding of filters | ✅ Implemented | `LdapFilterCodec`; `LdapCodecTest` |
 
+> **Wire form (interop)**: the filter encoder emits the flattened de-facto
+> form the OpenLDAP ecosystem uses (assertion components / filter lists /
+> extensible components directly inside the application tag, no wrapping
+> SEQUENCE) — verified byte-identical to the reference client and accepted
+> by OpenLDAP (round-trip alone cannot prove this; golden-byte pins in
+> `LdapFilterCodecRoundTripTest`). The decoder accepts both forms.
+
 ### RFC 4511 — Client and Server
 
 | Section | Requirement | Status | Verification |

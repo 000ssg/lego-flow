@@ -7542,3 +7542,21 @@ The disabled `CoapInteropTest` is fixed and re-enabled. Root cause: the test exe
 
 - interop-tests/doc/REQUIREMENTS.md — the CoAP fix + the environmental UDP-forwarding finding.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.6 (CoAP root cause + environmental finding), §8.5 table, known-issues item 1.
+
+## 2026-12-22: interops-ext — LDAP interop fixed + re-enabled (flattened filter encoding — OpenLDAP wire form; 8/8)
+
+### Summary
+The disabled `LdapInteropTest` (interop-rest-directory, osixia/openldap) is fixed and re-enabled — 8/8 against the live reference. Two distinct root causes, both thoroughly evidenced:
+- **Reference environment** (interop-tests): osixia/openldap 2.x silently ignores the 1.x `LDAP_*` env vars (the bootstrap reads `OPENLDAP_BOOTSTRAP_*`; passwords must be PRE-HASHED; a stale data volume traps the first bootstrap) — the compose file is rewritten to the verified 2.x contract (pinned suffix + argon2 hash of "admin", escaped `$$`, no persistence volumes, authenticated healthcheck since the image ACL blocks anonymous search).
+- **Protocol defect** (network/ldap): lego's filter encoder emitted the spec-canonical WRAPPED forms, which the OpenLDAP ecosystem (client and server) does not use: AVA filters ([3]/[5]/[6]/[8]) wrapped their assertion components in a SEQUENCE (OpenLDAP misparsed → unsolicited protocolError "decoding attrs error" + disconnect); AND/OR wrapped the filter list in a 0x30 (OpenLDAP's `get_filter0` default silently skips the unknown tag as `SLAPD_COMPARE_UNDEFINED` — zero entries, no error, which is what hid the deviation from round-trip tests); ExtensibleMatch wrapped its components in a 0x30 (the server drops the connection — verified by raw-socket probe). libldap encodes all three flat (`ber_printf "t{soN}"` etc.) and OpenLDAP's `get_ava`/`get_filter_list`/`get_mra` parse exactly that. CompareRequest (universal 0x30 AVA) and Substrings (0x30 SEQUENCE OF) were verified CORRECT against `do_compare`/`get_ssa` and left unchanged. The decoder was already dual-accepting. Golden-byte pins added to `LdapFilterCodecRoundTripTest` (the round-trip-is-not-proof case: every round-trip passed with the broken wire forms).
+- **Server-side caveat, verified not a lego defect**: in this reference configuration the extensible MRA evaluates to zero entries for EVERY client (the libldap CLI and a byte-captured ldap3 request — byte-identical to lego's — both get zero entries, clean SUCCESS). The interop test asserts the wire-level contract (accepted, clean result, any returned entry matches the assertion); the exact bytes are pinned at unit level.
+
+### Verification
+- interop-rest-directory: 8/8 against osixia/openldap 2.6.15 (bind, search, equality, present, AND, OR, extensible, close).
+- `:lego-flow-ldap:test` 265/265 (was 262; +3 wire-form pins).
+
+### REFERENCES
+
+- network/ldap/doc/REQUIREMENTS.md — lead entry (the full evidence chain: libldap source, OpenLDAP `get_ava`/`get_mra`/`get_filter_list`/`do_compare`/`get_ssa`, the live byte captures, the compare/substring verification).
+- interop-tests/doc/REQUIREMENTS.md — the osixia 2.x env contract + the test rewrite + the MRA server-side caveat.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.7 (LDAP), §8.5 table, known-issues item 2.

@@ -128,6 +128,22 @@ Top-level message record: `messageId` + `protocolOp` + `controls`.
 - `SearchFilter` — sealed hierarchy of filter types (and, or, not, equality, substring, comparison, present, approx, extensible)
 - `FilterParser` — RFC 4515 string representation parser
 
+### Filter Wire Form (OpenLDAP compatibility)
+The filter ENCODER emits the flattened de-facto wire form: assertion
+components (attributeDesc, assertionVal) go DIRECTLY inside the filter's
+application tag as bare TLVs — no wrapping SEQUENCE — for the AVA filters
+([3]/[5]/[6]/[8]), the filter lists ([0]/[1]), and the extensible
+components ([9]). This is what the reference client produces (libldap
+`ber_printf "t{soN}"`) and what OpenLDAP's server decodes (`get_ava`
+`ber_scanf "{mm}"`, `get_mra` `"{t"`, `get_filter_list` element iteration);
+the spec-canonical wrapping SEQUENCE made OpenLDAP misparse the filter
+("decoding attrs error" + disconnect) or silently skip the wrapped list as
+an unknown filter. The decoder accepts BOTH forms (dual-accepting), so
+peers sending either layout interoperate. Wire-form regression is pinned
+by golden-byte tests in `LdapFilterCodecRoundTripTest` (round-trip tests
+alone cannot catch a layout deviation — encode and decode in the same
+codebase agree with each other). See `doc/REQUIREMENTS.md` (2026-12-22).
+
 ### Directory Backend
 - `DirectoryBackend` — interface for pluggable storage
 - `InMemoryDirectoryBackend` — ConcurrentHashMap-based implementation for testing

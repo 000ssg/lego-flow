@@ -214,3 +214,57 @@ UDP normally and the service-branch client is proven there by
 ### Verification
 - `CoapInteropTest.testGet` PASS against the native Californium 3.12.0
   reference (GET `/test` → 2.05 "Lego Flow CoAP Interop").
+
+## 2026-12-22: interops-ext — LDAP interop fixed + re-enabled (8/8)
+
+### Reference server environment (osixia/openldap 2.x)
+`docker-compose.rest-directory.yml` rewritten against the 2.x env contract
+(verified live on 2.6.15): the 1.x `LDAP_*` vars are silently ignored — the
+bootstrap reads `OPENLDAP_BOOTSTRAP_*` from the baked-in
+`/container/environment/.env.bootstrap`; Docker env overrides that file;
+passwords must be PRE-HASHED (`*_PASSWORD_HASHED`, the bootstrap only accepts
+hashed values and generates a random one when empty). Pinned: suffix
+`dc=example,dc=com`, argon2 hash of "admin" for both data/config roots.
+Compose `$`-segments in the hash escaped (`$$`). No persistence volumes —
+the bootstrap runs only on an empty data dir, so a stale volume would trap
+the first bootstrap's suffix/password. The image ACL blocks anonymous
+searches → the healthcheck probes with an authenticated bind on 127.0.0.1,
+and the test binds the shared client in `@BeforeAll`.
+
+### Test rewrite
+`LdapInteropTest` re-enabled (was `@Disabled`) and extended to 8 tests:
+connection (rebind on the authenticated session), admin bind (fresh
+connection), search-all-entry-types (present), search-filter-equality,
+search-filter-present (base-scope AND), search-filter-extensible,
+search-filter-or, close-gracefully. Unique service name per fresh client.
+
+### Implementation fix (lego-flow-ldap — see module doc/REQUIREMENTS.md)
+The two failing filter tests traced to lego's spec-canonical WRAPPED filter
+encoding, which the OpenLDAP ecosystem (client AND server) does not use:
+- AVA filters [3]/[5]/[6]/[8]: wrapped `30` inside the application tag →
+  OpenLDAP misparsed ("decoding attrs error" + disconnect). libldap is flat
+  (`ber_printf "t{soN}"`), OpenLDAP `get_ava` reads `"{mm}"`.
+- AND [0] / OR [1]: the filter list wrapped in a 0x30 SEQUENCE → OpenLDAP's
+  `get_filter_list` saw an unknown tag and silently skipped it
+  (`SLAPD_COMPARE_UNDEFINED` — zero entries, no error).
+- ExtensibleMatch [9]: components wrapped in 0x30 → server drops the
+  connection (verified by raw-socket probe); flat is accepted.
+- CompareRequest [55] (universal 0x30 AVA) and Substrings [4] (0x30
+  SEQUENCE OF) verified CORRECT against `do_compare`/`get_ssa` — unchanged.
+Encoder changed; decoder already dual-accepting; golden-byte pins added to
+`LdapFilterCodecRoundTripTest` (round-trips had passed with the broken wire
+forms — the round-trip-is-not-proof case).
+
+### Extensible entry-matching caveat (server-side, verified)
+In this reference configuration the MRA evaluates to zero entries for EVERY
+client — the libldap CLI and a byte-captured ldap3 request (byte-identical
+to lego's) both get zero entries, clean SUCCESS. The interop test therefore
+asserts the wire-level contract (accepted, clean result, any returned entry
+matches the assertion) rather than the entry count; the exact bytes are
+pinned at unit level in the ldap module.
+
+### Verification
+- interop-rest-directory 8/8 against osixia/openldap 2.6.15 (container
+  healthy; authenticated searches return the base entry — the admin entry
+  is ACL-hidden from search results).
+- lego-flow-ldap: 265/265 unit tests (was 262; +3 wire-form pins).

@@ -381,7 +381,7 @@ fun Project.setupInteropTestsModule() {
         systemProperty("interop.nats.port", findProperty("interop.nats.port") ?: "4222")
         systemProperty("interop.stomp.host", findProperty("interop.stomp.host") ?: "localhost")
         systemProperty("interop.stomp.port", findProperty("interop.stomp.port") ?: "61613")
-        systemProperty("interop.ldap.host", findProperty("interop.ldap.host") ?: "localhost")
+        systemProperty("interop.ldap.host", findProperty("interop.ldap.host") ?: "127.0.0.1")
         systemProperty("interop.ldap.port", findProperty("interop.ldap.port") ?: "389")
         systemProperty("interop.ldap.bindDn", findProperty("interop.ldap.bindDn") ?: "cn=admin,dc=example,dc=com")
         systemProperty("interop.ldap.bindPassword", findProperty("interop.ldap.bindPassword") ?: "admin")
