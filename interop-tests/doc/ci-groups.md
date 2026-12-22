@@ -27,18 +27,19 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
 | `interop-rest-web` | `interoperability-tests` (active) | nginx | HTTP |
 | `interop-rest-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
-| `interop-rest-email` | `interoperability-tests` (active) | mailpit | SMTP |
+| `interop-rest-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
 | `interop-rest-directory` | `interoperability-tests` (active) | openldap | LDAP |
 | `interop-rest-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
 | `interop-rest-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
-| `interop-rest-infra` | `interoperability-tests` (active) | rsyslog, californium | Syslog, CoAP |
+| `interop-rest-infra` | `interoperability-tests` (active) | rsyslog, californium | Syslog, CoAP (RTSP, SIP disabled — planned) |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
-`interop-kafka` / `interop-wamp` pass
+`interop-kafka` / `interop-wamp` still pass
 `-Pinterop.failIfNoTests=false` (Gradle) / `-Dinterop.failIfNoTests=false`
-(Maven) until the composite tests land. When no group flag is set, the
-default `failIfNoTests=true` makes a tag typo fail the build instead of
-passing silently.
+(Maven) for historical reasons — on Gradle 9 the underlying
+`failOnNoDiscoveredTests` filter no longer fails the task on an empty
+group (see Tag conventions below), so the property is inert there; it
+still guards the Maven/surefire path.
 
 ## SSH interop scope (`interop-ssh`)
 
@@ -110,7 +111,7 @@ host without port conflicts.
 | interop-wamp | docker-compose.wamp.yml | wamp-router-test |
 | interop-rest-web | docker-compose.rest-web.yml | nginx-test |
 | interop-rest-database | docker-compose.rest-database.yml | redis-test, postgres-test, mysql-test |
-| interop-rest-email | docker-compose.rest-email.yml | mailpit-test |
+| interop-rest-email | docker-compose.rest-email.yml | mailpit-test, dovecot-test (built from `docker/dovecot`) |
 | interop-rest-directory | docker-compose.rest-directory.yml | openldap-test |
 | interop-rest-filetransfer | docker-compose.rest-filetransfer.yml | ftp-test, telnet-test |
 | interop-rest-messaging | docker-compose.rest-messaging.yml | nats-test, prosody-test |
@@ -126,8 +127,22 @@ The following tests remain disabled pending further work:
 
 | Test | Group | Reason |
 |------|-------|--------|
-| `KafkaKRaftInteropTest` | `interop-kafka` | Broker version incompatibility — needs protocol fix |
-| `WampInteropTest` | `interop-wamp` | Needs Crossbar router verification |
-| `ImapInteropTest` | `interop-rest-email` | Dovecot config compatibility issues |
-| `RtspInteropTest` | `interop-rest-infra` | No practical Docker reference |
-| `SipInteropTest` | `interop-rest-infra` | No practical Docker reference |
+| `WampInteropTest.testRpcCall` | `interop-wamp` | Crossbar assigns a new request ID for INVOCATION than the original CALL — spec vs Crossbar deviation under investigation (the other WAMP tests run in CI) |
+| `RtspInteropTest` | `interop-rest-infra` | `bluenviron/mediamtx` reference found — design + implement |
+| `SipInteropTest` | `interop-rest-infra` | `andrius/asterisk` reference found — design + implement |
+
+## Tag conventions
+
+- **Group tags are exact** — `-Pinterop.group=<g>` maps to JUnit
+  `includeTags("<g>")`. A test tagged `interop-rest` (or any other
+  non-group tag) runs ONLY in unfiltered local full-suite runs.
+- **Local-only tests** with no CI group (dns, grpc, rtp, terminal×2,
+  ssh×2 — the assumption-gated local-only verifications) deliberately
+  carry `@Tag("interop-rest")` as their "not in any CI group" marker.
+- **`failOnNoDiscoveredTests` is DEAD in Gradle 9** — a typo'd or
+  empty group builds GREEN with zero result XMLs (verified
+  2026-12-22: `-Pinterop.group=interop-rest-database` before the tag
+  audit ran 0 tests and passed). Do not rely on it as a tag-typo
+  guard; verify a group run produced result XMLs. The 2026-12-22 tag
+  audit (18 tests sat on the non-group tag, 6 of 11 CI groups ran zero
+  tests) is why.

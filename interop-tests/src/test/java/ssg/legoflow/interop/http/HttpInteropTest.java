@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.*;
  * Interoperability test: Lego Flow HTTP client ↔ real HTTP server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Tag("interop-rest")
+@Tag("interop-rest-web")
 class HttpInteropTest {
 
     private final String host = System.getProperty("interop.http.host", "localhost");

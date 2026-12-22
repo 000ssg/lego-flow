@@ -13,19 +13,19 @@ pipeline-time optimization. Find and implement missing interop tests for
 protocols that lack them but would benefit from cross-implementation
 validation. Keep SSH interop completely separate from all other interop jobs.
 
-## Current State (2026-12-21)
+## Current State (2026-12-22)
 
 ### Active CI groups (10 in `interoperability-tests` job)
 | Group | Protocols | Status |
 |-------|-----------|--------|
 | `interop-messaging-core` | MQTT, STOMP, AMQP 1.0 | ✅ CI active |
-| `interop-rest-web` | HTTP/nginx | ✅ CI active |
-| `interop-rest-database` | Redis, PostgreSQL, MySQL | ✅ CI active |
-| `interop-rest-email` | SMTP/mailpit | ✅ CI active |
+| `interop-rest-web` | HTTP/nginx | ⚠️ ran 0 tests in CI until the §8.9 re-tag (tests were `@Tag("interop-rest")`) |
+| `interop-rest-database` | Redis, PostgreSQL, MySQL | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
+| `interop-rest-email` | SMTP, IMAP | ✅ 12/12 tests pass (2026-12-22 — Dovecot 2.4.1 built from the distro package + service-branch IMAP client, §8.8) |
 | `interop-rest-directory` | LDAP/openldap | ✅ 8/8 tests pass (2026-12-22 — osixia 2.x env contract + flattened filter encoding, §8.7) |
-| `interop-rest-filetransfer` | FTP, Telnet | ✅ CI active |
-| `interop-rest-messaging` | NATS, XMPP/prosody | ✅ CI active |
-| `interop-rest-infra` | Syslog, CoAP | ✅ CI active (CoAP disabled) |
+| `interop-rest-filetransfer` | FTP, Telnet | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
+| `interop-rest-messaging` | NATS, XMPP/prosody | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
+| `interop-rest-infra` | Syslog, CoAP, RTSP, SIP | ⚠️ ran 0 tests in CI until the §8.9 re-tag (CoAP fixed §8.6; RTSP/SIP still disabled) |
 | `interop-kafka` | Kafka | ✅ 7/7 tests pass (2026-12-22 — transaction tests fixed, §8.3 + §8.4) |
 | `interop-wamp` | WAMP | ✅ CI active (3 pass, 1 disabled — RPC request ID mismatch with Crossbar) |
 
@@ -41,12 +41,12 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 ### Disabled tests
 | Test | Group | Reason |
 |------|-------|--------|
-| `CoapInteropTest` | `interop-rest-infra` | Californium server Configuration API issues — needs fix |
-| `LdapInteropTest` | `interop-rest-directory` | osixia/openldap ignores `LDAP_ADMIN_PASSWORD` — base DN defaults to `dc=example,dc=org` and admin password is random |
-| `ImapInteropTest` | `interop-rest-email` | Dovecot config compatibility issues |
+| ~~`CoapInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.6) |
+| ~~`LdapInteropTest`~~ | `interop-rest-directory` | ✅ RESOLVED 2026-12-22 (§8.7) |
+| ~~`ImapInteropTest`~~ | `interop-rest-email` | ✅ RESOLVED 2026-12-22 (§8.8) |
 | `WampInteropTest.testRpcCall` | `interop-wamp` | @Disabled — Crossbar uses different request ID for INVOCATION than CALL (protocol deviation) |
-| `RtspInteropTest` | `interop-rest-infra` | No practical Docker reference |
-| `SipInteropTest` | `interop-rest-infra` | No practical Docker reference |
+| `RtspInteropTest` | `interop-rest-infra` | mediamtx reference found — design + implement (task) |
+| `SipInteropTest` | `interop-rest-infra` | asterisk reference found — design + implement (task) |
 
 ## Plan
 
@@ -381,7 +381,7 @@ already in place to consume it).
 | `KafkaKRaftInteropTest.testTransaction*` | ✅ DONE 2026-12-22 — root causes A/B/C in §8.4; 7/7 pass; 3-evidence abort test |
 | `CoapInteropTest` | ✅ DONE 2026-12-22 — root cause was the socket-branch client's dual-stack socket (D-13b) + `localhost`; retargeted to the service-branch client (family-matched) + `127.0.0.1`; verified against the real Californium reference natively (Docker UDP host→container forwarding is broken on this macOS Docker Desktop — environmental, §8.6) |
 | `LdapInteropTest` | ✅ DONE 2026-12-22 — two root causes: (a) osixia 2.x env contract (1.x `LDAP_*` vars silently ignored — bootstrap reads pre-hashed `OPENLDAP_BOOTSTRAP_*`; stale-volume trap), (b) lego's WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA/AND/OR/extensible flattened; compare/substring verified already correct) — 8/8 pass, §8.7 |
-| `ImapInteropTest` | Dovecot config compatibility — custom docker config for the official image |
+| `ImapInteropTest` | ✅ DONE 2026-12-22 — no official Dovecot image exists (the Hub repo is a pull-restricted community org) → built from the distro package (Dovecot 2.4.1); six 2.4 config-format changes verified live (§8.8); test retargeted to the service-branch client; 12/12 with SMTP in rest-email |
 | `WampInteropTest.testRpcCall` | verify the Crossbar request-ID deviation against the WAMP spec + Crossbar source; fix test or implementation |
 | `RtspInteropTest` | design + implement vs `bluenviron/mediamtx` |
 | `SipInteropTest` | design + implement vs `andrius/asterisk` |
@@ -489,11 +489,109 @@ the entry count; the exact bytes are pinned at unit level in the ldap module.
 (connection, admin bind, search-all, equality, present, extensible, or,
 close); `:lego-flow-ldap:test` 265/265 (was 262; +3 pins).
 
+### 8.8 IMAP interop — fixed + verified 12/12 (2026-12-22)
+
+**Root cause A — no usable reference image (the recorded "config
+compatibility issues")**: there is NO official Dovecot image on Docker
+Hub. The bare `dovecot` repository is a *community organization* whose
+pulls are restricted (anonymous pull: "repository does not exist or may
+require docker login"; registry API 401 even with a pull token). The old
+compose file excluded IMAP on that basis. Fix: build the reference from
+the distro package — `interop-tests/docker/dovecot/Dockerfile`
+(`debian:trixie-slim` + `dovecot-core dovecot-imapd` = Dovecot **2.4.1**),
+native per platform (arm64 local, amd64 CI; no cross-arch emulation).
+
+**Root cause B — the Dovecot 2.4 config format (each error verified live
+against the installed binary; the recorded issue named only the first
+two)**:
+1. `dovecot_config_version` MUST be the first setting, and must be a
+   version the binary supports ("Currently supported versions are:
+   2.4.0 2.4.1 2.4.2 2.4.3 2.4.4") — `2.4` is rejected.
+2. `dovecot_storage_version` is NEW in 2.4 (master service setting):
+   an x.y.z storage-format pin, valid range 2.3.0..running version
+   (src/lib-master/master-service-settings.c `storage_version_check` —
+   downloaded the 2.4.1 source to confirm).
+3. `mail_location` was REMOVED in 2.4 ("Unknown setting: mail_location")
+   — the storage is `mail_driver = maildir` + `mail_path = ...` (the
+   package conf.d/10-mail.conf form).
+4. `disable_plaintext_auth` was REMOVED in 2.4; its successor is
+   `auth_allow_cleartext` (login setting, default no — without it LOGIN
+   fails `[PRIVACYREQUIRED] Cleartext authentication disallowed`;
+   login-settings.c `auth_allow_cleartext = FALSE`).
+5. passdb/userdb blocks must be NAMED ("passdb { } is missing section
+   name"), and the passwd-file driver's path moved from `args` to its own
+   setting `passwd_file_path` (src/auth/db-passwd-file.c: the 2.4 driver
+   registers only `passwd_file_path`).
+6. The passwd-file layout is 7 slots `user:pass:uid:gid:gecos:home:shell`
+   (src/auth/db-passwd-file.c `passwd_file_add`): a 6-field users line
+   (`user:uid:gid:gecos:home:shell`) shifts uid/gid and fails with
+   "invalid GID 'Test User'" — the users file needs the EMPTY pass slot:
+   `test::1000:1000::/home/test:` (verified: `doveadm user test` →
+   uid/gid/home).
+
+**Fix (test, no module change)**: the lego client core is fine — the
+reference was the whole problem. `ImapInteropTest` rewritten: retargeted
+to the **service-branch** `ImapClientService` (D-29 service branch is the
+module default; `doConnect` does greeting + LOGIN, a failed LOGIN throws),
+tag `interop-rest` → `interop-rest-email` (the old tag matched NO CI
+group — see §8.9), host default `localhost` → `127.0.0.1` (root
+build.gradle.kts + interop-tests/pom.xml, mirrored; `interop.imap.timeout`
+property added). Tests: connect+login (NOOP), LIST (INBOX present),
+SELECT (seeded message count, UIDVALIDITY, read-write), FETCH (FLAGS/
+UID/RFC822.SIZE/INTERNALDATE — non-literal items only: the client's
+single-line FETCH parse cannot reassemble multi-line literal bodies, an
+implementation gap exercised instead by the module's in-memory E2E), and
+graceful close (LOGOUT) on a dedicated connection. The image seeds one
+message in INBOX (maildir `new/` entry) so SELECT/FETCH read real data.
+
+**Also fixed while in here**: `SmtpInteropTest` carried the same bogus
+`interop-rest` tag (the rest-email CI group ran ZERO tests before — see
+§8.9): retagged `interop-rest-email`, host default `127.0.0.1`.
+
+**Verification** (compose path = the CI path, `up -d --build`):
+- interop-rest-email 12/12 — ImapInteropTest 5/5 + SmtpInteropTest 7/7,
+  against `legoflow-interop-dovecot` (Dovecot 2.4.1-4) + mailpit.
+- Reference flow first verified with python imaplib (LOGIN/LIST/SELECT/
+  SEARCH/FETCH/ENVELOPE/LOGOUT) — the evidence gate before the lego run.
+- Dovecot healthcheck: bash `/dev/tcp` banner probe reading `* OK`
+  (`$$line` escaped for compose interpolation — a bare `$line` is
+  interpolated to empty by compose and the probe always fails).
+- CI: rest-email matrix entry now waits on `mailpit-test dovecot-test`;
+  the compose `up -d` gained `--build` (no-op for image-only services).
+
+### 8.9 CI group tag audit — 6 groups ran ZERO tests (2026-22)
+
+The "previous fixes fail in the pipeline" investigation surfaced a CI
+coverage hole: 18 interop tests carried `@Tag("interop-rest")` — a
+**non-existent group**. With Gradle JUnit tag filtering (`includeTags`)
+that means 6 of the 11 CI groups discovered ZERO tests:
+rest-web, rest-database, rest-email (before §8.8), rest-filetransfer,
+rest-messaging, rest-infra. And the `failOnNoDiscoveredTests` guard is
+DEAD in Gradle 9 (verified: `-Pinterop.group=interop-rest-database`
+builds GREEN with 0 result XMLs) — so the "tag typo fails the build"
+comment in build.gradle.kts no longer holds: a typo'd group passes
+silently, and the "all 10 groups green" CI history is not evidence those
+groups ran their tests.
+
+**Fix**: retagged 14 classes to their ci-groups.md groups (http×2 →
+rest-web; mysql/redis/postgresql → rest-database; ftp/telnet×2 →
+rest-filetransfer; nats/xmpp → rest-messaging; syslog/coap/rtsp/sip →
+rest-infra; smtp/imap → rest-email, §8.8). All 12 re-enabled active
+tests were green in the 2026-12-21 local full-suite run (252 tests, 0
+failed) — the re-tag puts them in the CI groups they were always meant
+to run in. Kept at `@Tag("interop-rest")` BY DESIGN: the 7 local-only
+tests with no CI group (dns, grpc, rtp, terminal×2, ssh×2 — the
+assumption-gated local-only verifications, doc/ci-groups.md) use the
+bogus tag as their "not in any CI group" marker; that convention is now
+documented there. Consequence: the next `run-interop` CI run will
+execute ~40 previously-never-run-in-CI tests — expect first-run surface
+(environment/config issues masked by the hole).
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL Docker Desktop for macOS finding: UDP host→container port-forwarding does not deliver datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). Local verification runs the real Californium reference natively; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
 2. ~~**LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars.~~ ✅ RESOLVED 2026-12-22 (§8.7): the 1.x `LDAP_*` vars are silently ignored in 2.x — the bootstrap reads PRE-HASHED `OPENLDAP_BOOTSTRAP_*` vars (compose rewritten to the verified 2.x contract: pinned suffix + argon2 hash of "admin", `$$`-escaped, no persistence volumes, authenticated healthcheck). The two failing filter tests were a lego protocol defect: the spec-canonical WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA → "decoding attrs error" + disconnect; AND/OR → silently skipped as an unknown filter tag; extensible → connection dropped). Encoders flattened to the libldap/OpenLDAP wire form (compare/substring verified already correct); golden-byte pins added. 8/8 pass against osixia/openldap 2.6.15. The extensible MRA's zero-entry result is a server-side evaluation property (byte-identical libldap/ldap3 requests get the same) — the test asserts the wire-level contract, the bytes are pinned at unit level.
-3. **IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.
+3. ~~**IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.~~ ✅ RESOLVED 2026-12-22 (§8.8): there is no official Dovecot image at all (the Hub repo is a pull-restricted community organization) — the reference is now BUILT from the distro package (debian:trixie, Dovecot 2.4.1) with a verified 2.4 config (the recorded two requirements plus four more found live: `dovecot_storage_version`, `mail_location`→`mail_driver`/`mail_path`, `auth_allow_cleartext`, `passwd_file_path` + the 7-slot users-file layout). Test retargeted to the service-branch client + correct group tag (the old `interop-rest` tag matched no CI group — §8.9). 12/12 pass in rest-email (IMAP 5/5 + SMTP 7/7).
 4. ~~**Kafka transactions** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.4): the hang was a service-name collision in SelectableChannelManager (§8.3); the residual failure was lego's INVERTED isolation-level semantics (consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering + an invalid ListOffsets isolation byte. The reference broker was healthy all along. 7/7 interop pass; abort test now asserts LEO==2 marker proof + read_committed empty + read_uncommitted visible.
 5. **WAMP RPC** ⛔ disabled: Crossbar uses different request ID for INVOCATION than the original CALL — test disabled. The WAMP 2.0 spec says they should match, but Crossbar 20.12.3 assigns a new ID when forwarding across sessions.
 6. **RTSP** ⛔ disabled: `bluenviron/mediamtx` (v1.22.1) is a viable Docker reference — replaces deprecated `aler9/rtsp-simple-server`. Needs Docker compose + test enabled.

@@ -1,0 +1,8 @@
+From: sender@example.com
+To: test@example.com
+Subject: Interop seed message
+Date: Mon, 22 Dec 2026 00:00:00 +0000
+Message-Id: <interop-seed@example.com>
+Content-Type: text/plain; charset=utf-8
+
+Body of the interop seed message.

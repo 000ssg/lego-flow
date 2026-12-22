@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * first on a dual-stack host while the server/forwarder is IPv4).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Tag("interop-rest")
+@Tag("interop-rest-infra")
 class CoapInteropTest {
 
     private final String host = System.getProperty("interop.coap.host", "127.0.0.1");

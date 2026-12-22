@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * and send emails.
  *
  * <p>Configuration via system properties:
- *   interop.smtp.host (default: localhost)
+ *   interop.smtp.host (default: 127.0.0.1)
  *   interop.smtp.port (default: 25)
  *   interop.smtp.tls (default: false)
  *   interop.smtp.auth (default: false)
@@ -28,11 +28,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   docker run -d -p 25:25 -p 8025:8025 mailhog/mailhog  # port 25 for SMTP, 8025 for web UI
  *   mvn verify -Dinterop.smtp.host=localhost
  */
-    @Tag("interop-rest")
+    @Tag("interop-rest-email")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SmtpInteropTest {
 
-    private final String host = System.getProperty("interop.smtp.host", "localhost");
+    private final String host = System.getProperty("interop.smtp.host", "127.0.0.1");
     private final int port = Integer.parseInt(System.getProperty("interop.smtp.port", "25"));
     private final boolean tls = Boolean.parseBoolean(System.getProperty("interop.smtp.tls", "false"));
     private final boolean auth = Boolean.parseBoolean(System.getProperty("interop.smtp.auth", "false"));

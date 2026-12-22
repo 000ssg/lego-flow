@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.*;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Disabled("Reference: bluenviron/mediamtx v1.22.1 — needs Docker compose + test enable")
-@Tag("interop-rest")
+@Tag("interop-rest-infra")
 class RtspInteropTest {
 
     private final String host = System.getProperty("interop.rtsp.host", "localhost");

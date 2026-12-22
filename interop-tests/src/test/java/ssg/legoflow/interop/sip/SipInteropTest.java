@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.*;
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Disabled("Reference: andrius/asterisk (123 stars) — needs Docker compose + test enable")
-@Tag("interop-rest")
+@Tag("interop-rest-infra")
 class SipInteropTest {
 
     private final String host = System.getProperty("interop.sip.host", "localhost");

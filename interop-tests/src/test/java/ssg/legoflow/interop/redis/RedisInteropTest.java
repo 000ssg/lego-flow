@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Interoperability test: Lego Flow Redis client ↔ real Redis server.
  */
-    @Tag("interop-rest")
+    @Tag("interop-rest-database")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RedisInteropTest {
 

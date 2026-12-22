@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * @since 0.2.0
  */
-    @Tag("interop-rest")
+    @Tag("interop-rest-filetransfer")
 class TelnetClientInteropTest {
 
     private static final int TELNET_PORT = Integer.parseInt(

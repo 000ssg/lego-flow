@@ -988,7 +988,7 @@ jobs:
   #      interop-wamp:             WAMP                — crossbar
   #      interop-rest-web:         HTTP                — nginx
   #      interop-rest-database:    Redis, PG, MySQL    — redis, postgres, mysql
-  #      interop-rest-email:       SMTP                — mailpit
+  #      interop-rest-email:       SMTP, IMAP          — mailpit, dovecot (built)
   #      interop-rest-directory:   LDAP                — openldap
   #      interop-rest-filetransfer: FTP, Telnet        — vsftpd, telnetd
   #      interop-rest-messaging:   NATS, XMPP          — nats, prosody
@@ -1017,7 +1017,7 @@ jobs:
           #   wamp              -> crossbar
           #   rest-web          -> nginx
           #   rest-database     -> redis + postgres + mysql
-          #   rest-email        -> mailpit
+          #   rest-email        -> mailpit + dovecot (built from the distro package)
           #   rest-directory    -> openldap
           #   rest-filetransfer -> vsftpd + telnetd
           #   rest-messaging    -> nats + prosody
@@ -1044,7 +1044,7 @@ jobs:
             failIfNoTests: "true"
           - group: interop-rest-email
             file: docker-compose.rest-email.yml
-            containers: "mailpit-test"
+            containers: "mailpit-test dovecot-test"
             failIfNoTests: "true"
           - group: interop-rest-directory
             file: docker-compose.rest-directory.yml
@@ -1089,7 +1089,10 @@ jobs:
         run: |
           COMPOSE_FILE=${{ matrix.file }}
           echo "Starting per-group services from ${COMPOSE_FILE}..."
-          docker compose -f "${COMPOSE_FILE}" up -d
+          # --build: the rest-email compose builds dovecot from the
+          # distro package (no official image on Docker Hub); for the
+          # image-only services it is a no-op.
+          docker compose -f "${COMPOSE_FILE}" up -d --build
           echo "Waiting for ${{ matrix.containers }} to become healthy..."
           timeout=180
           elapsed=0

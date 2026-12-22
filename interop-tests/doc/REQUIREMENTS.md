@@ -268,3 +268,80 @@ pinned at unit level in the ldap module.
   healthy; authenticated searches return the base entry — the admin entry
   is ACL-hidden from search results).
 - lego-flow-ldap: 265/265 unit tests (was 262; +3 wire-form pins).
+
+## 2026-12-22: interops-ext — IMAP interop fixed + re-enabled (12/12 with SMTP); CI group tag audit
+
+### Request
+Standing directive: fix all remaining disabled interop tests with thorough
+investigation of references/problems; proper fixes (to implementation if
+needed, to tests/configurations if implementation seems ok).
+
+### Problem
+`ImapInteropTest` was `@Disabled` ("Dovecot config compatibility issues
+with the official image") and excluded from the rest-email compose file.
+
+### Root cause A — no usable reference image
+There is NO official Dovecot image on Docker Hub: the bare `dovecot`
+repository is a community organization whose pulls are restricted
+(anonymous pull: "repository does not exist or may require docker login";
+registry 401 even with a pull token). Fix: the reference is now BUILT
+from the distro package — `docker/dovecot/Dockerfile`
+(`debian:trixie-slim` + `dovecot-core dovecot-imapd` = Dovecot 2.4.1),
+built natively per platform (arm64 local, amd64 CI; no cross-arch
+emulation). Identity `test`/`test` (passwd-file), one seeded message in
+INBOX so SELECT/FETCH read real data. Compose service `dovecot` with a
+bash `/dev/tcp` banner healthcheck (`$$line` escaped for compose
+interpolation); CI rest-email entry waits on `dovecot-test` and the
+`up -d` step gained `--build` (no-op for image-only services).
+
+### Root cause B — the Dovecot 2.4 config format (six changes, each
+verified live against the installed binary; the disabled-test note named
+only the first two)
+1. `dovecot_config_version` must be the FIRST setting and a supported
+   version (`2.4` rejected: "Currently supported versions are:
+   2.4.0 2.4.1 2.4.2 2.4.3 2.4.4").
+2. `dovecot_storage_version` is new in 2.4 (master service setting —
+   x.y.z pin, range 2.3.0..running version; confirmed in the downloaded
+   2.4.1 source, src/lib-master/master-service-settings.c).
+3. `mail_location` was REMOVED in 2.4 — the storage is
+   `mail_driver = maildir` + `mail_path = ...`.
+4. `disable_plaintext_auth` was removed; successor `auth_allow_cleartext`
+   (default no — without it LOGIN fails [PRIVACYREQUIRED]).
+5. passdb/userdb blocks must be NAMED, and the passwd-file driver's path
+   moved from `args` to `passwd_file_path` (2.4 driver registers only
+   `passwd_file_path`).
+6. The passwd-file users line is 7 slots `user:pass:uid:gid:gecos:home:
+   shell` (src/auth/db-passwd-file.c): a 6-field line shifts uid/gid
+   ("invalid GID 'Test User'"); the users file needs the empty pass slot
+   (`test::1000:1000::/home/test:`, verified with `doveadm user test`).
+
+### Test change (no module change — the client core is fine)
+`ImapInteropTest` rewritten: service-branch `ImapClientService` (D-29
+module default; `doConnect` does greeting + LOGIN and throws on failure),
+tag `interop-rest` → `interop-rest-email` (the old tag matched no CI
+group), host default `127.0.0.1` (build.gradle.kts + interop-tests/pom.xml
+mirrored; `interop.imap.timeout` added). Five tests: connect+login (NOOP),
+LIST, SELECT (seeded count/UIDVALIDITY/read-write), FETCH (non-literal
+items — the client's single-line FETCH parse cannot reassemble multi-line
+literal bodies; the body path is covered by the module's in-memory E2E),
+graceful close (LOGOUT) on a dedicated connection.
+`SmtpInteropTest` carried the same bogus tag (the rest-email CI group ran
+ZERO tests before): retagged `interop-rest-email`, host default
+`127.0.0.1`.
+
+### CI group tag audit (found while in here)
+18 interop tests carried `@Tag("interop-rest")` — a non-existent group —
+so 6 of 11 CI groups (rest-web, rest-database, rest-email,
+rest-filetransfer, rest-messaging, rest-infra) discovered ZERO tests, and
+the `failOnNoDiscoveredTests` guard is dead in Gradle 9 (an empty group
+builds GREEN — verified locally). 14 classes retagged to their ci-groups.md
+groups (all 12 re-enabled active tests were green in the 2026-12-21 local
+full-suite run). The 7 local-only tests (dns, grpc, rtp, terminal×2,
+ssh×2) keep the non-group tag by design — documented in doc/ci-groups.md
+(Tag conventions).
+
+### Verification (compose path = the CI path, `up -d --build`)
+- interop-rest-email 12/12 — ImapInteropTest 5/5 + SmtpInteropTest 7/7,
+  against Dovecot 2.4.1-4 (built) + mailpit; both containers healthy.
+- Reference flow verified first with python imaplib (LOGIN/LIST/SELECT/
+  SEARCH/FETCH/ENVELOPE/LOGOUT) — the evidence gate before the lego run.

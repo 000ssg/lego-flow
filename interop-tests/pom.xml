@@ -395,10 +395,11 @@
                         <interop.mysql.user>root</interop.mysql.user>
                         <interop.mysql.password>root</interop.mysql.password>
                         <interop.mysql.db>legoflow_test</interop.mysql.db>
-                        <interop.imap.host>localhost</interop.imap.host>
+                        <interop.imap.host>127.0.0.1</interop.imap.host>
                         <interop.imap.port>143</interop.imap.port>
                         <interop.imap.user>test</interop.imap.user>
                         <interop.imap.password>test</interop.imap.password>
+                        <interop.imap.timeout>10000</interop.imap.timeout>
                         <interop.syslog.host>localhost</interop.syslog.host>
                         <interop.syslog.port>514</interop.syslog.port>
                         <interop.coap.host>127.0.0.1</interop.coap.host>
@@ -479,10 +480,11 @@
                         <interop.mysql.user>root</interop.mysql.user>
                         <interop.mysql.password>root</interop.mysql.password>
                         <interop.mysql.db>legoflow_test</interop.mysql.db>
-                        <interop.imap.host>localhost</interop.imap.host>
+                        <interop.imap.host>127.0.0.1</interop.imap.host>
                         <interop.imap.port>143</interop.imap.port>
                         <interop.imap.user>test</interop.imap.user>
                         <interop.imap.password>test</interop.imap.password>
+                        <interop.imap.timeout>10000</interop.imap.timeout>
                         <interop.syslog.host>localhost</interop.syslog.host>
                         <interop.syslog.port>514</interop.syslog.port>
                         <interop.coap.host>127.0.0.1</interop.coap.host>

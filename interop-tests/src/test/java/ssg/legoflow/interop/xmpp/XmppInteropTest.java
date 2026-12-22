@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the rest group's own compose file when its CI job is enabled):
  *   mvn verify -DskipInteropTests=false -Dinterop.group=interop-rest
  */
-    @Tag("interop-rest")
+    @Tag("interop-rest-messaging")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class XmppInteropTest {
 
