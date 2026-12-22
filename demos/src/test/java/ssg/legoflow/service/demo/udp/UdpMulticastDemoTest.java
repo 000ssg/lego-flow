@@ -82,9 +82,13 @@ class UdpMulticastDemoTest {
 
     @Test
     void testMultipleReceiversInGroup() throws Exception {
-        // Given: two multicast services joined to the same group
-        var service1 = new UdpMulticastService();
-        var service2 = new UdpMulticastService();
+        // Given: two multicast services joined to the same group. Unique
+        // descriptor names: the channel manager keys primary channels 1:1
+        // by name — two concurrent instances under one name are a
+        // collision (the SelectableChannelManager fails fast; they would
+        // cross-wire their event pipelines).
+        var service1 = new UdpMulticastService("udp-multicast-r1");
+        var service2 = new UdpMulticastService("udp-multicast-r2");
         manager.register(service1);
         manager.register(service2);
 

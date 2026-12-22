@@ -7611,3 +7611,19 @@ The last two disabled interop tests are implemented and green against live refer
 - media/rtsp/doc/REQUIREMENTS.md — RtspConnection + the RTSP/1.0 wording fix.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.11 (RTSP), §8.12 (SIP), §8.5 table, known-issues items 6-7.
 - interop-tests/doc/ci-groups.md — rest-infra row updated; the "Disabled tests" section removed (both entries resolved).
+
+## 2026-12-22: interops-ext — CI 138096960490 unit-suite failures fixed (the §8.3 channel-manager guard's blast radius on two "multiple-instances" tests)
+
+### Summary
+CI run 138096960490 (the first run after the 2026-12-22 SelectableChannelManager collision guard — the kafka-txn-hang fix that fails fast instead of silently cross-wiring same-name services' event pipelines) failed two unit jobs, both on tests that create MULTIPLE service instances under ONE shared descriptor name — the guard's exact target:
+- **part a `:demos:test`** — `UdpMulticastDemoTest.testMultipleReceiversInGroup`: `UdpMulticastService` hardcodes the name "udp-multicast", two concurrent instances → collision ISE. Fix: a name constructor + `"udp-multicast-r1"/"r2"` in the test.
+- **part c `:lego-flow-xmpp:test`** — `XmppServiceIntegrationTest.testMultipleClients`: the builder DEFAULT "xmpp-client" × 3 → collision ISE, swallowed by the test's `catch (RuntimeException)` retry, which re-entered `connect()` in CONNECTING state and surfaced the misleading `CONNECTING → CONNECTING`. Fix: `.name("xmpp-client-" + i)` + the swallowing retry removed (a failed connect now fails with its true cause).
+
+Why it never surfaced locally: the last full local `./gradlew test` predated the guard commit. Sweep performed: every service-branch E2E test (mysql/redis/pg/imap/smtp/coap/modbus/telnet/snmp) already follows the unique-name convention; the NATS integration test has no multiple-clients case; FTP's E2E creates at most one service client per test method. Full local `./gradlew test` (249 tasks) green — the guard is deterministic, so a green full run proves no remaining same-name concurrent registrations in the unit surface.
+
+### REFERENCES
+
+- demos/doc/REQUIREMENTS.md — the name constructor + the test's unique names.
+- messaging/xmpp/doc/REQUIREMENTS.md — the unique client names + the removed error-swallowing retry.
+- service/doc/REQUIREMENTS.md — the guard itself (2026-12-22 entry: the kafka-txn-hang root cause).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.13.

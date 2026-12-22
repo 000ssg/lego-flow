@@ -259,3 +259,14 @@ production classes had ZERO existing coverage, which justifies new classes).
 (1863/2189) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 284 → 292.
+
+## 2026-12-22: interops-ext — XmppServiceIntegrationTest.testMultipleClients: unique client names, removed the error-swallowing retry (CI 138096960490, part c)
+
+### Background
+CI run 138096960490 failed `:lego-flow-xmpp:test` on `testMultipleClients` with the misleading signature `StateTransitionException: Invalid state transition: CONNECTING → CONNECTING`. The real error (swallowed by the test's `catch (RuntimeException)` "retry once" block): the `XmppClientService` builder's DEFAULT name is "xmpp-client", all three clients shared it, and the second `connect()`'s channel registration was rejected by the 2026-12-22 SelectableChannelManager collision guard (service/doc/REQUIREMENTS.md — same-name concurrent services cross-wire their event pipelines; the kafka-txn-hang fix). The retry then re-entered `connect()` while the service was already CONNECTING, producing the state-transition error instead of the true cause.
+
+### Changes
+- **`XmppServiceIntegrationTest.testMultipleClients`** — each client gets `.name("xmpp-client-" + i)` (the other branch E2E tests — mysql/redis/pg/imap/smtp/coap/modbus/telnet/snmp — already follow the `e2e-<protocol>-*` unique-name convention); the `catch (RuntimeException)` retry is REMOVED — re-entering `connect()` in CONNECTING state can never succeed, it only masks the real error; a failed connect now fails the test with its true cause. The small inter-connect delays (race avoidance) are kept.
+
+### Verification
+- `:lego-flow-xmpp:test` — XmppServiceIntegrationTest 3/3 (result XML), full `./gradlew test` green (249 tasks).

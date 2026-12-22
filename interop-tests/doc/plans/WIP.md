@@ -741,6 +741,34 @@ note documented in interop-tests/AGENTS.md for repeat setup.
 10/10 incl. the golden vectors; `SipRegistrationClientTest` 8/8 with
 branch/From-tag pins); SipInteropTest 3/3 against live Asterisk 24.0.0.
 
+### 8.13 CI 138096960490 — the §8.3 guard's blast radius on two unit-suite tests (2026-12-22)
+
+First CI run after the §8.3 collision guard (the kafka-txn-hang fix: fail
+fast instead of silently cross-wiring same-name services' event
+pipelines). Two unit jobs failed, both on tests creating MULTIPLE service
+instances under ONE shared descriptor name — the guard's exact target:
+
+| Job | Test | Shared name | Fix |
+|-----|------|-------------|-----|
+| Test (a) `:demos:test` | `UdpMulticastDemoTest.testMultipleReceiversInGroup` | `UdpMulticastService` hardcoded `"udp-multicast"` × 2 | name constructor + `"udp-multicast-r1"/"r2"` |
+| Test (c) `:lego-flow-xmpp:test` | `XmppServiceIntegrationTest.testMultipleClients` | builder DEFAULT `"xmpp-client"` × 3 | `.name("xmpp-client-" + i)`; the `catch (RuntimeException)` retry REMOVED — it re-entered `connect()` in CONNECTING state and surfaced the misleading `CONNECTING → CONNECTING` instead of the true collision ISE |
+
+Why it never surfaced locally: the last full local `./gradlew test`
+predated the guard commit (the guard file landed 12-21 18:22, committed
+12-22 01:25; the service/kafka module runs after it were green, the
+demos/xmpp tasks only ever ran before it). Sweep: every service-branch
+E2E test (mysql/redis/pg/imap/smtp/coap/modbus/telnet/snmp) already uses
+unique `e2e-<protocol>-*` names; NATS has no multiple-clients case; FTP's
+E2E creates ≤ 1 service client per test method. Full local `./gradlew
+test` (249 tasks) green — the guard is deterministic (throws on the
+second same-name registration), so a green full run is proof no
+remaining concurrent same-name registration exists in the unit surface.
+
+Lesson: when a fail-fast guard lands on a shared core, the regression
+surface is every test harness that violates the old silent contract —
+run the FULL unit suite locally (not just the touched modules) before
+the next CI run.
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

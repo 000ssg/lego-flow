@@ -306,3 +306,15 @@ CI run 134111499609 (the first labelled PR run on the windows/macOS agents) fail
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` — the RTSP composite note: `SdpWriter` lives in `media/common` (`ssg.legoflow.media.common.codec`), not `media/rtsp`.
+
+## 2026-12-22: interops-ext — UdpMulticastService name constructor + unique names in UdpMulticastDemoTest (CI 138096960490, part a)
+
+### Background
+CI run 138096960490 failed `:demos:test` on `UdpMulticastDemoTest.testMultipleReceiversInGroup`: the 2026-12-22 SelectableChannelManager collision guard (service/doc/REQUIREMENTS.md, the kafka-txn-hang fix — fail fast instead of silently cross-wiring same-name services' event pipelines) fired, because `UdpMulticastService`'s no-arg constructor hardcodes the descriptor name "udp-multicast" and the test creates two concurrent instances under it. First CI run of the guard — the last local full `./gradlew test` predated the guard commit, so the collision never surfaced locally.
+
+### Changes
+- **`UdpMulticastService`** — new `UdpMulticastService(String name)` constructor (the no-arg form delegates with the default name); the javadoc pins the 1:1 name contract: two CONCURRENT instances under one name are a collision the channel manager rejects (same-named services cross-wire their event pipelines).
+- **`UdpMulticastDemoTest.testMultipleReceiversInGroup`** — the two receivers now use `"udp-multicast-r1"` / `"udp-multicast-r2"` (the other two tests use single instances — unchanged).
+
+### Verification
+- `:demos:test` — UdpMulticastDemoTest 3/3 (result XML), full `./gradlew test` green (249 tasks).
