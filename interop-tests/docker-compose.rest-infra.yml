@@ -1,10 +1,23 @@
 # Reference servers for the `interop-rest-infra` group ONLY
-# (Syslog via rsyslog, CoAP via Eclipse Californium).
+# (Syslog via rsyslog, CoAP via Eclipse Californium, RTSP via MediaMTX +
+#  ffmpeg test-pattern publisher, SIP via Asterisk).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
 # Usage:     docker compose -f docker-compose.rest-infra.yml up -d
 # Verify:    docker compose -f docker-compose.rest-infra.yml ps
 # Teardown:  docker compose -f docker-compose.rest-infra.yml down
+#
+# RTSP note: mediamtx has no built-in test source in release builds
+# (verified: no `testsrc` string in the 1.23.0 binary; `source: testsrc` is
+# rejected by 1.22.1/1.23.0). The `ffmpeg` container publishes an endless
+# lavfi test pattern into mediamtx over RTMP; the lego client reads it back
+# over RTSP. Neither container ships a shell, so readiness is POLLed by the
+# interop test (bounded DESCRIBE retry), not healthcheck-ed.
+#
+# SIP note: the andrius/asterisk image ships pjsip.conf as a BLANK SAMPLE
+# (no transports/endpoints — a raw REGISTER gets no answer). The tested
+# config (docker/asterisk/pjsip.conf: UDP transport + one authenticated
+# endpoint) is mounted in its place.
 
 services:
   rsyslog:
@@ -18,6 +31,54 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.23.0
+    container_name: mediamtx-test
+    # Default config: the `testsrc` path appears automatically when the
+    # ffmpeg container publishes rtmp://mediamtx:1935/testsrc (default path
+    # source = publisher). No custom config is needed — the release build
+    # has no built-in test source, the pattern comes from ffmpeg.
+    ports:
+      - "8554:8554/tcp"  # RTSP (read side, used by the lego client)
+      - "1935:1935/tcp"  # RTMP (publish side, used by ffmpeg)
+    # No healthcheck: the image ships no shell/tooling. The interop test
+    # polls DESCRIBE with a bounded budget until the published stream is
+    # online.
+
+  ffmpeg:
+    image: jrottenberg/ffmpeg:latest
+    container_name: ffmpeg-publisher
+    # Retry loop: compose's DNS entry for `mediamtx` is not always resolvable
+    # at the instant ffmpeg starts (depends_on guarantees start, not DNS),
+    # and an RTMP publish that drops is re-attempted.
+    # entrypoint overrides the image's `ffmpeg` ENTRYPOINT.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # single line: shell has no implicit continuation, the ffmpeg args
+        # must not be split across lines
+        for i in $$(seq 1 60); do ffmpeg -re -stream_loop -1 -f lavfi -i testsrc=size=320x240:rate=25 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -f flv rtmp://mediamtx:1935/testsrc && exit 0; sleep 2; done; exit 1
+    depends_on:
+      - mediamtx
+
+  asterisk:
+    image: andrius/asterisk:latest
+    container_name: asterisk-test
+    volumes:
+      - ./docker/asterisk/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+    ports:
+      - "5060:5060/udp"  # SIP
+      - "5060:5060/tcp"
+    healthcheck:
+      # pjsip transport up (the mounted config defines transport-udp).
+      # `asterisk -rx` is available in the image.
+      test: ["CMD-SHELL", "asterisk -rx 'pjsip show transports' | grep -q '0.0.0.0:5060' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
 
   coap:
     build:

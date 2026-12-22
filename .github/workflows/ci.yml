@@ -992,7 +992,7 @@ jobs:
   #      interop-rest-directory:   LDAP                — openldap
   #      interop-rest-filetransfer: FTP, Telnet        — vsftpd, telnetd
   #      interop-rest-messaging:   NATS, XMPP          — nats, prosody
-  #      interop-rest-infra:       Syslog, CoAP        — rsyslog, californium
+  #      interop-rest-infra:       Syslog, CoAP, RTSP, SIP — rsyslog, californium, mediamtx+ffmpeg, asterisk
   #    SSH interop lives in the separate ssh-interop job below (4 cells).
   #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
@@ -1060,7 +1060,11 @@ jobs:
             failIfNoTests: "true"
           - group: interop-rest-infra
             file: docker-compose.rest-infra.yml
-            containers: "rsyslog-test coap-test"
+            # mediamtx-test / ffmpeg-publisher have NO healthcheck (the
+            # images ship no shell/tooling) — the RTSP test polls DESCRIBE
+            # with a bounded budget instead, so they are not in the wait
+            # list (a healthless container would read unhealthy forever).
+            containers: "rsyslog-test coap-test asterisk-test"
             failIfNoTests: "true"
 
     steps:

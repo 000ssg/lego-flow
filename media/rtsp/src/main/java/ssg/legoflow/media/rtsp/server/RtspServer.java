@@ -15,7 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 /**
- * RTSP 2.0 server implementation supporting TCP connections.
+ * RTSP server implementation supporting TCP connections.
  *
  * <p>The server listens for TCP connections and handles RTSP requests
  * for media streaming control. Each client connection is processed
@@ -54,7 +54,7 @@ public final class RtspServer implements AutoCloseable {
         this.port = port;
         this.mediaSources = new ConcurrentHashMap<>();
         this.sessions = new ConcurrentHashMap<>();
-        this.serverName = "LegoFlow-RTSP/2.0";
+        this.serverName = "LegoFlow-RTSP/1.0";
         this.running = new AtomicBoolean(false);
     }
 

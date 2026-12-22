@@ -32,13 +32,13 @@ class RtspResponseTest {
     @Test
     void testStatusLine() {
         var response = new RtspResponse(RtspStatus.OK, new RtspHeaders());
-        assertThat(response.statusLine()).isEqualTo("RTSP/2.0 200 OK");
+        assertThat(response.statusLine()).isEqualTo("RTSP/1.0 200 OK");
     }
 
     @Test
     void testStatusLineNotFound() {
         var response = new RtspResponse(RtspStatus.NOT_FOUND, new RtspHeaders());
-        assertThat(response.statusLine()).isEqualTo("RTSP/2.0 404 Not Found");
+        assertThat(response.statusLine()).isEqualTo("RTSP/1.0 404 Not Found");
     }
 
     @Test

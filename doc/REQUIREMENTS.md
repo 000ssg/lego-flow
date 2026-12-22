@@ -7595,3 +7595,19 @@ The last disabled WAMP test (`WampInteropTest.testRpcCall`) is fixed and re-enab
 - messaging/wamp/doc/REQUIREMENTS.md — the pinned spec copies, the confirmed RPC-path spec facts, the advanced-audit status note.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.10 (WAMP RPC), §8.5 table, known-issues item 5.
 - interop-tests/doc/ci-groups.md — Disabled tests table (WAMP row removed).
+
+## 2026-12-22: interops-ext — RTSP + SIP interops implemented and verified (rest-infra group complete: Syslog, CoAP, RTSP, SIP all active); macOS/Colima UDP operational note
+
+### Summary
+The last two disabled interop tests are implemented and green against live references, completing the interop-rest-infra group.
+- **RTSP (4/4 vs mediamtx 1.23.0)**: new `RtspConnection` TCP socket-branch client transport (the standalone `RtspClient` path is test-only); gortsplib contract verified by raw probes first (media control URL from `a=control`, `client_port` mandatory in Transport, RTSP/1.0 only); the ffmpeg lavfi-testsrc-over-RTMP publisher replaces the nonexistent built-in mediamtx test source; "RTSP 2.0" prose corrected to RTSP/1.0 (RFC 7826) across the module.
+- **SIP (3/3 vs Asterisk 24.0.0)**: new `SipDigest` (RFC 3261 §22.2.3) with golden vectors pinned from the accepted live exchange; `SipRegistrationClient` RFC 3261 conformance fixes — fresh branch per request (§17.1.2; the reused branch caused 400 "Retransmission with different CSeq", the real blocker) and one From tag per registration sequence; mounted pjsip.conf with the three verified Asterisk pitfalls documented; fixed client port so a stale binding from an interrupted run cannot 403 the next (max_contacts=1 + same-Contact replacement).
+- **macOS/Colima operational note** (user-requested, in interop-tests/AGENTS.md): the Colima default ssh port forwarder silently drops published UDP — `colima start --port-forwarder=grpc` fixes it host-wide; this corrects the earlier "Docker Desktop" attribution of the same symptom.
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — lead entry (the two reference stacks, the raw-probe evidence, the branch-400 root cause, the stable-port pitfall, the Colima note, verification).
+- media/sip/doc/REQUIREMENTS.md — SipDigest + the registration client branch/From-tag fixes + tests.
+- media/rtsp/doc/REQUIREMENTS.md — RtspConnection + the RTSP/1.0 wording fix.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.11 (RTSP), §8.12 (SIP), §8.5 table, known-issues items 6-7.
+- interop-tests/doc/ci-groups.md — rest-infra row updated; the "Disabled tests" section removed (both entries resolved).

@@ -25,7 +25,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `interop-rest-directory` | LDAP/openldap | ✅ 8/8 tests pass (2026-12-22 — osixia 2.x env contract + flattened filter encoding, §8.7) |
 | `interop-rest-filetransfer` | FTP, Telnet | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
 | `interop-rest-messaging` | NATS, XMPP/prosody | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
-| `interop-rest-infra` | Syslog, CoAP, RTSP, SIP | ⚠️ ran 0 tests in CI until the §8.9 re-tag (CoAP fixed §8.6; RTSP/SIP still disabled) |
+| `interop-rest-infra` | Syslog, CoAP, RTSP, SIP | ✅ 2026-12-22 — CoAP §8.6, RTSP 4/4 (§8.11), SIP 3/3 (§8.12); re-tagged in §8.9 |
 | `interop-kafka` | Kafka | ✅ 7/7 tests pass (2026-12-22 — transaction tests fixed, §8.3 + §8.4) |
 | `interop-wamp` | WAMP | ✅ 4/4 tests pass (2026-12-22 — RPC callee answered with RESULT instead of YIELD; the "request ID mismatch" was a misdiagnosis, §8.10) |
 
@@ -45,8 +45,8 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | ~~`LdapInteropTest`~~ | `interop-rest-directory` | ✅ RESOLVED 2026-12-22 (§8.7) |
 | ~~`ImapInteropTest`~~ | `interop-rest-email` | ✅ RESOLVED 2026-12-22 (§8.8) |
 | ~~`WampInteropTest.testRpcCall`~~ | `interop-wamp` | ✅ RESOLVED 2026-12-22 (§8.10) — the callee answered the INVOCATION with RESULT (code 50, router→caller message) instead of YIELD (code 70); Crossbar aborts the session on an inbound Result. The "request ID mismatch" reason was a misdiagnosis — the spec says the INVOCATION id IS the dealer's own sequential ID |
-| `RtspInteropTest` | `interop-rest-infra` | mediamtx reference found — design + implement (task) |
-| `SipInteropTest` | `interop-rest-infra` | asterisk reference found — design + implement (task) |
+| ~~`RtspInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.11) — 4/4 against live mediamtx 1.23.0 |
+| ~~`SipInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.12) — 3/3 against live Asterisk 24.0.0 |
 
 ## Plan
 
@@ -383,8 +383,8 @@ already in place to consume it).
 | `LdapInteropTest` | ✅ DONE 2026-12-22 — two root causes: (a) osixia 2.x env contract (1.x `LDAP_*` vars silently ignored — bootstrap reads pre-hashed `OPENLDAP_BOOTSTRAP_*`; stale-volume trap), (b) lego's WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA/AND/OR/extensible flattened; compare/substring verified already correct) — 8/8 pass, §8.7 |
 | `ImapInteropTest` | ✅ DONE 2026-12-22 — no official Dovecot image exists (the Hub repo is a pull-restricted community org) → built from the distro package (Dovecot 2.4.1); six 2.4 config-format changes verified live (§8.8); test retargeted to the service-branch client; 12/12 with SMTP in rest-email |
 | `WampInteropTest.testRpcCall` | ✅ DONE 2026-12-22 — spec + Crossbar 20.12.3 source + live capture all agree: the callee must answer the INVOCATION with YIELD (70) carrying the INVOCATION's own request ID; RESULT (50) is router→caller and Crossbar aborts the session on an inbound one. One-line test fix; the lego module Dealer is already spec-compliant (§8.10) |
-| `RtspInteropTest` | design + implement vs `bluenviron/mediamtx` |
-| `SipInteropTest` | design + implement vs `andrius/asterisk` |
+| `RtspInteropTest` | ✅ DONE 2026-12-22 — `RtspConnection` TCP socket-branch transport + gortsplib contract (media control URL, client_port) verified by raw probes; 4/4 vs mediamtx (§8.11) |
+| `SipInteropTest` | ✅ DONE 2026-12-22 — new `SipDigest` (RFC 3261 §22.2.3, golden vectors pinned from the accepted Asterisk exchange) + per-request branch / per-sequence From-tag fixes; full 401→200→200 flow 3/3 vs Asterisk (§8.12) |
 
 ### 8.6 CoAP interop — fixed + verified (2026-12-22)
 
@@ -642,15 +642,114 @@ is the baseline for the pending advanced-profile diff audit (COMPLIANCE.md
 claims CRA/ticket/cryptosign, progressive results, shared registration,
 CANCEL/INTERRUPT — the message surface itself matches draft-04).
 
+### 8.11 RTSP interop — implemented + verified 4/4 (2026-12-22)
+
+**Reference stack**: `bluenviron/mediamtx:1.23.0` (gortsplib) serves RTSP on
+8554; `jrottenberg/ffmpeg` publishes an endless lavfi test pattern into the
+`testsrc` path over RTMP. mediamtx's RELEASE build has no built-in test
+source (verified: no `testsrc` in the 1.23.0 binary; `source: testsrc`
+rejected by 1.22.1/1.23.0) — pinned in the compose comments. Neither
+container ships a shell, so readiness is POLLED by the test (bounded
+DESCRIBE retry, 30 s D-38 budget), not healthchecked; the ffmpeg entrypoint
+is a retry loop (compose DNS is not guaranteed at ffmpeg start).
+
+**Implementation gap fixed (lego)**: `RtspClient`'s standalone path is a
+test-only placeholder (no networking). New `RtspConnection` — a real TCP
+socket-branch connection (connect/read timeouts, `send`/`receive` over
+`RtspCodec`) — plus `RtspClient(URI, RtspConnection)` constructors; the
+interop runs the socket branch.
+
+**gortsplib contract verified by raw probes (mediamtx 1.23.0)**:
+- SETUP must target the media control URL from the DESCRIBE SDP
+  (`a=control:trackID=0`); the base (session) URL → 400 (pinned by
+  `testSetupToBaseUriIsRejected`);
+- SETUP's Transport header must carry `client_port` even for interleaved —
+  absent → 400;
+- PLAY/TEARDOWN target the base URL with the Session header; PLAY answers
+  with `RTP-Info: seq=...,rtptime=...`;
+- RTSP/1.0 is the only version (RFC 7826) — the module's "RTSP 2.0" prose
+  was wrong in 8 files (server banner now `LegoFlow-RTSP/1.0`).
+
+**Verification**: interop-rest-infra RTSP 4/4 (options, describe SDP,
+setup/play/teardown session flow, base-URI 400) against live mediamtx +
+ffmpeg publisher.
+
+### 8.12 SIP interop — implemented + verified 3/3 (2026-12-22)
+
+**Reference**: `andrius/asterisk` (Asterisk 24.0.0, pjsip 2.17). The image
+ships a BLANK sample `pjsip.conf` (no transports/endpoints — a raw
+REGISTER gets no answer at all); `docker/asterisk/pjsip.conf` (UDP
+transport + authenticated endpoint/AOR `1000`) is mounted in its place.
+
+**Asterisk config pitfalls (each verified live + against the source)**:
+1. the endpoint section ID must be the From username VERBATIM
+   (`res_pjsip_endpoint_identifier_user.c` sorcery lookup) — a wrong ID
+   DROPS the request silently (no response);
+2. the AOR section ID must be the username — the registrar matches the To
+   user against AOR names, wrong name → 404;
+3. the AOR needs `max_contacts >= 1` or the REGISTER is 403 BEFORE the
+   digest check;
+4. the pre-routing 401 with the DEFAULT realm is issued by the "artificial
+   endpoint" for ANY unmatched request (`res_pjsip/pjsip_distributor.c`) —
+   a 401 alone does NOT prove the AOR exists. All four are documented in
+   the config's header comments.
+
+**Digest — new `SipDigest` (RFC 3261 §22.2.3)**: challenge parsing
+(realm/nonce/qop) + HA1/HA2/response + the full Authorization header.
+Golden vectors are pinned from the LIVE Asterisk exchange — the exact
+values Asterisk ACCEPTED with 200 OK (round-trip in the same codebase is
+not proof, per the Protocol Fix Discipline).
+
+**lego implementation fixes (evidence-gated against Asterisk)**:
+- **branch uniqueness (RFC 3261 §17.1.2)**: the registration client now
+  appends a fresh `z9hG4bK...` branch to every request (via-prefix 4-arg
+  constructor). Root cause of a hours-long 400 loop during development:
+  one branch reused across the CSeq sequence → pjsip answers
+  400 `Warning: Retransmission with different CSeq` — that response, not
+  the digest, was the blocker; it was only visible in a raw response dump
+  (the client saw a bare 400).
+- **From tag**: one per registration sequence (constructor-generated;
+  previously fresh per request) — the registrar correlates
+  refresh/unregistration with it.
+
+**Interop test** (3 tests, PER_CLASS, `UdpSipTransport` on a fixed port,
+30 s await budgets D-38): unauthenticated REGISTER → 401 with a parseable
+Digest challenge (realm=asterisk, qop=auth, nonce) echoing Call-ID; full
+401 → authenticated 200 (nc=1: Contact echo, Expires 3600, `Server:
+Asterisk`, registrar To-tag) → authenticated unregister 200 (nc=2; binding
+verified gone via `pjsip show aors`); wrong password → 403 (not 2xx).
+
+**Stable client-port pitfall (found in verification)**: a run that dies
+after the 200 leaves a binding with `expires=3599`; the NEXT run's fresh
+ephemeral-port contact is an ADD into the full AOR (max_contacts=1) →
+403 until the stale binding expires. The client binds a FIXED port
+(`interop.sip.clientport`, default 39001): an identical Contact URI
+REPLACES the binding (RFC 3261 §10.2), so stale bindings cannot 403 the
+next run.
+
+**Colima UDP finding (corrects the §8.6 environmental note)**: the "Docker
+Desktop for macOS drops published UDP" finding is Colima-specific — Colima
+(the Mac's Docker runtime; NOT Docker Desktop) uses an ssh port forwarder
+by default that silently drops forwarded UDP. Fix:
+`colima stop && colima start --port-forwarder=grpc` (persisted in
+`~/.colima/default/colima.yaml`). After the switch, UDP host→container
+works for SIP (and re-verified for CoAP); the symptom was "published UDP
+ports silently time out while TCP on the same service works". Operational
+note documented in interop-tests/AGENTS.md for repeat setup.
+
+**Verification**: `:lego-flow-sip:test` all green (new `SipDigestTest`
+10/10 incl. the golden vectors; `SipRegistrationClientTest` 8/8 with
+branch/From-tag pins); SipInteropTest 3/3 against live Asterisk 24.0.0.
+
 ## Known Issues / Blockers
 
-1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL Docker Desktop for macOS finding: UDP host→container port-forwarding does not deliver datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). Local verification runs the real Californium reference natively; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
+1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
 2. ~~**LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars.~~ ✅ RESOLVED 2026-12-22 (§8.7): the 1.x `LDAP_*` vars are silently ignored in 2.x — the bootstrap reads PRE-HASHED `OPENLDAP_BOOTSTRAP_*` vars (compose rewritten to the verified 2.x contract: pinned suffix + argon2 hash of "admin", `$$`-escaped, no persistence volumes, authenticated healthcheck). The two failing filter tests were a lego protocol defect: the spec-canonical WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA → "decoding attrs error" + disconnect; AND/OR → silently skipped as an unknown filter tag; extensible → connection dropped). Encoders flattened to the libldap/OpenLDAP wire form (compare/substring verified already correct); golden-byte pins added. 8/8 pass against osixia/openldap 2.6.15. The extensible MRA's zero-entry result is a server-side evaluation property (byte-identical libldap/ldap3 requests get the same) — the test asserts the wire-level contract, the bytes are pinned at unit level.
 3. ~~**IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.~~ ✅ RESOLVED 2026-12-22 (§8.8): there is no official Dovecot image at all (the Hub repo is a pull-restricted community organization) — the reference is now BUILT from the distro package (debian:trixie, Dovecot 2.4.1) with a verified 2.4 config (the recorded two requirements plus four more found live: `dovecot_storage_version`, `mail_location`→`mail_driver`/`mail_path`, `auth_allow_cleartext`, `passwd_file_path` + the 7-slot users-file layout). Test retargeted to the service-branch client + correct group tag (the old `interop-rest` tag matched no CI group — §8.9). 12/12 pass in rest-email (IMAP 5/5 + SMTP 7/7).
 4. ~~**Kafka transactions** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.4): the hang was a service-name collision in SelectableChannelManager (§8.3); the residual failure was lego's INVERTED isolation-level semantics (consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering + an invalid ListOffsets isolation byte. The reference broker was healthy all along. 7/7 interop pass; abort test now asserts LEO==2 marker proof + read_committed empty + read_uncommitted visible.
 5. ~~**WAMP RPC** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.10): the "request-ID deviation" was a misdiagnosis on two counts — (a) the spec (wamp-proto draft-04) says the INVOCATION id IS the dealer's own sequential session-scope ID, so Crossbar's fresh ID is spec-correct and the test already echoed it; (b) the real bug was the message TYPE: the callee answered with RESULT (code 50, router→caller) instead of YIELD (70), and Crossbar aborts a session that sends an inbound Result. One-line test fix; the lego Dealer is already spec-compliant. 4/4 pass against live Crossbar 20.12.3. Spec copies pinned at `messaging/wamp/doc/specs/`.
-6. **RTSP** ⛔ disabled: `bluenviron/mediamtx` (v1.22.1) is a viable Docker reference — replaces deprecated `aler9/rtsp-simple-server`. Needs Docker compose + test enabled.
-7. **SIP** ⛔ disabled: `andrius/asterisk` (123 stars) or `mlan/asterisk` are viable Docker references. Needs Docker compose + test enabled.
+6. ~~**RTSP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.11): `RtspConnection` TCP socket-branch transport + `RtspClient(URI, RtspConnection)`; gortsplib contract (media control URL from `a=control`, `client_port` in Transport, RTSP/1.0) verified by raw probes against mediamtx 1.23.0 + ffmpeg test-pattern publisher over RTMP. 4/4 pass.
+7. ~~**SIP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.12): mounted pjsip.conf with the three verified Asterisk pitfalls documented; new `SipDigest` (RFC 3261 §22.2.3) with golden vectors pinned from the accepted exchange; per-request branch + per-sequence From-tag fixes (the 400 "Retransmission with different CSeq" was the real blocker). 3/3 pass against Asterisk 24.0.0.
 
 ### 2026-12-21 — Kafka correlation ID + version negotiation fix
 - **Root cause (correlation ID)**: `KafkaConnection.correlationIdCounter` was shared between the heartbeat thread (`kafka-heartbeat-0`) and the poll thread. Both called `sendAndReceive()` without synchronization, so the heartbeat could increment the counter while the poll was mid-request, causing `expected 8822, got 8823`.

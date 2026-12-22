@@ -121,3 +121,27 @@ endings, writer-tested in that module); the handler now calls
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-22: RtspConnection TCP client transport + RTSP/1.0 version wording (mediamtx interop)
+
+### Scope
+- **New `client/RtspConnection`** — a real TCP socket-branch connection
+  for the RTSP client: connect/read timeouts, `send(RtspRequest)` /
+  `receive()` over `RtspCodec`, `AutoCloseable`. The standalone
+  `RtspClient` path stays test-only; `RtspClient(URI, RtspConnection)`
+  (and String-URI overloads) route requests over the connection so the
+  interop test exercises real networking.
+- **Version wording fixed**: RFC 7826 defines RTSP/1.0 as the only
+  version — the module's "RTSP 2.0" prose was wrong in 8 files
+  (package-info, RtspServer + banner now `LegoFlow-RTSP/1.0`,
+  RtspRequest/Response/Codec/Status/Method, RtspClient javadocs, and the
+  affected test expectations).
+- **Tests**: new `RtspConnectionTest`; wording pins updated in the
+  codec/request/response tests.
+
+### Verification
+- `./gradlew :lego-flow-rtsp:test` — all green.
+- `interop-tests` RtspInteropTest 4/4 against live mediamtx 1.23.0
+  (gortsplib contract verified by raw probes first — SETUP to the media
+  control URL, client_port in Transport, RTSP/1.0) — see
+  interop-tests/doc/REQUIREMENTS.md 2026-12-22 (RTSP+SIP entry).

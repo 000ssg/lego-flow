@@ -55,6 +55,34 @@ Per-group Docker Compose files (each group owns exactly its services):
 | Compose file | Group | Services |
 |--------------|-------|----------|
 | `docker-compose.core.yml` | interop-messaging-core | artemis, rabbitmq, mosquitto |
-| `docker-compose.kafka.yml` | interop-kafka | kafka |
+| `docker-compose.kafka.yml` | interop-kafka | kafka (KRaft) |
 | `docker-compose.wamp.yml` | interop-wamp | crossbar |
+| `docker-compose.rest-web.yml` | interop-rest-web | nginx |
+| `docker-compose.rest-database.yml` | interop-rest-database | redis, postgres, mysql |
+| `docker-compose.rest-email.yml` | interop-rest-email | mailpit, dovecot (built from `docker/dovecot`) |
+| `docker-compose.rest-directory.yml` | interop-rest-directory | openldap |
+| `docker-compose.rest-filetransfer.yml` | interop-rest-filetransfer | vsftpd, telnetd |
+| `docker-compose.rest-messaging.yml` | interop-rest-messaging | nats, prosody |
+| `docker-compose.rest-infra.yml` | interop-rest-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), asterisk (mounted `docker/asterisk/pjsip.conf`) |
 | `docker/sshd` (Dockerfile) | interop-ssh (cell 1) | OpenSSH 8.9p1 on 2222 |
+
+## Local Environment — macOS / Colima (operational)
+
+The laptop runs Docker under **Colima** (a Lima VM), not Docker Desktop.
+One Colima default breaks half the interop groups silently:
+
+- **Symptom**: a service's published **UDP** port silently times out from
+  the host (datagrams drop in the VM boundary) while TCP on the SAME
+  service works — read it as "the server is down" when the container is
+  healthy. Affected locally: CoAP (5683/udp), SIP (5060/udp), Syslog
+  (514/udp).
+- **Root cause**: Colima's default `ssh` port forwarder does not forward
+  UDP.
+- **Fix (one-time, persists in `~/.colima/default/colima.yaml`)**:
+  `colima stop && colima start --port-forwarder=grpc`.
+- **Validation** (do not trust a missing echo — e.g. `nc -ul` prints to
+  stdout and does NOT echo): send a datagram from the host and confirm
+  receipt in the CONTAINER's logs / behavior, e.g. a raw SIP REGISTER
+  against `127.0.0.1:5060` must get the 401 Digest challenge back.
+- Applies only to local macOS runs; CI (ubuntu) forwards UDP normally and
+  needs nothing.

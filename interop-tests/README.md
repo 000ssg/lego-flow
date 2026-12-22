@@ -199,11 +199,11 @@ Tests are split into 10 groups for parallel execution — see
 | `interop-wamp` | `interoperability-tests` ✅ (failIfNoTests=false) | crossbar |
 | `interop-rest-web` | `interoperability-tests` ✅ | nginx |
 | `interop-rest-database` | `interoperability-tests` ✅ | redis, postgres, mysql |
-| `interop-rest-email` | `interoperability-tests` ✅ | mailpit |
+| `interop-rest-email` | `interoperability-tests` ✅ | mailpit, dovecot (built) |
 | `interop-rest-directory` | `interoperability-tests` ✅ | openldap |
 | `interop-rest-filetransfer` | `interoperability-tests` ✅ | vsftpd, telnetd |
 | `interop-rest-messaging` | `interoperability-tests` ✅ | nats, prosody |
-| `interop-rest-infra` | `interoperability-tests` ✅ | rsyslog, coap |
+| `interop-rest-infra` | `interoperability-tests` ✅ | rsyslog, californium, mediamtx + ffmpeg, asterisk |
 | `interop-ssh` | `ssh-interop` ✅ | OpenSSH Docker + in-process |
 
 Each CI job starts **only its group's** containers, health-checks them, and

@@ -17,21 +17,21 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RtspCodecStreamTest {
 
     private static byte[] req() {
-        return ("DESCRIBE rtsp://server/media RTSP/2.0\r\n"
+        return ("DESCRIBE rtsp://server/media RTSP/1.0\r\n"
                 + "CSeq: 2\r\n"
                 + "Accept: application/sdp\r\n"
                 + "\r\n").getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] resp() {
-        return ("RTSP/2.0 200 OK\r\n"
+        return ("RTSP/1.0 200 OK\r\n"
                 + "CSeq: 1\r\n"
                 + "\r\n").getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] respWithBody() {
         String body = "v=0\r\no=- 1 1 2 IN IP4 127.0.0.1\r\n";
-        return ("RTSP/2.0 200 OK\r\n"
+        return ("RTSP/1.0 200 OK\r\n"
                 + "CSeq: 2\r\n"
                 + "Content-Type: application/sdp\r\n"
                 + "Content-Length: " + body.length() + "\r\n"
@@ -129,7 +129,7 @@ class RtspCodecStreamTest {
     @Test
     void testDecodeResponseInvalidStatusLineThrows() {
         // No status code after the protocol token.
-        assertThatThrownBy(() -> RtspCodec.decodeResponse("RTSP/2.0\r\n\r\n".getBytes(StandardCharsets.UTF_8)))
+        assertThatThrownBy(() -> RtspCodec.decodeResponse("RTSP/1.0\r\n\r\n".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("Invalid status line");
     }
@@ -138,7 +138,7 @@ class RtspCodecStreamTest {
     void testDecodeRequestDeclaredBodyButNoBodyBytes() throws Exception {
         // Content-Length is declared but the raw data ends before the
         // header separator — readBody degrades to an empty body.
-        String raw = "ANNOUNCE rtsp://x RTSP/2.0\r\nContent-Length: 5\r\n";
+        String raw = "ANNOUNCE rtsp://x RTSP/1.0\r\nContent-Length: 5\r\n";
         var request = RtspCodec.decodeRequest(raw.getBytes(StandardCharsets.UTF_8));
         assertThat(request.method()).isEqualTo(RtspMethod.ANNOUNCE);
         assertThat(request.hasBody()).isFalse();

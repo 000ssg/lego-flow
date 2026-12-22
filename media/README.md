@@ -12,7 +12,7 @@ Aggregator module for media and streaming protocol implementations in the Lego F
 | Module | Artifact | Description |
 |--------|----------|-------------|
 | [common](common/) | `lego-flow-media-common` | SDP parser (RFC 4566) |
-| [rtsp](rtsp/) | `lego-flow-rtsp` | RTSP 2.0 (RFC 7826) |
+| [rtsp](rtsp/) | `lego-flow-rtsp` | RTSP (RFC 7826) |
 | [rtp](rtp/) | `lego-flow-rtp` | RTP (RFC 3550) |
 | [sip](sip/) | `lego-flow-sip` | SIP (RFC 3261) |
 

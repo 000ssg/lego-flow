@@ -38,7 +38,7 @@ class RtspRequestTest {
         var headers = new RtspHeaders();
         var request = new RtspRequest(RtspMethod.DESCRIBE,
                 URI.create("rtsp://server/media"), headers);
-        assertThat(request.requestLine()).isEqualTo("DESCRIBE rtsp://server/media RTSP/2.0");
+        assertThat(request.requestLine()).isEqualTo("DESCRIBE rtsp://server/media RTSP/1.0");
     }
 
     @Test

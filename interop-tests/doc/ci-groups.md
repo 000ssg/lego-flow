@@ -31,7 +31,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-rest-directory` | `interoperability-tests` (active) | openldap | LDAP |
 | `interop-rest-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
 | `interop-rest-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
-| `interop-rest-infra` | `interoperability-tests` (active) | rsyslog, californium | Syslog, CoAP (RTSP, SIP disabled — planned) |
+| `interop-rest-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, asterisk | Syslog, CoAP, RTSP, SIP |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
 `interop-kafka` / `interop-wamp` still pass
@@ -115,20 +115,11 @@ host without port conflicts.
 | interop-rest-directory | docker-compose.rest-directory.yml | openldap-test |
 | interop-rest-filetransfer | docker-compose.rest-filetransfer.yml | ftp-test, telnet-test |
 | interop-rest-messaging | docker-compose.rest-messaging.yml | nats-test, prosody-test |
-| interop-rest-infra | docker-compose.rest-infra.yml | rsyslog-test, coap-test |
+| interop-rest-infra | docker-compose.rest-infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, asterisk-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
 with nginx (8080).
-
-## Disabled tests
-
-The following tests remain disabled pending further work:
-
-| Test | Group | Reason |
-|------|-------|--------|
-| `RtspInteropTest` | `interop-rest-infra` | `bluenviron/mediamtx` reference found — design + implement |
-| `SipInteropTest` | `interop-rest-infra` | `andrius/asterisk` reference found — design + implement |
 
 ## Tag conventions
 

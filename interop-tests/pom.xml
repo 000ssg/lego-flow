@@ -404,9 +404,9 @@
                         <interop.syslog.port>514</interop.syslog.port>
                         <interop.coap.host>127.0.0.1</interop.coap.host>
                         <interop.coap.port>5683</interop.coap.port>
-                        <interop.rtsp.host>localhost</interop.rtsp.host>
-                        <interop.rtsp.port>554</interop.rtsp.port>
-                        <interop.sip.host>localhost</interop.sip.host>
+                        <interop.rtsp.host>127.0.0.1</interop.rtsp.host>
+                        <interop.rtsp.port>8554</interop.rtsp.port>
+                        <interop.sip.host>127.0.0.1</interop.sip.host>
                         <interop.sip.port>5060</interop.sip.port>
                         <interop.http.host>localhost</interop.http.host>
                         <interop.http.port>80</interop.http.port>
@@ -489,9 +489,9 @@
                         <interop.syslog.port>514</interop.syslog.port>
                         <interop.coap.host>127.0.0.1</interop.coap.host>
                         <interop.coap.port>5683</interop.coap.port>
-                        <interop.rtsp.host>localhost</interop.rtsp.host>
-                        <interop.rtsp.port>554</interop.rtsp.port>
-                        <interop.sip.host>localhost</interop.sip.host>
+                        <interop.rtsp.host>127.0.0.1</interop.rtsp.host>
+                        <interop.rtsp.port>8554</interop.rtsp.port>
+                        <interop.sip.host>127.0.0.1</interop.sip.host>
                         <interop.sip.port>5060</interop.sip.port>
                         <interop.http.host>localhost</interop.http.host>
                         <interop.http.port>80</interop.http.port>
