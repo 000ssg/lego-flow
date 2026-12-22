@@ -401,7 +401,7 @@
                         <interop.imap.password>test</interop.imap.password>
                         <interop.syslog.host>localhost</interop.syslog.host>
                         <interop.syslog.port>514</interop.syslog.port>
-                        <interop.coap.host>localhost</interop.coap.host>
+                        <interop.coap.host>127.0.0.1</interop.coap.host>
                         <interop.coap.port>5683</interop.coap.port>
                         <interop.rtsp.host>localhost</interop.rtsp.host>
                         <interop.rtsp.port>554</interop.rtsp.port>
@@ -485,7 +485,7 @@
                         <interop.imap.password>test</interop.imap.password>
                         <interop.syslog.host>localhost</interop.syslog.host>
                         <interop.syslog.port>514</interop.syslog.port>
-                        <interop.coap.host>localhost</interop.coap.host>
+                        <interop.coap.host>127.0.0.1</interop.coap.host>
                         <interop.coap.port>5683</interop.coap.port>
                         <interop.rtsp.host>localhost</interop.rtsp.host>
                         <interop.rtsp.port>554</interop.rtsp.port>

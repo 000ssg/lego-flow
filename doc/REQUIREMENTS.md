@@ -7529,3 +7529,16 @@ The `interops-ext` effort to fix ALL kafka interops (including the previously-di
 - service/doc/REQUIREMENTS.md — the SelectableChannelManager collision guard + the vthread-jstack caveat.
 - interop-tests/doc/REQUIREMENTS.md — the 3-evidence abort test + the four healthcheck repairs.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.2/§8.3/§8.4 (the full trace, incl. the retracted "broken reference broker" hypothesis).
+
+## 2026-12-22: interops-ext — CoAP interop fixed + re-enabled (service-branch client retarget; Docker Desktop macOS UDP forwarding finding)
+
+### Summary
+The disabled `CoapInteropTest` is fixed and re-enabled. Root cause: the test exercised the SOCKET-BRANCH `CoapClient`, whose constructor opens `DatagramChannel.open()` — a dual-stack wildcard socket carrying single-stack loopback traffic, which loses reply datagrams on JDK 25 / Darwin 25.6 (the D-13b defect the coap module had already documented and fixed in the service branch; module default per D-30 is the service branch). The test never received a reply; the old known-issues note ("Californium Configuration API") was a red herring — the reference starts fine with `new Configuration()` on 3.12.0. Secondary: the default host `localhost` can resolve to `::1` first. The test is retargeted to the SERVICE-BRANCH `CoapClientService` (datagram channel family-matched to the resolved target) + `127.0.0.1`. Environmental finding (NOT a lego bug): on this Docker Desktop for macOS, UDP host→container port-forwarding does not deliver datagrams at all (a 0.0.0.0-bound in-container UDP echo receives nothing from the host; TCP host→container works — the kafka interop runs through Docker). Local verification therefore runs the real Californium reference natively on the host; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`.
+
+### Verification
+- `CoapInteropTest.testGet` PASS against the native Californium 3.12.0 reference (GET `/test` → 2.05 "Lego Flow CoAP Interop").
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — the CoAP fix + the environmental UDP-forwarding finding.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.6 (CoAP root cause + environmental finding), §8.5 table, known-issues item 1.

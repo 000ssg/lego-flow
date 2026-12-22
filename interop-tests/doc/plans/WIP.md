@@ -379,16 +379,51 @@ already in place to consume it).
 | Test | Plan |
 |------|------|
 | `KafkaKRaftInteropTest.testTransaction*` | ✅ DONE 2026-12-22 — root causes A/B/C in §8.4; 7/7 pass; 3-evidence abort test |
-| `CoapInteropTest` | re-enable; suspected: `localhost` IPv6-first in the test client (same 8.2 failure mode), not a real Configuration API issue — verify |
+| `CoapInteropTest` | ✅ DONE 2026-12-22 — root cause was the socket-branch client's dual-stack socket (D-13b) + `localhost`; retargeted to the service-branch client (family-matched) + `127.0.0.1`; verified against the real Californium reference natively (Docker UDP host→container forwarding is broken on this macOS Docker Desktop — environmental, §8.6) |
 | `LdapInteropTest` | osixia/openldap env-var handling — pin base DN + password with a custom config volume |
 | `ImapInteropTest` | Dovecot config compatibility — custom docker config for the official image |
 | `WampInteropTest.testRpcCall` | verify the Crossbar request-ID deviation against the WAMP spec + Crossbar source; fix test or implementation |
 | `RtspInteropTest` | design + implement vs `bluenviron/mediamtx` |
 | `SipInteropTest` | design + implement vs `andrius/asterisk` |
 
+### 8.6 CoAP interop — fixed + verified (2026-12-22)
+
+**Root cause (lego, not the server)**: the disabled `CoapInteropTest` used the
+SOCKET-BRANCH `CoapClient`, whose constructor opens `DatagramChannel.open()` —
+a **dual-stack** wildcard socket. That is exactly the D-13b defect the module
+already documented and fixed in the service branch: "a dual-stack wildcard
+socket carrying single-stack loopback traffic loses response datagrams on JDK
+25 / Darwin 25.6." The module decision (D-30) is that the **service branch
+prevails as the module default**; the test was still exercising the kept socket
+branch, so it never got a reply. Secondary: the host defaulted to `localhost`,
+which can resolve to `::1` first. The "Californium Configuration" note in the
+old known-issues was a red herring — the reference builds and starts fine
+(`new Configuration()` is valid in 3.12.0).
+
+**Fix**: `CoapInteropTest` now uses the **service-branch** `CoapClientService`
+(the module default; opens its datagram channel family-matched to the resolved
+target) over a `SelectableChannelManager` rig, targeting `127.0.0.1` (default
+host changed from `localhost`). The test asserts a GET `/test` → 2.05 CONTENT
+with the reference's banner payload.
+
+**Environmental finding (NOT a lego bug, NOT the `::` bind)**: on this
+Docker Desktop for macOS, **UDP host→container port-forwarding does not
+deliver datagrams at all** — a `0.0.0.0`-bound Python UDP echo in a container
+and the `:::5683`-bound Californium both returned nothing from the macOS host,
+while in-container loopback worked and TCP host→container works (kafka). So
+the CoAP interop **cannot be verified through Docker locally**; it is verified
+against the real Californium reference run **natively** on the host
+(127.0.0.1:5683), which exercises the same lego client ↔ real-Californium
+interop claim without the Docker VM boundary. CI (ubuntu Linux) forwards UDP
+normally, and the service-branch client is already proven there by
+`CoapServiceBranchE2ETest` (runs in `:lego-flow-coap:test` on all platforms).
+
+**Verification**: `CoapInteropTest.testGet` PASS against the native Californium
+reference (GET `/test` → 2.05 "Lego Flow CoAP Interop").
+
 ## Known Issues / Blockers
 
-1. **CoAP** ⛔ disabled: Californium 3.12 `CoapServer` constructor requires a valid `Configuration` object. The `Configuration.createWithContents("")` API doesn't exist in this version. Fixed server startup but UDP reachability from JDK client to Docker container fails — likely IPv4/IPv6 dual-stack issue on macOS Docker. Needs either a different CoAP server implementation or a native macOS CoAP server.
+1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL Docker Desktop for macOS finding: UDP host→container port-forwarding does not deliver datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). Local verification runs the real Californium reference natively; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
 2. **LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars. Base DN defaults to `dc=example,dc=org` and admin password is randomly generated. Needs a different image or custom init script.
 3. **IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.
 4. ~~**Kafka transactions** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.4): the hang was a service-name collision in SelectableChannelManager (§8.3); the residual failure was lego's INVERTED isolation-level semantics (consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering + an invalid ListOffsets isolation byte. The reference broker was healthy all along. 7/7 interop pass; abort test now asserts LEO==2 marker proof + read_committed empty + read_uncommitted visible.

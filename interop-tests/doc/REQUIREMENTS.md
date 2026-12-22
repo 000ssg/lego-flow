@@ -181,3 +181,36 @@ Lesson: never run package installs inside a healthcheck; never probe UDP over TC
 ### Verification
 - interop-kafka group: 7/7 pass against the live Confluent KRaft broker.
 - The four repaired containers recreated via compose and observed `healthy` (ftp/telnet/prosody <10 s, coap <10 s after start period).
+
+## 2026-12-22: interops-ext — CoAP interop fixed + re-enabled
+
+### Root cause (WIP §8.6)
+The disabled `CoapInteropTest` exercised the SOCKET-BRANCH `CoapClient`, whose
+constructor opens `DatagramChannel.open()` — a dual-stack wildcard socket. That
+is the D-13b defect the coap module documented and fixed in the service branch
+(a dual-stack wildcard socket carrying single-stack loopback traffic loses
+reply datagrams on JDK 25 / Darwin 25.6); the test never received a reply.
+Secondary: the default host was `localhost`, which can resolve to `::1` first
+while the reference/forwarder is IPv4. The old known-issues note ("Californium
+Configuration API") was a red herring — the reference builds and starts with
+`new Configuration()` on 3.12.0.
+
+### Environmental finding (not a lego bug)
+On this Docker Desktop for macOS, **UDP host→container port-forwarding does
+not deliver datagrams at all**: a `0.0.0.0`-bound in-container UDP echo and the
+`:::5683`-bound Californium both received nothing from the macOS host, while
+in-container loopback works and TCP host→container works (kafka interop runs
+through Docker). The CoAP interop is therefore verified locally against the
+real Californium reference run **natively** on the host; CI (ubuntu) forwards
+UDP normally and the service-branch client is proven there by
+`CoapServiceBranchE2ETest` (`:lego-flow-coap:test`).
+
+### Fix
+- `CoapInteropTest` retargeted to the SERVICE-BRANCH `CoapClientService` (the
+  module default, D-30; datagram channel family-matched to the resolved
+  target) over a `SelectableChannelManager` rig; default host `127.0.0.1`.
+  Asserts GET `/test` → 2.05 CONTENT with the reference banner payload.
+
+### Verification
+- `CoapInteropTest.testGet` PASS against the native Californium 3.12.0
+  reference (GET `/test` → 2.05 "Lego Flow CoAP Interop").

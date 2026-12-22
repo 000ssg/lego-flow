@@ -404,7 +404,7 @@ fun Project.setupInteropTestsModule() {
         systemProperty("interop.imap.password", findProperty("interop.imap.password") ?: "test")
         systemProperty("interop.syslog.host", findProperty("interop.syslog.host") ?: "localhost")
         systemProperty("interop.syslog.port", findProperty("interop.syslog.port") ?: "514")
-        systemProperty("interop.coap.host", findProperty("interop.coap.host") ?: "localhost")
+        systemProperty("interop.coap.host", findProperty("interop.coap.host") ?: "127.0.0.1")
         systemProperty("interop.coap.port", findProperty("interop.coap.port") ?: "5683")
         systemProperty("interop.rtsp.host", findProperty("interop.rtsp.host") ?: "localhost")
         systemProperty("interop.rtsp.port", findProperty("interop.rtsp.port") ?: "554")
