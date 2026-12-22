@@ -27,7 +27,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `interop-rest-messaging` | NATS, XMPP/prosody | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
 | `interop-rest-infra` | Syslog, CoAP, RTSP, SIP | ⚠️ ran 0 tests in CI until the §8.9 re-tag (CoAP fixed §8.6; RTSP/SIP still disabled) |
 | `interop-kafka` | Kafka | ✅ 7/7 tests pass (2026-12-22 — transaction tests fixed, §8.3 + §8.4) |
-| `interop-wamp` | WAMP | ✅ CI active (3 pass, 1 disabled — RPC request ID mismatch with Crossbar) |
+| `interop-wamp` | WAMP | ✅ 4/4 tests pass (2026-12-22 — RPC callee answered with RESULT instead of YIELD; the "request ID mismatch" was a misdiagnosis, §8.10) |
 
 ### SSH (separate `ssh-interop` job, NOT touched)
 | Cell | Client | Server | Status |
@@ -44,7 +44,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | ~~`CoapInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.6) |
 | ~~`LdapInteropTest`~~ | `interop-rest-directory` | ✅ RESOLVED 2026-12-22 (§8.7) |
 | ~~`ImapInteropTest`~~ | `interop-rest-email` | ✅ RESOLVED 2026-12-22 (§8.8) |
-| `WampInteropTest.testRpcCall` | `interop-wamp` | @Disabled — Crossbar uses different request ID for INVOCATION than CALL (protocol deviation) |
+| ~~`WampInteropTest.testRpcCall`~~ | `interop-wamp` | ✅ RESOLVED 2026-12-22 (§8.10) — the callee answered the INVOCATION with RESULT (code 50, router→caller message) instead of YIELD (code 70); Crossbar aborts the session on an inbound Result. The "request ID mismatch" reason was a misdiagnosis — the spec says the INVOCATION id IS the dealer's own sequential ID |
 | `RtspInteropTest` | `interop-rest-infra` | mediamtx reference found — design + implement (task) |
 | `SipInteropTest` | `interop-rest-infra` | asterisk reference found — design + implement (task) |
 
@@ -382,7 +382,7 @@ already in place to consume it).
 | `CoapInteropTest` | ✅ DONE 2026-12-22 — root cause was the socket-branch client's dual-stack socket (D-13b) + `localhost`; retargeted to the service-branch client (family-matched) + `127.0.0.1`; verified against the real Californium reference natively (Docker UDP host→container forwarding is broken on this macOS Docker Desktop — environmental, §8.6) |
 | `LdapInteropTest` | ✅ DONE 2026-12-22 — two root causes: (a) osixia 2.x env contract (1.x `LDAP_*` vars silently ignored — bootstrap reads pre-hashed `OPENLDAP_BOOTSTRAP_*`; stale-volume trap), (b) lego's WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA/AND/OR/extensible flattened; compare/substring verified already correct) — 8/8 pass, §8.7 |
 | `ImapInteropTest` | ✅ DONE 2026-12-22 — no official Dovecot image exists (the Hub repo is a pull-restricted community org) → built from the distro package (Dovecot 2.4.1); six 2.4 config-format changes verified live (§8.8); test retargeted to the service-branch client; 12/12 with SMTP in rest-email |
-| `WampInteropTest.testRpcCall` | verify the Crossbar request-ID deviation against the WAMP spec + Crossbar source; fix test or implementation |
+| `WampInteropTest.testRpcCall` | ✅ DONE 2026-12-22 — spec + Crossbar 20.12.3 source + live capture all agree: the callee must answer the INVOCATION with YIELD (70) carrying the INVOCATION's own request ID; RESULT (50) is router→caller and Crossbar aborts the session on an inbound one. One-line test fix; the lego module Dealer is already spec-compliant (§8.10) |
 | `RtspInteropTest` | design + implement vs `bluenviron/mediamtx` |
 | `SipInteropTest` | design + implement vs `andrius/asterisk` |
 
@@ -587,13 +587,68 @@ documented there. Consequence: the next `run-interop` CI run will
 execute ~40 previously-never-run-in-CI tests — expect first-run surface
 (environment/config issues masked by the hole).
 
+### 8.10 WAMP RPC interop — fixed + verified (2026-12-22)
+
+The recorded disabled reason was a misdiagnosis on two counts. It claimed
+"the WAMP 2.0 spec says the INVOCATION id should match the CALL id, but
+Crossbar 20.12.3 assigns a new ID". The evidence gate (spec text +
+reference source + live capture) shows the opposite:
+
+1. **Spec** — wamp-proto (WAMP 2.0 IETF draft, docName
+   `draft-oberstet-hybi-crossbar-wamp-04`, 2025-09-16),
+   `basic/remote_procedure_call.md`: the INVOCATION `Request` is "a
+   sequential ID in the _session scope_, incremented by the Dealer and used
+   to correlate the *Callee's* response with the request". The callee
+   answers with `[YIELD, INVOCATION.Request|id, Options|dict,
+   YIELD.Arguments|list]` (code 70); the DEALER maps it back and sends
+   `[RESULT, CALL.Request|id, Details|dict, YIELD.Arguments|list]` to the
+   original caller. RESULT is a router→caller message — a callee sending
+   one is a protocol violation.
+2. **Reference source** — Crossbar 20.12.3, read from the RUNNING container
+   (20.12.3 layout: `crossbar/router/dealer.py` + `router.py`; `_routerbase.py`
+   no longer exists in this version): `processCall` assigns
+   `invocation_request_id = self._request_id_gen.next()` and stores
+   `self._invocations[invocation_request_id]`; `processYield` looks up
+   `yield_.request` there and replies
+   `message.Result(invocation_request.call.request, ...)` — the ORIGINAL
+   CALL id, exactly per spec. An inbound `Result` falls into the dispatch
+   `else` branch → `ProtocolError("Unexpected message Result")` → session
+   aborted. (Autobahn's message docstrings state the same formats.)
+3. **Live capture** — the fixed test run against the running Crossbar
+   (amd64 image emulated on this arm64 host): 4/4 pass, 0 skipped, 0
+   failures; `testRpcCall` asserts the full chain ends in
+   `result.args() == [30]`.
+
+**The actual bug — one line in the test**: the callee handler answered the
+INVOCATION with `new WampMessage.Result(inv.requestId(), ...)` (code 50).
+The request ID was already correct (`inv.requestId()` = the INVOCATION's
+own id); Crossbar aborted the callee session the moment it saw an inbound
+Result, so the caller's RESULT latch timed out. Fix:
+`new WampMessage.Yield(inv.requestId(), Map.of(), List.of(sum))` (code 70);
+@Disabled removed.
+
+**No lego implementation change** — `messaging/wamp`'s own `Dealer` already
+implements the spec contract: its own `invocationIdCounter` for INVOCATION
+ids, `pendingInvocations` keyed by them, `handleYield` replying to the
+caller with the CALL's request ID.
+
+**Spec copy location** (per user directive — protocol specs live in the
+protocol module): `messaging/wamp/doc/specs/` (basic profile sections +
+advanced message definitions + README with source URLs, clone commit
+`6b39f053a6c05e19928cbe9cbf3f553dbe6615f5`, and the spec-facts evidence
+anchors). wamp-proto.org is fully down (2026-12-22, 404 on all paths) —
+the GitHub repo `wamp-proto/wamp-proto` is the canonical source. The copy
+is the baseline for the pending advanced-profile diff audit (COMPLIANCE.md
+claims CRA/ticket/cryptosign, progressive results, shared registration,
+CANCEL/INTERRUPT — the message surface itself matches draft-04).
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL Docker Desktop for macOS finding: UDP host→container port-forwarding does not deliver datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). Local verification runs the real Californium reference natively; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
 2. ~~**LDAP** ⛔ disabled: osixia/openldap:latest ignores `LDAP_ADMIN_PASSWORD` and `LDAP_BASE_DN` env vars.~~ ✅ RESOLVED 2026-12-22 (§8.7): the 1.x `LDAP_*` vars are silently ignored in 2.x — the bootstrap reads PRE-HASHED `OPENLDAP_BOOTSTRAP_*` vars (compose rewritten to the verified 2.x contract: pinned suffix + argon2 hash of "admin", `$$`-escaped, no persistence volumes, authenticated healthcheck). The two failing filter tests were a lego protocol defect: the spec-canonical WRAPPED filter encoding the OpenLDAP ecosystem doesn't use (AVA → "decoding attrs error" + disconnect; AND/OR → silently skipped as an unknown filter tag; extensible → connection dropped). Encoders flattened to the libldap/OpenLDAP wire form (compare/substring verified already correct); golden-byte pins added. 8/8 pass against osixia/openldap 2.6.15. The extensible MRA's zero-entry result is a server-side evaluation property (byte-identical libldap/ldap3 requests get the same) — the test asserts the wire-level contract, the bytes are pinned at unit level.
 3. ~~**IMAP** ⛔ disabled: Dovecot 2.4.5 requires `dovecot_config_version` + named `passdb`/`userdb` blocks. Config compatibility issues with the official image.~~ ✅ RESOLVED 2026-12-22 (§8.8): there is no official Dovecot image at all (the Hub repo is a pull-restricted community organization) — the reference is now BUILT from the distro package (debian:trixie, Dovecot 2.4.1) with a verified 2.4 config (the recorded two requirements plus four more found live: `dovecot_storage_version`, `mail_location`→`mail_driver`/`mail_path`, `auth_allow_cleartext`, `passwd_file_path` + the 7-slot users-file layout). Test retargeted to the service-branch client + correct group tag (the old `interop-rest` tag matched no CI group — §8.9). 12/12 pass in rest-email (IMAP 5/5 + SMTP 7/7).
 4. ~~**Kafka transactions** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.4): the hang was a service-name collision in SelectableChannelManager (§8.3); the residual failure was lego's INVERTED isolation-level semantics (consumer sent read_uncommitted believing it sent read_committed) + missing client-side aborted-range filtering + an invalid ListOffsets isolation byte. The reference broker was healthy all along. 7/7 interop pass; abort test now asserts LEO==2 marker proof + read_committed empty + read_uncommitted visible.
-5. **WAMP RPC** ⛔ disabled: Crossbar uses different request ID for INVOCATION than the original CALL — test disabled. The WAMP 2.0 spec says they should match, but Crossbar 20.12.3 assigns a new ID when forwarding across sessions.
+5. ~~**WAMP RPC** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.10): the "request-ID deviation" was a misdiagnosis on two counts — (a) the spec (wamp-proto draft-04) says the INVOCATION id IS the dealer's own sequential session-scope ID, so Crossbar's fresh ID is spec-correct and the test already echoed it; (b) the real bug was the message TYPE: the callee answered with RESULT (code 50, router→caller) instead of YIELD (70), and Crossbar aborts a session that sends an inbound Result. One-line test fix; the lego Dealer is already spec-compliant. 4/4 pass against live Crossbar 20.12.3. Spec copies pinned at `messaging/wamp/doc/specs/`.
 6. **RTSP** ⛔ disabled: `bluenviron/mediamtx` (v1.22.1) is a viable Docker reference — replaces deprecated `aler9/rtsp-simple-server`. Needs Docker compose + test enabled.
 7. **SIP** ⛔ disabled: `andrius/asterisk` (123 stars) or `mlan/asterisk` are viable Docker references. Needs Docker compose + test enabled.
 

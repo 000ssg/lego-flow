@@ -345,3 +345,57 @@ ssh×2) keep the non-group tag by design — documented in doc/ci-groups.md
   against Dovecot 2.4.1-4 (built) + mailpit; both containers healthy.
 - Reference flow verified first with python imaplib (LOGIN/LIST/SELECT/
   SEARCH/FETCH/ENVELOPE/LOGOUT) — the evidence gate before the lego run.
+
+## 2026-12-22: interops-ext — WAMP RPC interop fixed + re-enabled (4/4 with Crossbar 20.12.3); spec copies pinned in messaging/wamp
+
+### Request
+Fix `WampInteropTest.testRpcCall` (the last of the disabled WAMP tests) with
+the Protocol Fix Discipline evidence gate (spec text + reference source +
+live capture).
+
+### Root cause — the recorded disabled reason was a misdiagnosis
+The @Disabled reason claimed "the WAMP 2.0 spec says the INVOCATION request
+ID should match the CALL's, but Crossbar 20.12.3 assigns a new ID". Three
+independent sources show the opposite:
+
+1. **Spec** (wamp-proto, WAMP 2.0 IETF draft, docName
+   `draft-oberstet-hybi-crossbar-wamp-04`, 2025-09-16 — see
+   `messaging/wamp/doc/specs/` for the pinned copies): the INVOCATION
+   `Request` is "a sequential ID in the _session scope_, incremented by the
+   Dealer and used to correlate the *Callee's* response with the request".
+   Crossbar's fresh per-forwarding ID is spec-correct. The spec-mandated
+   callee response is `[YIELD, INVOCATION.Request|id, Options|dict,
+   YIELD.Arguments|list]` (code 70); RESULT (50) is router→caller only
+   (`[RESULT, CALL.Request|id, ...]`).
+2. **Reference source** (Crossbar 20.12.3, read from the RUNNING container —
+   the 20.12.3 layout is `crossbar/router/dealer.py` + `router.py`;
+   `_routerbase.py` no longer exists): `processCall` assigns
+   `invocation_request_id = self._request_id_gen.next()`; `processYield`
+   looks up `yield_.request` in `self._invocations` and replies
+   `message.Result(invocation_request.call.request, ...)` — the original
+   CALL id, per spec. An inbound `Result` from a client falls into the
+   dispatch `else` → `ProtocolError("Unexpected message Result")` → the
+   session is ABORTED.
+3. **Live capture** — the fixed test against the running Crossbar: 4/4 pass,
+   0 skipped.
+
+**The actual bug**: the test's callee handler answered the INVOCATION with
+`new WampMessage.Result(inv.requestId(), ...)` (code 50). The request ID was
+already correct (`inv.requestId()` = the INVOCATION's own id); Crossbar
+aborted the callee session on the inbound Result, so the caller's RESULT
+latch timed out. One-line fix: `new WampMessage.Yield(inv.requestId(),
+Map.of(), List.of(sum))`; @Disabled removed; the method now carries a
+comment citing the spec section + the Crossbar dispatch behavior.
+
+### No lego implementation change
+`messaging/wamp`'s `Dealer` already implements the spec contract (own
+invocation-id counter, pending map keyed by it, `handleYield` → RESULT with
+the CALL request id). Spec copies moved into `messaging/wamp/doc/specs/`
+(per user directive — protocol specs live in the protocol module) with
+source URLs + clone commit in its README.
+
+### Verification
+- `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-wamp`
+  → WampInteropTest 4 tests, 0 skipped, 0 failures (result XML verified —
+  the group-tag lesson: exit code alone is not proof), against Crossbar
+  v20.12.3 (`crossbario/crossbar:latest`, amd64 emulated on arm64 host).

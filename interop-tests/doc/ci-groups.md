@@ -127,7 +127,6 @@ The following tests remain disabled pending further work:
 
 | Test | Group | Reason |
 |------|-------|--------|
-| `WampInteropTest.testRpcCall` | `interop-wamp` | Crossbar assigns a new request ID for INVOCATION than the original CALL — spec vs Crossbar deviation under investigation (the other WAMP tests run in CI) |
 | `RtspInteropTest` | `interop-rest-infra` | `bluenviron/mediamtx` reference found — design + implement |
 | `SipInteropTest` | `interop-rest-infra` | `andrius/asterisk` reference found — design + implement |
 

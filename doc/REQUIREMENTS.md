@@ -7579,3 +7579,19 @@ The disabled `ImapInteropTest` (interop-rest-email) is fixed and re-enabled — 
 - interop-tests/doc/REQUIREMENTS.md — lead entry (the full evidence chain: the 6 config changes with source references, the 7-slot users-file layout, the tag audit).
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.8 (IMAP), §8.9 (tag audit), §8.5 table, known-issues item 3.
 - interop-tests/doc/ci-groups.md — group/service tables + new Tag conventions section.
+
+## 2026-12-22: interops-ext — WAMP RPC interop fixed + re-enabled (4/4 with Crossbar); WAMP spec copies pinned in messaging/wamp
+
+### Summary
+The last disabled WAMP test (`WampInteropTest.testRpcCall`) is fixed and re-enabled. The lego WAMP implementation needed NO change; the disabled reason was a misdiagnosis.
+- **Misdiagnosis**: the recorded reason claimed the spec requires the INVOCATION request ID to match the CALL's, "but Crossbar assigns a new ID". The current spec (wamp-proto, WAMP 2.0 IETF draft, docName `draft-oberstet-hybi-crossbar-wamp-04`, 2025-09-16) says the INVOCATION id IS "a sequential ID in the session scope, incremented by the Dealer" — Crossbar's fresh ID is spec-correct, and the test already echoed it.
+- **Actual bug** (one line in the test): the callee answered the INVOCATION with RESULT (code 50 — a router→caller message) instead of YIELD (70). Crossbar 20.12.3's router dispatch raises `ProtocolError("Unexpected message Result")` on an inbound Result and aborts the session, so the caller's RESULT latch timed out. Fix: `WampMessage.Yield(inv.requestId(), ...)`; @Disabled removed.
+- **Evidence gate** (Protocol Fix Discipline): spec text + Crossbar 20.12.3 source read from the running container (`crossbar/router/dealer.py`/`router.py`) + live capture (4/4 pass, 0 skipped, result XML verified).
+- **Spec copies pinned in the protocol module** (user directive): `messaging/wamp/doc/specs/` — the basic-profile sections + advanced message definitions of the WAMP 2.0 draft, clone commit `6b39f053a6c05e19928cbe9cbf3f553dbe6615f5` of `wamp-proto/wamp-proto` (wamp-proto.org is fully down — the GitHub repo is canonical), with source URLs and spec-facts evidence anchors in `doc/specs/README.md`. The module's message surface matches the pinned draft; a section-by-section diff audit of the advanced-profile claims in `messaging/wamp/doc/COMPLIANCE.md` is the follow-up, using the pinned copy as baseline.
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — lead entry (the misdiagnosis, the three-source evidence chain, the one-line fix, verification).
+- messaging/wamp/doc/REQUIREMENTS.md — the pinned spec copies, the confirmed RPC-path spec facts, the advanced-audit status note.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.10 (WAMP RPC), §8.5 table, known-issues item 5.
+- interop-tests/doc/ci-groups.md — Disabled tests table (WAMP row removed).

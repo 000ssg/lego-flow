@@ -111,7 +111,16 @@ class WampInteropTest {
     }
 
     @Test
-    @org.junit.jupiter.api.Disabled("Crossbar uses different request ID for INVOCATION than CALL — needs router-specific handling")
+    // The callee answers the INVOCATION with a YIELD carrying the INVOCATION's
+    // own request ID — NOT a RESULT. Per spec (messaging/wamp/doc/specs/basic/
+    // remote_procedure_call.md): the INVOCATION request ID is "a sequential ID
+    // in the session scope, incremented by the Dealer", and the CALLEE sends
+    // [YIELD, INVOCATION.Request|id, ...]; the DEALER then maps it back to the
+    // CALL's request ID and sends [RESULT, CALL.Request|id, ...] to the caller.
+    // Crossbar 20.12.3 enforces this: router.py's dispatch raises ProtocolError
+    // ("Unexpected message Result") on an inbound Result and aborts the session.
+    // (The previous @Disabled reason — "Crossbar uses a different request ID" —
+    // was a misdiagnosis of this message-type bug.)
     void testRpcCall() throws Exception {
         // Client A registers the procedure
         WampWebSocketClient callee = new WampWebSocketClient(WAMP_URI, REALM, serializer);
@@ -130,7 +139,8 @@ class WampInteropTest {
                 WampMessage.Invocation inv = (WampMessage.Invocation) m;
                 long sum = ((Number) inv.args().get(0)).longValue()
                          + ((Number) inv.args().get(1)).longValue();
-                callee.send(new WampMessage.Result(inv.requestId(), Map.of(), List.of(sum)));
+                // YIELD (code 70), not RESULT (code 50) — see method comment.
+                callee.send(new WampMessage.Yield(inv.requestId(), Map.of(), List.of(sum)));
             }
         });
         assertThat(registerLatch.await(5, TimeUnit.SECONDS)).isTrue();
