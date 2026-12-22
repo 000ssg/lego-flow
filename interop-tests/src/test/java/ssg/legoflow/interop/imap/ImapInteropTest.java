@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Interoperability test: Lego Flow IMAP client ↔ real IMAP server
- * (Dovecot 2.4, see {@code docker-compose.rest-email.yml} — the
+ * (Dovecot 2.4, see {@code docker-compose.email.yml} — the
  * reference is built from the distro package: there is NO official
  * Dovecot image on Docker Hub, the bare {@code dovecot} repository is
  * a pull-restricted community organization, and the 2.4 config format
@@ -38,10 +38,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   interop.imap.timeout (default: 10000)
  *
  * <p>To run against Dovecot:
- *   docker compose -f interop-tests/docker-compose.rest-email.yml up -d --build
- *   ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-rest-email
+ *   docker compose -f interop-tests/docker-compose.email.yml up -d --build
+ *   ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-email
  */
-@Tag("interop-rest-email")
+@Tag("interop-email")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ImapInteropTest {
 

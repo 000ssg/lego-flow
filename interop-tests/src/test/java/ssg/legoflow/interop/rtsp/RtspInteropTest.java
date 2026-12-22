@@ -33,17 +33,26 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       from the DESCRIBE SDP) — the base path URL gets 400;
  *   <li>SETUP's Transport header must carry {@code client_port} (even for
  *       interleaved) — without it 400;
- *   <li>PLAY/TEARDOWN target the base URL with the Session header.</li>
+ *   <li>PLAY/TEARDOWN target the base URL with the Session header;
+ *   <li>PLAY's RTP-Info entry is URL-ONLY until the stream's format has
+ *       sent its first packet to a reader (gortsplib v5.8.0
+ *       {@code rtpInfoEntry} returns nil before {@code firstSent}; the
+ *       writer starts only after the PLAY response is sent) — a fresh
+ *       stream's first PLAY answers 200 OK with no seq=/rtptime=;
+ *   <li>RTP-Info is set only on the PrePlay→Play transition (a re-PLAY on
+ *       the same session answers 200 WITHOUT the header), so the full
+ *       entry is driven by a LATE-JOINING client — whose first client must
+ *       keep playing, or the stream's firstSent resets.</li>
  * </ul>
  *
- * <p>Requires: docker compose -f interop-tests/docker-compose.rest-infra.yml up -d
+ * <p>Requires: docker compose -f interop-tests/docker-compose.infra.yml up -d
  *
  * <p>Configuration via system properties:
  *   interop.rtsp.host (default: 127.0.0.1)
  *   interop.rtsp.port (default: 8554)
  *   interop.rtsp.path (default: testsrc)
  */
-@Tag("interop-rest-infra")
+@Tag("interop-infra")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RtspInteropTest {
 
@@ -136,10 +145,53 @@ class RtspInteropTest {
         assertThat(setup.timeout()).isPositive();
         assertThat(setup.transport().toString()).contains("server_port");
 
+        // First PLAY on a FRESH stream: gortsplib (v5.8.0, the version
+        // mediamtx 1.23.0 pins) builds the RTP-Info entry from
+        // serverStreamFormat.rtpInfoEntry(now), which returns nil until the
+        // format has sent its FIRST packet to a reader (firstSent) — and
+        // generateRTPInfo falls back to a URL-only entry. The session's
+        // writer starts only AFTER the PLAY response is sent
+        // (chAsyncStartWriter), so the first PLAY of a freshly created
+        // stream deterministically answers 200 OK with RTP-Info carrying
+        // the media URL but NO seq=/rtptime= (CI 138133924006: fresh
+        // container, first reader ever, exactly that value). The header
+        // itself is always present on a 200 PLAY (RFC 2326 §10.8) — pin
+        // the always-present part now, then drive the full entry.
         RtspResponse play = client.play();
         assertThat(play.status()).isEqualTo(RtspStatus.OK);
-        assertThat(play.headers().first("RTP-Info").orElse(""))
-                .contains("seq=", "rtptime=");
+        String rtpInfo = play.headers().first("RTP-Info").orElse("");
+        assertThat(rtpInfo)
+                .as("PLAY 200 must carry an RTP-Info header with the media URL")
+                .contains("url=" + baseUri + "/" + control.group(1));
+
+        // The full entry (url=,seq=,rtptime=) is what a reader joining
+        // AFTER the stream is flowing gets — gortsplib sets RTP-Info only
+        // on the PrePlay→Play transition (server_session.go: the header is
+        // built inside the state-flip block; a re-PLAY on the same session
+        // answers 200 WITHOUT the header), so it is driven with LATE-
+        // JOINING clients (each a fresh session whose first PLAY carries
+        // the header). The first client keeps playing meanwhile: if every
+        // reader of the stream left, the stream-format object would be
+        // destroyed and firstSent reset to false (url-only again).
+        // 30 s budget on the D-38 scale; the last value is the diagnostic.
+        long deadline = System.currentTimeMillis() + 30_000;
+        while (!(rtpInfo.contains("seq=") && rtpInfo.contains("rtptime="))) {
+            assertThat(System.currentTimeMillis() < deadline)
+                    .as("a reader joining after packets flow must get seq=/rtptime=; "
+                            + "last value: " + rtpInfo)
+                    .isTrue();
+            RtspClient late = newClient();
+            try {
+                late.setup("RTP/AVP;unicast;client_port=8100-8101;interleaved=0-1", mediaUri);
+                RtspResponse latePlay = late.play();
+                assertThat(latePlay.status()).isEqualTo(RtspStatus.OK);
+                rtpInfo = latePlay.headers().first("RTP-Info").orElse("");
+            } finally {
+                late.close();
+                openClients.remove(late);
+            }
+            Thread.sleep(500);
+        }
 
         RtspResponse teardown = client.teardown();
         assertThat(teardown.status()).isEqualTo(RtspStatus.OK);

@@ -1,10 +1,10 @@
-# Reference servers for the `interop-rest-web` group ONLY
+# Reference servers for the `interop-web` group ONLY
 # (HTTP via nginx).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
-# Usage:     docker compose -f docker-compose.rest-web.yml up -d
-# Verify:    docker compose -f docker-compose.rest-web.yml ps
-# Teardown:  docker compose -f docker-compose.rest-web.yml down
+# Usage:     docker compose -f docker-compose.web.yml up -d
+# Verify:    docker compose -f docker-compose.web.yml ps
+# Teardown:  docker compose -f docker-compose.web.yml down
 
 services:
   nginx:

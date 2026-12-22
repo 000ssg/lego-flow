@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Interoperability test: Lego Flow CoAP client ↔ real CoAP server
- * (Eclipse Californium, see {@code docker-compose.rest-infra.yml}).
+ * (Eclipse Californium, see {@code docker-compose.infra.yml}).
  *
  * <p>Uses the SERVICE-BRANCH client (the module default, D-30): it opens its
  * datagram channel <b>family-matched to the resolved target</b> (WIP D-13b —
@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * first on a dual-stack host while the server/forwarder is IPv4).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Tag("interop-rest-infra")
+@Tag("interop-infra")
 class CoapInteropTest {
 
     private final String host = System.getProperty("interop.coap.host", "127.0.0.1");

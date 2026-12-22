@@ -1,4 +1,4 @@
-# Reference servers for the `interop-rest-email` group ONLY
+# Reference servers for the `interop-email` group ONLY
 # (SMTP via Mailpit, IMAP via Dovecot).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
@@ -9,9 +9,9 @@
 # 2.4 from the distro package with the identity + seeded message the
 # interop expects; `up -d --build` builds it when the context changed.
 #
-# Usage:     docker compose -f docker-compose.rest-email.yml up -d --build
-# Verify:    docker compose -f docker-compose.rest-email.yml ps
-# Teardown:  docker compose -f docker-compose.rest-email.yml down
+# Usage:     docker compose -f docker-compose.email.yml up -d --build
+# Verify:    docker compose -f docker-compose.email.yml ps
+# Teardown:  docker compose -f docker-compose.email.yml down
 
 services:
   mailpit:

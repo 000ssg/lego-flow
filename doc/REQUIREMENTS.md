@@ -7627,3 +7627,21 @@ Why it never surfaced locally: the last full local `./gradlew test` predated the
 - messaging/xmpp/doc/REQUIREMENTS.md — the unique client names + the removed error-swallowing retry.
 - service/doc/REQUIREMENTS.md — the guard itself (2026-12-22 entry: the kafka-txn-hang root cause).
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.13.
+
+## 2026-12-22: interops-ext — CI 138133924006 fixed (three failing interop jobs) + interop group rename: "-rest" dropped
+
+### Summary
+CI run 138133924006 (run-interop labelled) failed three interop jobs; each had a distinct root cause, all proven against reference implementation source before fixing (Protocol Fix Discipline):
+- **MQTT** (`interop-messaging-core`, 2/15): `MqttClientService.doDisconnect` never unregistered its channel — the manager's 1:1 name maps leaked the name across tests of a PER_CLASS shared manager, so the next same-name connect hit the collision guard (pre-guard: silent cross-wire). Fixed in the service layer (unregister on disconnect — every sibling client already did this); the guard itself was refined `put` → `putIfAbsent` (a failed registration no longer displaces the live holder's map entry) + a deterministic pin test.
+- **Kafka** (`interop-kafka`, 1/7): `testTransactionAbort`'s one-shot LEO read raced the reference broker's ASYNC abort-marker send — Kafka 3.6.0 answers EndTxn(ABORT) BEFORE the marker is queued (source-verified); the test now polls to the eventual state on the 30 s scale.
+- **RTSP** (`interop-infra`, 1/9): a fresh stream's first PLAY answers with a URL-ONLY `RTP-Info` entry (gortsplib v5.8.0 source: `rtpInfoEntry` nil until first packet sent; the writer starts after the response; RTP-Info is set only on the PrePlay→Play transition) — deterministic on a fresh CI container, invisible on the long-lived local stream. The test now pins the always-present part and drives the full entry with late-joining readers (the first client must keep playing or `firstSent` resets).
+- **Rename** (user request): `interop-rest-*` groups → `interop-{web,database,email,directory,filetransfer,messaging,infra}` across tags, the CI matrix, compose files (`docker-compose.rest-<x>.yml` → `docker-compose.<x>.yml`), and current-state docs; the local-only marker tag `interop-rest` → `interop-local-only`. History docs keep the old names.
+
+### Verification
+All three groups re-run locally against the live reference stacks with the new names/filters: interop-infra 9/9 × 4 (two cold starts), interop-messaging-core 15/15 × 3, interop-kafka 7/7 × 3, interop-web 5/5, interop-directory 8/8 — result XML verified. `:lego-flow-service:test` 492 green, `:lego-flow-mqtt:test` green.
+
+### REFERENCES
+- service/doc/REQUIREMENTS.md — guard putIfAbsent refinement + pin test.
+- messaging/mqtt/doc/REQUIREMENTS.md — disconnect-time unregister.
+- interop-tests/doc/REQUIREMENTS.md — kafka/RTSP test fixes + the full rename scope.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.14.

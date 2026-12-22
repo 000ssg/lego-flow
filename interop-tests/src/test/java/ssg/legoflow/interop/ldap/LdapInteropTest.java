@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Interoperability test: Lego Flow LDAP client ↔ real LDAP server
- * (osixia/openldap, see {@code docker-compose.rest-directory.yml}).
+ * (osixia/openldap, see {@code docker-compose.directory.yml}).
  *
  * <p>Verifies that the Lego Flow client can bind, search, and query
  * directory entries against a production OpenLDAP server.
@@ -41,10 +41,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   interop.ldap.timeout (default: 10000)
  *
  * <p>To run against OpenLDAP:
- *   docker compose -f interop-tests/docker-compose.rest-directory.yml up -d
- *   ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-rest-directory
+ *   docker compose -f interop-tests/docker-compose.directory.yml up -d
+ *   ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-directory
  */
-@Tag("interop-rest-directory")
+@Tag("interop-directory")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class LdapInteropTest {
 

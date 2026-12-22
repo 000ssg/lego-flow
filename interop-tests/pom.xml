@@ -23,7 +23,9 @@
     <properties>
         <skipInteropTests>true</skipInteropTests>
         <!-- Parallel interop group to run (see doc/ci-groups.md):
-             interop-messaging-core | interop-kafka | interop-wamp | interop-ssh | interop-rest
+             interop-messaging-core | interop-kafka | interop-wamp | interop-ssh
+             interop-web | interop-database | interop-email | interop-directory
+             interop-filetransfer | interop-messaging | interop-infra
              Unset = run everything (default: all groups). -->
         <interop.group/>
         <!-- Fail when a group is requested but matches no tests (typo guard). -->

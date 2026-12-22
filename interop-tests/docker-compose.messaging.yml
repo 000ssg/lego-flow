@@ -1,10 +1,10 @@
-# Reference servers for the `interop-rest-messaging` group ONLY
+# Reference servers for the `interop-messaging` group ONLY
 # (NATS, XMPP via Prosody).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
-# Usage:     docker compose -f docker-compose.rest-messaging.yml up -d
-# Verify:    docker compose -f docker-compose.rest-messaging.yml ps
-# Teardown:  docker compose -f docker-compose.rest-messaging.yml down
+# Usage:     docker compose -f docker-compose.messaging.yml up -d
+# Verify:    docker compose -f docker-compose.messaging.yml ps
+# Teardown:  docker compose -f docker-compose.messaging.yml down
 
 services:
   nats:

@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.*;
  * Interoperability test: Lego Flow MySQL client ↔ real MySQL server.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Tag("interop-rest-database")
+@Tag("interop-database")
 class MysqlInteropTest {
 
     private final String host = System.getProperty("interop.mysql.host", "localhost");

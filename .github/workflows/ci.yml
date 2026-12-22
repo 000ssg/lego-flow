@@ -986,13 +986,13 @@ jobs:
   #      interop-messaging-core:   MQTT, STOMP, AMQP  — mosquitto, rabbitmq, artemis
   #      interop-kafka:            Kafka               — kafka (KRaft)
   #      interop-wamp:             WAMP                — crossbar
-  #      interop-rest-web:         HTTP                — nginx
-  #      interop-rest-database:    Redis, PG, MySQL    — redis, postgres, mysql
-  #      interop-rest-email:       SMTP, IMAP          — mailpit, dovecot (built)
-  #      interop-rest-directory:   LDAP                — openldap
-  #      interop-rest-filetransfer: FTP, Telnet        — vsftpd, telnetd
-  #      interop-rest-messaging:   NATS, XMPP          — nats, prosody
-  #      interop-rest-infra:       Syslog, CoAP, RTSP, SIP — rsyslog, californium, mediamtx+ffmpeg, asterisk
+  #      interop-web:         HTTP                — nginx
+  #      interop-database:    Redis, PG, MySQL    — redis, postgres, mysql
+  #      interop-email:       SMTP, IMAP          — mailpit, dovecot (built)
+  #      interop-directory:   LDAP                — openldap
+  #      interop-filetransfer: FTP, Telnet        — vsftpd, telnetd
+  #      interop-messaging:   NATS, XMPP          — nats, prosody
+  #      interop-infra:       Syslog, CoAP, RTSP, SIP — rsyslog, californium, mediamtx+ffmpeg, asterisk
   #    SSH interop lives in the separate ssh-interop job below (4 cells).
   #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
@@ -1034,32 +1034,32 @@ jobs:
             file: docker-compose.wamp.yml
             containers: "wamp-router-test"
             failIfNoTests: "false"
-          - group: interop-rest-web
-            file: docker-compose.rest-web.yml
+          - group: interop-web
+            file: docker-compose.web.yml
             containers: "nginx-test"
             failIfNoTests: "true"
-          - group: interop-rest-database
-            file: docker-compose.rest-database.yml
+          - group: interop-database
+            file: docker-compose.database.yml
             containers: "redis-test postgres-test mysql-test"
             failIfNoTests: "true"
-          - group: interop-rest-email
-            file: docker-compose.rest-email.yml
+          - group: interop-email
+            file: docker-compose.email.yml
             containers: "mailpit-test dovecot-test"
             failIfNoTests: "true"
-          - group: interop-rest-directory
-            file: docker-compose.rest-directory.yml
+          - group: interop-directory
+            file: docker-compose.directory.yml
             containers: "openldap-test"
             failIfNoTests: "true"
-          - group: interop-rest-filetransfer
-            file: docker-compose.rest-filetransfer.yml
+          - group: interop-filetransfer
+            file: docker-compose.filetransfer.yml
             containers: "ftp-test telnet-test"
             failIfNoTests: "true"
-          - group: interop-rest-messaging
-            file: docker-compose.rest-messaging.yml
+          - group: interop-messaging
+            file: docker-compose.messaging.yml
             containers: "nats-test prosody-test"
             failIfNoTests: "true"
-          - group: interop-rest-infra
-            file: docker-compose.rest-infra.yml
+          - group: interop-infra
+            file: docker-compose.infra.yml
             # mediamtx-test / ffmpeg-publisher have NO healthcheck (the
             # images ship no shell/tooling) — the RTSP test polls DESCRIBE
             # with a bounded budget instead, so they are not in the wait

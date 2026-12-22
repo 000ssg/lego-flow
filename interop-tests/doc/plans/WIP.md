@@ -19,13 +19,13 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | Group | Protocols | Status |
 |-------|-----------|--------|
 | `interop-messaging-core` | MQTT, STOMP, AMQP 1.0 | ✅ CI active |
-| `interop-rest-web` | HTTP/nginx | ⚠️ ran 0 tests in CI until the §8.9 re-tag (tests were `@Tag("interop-rest")`) |
-| `interop-rest-database` | Redis, PostgreSQL, MySQL | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
-| `interop-rest-email` | SMTP, IMAP | ✅ 12/12 tests pass (2026-12-22 — Dovecot 2.4.1 built from the distro package + service-branch IMAP client, §8.8) |
-| `interop-rest-directory` | LDAP/openldap | ✅ 8/8 tests pass (2026-12-22 — osixia 2.x env contract + flattened filter encoding, §8.7) |
-| `interop-rest-filetransfer` | FTP, Telnet | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
-| `interop-rest-messaging` | NATS, XMPP/prosody | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
-| `interop-rest-infra` | Syslog, CoAP, RTSP, SIP | ✅ 2026-12-22 — CoAP §8.6, RTSP 4/4 (§8.11), SIP 3/3 (§8.12); re-tagged in §8.9 |
+| `interop-web` | HTTP/nginx | ⚠️ ran 0 tests in CI until the §8.9 re-tag (tests were `@Tag("interop-rest")`) |
+| `interop-database` | Redis, PostgreSQL, MySQL | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
+| `interop-email` | SMTP, IMAP | ✅ 12/12 tests pass (2026-12-22 — Dovecot 2.4.1 built from the distro package + service-branch IMAP client, §8.8) |
+| `interop-directory` | LDAP/openldap | ✅ 8/8 tests pass (2026-12-22 — osixia 2.x env contract + flattened filter encoding, §8.7) |
+| `interop-filetransfer` | FTP, Telnet | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
+| `interop-messaging` | NATS, XMPP/prosody | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
+| `interop-infra` | Syslog, CoAP, RTSP, SIP | ✅ 2026-12-22 — CoAP §8.6, RTSP 4/4 (§8.11), SIP 3/3 (§8.12); re-tagged in §8.9 |
 | `interop-kafka` | Kafka | ✅ 7/7 tests pass (2026-12-22 — transaction tests fixed, §8.3 + §8.4) |
 | `interop-wamp` | WAMP | ✅ 4/4 tests pass (2026-12-22 — RPC callee answered with RESULT instead of YIELD; the "request ID mismatch" was a misdiagnosis, §8.10) |
 
@@ -41,12 +41,12 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 ### Disabled tests
 | Test | Group | Reason |
 |------|-------|--------|
-| ~~`CoapInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.6) |
-| ~~`LdapInteropTest`~~ | `interop-rest-directory` | ✅ RESOLVED 2026-12-22 (§8.7) |
-| ~~`ImapInteropTest`~~ | `interop-rest-email` | ✅ RESOLVED 2026-12-22 (§8.8) |
+| ~~`CoapInteropTest`~~ | `interop-infra` | ✅ RESOLVED 2026-12-22 (§8.6) |
+| ~~`LdapInteropTest`~~ | `interop-directory` | ✅ RESOLVED 2026-12-22 (§8.7) |
+| ~~`ImapInteropTest`~~ | `interop-email` | ✅ RESOLVED 2026-12-22 (§8.8) |
 | ~~`WampInteropTest.testRpcCall`~~ | `interop-wamp` | ✅ RESOLVED 2026-12-22 (§8.10) — the callee answered the INVOCATION with RESULT (code 50, router→caller message) instead of YIELD (code 70); Crossbar aborts the session on an inbound Result. The "request ID mismatch" reason was a misdiagnosis — the spec says the INVOCATION id IS the dealer's own sequential ID |
-| ~~`RtspInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.11) — 4/4 against live mediamtx 1.23.0 |
-| ~~`SipInteropTest`~~ | `interop-rest-infra` | ✅ RESOLVED 2026-12-22 (§8.12) — 3/3 against live Asterisk 24.0.0 |
+| ~~`RtspInteropTest`~~ | `interop-infra` | ✅ RESOLVED 2026-12-22 (§8.11) — 4/4 against live mediamtx 1.23.0 |
+| ~~`SipInteropTest`~~ | `interop-infra` | ✅ RESOLVED 2026-12-22 (§8.12) — 3/3 against live Asterisk 24.0.0 |
 
 ## Plan
 
@@ -768,6 +768,26 @@ Lesson: when a fail-fast guard lands on a shared core, the regression
 surface is every test harness that violates the old silent contract —
 run the FULL unit suite locally (not just the touched modules) before
 the next CI run.
+
+### 8.14 CI 138133924006 — three failing interop jobs + the "-rest" rename (2026-12-22)
+
+CI run 138133924006 (run-interop) failed three interop jobs — all three first-run/long-tail surfaces, each proven against the reference implementation's SOURCE before fixing:
+
+1. **MQTT** (`interop-messaging-core`, 2/15) — `IllegalStateException: Service name 'interop-mqtt-...' already has a registered primary channel`. `MqttClientService.doDisconnect` never unregistered its channel: the manager's 1:1 name maps leaked the name across tests of the PER_CLASS shared manager. The guard (§8.3) caught it loud — pre-guard it would have cross-wired the two clients' event pipelines silently. Every sibling service client (Stomp/XMPP/Kafka/…) already unregisters on disconnect; MQTT was the one missing it. **Fix**: `messaging/mqtt` — unregister in `doDisconnect` (synchronous; the name is free when disconnect returns). **Guard refinement**: `service` — `put` → `putIfAbsent` (a failed registration previously displaced the live holder's map entry: dispatch survived on the key attachment, but getChannel/getChannelPipeline/updateChannelOps resolved the dead registration) + `SelectableChannelManagerErrorBranchTest.sameNameReRegistrationFailsFastAndKeepsOriginal` pins both arms (collision keeps the original holder; clean unregister frees the name for legitimate reuse).
+2. **Kafka** (`interop-kafka`, 1/7) — `testTransactionAbort` expected LEO 2, got 1. The test's premise was wrong: Kafka 3.6.0 (cp-kafka 7.6.1) `TransactionCoordinator` answers EndTxn(ABORT) BEFORE the marker is queued — `responseCallback(Errors.NONE)` then `txnMarkerChannelManager.addTxnMarkersToSend` (async, retried coordinator produce). A one-shot ListOffsets inside that window reads record-only; under CI load the window was open. **Fix**: poll ListOffsets to the eventual state (30 s D-38 scale); LEO that never reaches 2 inside the budget is a real marker-append failure.
+3. **RTSP** (`interop-infra`, 1/9) — the PLAY 200's `RTP-Info` was `url=rtsp://127.0.0.1:8554/testsrc/trackID=0` — URL only, no seq=/rtptime=. gortsplib v5.8.0 source (mediamtx 1.23.0's pinned version): `serverStreamFormat.rtpInfoEntry(now)` returns nil until the format has sent its FIRST packet to a reader (`firstSent`); `generateRTPInfo` falls back to a URL-only entry; the session writer starts only AFTER the PLAY response (`chAsyncStartWriter`); and RTP-Info is set ONLY on the PrePlay→Play transition (re-PLAY answers 200 WITHOUT the header). So the FIRST PLAY of a FRESH stream deterministically answers URL-only — 100% on a fresh CI container, invisible on the long-lived local stream (dev runs had set firstSent). **Fix**: pin the always-present part (RTP-Info with the media URL on the first PLAY), drive the full entry with LATE-JOINING clients (new session, whose first PLAY carries the header) while the first client KEEPS PLAYING — if every reader left, the stream-format object is destroyed and firstSent resets (the loop would never converge). 30 s budget, last value as diagnostic.
+
+**Rename** (user request — the groups are category-grouped now; "rest" no longer means anything): `interop-rest-{web,database,email,directory,filetransfer,messaging,infra}` → `interop-{web,…}` — `@Tag` on all affected classes, the ci.yml `interoperability-tests` matrix, compose files renamed `docker-compose.rest-<x>.yml` → `docker-compose.<x>.yml` (git mv), current-state docs (ci-groups.md, README, AGENTS, interop-tests ARCHITECTURE — the latter brought current, it predates the per-group compose era). The bare `@Tag("interop-rest")` local-only marker (7 tests: dns, grpc, rtp, terminal×2, ssh×2) → `@Tag("interop-local-only")`. History docs keep the old names.
+
+```
+interop-infra 9/9 × 4 (TWO cold starts — mediamtx+ffmpeg restarted, fresh stream,
+  the URL-only first-PLAY path actually exercised)
+interop-messaging-core 15/15 × 3   interop-kafka 7/7 × 3
+interop-web 5/5   interop-directory 8/8   (renamed -Pinterop.group filters verified)
+lego-flow-service 492 green (guard pin)   lego-flow-mqtt green
+```
+
+Lesson (extends §8.13): a service-branch client whose disconnect does not unregister is a time bomb on ANY shared-manager rig — the guard converts the silent cross-wire into a loud connect failure; the fix is in the SERVICE LAYER (lifecycle completeness), never in the test's naming.
 
 ## Known Issues / Blockers
 

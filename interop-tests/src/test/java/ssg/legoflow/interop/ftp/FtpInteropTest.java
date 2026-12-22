@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   interop.ftp.username (default: anonymous)
  *   interop.ftp.password (default: guest)
  */
-    @Tag("interop-rest-filetransfer")
+    @Tag("interop-filetransfer")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class FtpInteropTest {
 

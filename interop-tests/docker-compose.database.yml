@@ -1,10 +1,10 @@
-# Reference servers for the `interop-rest-database` group ONLY
+# Reference servers for the `interop-database` group ONLY
 # (Redis, PostgreSQL, MySQL).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
-# Usage:     docker compose -f docker-compose.rest-database.yml up -d
-# Verify:    docker compose -f docker-compose.rest-database.yml ps
-# Teardown:  docker compose -f docker-compose.rest-database.yml down
+# Usage:     docker compose -f docker-compose.database.yml up -d
+# Verify:    docker compose -f docker-compose.database.yml ps
+# Teardown:  docker compose -f docker-compose.database.yml down
 
 services:
   redis:

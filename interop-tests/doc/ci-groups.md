@@ -25,13 +25,13 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-messaging-core` | `interoperability-tests` (active) | artemis, rabbitmq, mosquitto | MQTT, STOMP, AMQP 1.0 |
 | `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | Kafka |
 | `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
-| `interop-rest-web` | `interoperability-tests` (active) | nginx | HTTP |
-| `interop-rest-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
-| `interop-rest-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
-| `interop-rest-directory` | `interoperability-tests` (active) | openldap | LDAP |
-| `interop-rest-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
-| `interop-rest-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
-| `interop-rest-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, asterisk | Syslog, CoAP, RTSP, SIP |
+| `interop-web` | `interoperability-tests` (active) | nginx | HTTP |
+| `interop-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
+| `interop-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
+| `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |
+| `interop-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
+| `interop-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
+| `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, asterisk | Syslog, CoAP, RTSP, SIP |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
 `interop-kafka` / `interop-wamp` still pass
@@ -84,13 +84,13 @@ The frozen wire-format formulas these cells validate live in
 
 # A single group
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
-./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-rest-web
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-web
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh
 ```
 
 Broker services come from the per-group compose files
 (`docker-compose.core.yml`, `docker-compose.kafka.yml`,
-`docker-compose.wamp.yml`, `docker-compose.rest-*.yml` — each file contains
+`docker-compose.wamp.yml`, `docker-compose.*.yml` — each file contains
 exactly that group's services, so groups never share containers). The
 `interop-ssh` group needs no compose file of its own: cells 2-4 are
 in-process, and cell 1's OpenSSH container is the
@@ -109,13 +109,13 @@ host without port conflicts.
 | interop-messaging-core | docker-compose.core.yml | artemis-test, rabbitmq-test, mosquitto-test |
 | interop-kafka | docker-compose.kafka.yml | kafka-test |
 | interop-wamp | docker-compose.wamp.yml | wamp-router-test |
-| interop-rest-web | docker-compose.rest-web.yml | nginx-test |
-| interop-rest-database | docker-compose.rest-database.yml | redis-test, postgres-test, mysql-test |
-| interop-rest-email | docker-compose.rest-email.yml | mailpit-test, dovecot-test (built from `docker/dovecot`) |
-| interop-rest-directory | docker-compose.rest-directory.yml | openldap-test |
-| interop-rest-filetransfer | docker-compose.rest-filetransfer.yml | ftp-test, telnet-test |
-| interop-rest-messaging | docker-compose.rest-messaging.yml | nats-test, prosody-test |
-| interop-rest-infra | docker-compose.rest-infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, asterisk-test |
+| interop-web | docker-compose.web.yml | nginx-test |
+| interop-database | docker-compose.database.yml | redis-test, postgres-test, mysql-test |
+| interop-email | docker-compose.email.yml | mailpit-test, dovecot-test (built from `docker/dovecot`) |
+| interop-directory | docker-compose.directory.yml | openldap-test |
+| interop-filetransfer | docker-compose.filetransfer.yml | ftp-test, telnet-test |
+| interop-messaging | docker-compose.messaging.yml | nats-test, prosody-test |
+| interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, asterisk-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
@@ -124,14 +124,14 @@ with nginx (8080).
 ## Tag conventions
 
 - **Group tags are exact** — `-Pinterop.group=<g>` maps to JUnit
-  `includeTags("<g>")`. A test tagged `interop-rest` (or any other
-  non-group tag) runs ONLY in unfiltered local full-suite runs.
+  `includeTags("<g>")`. A test tagged `interop-local-only`
+  (or any other non-group tag) runs ONLY in unfiltered local full-suite runs.
 - **Local-only tests** with no CI group (dns, grpc, rtp, terminal×2,
   ssh×2 — the assumption-gated local-only verifications) deliberately
-  carry `@Tag("interop-rest")` as their "not in any CI group" marker.
+  carry `@Tag("interop-local-only")` as their "not in any CI group" marker.
 - **`failOnNoDiscoveredTests` is DEAD in Gradle 9** — a typo'd or
   empty group builds GREEN with zero result XMLs (verified
-  2026-12-22: `-Pinterop.group=interop-rest-database` before the tag
+  2026-12-22: `-Pinterop.group=interop-database` before the tag
   audit ran 0 tests and passed). Do not rely on it as a tag-typo
   guard; verify a group run produced result XMLs. The 2026-12-22 tag
   audit (18 tests sat on the non-group tag, 6 of 11 CI groups ran zero

@@ -13,7 +13,7 @@ graph TD
         KAFKA_T["Kafka (interop-kafka)"]
         WAMP_T["WAMP (interop-wamp)"]
         SSH_T["SSH (interop-ssh — 4 CI cells)"]
-        REST_T["All remaining protocols<br/>(interop-rest — local only)"]
+        CAT_T["HTTP, DB, Email, Directory,<br/>FileTransfer, Messaging, Infra<br/>(interop-web/-database/-email/<br/>-directory/-filetransfer/<br/>-messaging/-infra)"]
     end
 
     subgraph "Reference Services"
@@ -21,14 +21,14 @@ graph TD
         C2[("cp-kafka<br/>docker-compose.kafka.yml")]
         C3[("crossbar<br/>docker-compose.wamp.yml")]
         C4[("OpenSSH 8.9p1 :2222<br/>docker/sshd")]
-        REST_S[("local servers via system properties<br/>(e.g. nginx :8080)")]
+        CAT_S[("one compose file per category group<br/>(nginx, redis+pg+mysql, mailpit+dovecot,<br/>openldap, vsftpd+telnetd, nats+prosody,<br/>rsyslog+coap+mediamtx+asterisk)")]
     end
 
     CORE_T --> C1
     KAFKA_T --> C2
     WAMP_T --> C3
     SSH_T --> C4
-    REST_T -.-> REST_S
+    CAT_T --> CAT_S
 ```
 
 ## Docker Compose Infrastructure
@@ -43,10 +43,16 @@ can run on the same host without port conflicts:
 | `docker-compose.kafka.yml` | `interop-kafka` | kafka (KRaft, 9092) |
 | `docker-compose.wamp.yml` | `interop-wamp` | crossbar (WAMP router, 8081) |
 | `docker-compose.ssh.yml` | `interop-ssh` (cell 1 + local MINA↔OpenSSH) | OpenSSH sshd 8.9p1 (2222), built from `docker/sshd` |
+| `docker-compose.web.yml` | `interop-web` | nginx (HTTP) |
+| `docker-compose.database.yml` | `interop-database` | redis, postgres, mysql |
+| `docker-compose.email.yml` | `interop-email` | mailpit, dovecot (built from `docker/dovecot`) |
+| `docker-compose.directory.yml` | `interop-directory` | openldap |
+| `docker-compose.filetransfer.yml` | `interop-filetransfer` | vsftpd, telnetd |
+| `docker-compose.messaging.yml` | `interop-messaging` | nats, prosody |
+| `docker-compose.infra.yml` | `interop-infra` | rsyslog, californium, mediamtx + ffmpeg (RTSP pattern), asterisk |
 
-The `interop-rest` group (nginx, redis, postgres, nats, xmpp, openldap,
-smtp, ftp, telnet, dns, ...) has no compose file — its reference servers
-are provisioned separately for local runs and addressed via system
+Local-only verification tests without a CI group (dns, grpc, rtp, terminal,
+ssh) carry `@Tag("interop-local-only")` and are addressed via system
 properties (`interop.<name>.host`/`.port`, defaults in
 `interop-tests/pom.xml` and the root `build.gradle.kts`). The full group
 strategy, CI job mapping, and the SSH cell table live in
@@ -60,7 +66,7 @@ strategy, CI job mapping, and the SSH cell table live in
 4. **AssertJ assertions** verify responses against expected values
 5. **@AfterAll** closes connections and cleans up test artifacts
 
-### HTTP Test Flow (SocketChannel-based, `HttpNginxInteropTest` — local-only nginx reference)
+### HTTP Test Flow (SocketChannel-based, `HttpNginxInteropTest` — nginx, `interop-web` group)
 ```mermaid
 sequenceDiagram
     participant T as HttpNginxInteropTest
@@ -79,7 +85,7 @@ sequenceDiagram
     T->>T: Assert HttpResponse.status == OK
 ```
 
-### Database Test Flow (PgClient-based, local-only postgres reference)
+### Database Test Flow (PgClient-based, postgres — `interop-database` group)
 ```mermaid
 sequenceDiagram
     participant T as PostgresqlInteropTest
@@ -138,10 +144,12 @@ tasks.withType<Test> {
 
 In GitHub Actions (`.github/workflows/ci.yml`, enabled by the `run-interop`
 PR label):
-- `interoperability-tests` — matrix over the `interop-messaging-core`,
-  `interop-kafka`, and `interop-wamp` groups; each job starts ONLY its
-  group's per-group compose file, health-checks it, and tears it down after
+- `interoperability-tests` — matrix over all 10 groups
+  (`interop-messaging-core`, `interop-kafka`, `interop-wamp`, `interop-ssh`,
+  `interop-web`, `interop-database`, `interop-email`, `interop-directory`,
+  `interop-filetransfer`, `interop-messaging`, `interop-infra`); each job
+  starts ONLY its group's per-group compose file, health-checks it, and
+  tears it down after
 - `ssh-interop` — the four SSH cells (OpenSSH container for cell 1,
   in-process for cells 2-4)
-- `interop-rest` has no CI job — local-only
 - Details: [ci-groups.md](ci-groups.md)

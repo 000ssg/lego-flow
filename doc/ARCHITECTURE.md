@@ -604,8 +604,12 @@ updating both).
 Tests are split into JUnit tag groups, each with its own Docker Compose file
 (so groups never share containers): `interop-messaging-core`
 (artemis/rabbitmq/mosquitto), `interop-kafka` (Kafka KRaft), `interop-wamp`
-(crossbar), and `interop-ssh`. `interop-rest` holds the remaining existing
-interop tests and has no CI job (local-only).
+(crossbar), `interop-ssh`, `interop-web` (nginx), `interop-database`
+(redis/postgres/mysql), `interop-email` (mailpit/dovecot), `interop-directory`
+(openldap), `interop-filetransfer` (vsftpd/telnetd), `interop-messaging`
+(nats/prosody), and `interop-infra` (rsyslog/californium/mediamtx+ffmpeg/asterisk).
+Local-only verification tests without a CI group (dns, grpc, rtp, terminal, ssh)
+carry `@Tag("interop-local-only")`.
 
 The SSH scope (`ssh-interop` job) covers lego-flow in both roles against
 both reference stacks:

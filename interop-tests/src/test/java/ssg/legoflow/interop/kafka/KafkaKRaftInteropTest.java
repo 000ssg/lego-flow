@@ -452,23 +452,39 @@ class KafkaKRaftInteropTest {
             disconnect(prodSvc);
         }
 
-        // Evidence 1: the aborted record AND its ABORT marker are durably stored
-        // — log-end offset must be 2 (data record @ 0 + marker @ 1). EndTxn
-        // success guarantees the marker was appended before the response, so
-        // LEO==1 (marker missing) or 0 (record never accepted) is a real
-        // protocol failure, not a visibility flake.
+        // Evidence 1: the aborted record AND its ABORT marker are durably
+        // stored — log-end offset must REACH 2 (data record @ 0 + marker @
+        // 1). The reference broker answers EndTxn(ABORT) BEFORE the marker
+        // is sent: Kafka 3.6.0's TransactionCoordinator issues
+        // responseCallback(Errors.NONE) and only then queues the marker
+        // (txnMarkerChannelManager.addTxnMarkersToSend — an asynchronous,
+        // retried coordinator produce; cp-kafka 7.6.1 = Apache 3.6.x). So a
+        // one-shot LEO read can legitimately see 1 (record only, marker
+        // still in flight) for a short window after a successful abort —
+        // CI 138133924006 failed exactly that read under load. Poll to the
+        // eventual state on the 30 s scale (D-38); a budget that never
+        // reaches 2 is a real marker-append failure, not a visibility flake.
         KafkaClientService checkSvc = connectService();
         try {
             var admin = new KafkaAdminClient(checkSvc.getTransport(), "interop-kafka-abort-check");
-            var loResp = admin.listOffsets(new ListOffsetsRequest(
-                    List.of(new ListOffsetsRequest.TopicOffsets(tp,
-                            List.of(new ListOffsetsRequest.PartitionOffsets(
-                                    0, ListOffsetsRequest.LATEST_TIMESTAMP))))));
-            assertThat(loResp.topics()).hasSize(1);
-            var loPart = loResp.topics().get(0).partitions().get(0);
-            assertThat(loPart.errorCode()).as("ListOffsets must succeed").isEqualTo((short) 0);
-            assertThat(loPart.offset())
-                    .as("log-end offset must be 2 (aborted record + ABORT marker)")
+            long deadline = System.currentTimeMillis() + 30_000;
+            long leo = -1;
+            while (System.currentTimeMillis() < deadline) {
+                var loResp = admin.listOffsets(new ListOffsetsRequest(
+                        List.of(new ListOffsetsRequest.TopicOffsets(tp,
+                                List.of(new ListOffsetsRequest.PartitionOffsets(
+                                        0, ListOffsetsRequest.LATEST_TIMESTAMP))))));
+                assertThat(loResp.topics()).hasSize(1);
+                var loPart = loResp.topics().get(0).partitions().get(0);
+                assertThat(loPart.errorCode()).as("ListOffsets must succeed").isEqualTo((short) 0);
+                leo = loPart.offset();
+                if (leo == 2L) break;
+                Thread.sleep(500);
+            }
+            assertThat(leo)
+                    .as("log-end offset must reach 2 (aborted record + ABORT marker) within the "
+                            + "marker-send budget; LEO=1 means the marker was still missing when "
+                            + "the budget expired, LEO=0 means the record was never accepted")
                     .isEqualTo(2L);
         } finally {
             disconnect(checkSvc);

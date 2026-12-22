@@ -864,3 +864,15 @@ README Tests badge: 489 → 491.
 - Standalone repro: pre-fix shape hangs; post-guard it fails fast in < 1 s with the diagnostic.
 - `:lego-flow-service:test` green (the guard changes no legitimate path — the adapter-consumer sweep of the 12-20 entry is the prior green baseline; no new unit test: the collision is a test-harness misconfiguration, and the interop suite is the regression surface).
 - `:interop-tests` interop-kafka group — 7/7 against the live broker (the tests' `connectService()` now uses a unique name per service, pinning the 1:1-name contract in a comment).
+
+## 2026-12-22: interops-ext — collision guard refined to putIfAbsent (a failed registration no longer displaces the live holder) + deterministic pin test
+
+### Background
+CI 138133924006 surfaced the second shape of the same-name problem: `MqttClientService.doDisconnect` never unregistered its channel, so a PER_CLASS interop rig's shared manager kept the name registered across tests and the next same-name connect hit the 2026-12-22 guard. The guard itself had a defect exposed while fixing it: it used `channelsByService.put(name, channel)` and threw on a non-null previous — but the put had ALREADY replaced the live holder's entry with the failed registration's half-built channel (selector dispatch rides the key attachment so the old holder kept working, but every map lookup — `getChannel`, `getChannelPipeline`, `updateChannelOps` — resolved the dead registration).
+
+### Changes
+- `SelectableChannelManager.registerChannel` — `put` → `putIfAbsent`: on collision the map is untouched (the original holder stays resolvable through every lookup path); the guard is still the atomic check (two concurrent connects cannot both pass a containsKey).
+- `SelectableChannelManagerErrorBranchTest.sameNameReRegistrationFailsFastAndKeepsOriginal` — deterministic pin of both arms: same-name re-registration fails fast with the ISE while the original holder's channel/pipeline survive; a clean `unregisterChannel` frees the name so the next registration is legitimate reuse (the disconnect-then-reconnect contract the service layers rely on).
+
+### Verification
+- `:lego-flow-service:test` — 492 tests, 0 failures (result XML verified).

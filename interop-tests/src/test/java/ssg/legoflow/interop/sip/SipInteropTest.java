@@ -27,11 +27,11 @@ import static org.assertj.core.api.Assertions.*;
  * branch across the CSeq sequence is rejected by pjsip with
  * 400 "Retransmission with different CSeq".
  *
- * <p>Runs in the {@code interop-rest-infra} group
- * ({@code docker-compose -f docker-compose.rest-infra.yml up asterisk}).
+ * <p>Runs in the {@code interop-infra} group
+ * ({@code docker-compose -f docker-compose.infra.yml up asterisk}).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@Tag("interop-rest-infra")
+@Tag("interop-infra")
 class SipInteropTest {
 
     /** D-38 load-tolerance scale for the await budget. */

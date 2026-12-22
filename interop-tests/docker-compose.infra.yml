@@ -1,11 +1,11 @@
-# Reference servers for the `interop-rest-infra` group ONLY
+# Reference servers for the `interop-infra` group ONLY
 # (Syslog via rsyslog, CoAP via Eclipse Californium, RTSP via MediaMTX +
 #  ffmpeg test-pattern publisher, SIP via Asterisk).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
-# Usage:     docker compose -f docker-compose.rest-infra.yml up -d
-# Verify:    docker compose -f docker-compose.rest-infra.yml ps
-# Teardown:  docker compose -f docker-compose.rest-infra.yml down
+# Usage:     docker compose -f docker-compose.infra.yml up -d
+# Verify:    docker compose -f docker-compose.infra.yml ps
+# Teardown:  docker compose -f docker-compose.infra.yml down
 #
 # RTSP note: mediamtx has no built-in test source in release builds
 # (verified: no `testsrc` string in the 1.23.0 binary; `source: testsrc` is

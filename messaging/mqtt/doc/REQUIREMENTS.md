@@ -238,3 +238,14 @@ by DETERMINISTIC tests only — three new methods in the existing `MqttCodecTest
 (1840/2207) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 363 → 366.
+
+## 2026-12-22: interops-ext — MqttClientService.disconnect now unregisters its primary channel (the leak the §8.3 guard exposed)
+
+### Background
+CI 138133924006, `interop-messaging-core` job: `MqttMosquittoInteropTest` 2/3 failed with `IllegalStateException: Service name 'interop-mqtt-...' already has a registered primary channel`. The PER_CLASS rig shares ONE `SelectableChannelManager` across tests and reuses one descriptor name; `doDisconnect` closed the client but never called `unregisterChannel` — the manager's 1:1 `channelsByService`/`pipelinesByService` entries stayed in place, so the second test's connect of the same name hit the collision guard added for the kafka-txn-hang (the pre-guard shape was a silent cross-wire of the two services' event pipelines). Every other service-layer client (Stomp/XMPP/Kafka/...) already unregisters on disconnect — the MQTT client was the one missing it.
+
+### Changes
+- `MqttClientService.doDisconnect` — after the client close, `ctx.getChannelManager().unregisterChannel(this)` (guarded; synchronous on the caller thread, so the name is free for reuse the moment disconnect returns; the `teardownClaimed` CAS already makes this run exactly once across the explicit/handler teardown race). `MqttBrokerService` already unregisters its server channel — no change there.
+
+### Verification
+- `:lego-flow-mqtt:test` green; `:interop-tests` `interop-messaging-core` group 15/15 (MQTT 3/3, Stomp 3/3, AMQP 6/6) — three consecutive runs, result XML verified.

@@ -1,10 +1,10 @@
-# Reference servers for the `interop-rest-directory` group ONLY
+# Reference servers for the `interop-directory` group ONLY
 # (LDAP via OpenLDAP).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
-# Usage:     docker compose -f docker-compose.rest-directory.yml up -d
-# Verify:     docker compose -f docker-compose.rest-directory.yml ps
-# Teardown:  docker compose -f docker-compose.rest-directory.yml down
+# Usage:     docker compose -f docker-compose.directory.yml up -d
+# Verify:     docker compose -f docker-compose.directory.yml ps
+# Teardown:  docker compose -f docker-compose.directory.yml down
 #
 # NOTE (osixia/openldap 2.x): the 1.x `LDAP_*` env vars (LDAP_DOMAIN,
 # LDAP_ADMIN_PASSWORD, LDAP_CONFIG_ADMIN_PASSWORD) are SILENTLY IGNORED in

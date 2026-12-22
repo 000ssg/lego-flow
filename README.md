@@ -514,7 +514,16 @@ Each interop group has its **own** Docker Compose file — start only the group 
 | `interop-kafka` | `interop-tests/docker-compose.kafka.yml` (kafka) |
 | `interop-wamp` | `interop-tests/docker-compose.wamp.yml` (crossbar) |
 | `interop-ssh` | cells 2–4 in-process; cell 1 uses the `interop-tests/docker/sshd` OpenSSH image (port 2222) |
-| `interop-rest` | local-only (no CI job) — the remaining reference services, per [ci-groups.md](interop-tests/doc/ci-groups.md) |
+| `interop-web` | `interop-tests/docker-compose.web.yml` (nginx) |
+| `interop-database` | `interop-tests/docker-compose.database.yml` (redis, postgres, mysql) |
+| `interop-email` | `interop-tests/docker-compose.email.yml` (mailpit, dovecot) |
+| `interop-directory` | `interop-tests/docker-compose.directory.yml` (openldap) |
+| `interop-filetransfer` | `interop-tests/docker-compose.filetransfer.yml` (vsftpd, telnetd) |
+| `interop-messaging` | `interop-tests/docker-compose.messaging.yml` (nats, prosody) |
+| `interop-infra` | `interop-tests/docker-compose.infra.yml` (rsyslog, californium, mediamtx+ffmpeg, asterisk) |
+
+Local-only verification tests without a CI group (dns, grpc, rtp, terminal, ssh) carry
+`@Tag("interop-local-only")` and run in unfiltered local full-suite runs only.
 
 ### Maven
 ```bash

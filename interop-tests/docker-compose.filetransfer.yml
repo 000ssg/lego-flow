@@ -1,10 +1,10 @@
-# Reference servers for the `interop-rest-filetransfer` group ONLY
+# Reference servers for the `interop-filetransfer` group ONLY
 # (FTP via vsftpd, Telnet via telnetd).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
-# Usage:     docker compose -f docker-compose.rest-filetransfer.yml up -d
-# Verify:    docker compose -f docker-compose.rest-filetransfer.yml ps
-# Teardown:  docker compose -f docker-compose.rest-filetransfer.yml down
+# Usage:     docker compose -f docker-compose.filetransfer.yml up -d
+# Verify:    docker compose -f docker-compose.filetransfer.yml ps
+# Teardown:  docker compose -f docker-compose.filetransfer.yml down
 
 services:
   ftp:

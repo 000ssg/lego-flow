@@ -253,6 +253,66 @@ class SelectableChannelManagerErrorBranchTest {
         manager.close();
     }
 
+    /**
+     * The same-name collision guard of {@code registerChannel}: a second
+     * registration under an occupied descriptor name fails fast — and the
+     * ORIGINAL holder's map entry survives (the guard is putIfAbsent-shaped:
+     * a failed registration must not replace the live holder's channel with
+     * a half-registered one; map lookups getChannel/getChannelPipeline/
+     * updateChannelOps must keep resolving the first service). Reuse of the
+     * name AFTER a clean unregister is legal — the 1:1 contract is one
+     * LIVE registration per name, which is what a disconnect-then-
+     * reconnect lifecycle (and the interop PER_CLASS test rigs) rely on.
+     */
+    @Test
+    void sameNameReRegistrationFailsFastAndKeepsOriginal() throws Exception {
+        var manager = new SelectableChannelManager(ctx);
+        var first = new DummyService("collision-test");
+        var second = new DummyService("collision-test");
+
+        var sc1 = SocketChannel.open();
+        sc1.configureBlocking(false);
+        var ch1 = new TcpDataChannel(sc1);
+        manager.registerChannel(first, ch1);
+
+        var sc2 = SocketChannel.open();
+        sc2.configureBlocking(false);
+        var ch2 = new TcpDataChannel(sc2);
+        try {
+            assertThatThrownBy(() -> manager.registerChannel(second, ch2))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("already has a registered primary channel");
+
+            // The original holder's registration is untouched. (The raw
+            // socket is asserted, not ch1.isOpen(): TcpDataChannel.isOpen()
+            // requires CONNECTED — an unconnected channel is "not open" by
+            // design, and no connect is initiated here.)
+            assertThat(manager.getChannel(first)).isSameAs(ch1);
+            assertThat(manager.getChannelPipeline(first)).isNotNull();
+            assertThat(sc1.isOpen()).isTrue();
+        } finally {
+            try { sc2.close(); } catch (IOException ignored) {}
+        }
+
+        // A clean unregister frees the name: the next registration under it
+        // is the legitimate reuse, not a collision. (Unconnected channels
+        // read "not open" from the manager's close paths, so the test owns
+        // the raw socket lifetimes.)
+        manager.unregisterChannel(first);
+        try { sc1.close(); } catch (IOException ignored) {}
+        var sc3 = SocketChannel.open();
+        sc3.configureBlocking(false);
+        var ch3 = new TcpDataChannel(sc3);
+        var third = new DummyService("collision-test");
+        try {
+            manager.registerChannel(third, ch3);
+            assertThat(manager.getChannel(third)).isSameAs(ch3);
+        } finally {
+            manager.close();
+            try { sc3.close(); } catch (IOException ignored) {}
+        }
+    }
+
     /** All handlers no-op by default; tests override the events they assert. */
     abstract static class NoOpHandler implements ChannelHandler {
         @Override public void onRead(DataChannel channel, ByteBuffer data) {}

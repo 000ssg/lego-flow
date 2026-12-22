@@ -1,4 +1,4 @@
-# Reference IMAP server for the `interop-rest-email` group
+# Reference IMAP server for the `interop-email` group
 # (ImapInteropTest).
 #
 # There is NO official Dovecot image on Docker Hub: the bare `dovecot`
@@ -13,7 +13,7 @@
 # FETCH a real message back.
 #
 # Built natively per platform (arm64 local, amd64 CI) — no cross-arch
-# emulation. The healthcheck lives in docker-compose.rest-email.yml.
+# emulation. The healthcheck lives in docker-compose.email.yml.
 
 FROM debian:trixie-slim
 

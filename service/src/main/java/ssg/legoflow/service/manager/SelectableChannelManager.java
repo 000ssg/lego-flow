@@ -142,7 +142,13 @@ public class SelectableChannelManager extends AbstractServicesManager {
         // the verification consumer's responses were delivered to the still
         // open producer's ring and the consumer parked in waitForData
         // forever while the selector loop stayed alive — WIP.md Phase 8).
-        var existing = channelsByService.put(name, channel);
+        // putIfAbsent (not put): on collision the ORIGINAL holder's entry
+        // stays in the map — a failed registration must not replace the
+        // live holder's channel with a half-registered one (selector
+        // dispatch itself is unaffected — it rides the key attachment —
+        // but map lookups: getChannel/updateChannelOps/getChannelPipeline
+        // would point at the dead registration).
+        var existing = channelsByService.putIfAbsent(name, channel);
         if (existing != null) {
             throw new IllegalStateException("Service name '" + name + "' already has a registered "
                     + "primary channel — a different service instance (or a stale registration) "

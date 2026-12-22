@@ -57,13 +57,13 @@ Per-group Docker Compose files (each group owns exactly its services):
 | `docker-compose.core.yml` | interop-messaging-core | artemis, rabbitmq, mosquitto |
 | `docker-compose.kafka.yml` | interop-kafka | kafka (KRaft) |
 | `docker-compose.wamp.yml` | interop-wamp | crossbar |
-| `docker-compose.rest-web.yml` | interop-rest-web | nginx |
-| `docker-compose.rest-database.yml` | interop-rest-database | redis, postgres, mysql |
-| `docker-compose.rest-email.yml` | interop-rest-email | mailpit, dovecot (built from `docker/dovecot`) |
-| `docker-compose.rest-directory.yml` | interop-rest-directory | openldap |
-| `docker-compose.rest-filetransfer.yml` | interop-rest-filetransfer | vsftpd, telnetd |
-| `docker-compose.rest-messaging.yml` | interop-rest-messaging | nats, prosody |
-| `docker-compose.rest-infra.yml` | interop-rest-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), asterisk (mounted `docker/asterisk/pjsip.conf`) |
+| `docker-compose.web.yml` | interop-web | nginx |
+| `docker-compose.database.yml` | interop-database | redis, postgres, mysql |
+| `docker-compose.email.yml` | interop-email | mailpit, dovecot (built from `docker/dovecot`) |
+| `docker-compose.directory.yml` | interop-directory | openldap |
+| `docker-compose.filetransfer.yml` | interop-filetransfer | vsftpd, telnetd |
+| `docker-compose.messaging.yml` | interop-messaging | nats, prosody |
+| `docker-compose.infra.yml` | interop-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), asterisk (mounted `docker/asterisk/pjsip.conf`) |
 | `docker/sshd` (Dockerfile) | interop-ssh (cell 1) | OpenSSH 8.9p1 on 2222 |
 
 ## Local Environment — macOS / Colima (operational)
