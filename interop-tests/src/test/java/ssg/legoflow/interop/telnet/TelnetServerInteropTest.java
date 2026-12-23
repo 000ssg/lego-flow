@@ -369,7 +369,7 @@ class TelnetServerInteropTest {
     void testRawTelnetEchoProtocol() throws IOException, InterruptedException {
         int port = Integer.parseInt(
                 System.getProperty("interop.telnet.port", "2223"));
-        String host = System.getProperty("interop.telnet.host", "localhost");
+        String host = System.getProperty("interop.telnet.host", "127.0.0.1");
 
         try (Socket socket = new Socket(host, port)) {
             socket.setSoTimeout(5000);
@@ -377,8 +377,19 @@ class TelnetServerInteropTest {
             // Wait for telnetd banner/negotiation
             Thread.sleep(1000);
 
-            // Read any initial telnet negotiation bytes
-            socket.getInputStream().readNBytes(256);
+            // Drain any initial bytes WITHOUT requiring them: the
+            // reference (busybox telnetd -l /bin/login) sends a short
+            // login prompt and then waits for input — readNBytes(256)
+            // would socket-timeout against that (fewer than 256 bytes
+            // ever arrive) and the test skipped as "unavailable" on
+            // every run (the whole raw-echo surface was never
+            // verified). A single read under soTimeout takes what is
+            // there; a silent server is a valid RFC 854 state.
+            try {
+                socket.getInputStream().read(new byte[256]);
+            } catch (java.net.SocketTimeoutException ignored) {
+                // no initial bytes — proceed to the echo exchange
+            }
 
             // Send data
             socket.getOutputStream().write("HELLO\r\n".getBytes());

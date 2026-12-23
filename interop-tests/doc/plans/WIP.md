@@ -789,6 +789,26 @@ lego-flow-service 492 green (guard pin)   lego-flow-mqtt green
 
 Lesson (extends §8.13): a service-branch client whose disconnect does not unregister is a time bomb on ANY shared-manager rig — the guard converts the silent cross-wire into a loud connect failure; the fix is in the SERVICE LAYER (lifecycle completeness), never in the test's naming.
 
+### 8.15 CI 138384964604 — the filetransfer job: four root causes + the verification protocol (2026-12-23)
+
+The `interop-filetransfer` job failed regularly in CI; locally the group had **never actually been executed** (the §8.9 `@Tag("interop-rest")` hole excluded it from every CI group, and the 2026-12-21 local "all groups pass" line was not a per-group reconciliation — the deterministic 530/500 faults below could never have passed). Four distinct root causes, each proven live against the pinned reference before fixing:
+
+1. **vsftpd passive data-connection ordering deadlock** — vsftpd 3.0.5 (newest in BOTH ubuntu:22.04 and 24.04; the canonical release host vsftpd.beasts.org is dead) waits for the client's passive data connection BEFORE answering 150 to ANY data command (LIST/NLST/MLSD/RETR/STOR — the whole family, verified live). lego's client sent the command first → deadlock → 30 s timeout, then 425. Fix in `network/ftp` `FtpClient.transferData`: passive opens the data connection before the transfer command; active keeps 150-first (the server initiates the data connection only after PORT + command — an early accept deadlocks symmetrically; the first unconditional attempt failed exactly the 3 active-mode E2E tests, proving the asymmetry). RFC 959 fixes no order; Python ftplib uses the same order.
+2. **530 "Can't change from guest user"** — vsftpd correctly rejects USER on an authenticated session (RFC 959); the per-test `client.login()` on the shared PER_CLASS connection failed from the second test on. Fix: `ensureLoggedIn()` guarded by `FtpClient.isLoggedIn()`; the 230 assertion lives in the guard.
+3. **MLSD against a reference without MLSD** — vsftpd 3.0.5 does not implement RFC 3659 (live: `500 Unknown command`; FEAT advertises EPRT/EPSV/MDTM/PASV/REST STREAM/SIZE/TVFS). Per RFC 3659 §2 the exercise is capability-gated: `Assumptions.assumeTrue(client.supports("MLSD"))` → skip, never fail. New `testFeatReportsAdvertisedExtensions` asserts the adaptation contract (advertised set contains SIZE+MDTM; MLSD reads false). New `FtpClient.supports()` (FEAT-based, case-insensitive).
+4. **Telnet raw-echo skipped on EVERY run** — `readNBytes(256)` against busybox telnetd `-l /bin/login` (short login prompt then waits) socket-timeout → TestAbortedException every run; the raw-echo surface was never verified anywhere. Fix: best-effort single read under soTimeout; it now runs and passes.
+
+Environment verification (user directive: never test against an unverified environment): Colima grpc forwarder proven end-to-end for control (21) AND passive (30000-30009) — eth0 counters + container pcap + VM-local A/B (the deadlock reproduced VM-local, so the forwarder was not the fault); docker-proxy `-container-ip` confirmed which backend the published port routes to. vsftpd `Exited (139)` × 3 (SIGSEGV, no kernel record, empty log, `oom=false`) — not reproduced under 30+ min sustained load; OPEN OBSERVATION, monitor. The image CMD's `0<&2` makes vsftpd fd-0 fatal messages land in `docker logs` and a crash EXITS the container (previously masked by the old `tail -f` keep-alive).
+
+**The verification protocol — now DEFAULT for every interop group touched (user directive; the WIP.md ledger entry is assumed, never skipped):** (1) `docker compose -f <group>.yml up -d --build`, services healthy; (2) run exactly the group `-PskipInteropTests=false -Pinterop.group=<group>`; (3) reconcile the per-class result XML — every test method accounted for (passed / skipped-with-reason / disabled-with-reason), exit code alone is not proof; (4) record the group run (counts + date) in this ledger; the commit claims only what the XML proves.
+
+```
+interop-filetransfer — FtpInteropTest 10 (0 fail; 1 skip = MLSD capability-gated),
+  TelnetClientInteropTest 6, TelnetServerInteropTest 23 (raw echo now runs)
+  → 39 tests, 0 failures, 1 reasoned skip (result XML verified)
+:lego-flow-ftp:test 550/550 (incl. the 3 active-mode E2E tests pinning the asymmetry)
+```
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

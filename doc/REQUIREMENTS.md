@@ -7645,3 +7645,24 @@ All three groups re-run locally against the live reference stacks with the new n
 - messaging/mqtt/doc/REQUIREMENTS.md — disconnect-time unregister.
 - interop-tests/doc/REQUIREMENTS.md — kafka/RTSP test fixes + the full rename scope.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.14.
+
+## 2026-12-23: interops-ext — CI 138384964604 filetransfer job fixed (vsftpd passive ordering, one-login-per-session, FEAT-gated MLSD) + interop verification protocol
+
+### Summary
+The `interop-filetransfer` CI job failed regularly; investigation (Protocol Fix Discipline — every root cause proven live against the pinned reference before fixing) found four distinct faults, and the reason the group had never been caught before: the §8.9 tag hole excluded it from every CI group and the 2026-12-21 local "all groups pass" line was not a per-group reconciliation (the deterministic faults below could never have passed, so the group was effectively never executed anywhere).
+- **vsftpd passive data-connection ordering deadlock** (implementation fault): vsftpd 3.0.5 — the newest build both ubuntu:22.04 and 24.04 ship (canonical release host vsftpd.beasts.org is dead) — waits for the client's passive data connection BEFORE answering 150 to ANY data command (LIST/NLST/MLSD/RETR/STOR). lego's client sent the transfer command first → deadlock → 30 s timeouts, then 425. `FtpClient.transferData` now opens the passive data connection before the transfer command; active mode keeps 150-first (the server initiates the data connection only after PORT + command — the first unconditional reordering failed exactly the 3 active-mode E2E tests, proving the asymmetry). RFC 959 fixes no order; Python ftplib uses the same order.
+- **530 "Can't change from guest user"** (test fault): vsftpd correctly (RFC 959) rejects USER on an already-authenticated session; the per-test login on the shared PER_CLASS connection failed from the second test on. Now `ensureLoggedIn()` guarded by `FtpClient.isLoggedIn()`.
+- **MLSD against a reference without MLSD** (test design): vsftpd 3.0.5 does not implement RFC 3659 (live `500 Unknown command`; FEAT: EPRT/EPSV/MDTM/PASV/REST STREAM/SIZE/TVFS). Per RFC 3659 §2 the exercise is now capability-gated (`supports("MLSD")` → skip, never fail) and `testFeatReportsAdvertisedExtensions` asserts the adaptation contract. New `FtpClient.supports()` (FEAT-based).
+- **Telnet raw-echo skipped on every run** (test fault): `readNBytes(256)` against busybox telnetd `-l /bin/login` (short login prompt then waits) socket-timeout → TestAbortedException every run; the surface was never verified. Best-effort single read; it now runs and passes.
+
+The interop verification protocol is now the DEFAULT for every group touched (user directive; the WIP.md ledger entry is assumed, never skipped): compose up + healthy → run exactly the group → reconcile per-class result XML (every method accounted for: passed / skipped-with-reason / disabled-with-reason; exit code alone is not proof) → record the run in `interop-tests/doc/plans/WIP.md`.
+
+### Verification
+`interop-filetransfer` — FtpInteropTest 10 (0 fail; 1 skip = MLSD capability-gated, explicit reason), TelnetClientInteropTest 6, TelnetServerInteropTest 23 (raw echo now runs and passes): 39 tests, 0 failures, 1 reasoned skip — result XML verified. `:lego-flow-ftp:test` 550/550 (incl. the active-mode E2E tests pinning the ordering asymmetry). Environment pre-verified per the user directive (forwarder mappings, docker-proxy targets, eth0 counters, VM-local A/B). Open observation (monitor, no fix without a recurrence with evidence): vsftpd `Exited (139)` × 3, no kernel record, not reproduced under 30+ min sustained load.
+
+### REFERENCES
+- network/ftp/doc/REQUIREMENTS.md — the passive-ordering fix + `supports()` (full root-cause record).
+- network/ftp/doc/ARCHITECTURE.md — §8 Passive Data-Connection Ordering.
+- network/ftp/doc/specs/ — RFC 959 + RFC 3659 local copies with source URLs.
+- interop-tests/doc/REQUIREMENTS.md — the four root causes + the verification protocol (full text).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.15.

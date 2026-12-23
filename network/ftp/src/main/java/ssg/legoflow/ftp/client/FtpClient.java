@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 /**
  * Full FTP client implementation supporting RFC 959 and RFC 4217 (FTPS).
@@ -524,6 +525,28 @@ public final class FtpClient implements AutoCloseable {
     }
 
     /**
+     * Checks whether the server advertises the given extension in its
+     * FEAT reply (RFC 959 §4.2 / RFC 3659 §2 — the authoritative
+     * capability discovery; feature names are case-insensitive, e.g.
+     * {@code supports("MLSD")}).
+     *
+     * <p>This is the adaptation primitive for limited servers: a client
+     * gates optional commands (MLSD, MDTM, ...) on the advertised set
+     * instead of guessing — the pinned interop reference (vsftpd 3.0.5)
+     * answers MLSD with "500 Unknown command" because it does not
+     * advertise it.
+     *
+     * @param feature the advertised feature name
+     * @return true if the server lists it in its FEAT reply
+     * @throws IOException if the FEAT query fails
+     */
+    public boolean supports(String feature) throws IOException {
+        String needle = feature.toUpperCase(Locale.ROOT);
+        return features().stream()
+                .anyMatch(f -> f.toUpperCase(Locale.ROOT).startsWith(needle));
+    }
+
+    /**
      * Sends a NOOP (keep-alive) command.
      *
      * @return the server reply
@@ -678,11 +701,30 @@ public final class FtpClient implements AutoCloseable {
 
     private String transferData(FtpCommand command, String argument, boolean read) throws IOException {
         try (DataConnection dataConn = openDataConnection()) {
+            // Passive mode: open the data connection BEFORE the transfer
+            // command. vsftpd 3.0.5 (the interop reference, and the newest
+            // Ubuntu build) waits for the client's passive data connection
+            // before answering 150 to ANY data command (LIST/NLST/MLSD/
+            // RETR/STOR) — a 150-first client deadlocks: verified live
+            // (preconnected → 150 in 0 ms; 150-first → no 150, then
+            // 425 after the server's data-connection deadline). The
+            // Python ftplib reference follows this same order in
+            // ntransfercmd (PASV → data connect → command). A
+            // 150-first server is unaffected: the early connection
+            // waits in the listen backlog until the server accepts.
+            // Active mode keeps the 150-first order there — the server
+            // initiates the data connection only AFTER PORT + command, so
+            // an early accept would deadlock on the client side instead.
+            if (passiveMode) {
+                dataConn.open();
+            }
             FtpReply reply = sendCommand(command, argument);
             if (reply.code() != 150 && reply.code() != 125) {
                 throw new IOException(command + " failed: " + reply);
             }
-            dataConn.open();
+            if (!passiveMode) {
+                dataConn.open();
+            }
             if (read) {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 byte[] buf = new byte[config.bufferSize()];
