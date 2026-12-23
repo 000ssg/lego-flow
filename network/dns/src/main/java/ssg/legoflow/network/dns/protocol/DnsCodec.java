@@ -56,19 +56,12 @@ public final class DnsCodec {
         }
 
         ByteBuffer buf = ByteBuffer.wrap(data, offset, length);
-        int id = buf.getShort() & 0xFFFF;
-        int flags = buf.getShort() & 0xFFFF;
-        int qdCount = buf.getShort() & 0xFFFF;
-        int anCount = buf.getShort() & 0xFFFF;
-        int nsCount = buf.getShort() & 0xFFFF;
-        int arCount = buf.getShort() & 0xFFFF;
-
-        DnsHeader header = DnsHeader.fromFlags(id, flags, qdCount, anCount, nsCount, arCount);
+        DnsHeader header = readHeader(buf);
 
         DnsMessage.Builder builder = DnsMessage.builder().header(header);
 
         try {
-            for (int i = 0; i < qdCount; i++) {
+            for (int i = 0; i < header.qdCount(); i++) {
                 DnsName name = decodeName(data, buf);
                 int qtype = buf.getShort() & 0xFFFF;
                 int qclass = buf.getShort() & 0xFFFF;
@@ -77,13 +70,13 @@ public final class DnsCodec {
                 builder.addQuestion(new DnsQuestion(name, type, rclass));
             }
 
-            for (int i = 0; i < anCount; i++) {
+            for (int i = 0; i < header.anCount(); i++) {
                 builder.addAnswer(decodeRecord(data, buf));
             }
-            for (int i = 0; i < nsCount; i++) {
+            for (int i = 0; i < header.nsCount(); i++) {
                 builder.addAuthority(decodeRecord(data, buf));
             }
-            for (int i = 0; i < arCount; i++) {
+            for (int i = 0; i < header.arCount(); i++) {
                 builder.addAdditional(decodeRecord(data, buf));
             }
         } catch (BufferUnderflowException e) {
@@ -92,6 +85,37 @@ public final class DnsCodec {
         }
 
         return builder.build();
+    }
+
+    /**
+     * Decodes only the 12-byte header of a (possibly truncated) DNS message.
+     *
+     * <p>A UDP response truncated by the server (TC=1, RFC 1035 §4.2.2) is
+     * NOT decodable as a whole — its tail is cut mid-record — but the header
+     * is always the first 12 bytes and always intact. This makes truncation
+     * detectable from the datagram alone, so a client can fall back to TCP
+     * instead of dropping the datagram and timing out.
+     *
+     * @param data the raw datagram (at least the 12-byte header)
+     * @return the decoded header
+     * @throws DnsFormatException if fewer than 12 bytes are present
+     * @since 0.4.0
+     */
+    public static DnsHeader decodeHeader(byte[] data) {
+        if (data.length < DnsHeader.SIZE) {
+            throw new DnsFormatException("Message too short for header: " + data.length);
+        }
+        return readHeader(ByteBuffer.wrap(data));
+    }
+
+    private static DnsHeader readHeader(ByteBuffer buf) {
+        return DnsHeader.fromFlags(
+                buf.getShort() & 0xFFFF,
+                buf.getShort() & 0xFFFF,
+                buf.getShort() & 0xFFFF,
+                buf.getShort() & 0xFFFF,
+                buf.getShort() & 0xFFFF,
+                buf.getShort() & 0xFFFF);
     }
 
     private static DnsRecord decodeRecord(byte[] packet, ByteBuffer buf) {

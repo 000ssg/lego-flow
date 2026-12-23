@@ -31,7 +31,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |
 | `interop-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
 | `interop-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
-| `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, asterisk | Syslog, CoAP, RTSP, SIP |
+| `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, asterisk, net-snmp, bind9 | Syslog, CoAP, RTSP, SIP, SNMP, DNS |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
 `interop-kafka` / `interop-wamp` still pass
@@ -115,7 +115,7 @@ host without port conflicts.
 | interop-directory | docker-compose.directory.yml | openldap-test |
 | interop-filetransfer | docker-compose.filetransfer.yml | ftp-test, telnet-test |
 | interop-messaging | docker-compose.messaging.yml | nats-test, prosody-test |
-| interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, asterisk-test |
+| interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, asterisk-test, snmpd-test, dns-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
@@ -126,7 +126,7 @@ with nginx (8080).
 - **Group tags are exact** — `-Pinterop.group=<g>` maps to JUnit
   `includeTags("<g>")`. A test tagged `interop-local-only`
   (or any other non-group tag) runs ONLY in unfiltered local full-suite runs.
-- **Local-only tests** with no CI group (dns, grpc, rtp, terminal×2,
+- **Local-only tests** with no CI group (grpc, rtp, terminal×2,
   ssh×2 — the assumption-gated local-only verifications) deliberately
   carry `@Tag("interop-local-only")` as their "not in any CI group" marker.
 - **`failOnNoDiscoveredTests` is DEAD in Gradle 9** — a typo'd or

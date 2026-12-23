@@ -1,6 +1,7 @@
 # Reference servers for the `interop-infra` group ONLY
 # (Syslog via rsyslog, CoAP via Eclipse Californium, RTSP via MediaMTX +
-#  ffmpeg test-pattern publisher, SIP via Asterisk, SNMP via net-snmp).
+#  ffmpeg test-pattern publisher, SIP via Asterisk, SNMP via net-snmp,
+#  DNS via bind9).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
 # Usage:     docker compose -f docker-compose.infra.yml up -d
@@ -46,6 +47,25 @@ services:
       # while the agent answered numeric OIDs fine — see the Dockerfile
       # comment).
       test: ["CMD-SHELL", "snmpget -v2c -c public 127.0.0.1 .1.3.6.1.2.1.1.1.0 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  dns:
+    build:
+      context: ./docker/bind9
+    container_name: dns-test
+    # NON-standard host port: 53 on a macOS host is not bindable without
+    # root and belongs to the host's own resolver stack (the pre-effort
+    # interop test bypassed all of this by querying 8.8.8.8 externally).
+    ports:
+      - "51053:53/udp"  # DNS
+      - "51053:53/tcp"  # DNS (TC -> TCP fallback leg)
+    healthcheck:
+      # A dig of the zone's A record proves the authoritative server
+      # answers from the mounted fixture zone. `+tries=1 +time=2` keep a
+      # wedged server from stalling the healthcheck loop.
+      test: ["CMD-SHELL", "dig +short +tries=1 +time=2 @127.0.0.1 one.interop.example A | grep -q 192.0.2.1 || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 12

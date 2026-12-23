@@ -7684,3 +7684,22 @@ The SNMP module was declared implemented with loopback round-trip tests, but the
 - network/snmp/AGENTS.md — PDU count 8 (Report), the ScopedPduData CHOICE + CFB128 + report invariants, golden-vector test practice.
 - interop-tests/doc/REQUIREMENTS.md — the interop coverage surface + the group run.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.16.
+
+## 2026-12-23: interops-ext — DNS interop implemented + verified against bind9 (interop-infra 28/28)
+
+### Summary
+The DNS interop tested against an EXTERNAL host (8.8.8.8) and asserted only the rCode — a green run proved the query left the machine, nothing about the records parsed. It is now an in-group test against an authoritative-only **bind9 9.20** (the same ISC nameserver production deployments run; `recursion no`, fixture zone on non-standard port 51053 — deterministic, no outbound DNS). The fixture zone is the ground truth and every test asserts the exact values it placed there: A/AAAA (byte-compared — the display string is platform-format-dependent)/CNAME+chase/MX+glue/TXT/SOA/NS/SRV+glue/PTR (conventional /24 in-addr.arpa zone), NXDOMAIN + NODATA with the zone SOA parsed from the AUTHORITY section (RFC 2308), the TCP-framed round trip, EDNS0 OPT — and the defect this surfaced:
+
+- **The TC→TCP fallback (RFC 1035 §4.2.2) was dead against the wire.** lego's own server answers TC with a clean zero-record response (decodable); bind9 truncates the UDP datagram at 512 bytes MID-RECORD (undecodable as a whole), and the client's decode-and-drop path in BOTH branches (`UdpTransport.send`, `DnsClientService.onDatagram`) discarded it — the query timed out instead of falling back. Fixed with `DnsCodec.decodeHeader` (the intact 12-byte header carries TC; recovered in both branches); pinned by a unit test driven by the RAW bind9 shape and proven live: a 1069-byte answer (4×255 B TXT) that cannot fit in a 512-byte UDP datagram — the pass IS the fallback.
+
+Fixture pitfall caught live: a reverse zone whose origin IS the IP name makes the relative owner `1` dot-join to `1.1.2.0.192.in-addr.arpa` (the PTR was served at the wrong name) — the conventional /24 zone is the correct fixture and exercises real relative-owner semantics.
+
+### Verification
+`interop-infra` group per the verification protocol (compose healthy → run the group → per-class XML reconciliation → WIP.md §8.17): 28 tests, 0 failures (CoAP 1, DNS 14, RTSP 4, SIP 3, SNMP 5, Syslog 1; fresh per-class result XML). `:lego-flow-dns:test` 525/525 (badge 521 → 525) incl. the new truncation-contract pins on both branches.
+
+### REFERENCES
+- network/dns/doc/REQUIREMENTS.md — the TC-recovery root cause, the fixture/test-hygiene pitfalls, verification.
+- network/dns/doc/specs/README.md — RFC 1034/1035/2181/2782/3403/3596/4033-4035/5155/6698/6891/7858/8484 local copies with source URLs + the frozen verified wire facts.
+- network/dns/AGENTS.md — the truncated-datagram recovery invariant (Transport Strategy).
+- interop-tests/doc/REQUIREMENTS.md — the interop coverage surface + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.17.

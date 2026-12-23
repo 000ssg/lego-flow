@@ -76,6 +76,18 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
   legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
   loopback traffic loses response datagrams on that platform (WIP.md D-13b).
+- **Truncated datagrams are recovered from the header, never dropped** —
+  bind9 truncates a >512-byte UDP response MID-RECORD (RFC 1035 §4.2.2):
+  the tail is undecodable as a whole message, but the 12-byte header is
+  intact and carries TC. Both client branches recover it
+  (`DnsCodec.decodeHeader` in `UdpTransport.send` and
+  `DnsClientService.onDatagram`) and deliver a header-only message so the
+  TCP fallback fires. Dropping the datagram instead makes the query time
+  out — the pre-bind9-interop shape, which only ever saw lego's own
+  server's clean zero-record TC response (decodable, so the bug stayed
+  hidden behind round-trip tests). Pinned by
+  `DnsClientTruncatedResponseFallbackTest` (raw bind9 shape) and live by
+  `DnsInteropTest.testTruncatedUdpResponseFallsBackToTcp`.
 - **One-shot TCP rides the 90 s scale + bounded retries**: a
   whole-machine stall can starve the client's query write past the server
   read deadline (a bare EOF mid-exchange), and a queued response can be

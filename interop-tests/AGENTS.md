@@ -63,7 +63,7 @@ Per-group Docker Compose files (each group owns exactly its services):
 | `docker-compose.directory.yml` | interop-directory | openldap |
 | `docker-compose.filetransfer.yml` | interop-filetransfer | vsftpd, telnetd |
 | `docker-compose.messaging.yml` | interop-messaging | nats, prosody |
-| `docker-compose.infra.yml` | interop-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), asterisk (mounted `docker/asterisk/pjsip.conf`) |
+| `docker-compose.infra.yml` | interop-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), asterisk (mounted `docker/asterisk/pjsip.conf`), net-snmp (built from `docker/snmpd`), bind9 (built from `docker/bind9`, authoritative-only fixture zone on 51053) |
 | `docker/sshd` (Dockerfile) | interop-ssh (cell 1) | OpenSSH 8.9p1 on 2222 |
 
 ## Local Environment — macOS / Colima (operational)

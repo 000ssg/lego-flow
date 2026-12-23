@@ -1,0 +1,33 @@
+$TTL 3600
+$ORIGIN interop.example.
+;
+; Deterministic authoritative zone for the `interop-infra` group
+; (DnsInteropTest). The interop test asserts these EXACT values, so the
+; zone is the fixture and the test is the assertion — no external
+; resolver is involved (the pre-effort test queried 8.8.8.8 and asserted
+; only rCode, which proves nothing about the parsed records).
+;
+; Record coverage: A, AAAA, CNAME (+answer-section chase), MX, TXT, SOA,
+; NS, SRV, PTR (the reverse zone below), NXDOMAIN (missing.*), NODATA
+; (onlytxt.*), and the TC->TCP fallback input (bigtxt: four 255-byte
+; strings — the encoded UDP answer exceeds 512 octets, so a non-EDNS
+; client gets TC=1 and must retry over TCP, RFC 1035 4.2.2).
+;
+@      IN  SOA  ns1.interop.example. admin.interop.example. (
+             2026122301 ; serial
+             3600       ; refresh
+             1800       ; retry
+             604800     ; expire
+             3600 )     ; minimum
+@      IN  NS   ns1.interop.example.
+ns1    IN  A    192.0.2.53
+one    IN  A    192.0.2.1
+one    IN  AAAA 2001:db8::1
+alias  IN  CNAME one.interop.example.
+mail   IN  A    192.0.2.25
+@      IN  MX   10 mail.interop.example.
+@      IN  TXT  "hello-interop"
+onlytxt IN TXT "txt-only-name"
+bigtxt IN  TXT  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+_sip._tcp IN SRV 10 5 5060 sip.interop.example.
+sip    IN  A    192.0.2.100

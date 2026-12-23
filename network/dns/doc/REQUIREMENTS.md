@@ -476,3 +476,69 @@ backoff amount helps (a budget ladder would be symptom-patching).
   allocation — the CI part-c regime) green.
 
 README Tests badge: unchanged (521).
+
+## 2026-12-23: Truncated UDP response — TC recovery from the intact header (the documented TCP fallback could never fire against a real nameserver)
+
+### Background
+The client's documented TC→TCP fallback (RFC 1035 §4.2.2) was verified
+only against lego's own server, which answers TC with a CLEAN zero-record
+response — decodable as a whole message. A real nameserver (bind9 9.20,
+the interop reference) truncates the datagram at 512 bytes MID-RECORD:
+the tail is undecodable, and the client's decode-and-drop path in
+`UdpTransport.send` / `DnsClientService.onDatagram` discarded it, so the
+query timed out instead of falling back. The fallback existed in code but
+was dead against the wire — the assumption-based-verification shape the
+interops-ext effort is eliminating.
+
+### Changes
+- **`DnsCodec.decodeHeader(byte[])`** — decodes the intact 12-byte header
+  of a (possibly truncated) message; the truncation signal (TC) is
+  recoverable from the datagram even when the whole message is not.
+  `decode` shares the same `readHeader` path.
+- **`UdpTransport.send`** — on a decode failure, recovers the header; a
+  matching-ID TC=1 datagram is returned as a header-only message so
+  `DnsClient`'s `isTruncated()` fires the TCP fallback; any other
+  undecodable datagram is still dropped (stray-datagram discipline kept).
+- **`DnsClientService.onDatagram`** — the same recovery on the service
+  branch; the header-only message completes the in-flight future, whose
+  `isTruncated()` check routes to the TCP fallback.
+- **`DnsClientTruncatedResponseFallbackTest`** (new) — two pins with the
+  RAW bind9 shape, self-hosted on loopback (UDP responder answers with
+  the 512-byte mid-record-truncated datagram, TCP responder on the same
+  port answers in full): the transport returns a header-only TC message,
+  and the full client chain ends with the complete 4×255-byte TXT answer
+  over TCP. The bounded `accept` (15 s) pins the failure mode found while
+  writing this test: a wrong TC bit in the fabricated datagram parked
+  the whole worker 47 min on an unbounded `accept` that the `@Timeout`
+  watcher cannot interrupt.
+- **`DnsCodecTest.testDecodeHeaderRecoversTruncatedResponse`** — codec
+  pin: whole-decode throws, header recovery returns id/qr/TC/counts.
+- **`DnsClientServiceEndToEndTest.serviceClientFallsBackToTcpOnWireTruncatedResponse`**
+  — the same bind9 shape driven through the SERVICE framework
+  (manager-driven UDP channel, per-fallback pipeline TCP): pins the
+  `DnsClientService.onDatagram` recovery, the sibling of the socket-branch
+  pin — the class's pre-existing truncation test runs against lego's own
+  server (clean decodable TC shape) and could never exercise it.
+- `doc/specs/` (new) — local copies of the 14 implemented specs with
+  source URLs + the frozen verified wire facts (truncation contract,
+  TCP framing, CNAME chasing, NXDOMAIN/NODATA authority sections, EDNS0).
+
+### Verification
+- `:lego-flow-dns:test` 525/525 (55 classes; badge 521 → 525).
+- Live against bind9 9.20 (debian:trixie, `docker-compose.infra.yml`
+  `dns`, authoritative-only fixture zone on non-standard port 51053):
+  `DnsInteropTest` 14/14 — exact record values (A/AAAA/CNAME+chase/MX/TXT/
+  SOA/NS/SRV/PTR over a conventional /24 in-addr.arpa zone), NXDOMAIN and
+  NODATA with the zone SOA parsed from the authority section, the
+  TCP-framed round trip, the TC→TCP fallback (a 1069-byte answer that
+  cannot fit in a 512-byte UDP datagram without EDNS — pass IS the
+  fallback), and EDNS0 OPT (same answer whole over UDP with a 4096
+  buffer). interop-infra group: 28/28 (result XML verified per class).
+- Reverse-zone fixture note: the first version of the fixture used a
+  zone whose origin WAS the IP name, where a relative owner `1` dot-joins
+  to `1.1.2.0.192.in-addr.arpa` (discovered live: the PTR was served at
+  the wrong name); the conventional /24 zone (`2.0.192.in-addr.arpa`)
+  makes `1 IN PTR` the correct name and exercises real relative-owner
+  semantics.
+
+README Tests badge: 521 → 525.

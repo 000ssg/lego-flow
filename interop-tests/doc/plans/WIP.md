@@ -835,6 +835,29 @@ interop-infra group (verification protocol): CoapInteropTest 1, RtspInteropTest 
   net-snmp USM counters)
 ```
 
+### 8.17 DNS interop — implemented + verified 14/14 (2026-12-23)
+
+`DnsInteropTest` (interop-infra, bind9 9.20 built in `docker/bind9` — the same ISC nameserver production deployments run; authoritative-only, `recursion no`, so the run is deterministic with no outbound DNS). The pre-effort test queried **8.8.8.8 externally** and asserted only the rCode — a green run proved nothing about the parsed records. Now the mounted fixture zone (`interop.example` + a conventional /24 `in-addr.arpa`) is the ground truth and every test asserts the EXACT record values it placed there:
+
+- **Record coverage with value assertions**: A, AAAA (byte-compared — `Inet6Address.getHostAddress()` is platform-format-dependent: this JVM prints the expanded `2001:db8:0:0:0:0:0:1`), CNAME + answer-section chase (RFC 2181), MX (+A glue in additional), TXT, SOA (all seven fields), NS, SRV (+A in additional), PTR.
+- **Response semantics**: NXDOMAIN and NODATA both with the zone SOA parsed from the AUTHORITY section (RFC 2308) — the authority section was never exercised before.
+- **TCP framing** (RFC 1035 §4.2.2): 2-byte length prefix, one exchange per connection, verified live.
+- **THE hidden defect — the TC→TCP fallback was dead against the wire.** lego's own server answers TC with a clean zero-record response (decodable); bind9 truncates the datagram at 512 bytes MID-RECORD (undecodable as a whole). The client's decode-and-drop path (`UdpTransport.send`, `DnsClientService.onDatagram`) discarded it → the query timed out instead of falling back. Fixed: `DnsCodec.decodeHeader` recovers the intact 12-byte header from a truncated datagram; both branches deliver a header-only TC message so the fallback fires. Live proof: `testTruncatedUdpResponseFallsBackToTcp` — a 1069-byte answer (4×255 B TXT) that cannot fit in a 512-byte UDP datagram; the pass IS the fallback. Plus EDNS0 (RFC 6891): an OPT with a 4096 buffer makes bind9 deliver the same answer whole over UDP.
+- **Fixture pitfall (caught live)**: the first reverse zone used the full IP name as origin, where the relative owner `1` dot-joins to `1.1.2.0.192.in-addr.arpa` (the PTR was served at the WRONG name — NODATA at the right one); the conventional /24 zone makes `1 IN PTR` correct and exercises real relative-owner semantics.
+- **Test-hygiene pitfall (caught live)**: the unit pin's first version set the TC bit in the wrong header byte (0x0200 of the flags word is 0x02 of byte 2, not 0x01 of byte 3) → the fabricated "truncated" datagram said TC=0/FORMERR → the client correctly timed out → the pin's unbounded `accept()` then parked the whole worker 47 min (a blocking `accept` is not interruptible by JUnit's `@Timeout` watcher; 0 % CPU, thread dump was the diagnosis). Fixed bit + bounded 15 s accept.
+
+```
+DnsInteropTest 14/14 (live, result XML verified)
+:lego-flow-dns:test 525/525 (55 classes; incl. DnsClientTruncatedResponseFallbackTest
+  2/2 + DnsClientServiceEndToEndTest 4/4 with the raw bind9 truncated-dagram shape
+  on both branches, DnsCodecTest 18/18)
+interop-infra group (verification protocol): CoapInteropTest 1, DnsInteropTest 14,
+  RtspInteropTest 4, SipInteropTest 3, SnmpInteropTest 5, SyslogInteropTest 1
+  → 28 tests, 0 failures (result XML verified per class, fresh timestamps)
+server-side: bind9 dig probes (A/AAAA/PTR/NODATA/ANY zone dump) + the TC answer
+  shape only a 512-byte truncation produces; no external DNS involved
+```
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
@@ -844,6 +867,7 @@ interop-infra group (verification protocol): CoapInteropTest 1, RtspInteropTest 
 5. ~~**WAMP RPC** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.10): the "request-ID deviation" was a misdiagnosis on two counts — (a) the spec (wamp-proto draft-04) says the INVOCATION id IS the dealer's own sequential session-scope ID, so Crossbar's fresh ID is spec-correct and the test already echoed it; (b) the real bug was the message TYPE: the callee answered with RESULT (code 50, router→caller) instead of YIELD (70), and Crossbar aborts a session that sends an inbound Result. One-line test fix; the lego Dealer is already spec-compliant. 4/4 pass against live Crossbar 20.12.3. Spec copies pinned at `messaging/wamp/doc/specs/`.
 6. ~~**RTSP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.11): `RtspConnection` TCP socket-branch transport + `RtspClient(URI, RtspConnection)`; gortsplib contract (media control URL from `a=control`, `client_port` in Transport, RTSP/1.0) verified by raw probes against mediamtx 1.23.0 + ffmpeg test-pattern publisher over RTMP. 4/4 pass.
 7. ~~**SIP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.12): mounted pjsip.conf with the three verified Asterisk pitfalls documented; new `SipDigest` (RFC 3261 §22.2.3) with golden vectors pinned from the accepted exchange; per-request branch + per-sequence From-tag fixes (the 400 "Retransmission with different CSeq" was the real blocker). 3/3 pass against Asterisk 24.0.0.
+8. ~~**DNS** ⛔ external host (8.8.8.8) + rCode-only assertions~~ ✅ RESOLVED 2026-12-23 (§8.17): retargeted to an authoritative-only bind9 9.20 with a fixture zone (exact-value assertions, no outbound DNS); the TC→TCP fallback proven dead against the wire (mid-record truncation shape) and fixed with header recovery in both client branches — 14/14 live.
 
 ### 2026-12-21 — Kafka correlation ID + version negotiation fix
 - **Root cause (correlation ID)**: `KafkaConnection.correlationIdCounter` was shared between the heartbeat thread (`kafka-heartbeat-0`) and the poll thread. Both called `sendAndReceive()` without synchronization, so the heartbeat could increment the counter while the poll was mid-request, causing `expected 8822, got 8823`.

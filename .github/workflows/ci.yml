@@ -1064,7 +1064,11 @@ jobs:
             # images ship no shell/tooling) — the RTSP test polls DESCRIBE
             # with a bounded budget instead, so they are not in the wait
             # list (a healthless container would read unhealthy forever).
-            containers: "rsyslog-test coap-test asterisk-test"
+            # snmpd-test and dns-test are built images with healthchecks
+            # (a numeric-OID snmpget probe; a dig of the fixture zone) —
+            # they must be in the wait list or the group races their
+            # build + startup.
+            containers: "rsyslog-test coap-test asterisk-test snmpd-test dns-test"
             failIfNoTests: "true"
 
     steps:

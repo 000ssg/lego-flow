@@ -471,3 +471,16 @@ Plus: dead 3-element v1/v2c message guard (rejected every v2c decode), and the R
 
 ### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.16)
 `interop-infra` — CoapInteropTest 1, RtspInteropTest 4, SipInteropTest 3, SnmpInteropTest 5, SyslogInteropTest 1: **14 tests, 0 failures** (per-class result XML verified; server-side traces confirmed per service — rsyslog log entry, mediamtx RTSP session, asterisk REGISTER challenge/auth/unregister, net-snmp usmStats counter deltas, CoAP response content asserted client-side). `:lego-flow-snmp:test` 341/341 incl. the golden vectors.
+
+## 2026-12-23: DNS interop — implemented + verified against bind9 (interop-infra)
+
+`DnsInteropTest` (group `interop-infra`, reference: bind9 9.20 built from `docker/bind9` — the same ISC nameserver production deployments run; authoritative-only `recursion no` with a mounted fixture zone on non-standard port 51053) replaces the pre-effort test, which queried **8.8.8.8 externally** and asserted only the rCode — a green run proved the query left the machine, nothing about the records parsed. The fixture zone (`interop.example` + a conventional /24 `in-addr.arpa`) is the ground truth; every test asserts the exact values it placed there, with no outbound DNS (deterministic on CI runners without egress):
+
+- A / AAAA (byte-compared — `Inet6Address.getHostAddress()` is platform-format-dependent) / CNAME + answer-section chase / MX (+A glue) / TXT / SOA (all seven fields) / NS / SRV (+A) / PTR.
+- NXDOMAIN and NODATA with the zone SOA parsed from the AUTHORITY section (RFC 2308) — the authority section was never exercised before.
+- The TCP-framed round trip (2-byte length prefix, one exchange per connection).
+- **The TC→TCP fallback (RFC 1035 §4.2.2), proven dead against the wire and fixed**: lego's own server answers TC with a clean zero-record response (decodable); bind9 truncates the datagram at 512 bytes MID-RECORD (undecodable) and the client's decode-and-drop path timed out instead of falling back. Fix (network/dns): `DnsCodec.decodeHeader` recovers the intact 12-byte header from a truncated datagram in both client branches. Live proof: a 1069-byte answer (4×255 B TXT) that cannot fit in a 512-byte UDP datagram without EDNS — the pass IS the fallback. Plus EDNS0 OPT (RFC 6891): a 4096 buffer makes bind9 deliver the same answer whole over UDP.
+- Fixture pitfall caught live: the first reverse zone used the full IP name as origin, where relative owner `1` dot-joins to `1.1.2.0.192.in-addr.arpa` (PTR served at the wrong name); the conventional /24 zone makes `1 IN PTR` correct and exercises real relative-owner semantics.
+
+### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.17)
+`interop-infra` — CoapInteropTest 1, DnsInteropTest 14, RtspInteropTest 4, SipInteropTest 3, SnmpInteropTest 5, SyslogInteropTest 1: **28 tests, 0 failures** (per-class result XML verified, fresh timestamps; bind9 dig probes confirm the served values). `:lego-flow-dns:test` 525/525 (badge 521 → 525) incl. `DnsClientTruncatedResponseFallbackTest` (the raw bind9 truncated-dagram shape, self-hosted), the codec header-recovery pin, and the service-branch wire-truncation E2E pin.
