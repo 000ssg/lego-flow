@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-325-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-341-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 SNMPv3 protocol module for the Lego Flow framework, providing agent (server) and manager (client) implementations with USM security and VACM access control.
@@ -25,7 +25,7 @@ SNMP Manager / Agent (application layer)
 ## Features
 
 - **SNMPv3** -- full v3 message format with scoped PDUs, message IDs, and security model
-- **7 PDU types** -- GetRequest, GetNextRequest, Response, SetRequest, GetBulkRequest, InformRequest, TrapV2
+- **8 PDU types** -- GetRequest, GetNextRequest, Response, SetRequest, GetBulkRequest, InformRequest, TrapV2, Report (RFC 3416)
 - **13 SMIv2 value types** -- Integer32, Counter32, Counter64, Gauge32, TimeTicks, OctetString, OID, IpAddress, Opaque, Null, plus exception values (NoSuchObject, NoSuchInstance, EndOfMibView)
 - **USM security** -- User-based Security Model with HMAC-MD5-96 and HMAC-SHA-96 authentication, DES-CBC and AES-128-CFB privacy
 - **VACM access control** -- security-to-group mapping, access table, view tree family with OID mask filtering
@@ -125,7 +125,7 @@ boolean allowed = vacm.isAccessAllowed(3, "admin", SecurityLevel.AUTH_PRIV,
 
 ```
 ssg.legoflow.network.snmp/
-+-- protocol/          -- Message format: SnmpMessage, ScopedPdu, SnmpPdu (7 types),
++-- protocol/          -- Message format: SnmpMessage, ScopedPdu, SnmpPdu (8 types),
 |                         VarBind/VarBindList, SnmpValue (13 types), SnmpCodec (BER),
 |                         SecurityLevel, UsmSecurityParameters, SnmpOids
 +-- security/          -- USM: UsmEngine (auth + priv), UsmUser, UsmKeyUtils,

@@ -7666,3 +7666,21 @@ The interop verification protocol is now the DEFAULT for every group touched (us
 - network/ftp/doc/specs/ — RFC 959 + RFC 3659 local copies with source URLs.
 - interop-tests/doc/REQUIREMENTS.md — the four root causes + the verification protocol (full text).
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.15.
+
+## 2026-12-23: interops-ext — SNMP interop implemented + verified against net-snmp (interop-infra 14/14)
+
+### Summary
+The SNMP module was declared implemented with loopback round-trip tests, but the v2c/v3 wire formats were non-conformant in five places — invisible to round-trips because both sides of a round trip share the wrong assumption (user lesson: an implementation must be complete and verified against specifications, not assumptions). Every fault was proven against spec text + net-snmp 5.9.4 source + live captures before fixing (Protocol Fix Discipline evidence gate) and pinned with golden vectors from captured reference bytes:
+- **RFC 3412 §4.3 ScopedPduData CHOICE** — with privacy the v3 msgData field is the bare ciphertext OCTET STRING (the whole ScopedPdu encrypted); lego encoded the ciphertext inside a ScopedPdu SEQUENCE (net-snmp silently discarded the request — no response, no report) and decoded only the SEQUENCE arm (every net-snmp encrypted response failed decode and read as a timeout). Both arms now encode and decode.
+- v2c/v3 PDU layout (extra inner SEQUENCE — RFC 1901 §3.3 is direct field TLVs), CFB8→CFB128 (RFC 3826), the REPORT PDU (RFC 3416 tag [8] — discovery + security-rejection carrier, Counter32 varbind values), the dead 3-element v1/v2c message guard, v2c absent-OID semantics (RFC 1901 §4.1.2), and the RFC 3414 A.2 key-derivation golden pin (proven live: the agent verified our request HMAC, we verified its response HMAC).
+- New `SnmpInteropTest` (interop-infra, net-snmp 5.9.4 reference agent built in `interop-tests/docker/snmpd`): v2c on the socket branch + v3 on the service branch (RFC 3414 §4 bootstrap via the REPORT, authPriv round trip, wrong-passphrase rejection surfaced as `SnmpReportException`).
+
+### Verification
+`interop-infra` group per the verification protocol (compose healthy → run the group → per-class XML reconciliation → WIP.md §8.16): 14 tests, 0 failures, server-side traces confirmed per service (rsyslog log, mediamtx RTSP session, asterisk REGISTER flow, net-snmp usmStats deltas). `:lego-flow-snmp:test` 341/341 incl. the golden vectors.
+
+### REFERENCES
+- network/snmp/doc/REQUIREMENTS.md — the five wire-format defects, full root-cause record + verification.
+- network/snmp/doc/specs/README.md — RFC 1901/1902/1905/3412/3414/3416/3417/3826 local copies with source URLs + the frozen verified wire facts.
+- network/snmp/AGENTS.md — PDU count 8 (Report), the ScopedPduData CHOICE + CFB128 + report invariants, golden-vector test practice.
+- interop-tests/doc/REQUIREMENTS.md — the interop coverage surface + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.16.

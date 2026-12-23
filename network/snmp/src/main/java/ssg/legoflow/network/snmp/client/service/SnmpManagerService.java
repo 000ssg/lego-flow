@@ -95,6 +95,9 @@ public final class SnmpManagerService extends AbstractService<ByteBuffer, ByteBu
     // Trap listener callback (set before or after connect)
     private volatile Consumer<SnmpMessage> trapCallback;
 
+    // Response message listener (v3 engine discovery, RFC 3414 §4)
+    private volatile Consumer<SnmpMessage> responseListener;
+
     SnmpManagerService(Builder builder) {
         super(ByteBuffer.class, ByteBuffer.class,
             new ServiceDescriptor(builder.name, "SNMP Manager Service",
@@ -107,8 +110,10 @@ public final class SnmpManagerService extends AbstractService<ByteBuffer, ByteBu
         this.timeoutMs = builder.timeoutMs > 0 ? builder.timeoutMs : DEFAULT_TIMEOUT_MS;
         this.retries = builder.retries >= 0 ? builder.retries : DEFAULT_RETRIES;
         this.trapPort = builder.trapPort;
-        // Parity with the socket branch's community constructor: stored, but
-        // the encoding path is USM-only (the socket branch is the same).
+        // Parity with the socket branch's community constructor: stored,
+        // but this branch's encoding path is USM-only (v1/v2c wire form is
+        // served by the socket branch — its response matching keys on the
+        // message ID, which v1/v2c do not carry on the wire).
         this.community = builder.community;
     }
 
@@ -296,6 +301,23 @@ public final class SnmpManagerService extends AbstractService<ByteBuffer, ByteBu
         this.trapCallback = callback;
     }
 
+    /**
+     * Registers a listener for every decoded response message (the full
+     * {@link SnmpMessage}, security parameters included).
+     *
+     * <p>This is the v3 engine-discovery hook (RFC 3414 §4): the
+     * first noAuthNoPriv exchange against an unknown agent yields the
+     * authoritative engine ID/boots/time from the response's USM
+     * security parameters — the only channel a manager has for learning
+     * them. The returned PDU alone ({@code get()} etc.) does not carry
+     * that information.
+     *
+     * @param listener the callback (may be null to clear)
+     */
+    public void setResponseListener(Consumer<SnmpMessage> listener) {
+        this.responseListener = listener;
+    }
+
     /** Returns the channel handler (after connect). */
     public ChannelHandler createChannelHandler() {
         var h = handler;
@@ -370,12 +392,14 @@ public final class SnmpManagerService extends AbstractService<ByteBuffer, ByteBu
         }
 
         // The request envelope is built by the shared transport-agnostic
-        // core; only the datagram I/O below is service-branch.
+        // core (USM security included — RFC 3414); only the datagram I/O
+        // below is service-branch.
         int msgId = nextMsgId();
         SnmpMessage msg = SnmpMessageExchange.buildRequest(msgId, securityLevel,
                 remoteEngineId, remoteEngineBoots, remoteEngineTime,
                 currentUser, pdu);
-        byte[] encoded = SnmpCodec.encodeMessage(msg);
+        byte[] encoded = SnmpMessageExchange.finalizeRequest(msg, remoteEngineId,
+                remoteEngineBoots, remoteEngineTime, currentUser, usmEngine);
 
         for (int attempt = 0; attempt <= retries; attempt++) {
             var future = new CompletableFuture<DatagramPacketInfo>();
@@ -385,7 +409,20 @@ public final class SnmpManagerService extends AbstractService<ByteBuffer, ByteBu
                 try {
                     DatagramPacketInfo packet =
                             future.get(timeoutMs, TimeUnit.MILLISECONDS);
-                    return SnmpMessageExchange.decodeResponse(packet.toByteArray());
+                    SnmpMessage responseMsg =
+                            SnmpCodec.decodeMessage(packet.toByteArray());
+                    var listener = responseListener;
+                    if (listener != null) {
+                        try {
+                            listener.accept(responseMsg);
+                        } catch (RuntimeException e) {
+                            LOG.debug("Response listener failed", e);
+                        }
+                    }
+                    // USM security in reverse: verify the digest, decrypt
+                    // the scoped data (noAuthNoPriv passes through).
+                    return SnmpMessageExchange.decodeSecureResponse(
+                            packet.toByteArray(), currentUser, usmEngine);
                 } catch (TimeoutException e) {
                     if (attempt >= retries) {
                         throw new IOException(

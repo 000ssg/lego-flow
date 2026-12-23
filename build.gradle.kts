@@ -312,6 +312,7 @@ fun Project.setupInteropTestsModule() {
         "testImplementation"(project(":lego-flow-imap"))
         "testImplementation"(project(":lego-flow-stomp"))
         "testImplementation"(project(":lego-flow-syslog"))
+        "testImplementation"(project(":lego-flow-snmp"))
         "testImplementation"(project(":lego-flow-dns"))
         "testImplementation"(project(":lego-flow-smtp"))
         "testImplementation"(project(":lego-flow-ftp"))

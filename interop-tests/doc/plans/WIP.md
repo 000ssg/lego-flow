@@ -809,6 +809,32 @@ interop-filetransfer — FtpInteropTest 10 (0 fail; 1 skip = MLSD capability-gat
 :lego-flow-ftp:test 550/550 (incl. the 3 active-mode E2E tests pinning the asymmetry)
 ```
 
+### 8.16 SNMP interop — implemented + verified 5/5 (2026-12-23)
+
+`SnmpInteropTest` (interop-infra, net-snmp 5.9.4 agent built in `docker/snmpd`) — v2c (socket branch: GET, GETNEXT walk step, absent-OID semantics) + v3 (service branch: the full RFC 3414 §4 bootstrap — noAuthNoPriv probe elicits a REPORT (usmStatsUnknownEngineIDs) carrying the engine identity, key localization, authPriv GET round trip, wrong-passphrase rejection surfaced as a REPORT (usmStatsWrongDigests) — never a success, never a hang). Five wire-format defects, each proven against spec text + net-snmp source + live captures before fixing:
+
+1. **v2c PDU layout** — lego emitted an extra inner SEQUENCE (`a0 29 30 27 [fields]`); RFC 1901 §3.3 is a context-tagged SEQUENCE whose content is the DIRECT field TLVs. net-snmp silently dropped such PDUs. Pinned: golden v2c request (43 B, byte-identical to a captured net-snmp client request) + golden v2c response (150 B) decode.
+2. **v3 ScopedPduData CHOICE (RFC 3412 §4.3)** — THE hidden one (user lesson: "implemented" on assumptions). With privacy, the msgData field is the bare ciphertext OCTET STRING (encryptedPDU arm — the whole ScopedPdu encrypted); lego ENCODED the ciphertext inside a ScopedPdu SEQUENCE (net-snmp silently discarded the request — no response, no report) and DECODED only the SEQUENCE arm (every net-snmp encrypted response failed `asSequence` → `onDatagram` swallowed it as "undecodable" → timeout). Both arms fixed; pinned by the 160 B golden encrypted authPriv RESPONSE (decrypts to a valid Response with the RFC 3414 A.2 key, CFB128, message-derived IV).
+3. **AES mode** — JCA `AES/CFB` = CFB8; RFC 3826's usmAesCfb128Protocol (OID 1.3.6.1.6.3.10.1.2.4) is CFB128. Same length, different bytes; CFB8→CFB128 decrypt = garbage → silent discard. `AES/CFB128/NoPadding`, pinned with a NIST-style vector.
+4. **REPORT PDU (RFC 3416 tag [8])** — unknown to the codec; net-snmp emits it for discovery (RFC 3414 §4) and security rejections. Varbind value is Counter32 (per `snmpv3_make_report`), not Opaque. Decode + `SnmpReportException` with the six-counter reason mapping; golden vectors for both live-captured reports.
+5. **v2c absent OID** — the test asserted a v1-style errorStatus; v2c (RFC 1901 §4.1.2) answers noError + noSuchObject VALUE. Verified live; test asserts the v2c semantics.
+
+Plus: 3-element v1/v2c message guard (a dead branch rejected every v2c round trip at decode); RFC 3414 A.2 golden-key pin (1 MB expansion, independent-implementation values, proven live — the agent verified our request HMAC and we verified its response HMAC with the same derivation); the manager's `onDatagram` swallow made defect 2 invisible (a decode exception read as a timeout) — the response now decodes, and the unit golden set catches both arms.
+
+```
+SnmpInteropTest 5/5 (live, result XML verified) — v2c 3 + v3 2 (authPriv round trip,
+  wrong-passphrase → SnmpReportException usmStatsWrongDigests)
+agent-side proof: usmStats counter deltas (unknownEngineIDs +2/class-run, wrongDigests
+  +1/class-run, decryptionErrors 0) + wire captures (request auth verified by the agent,
+  response auth verified by the manager, CFB128-encrypted response decrypted byte-exact)
+:lego-flow-snmp:test 341/341 (incl. the golden vectors above)
+interop-infra group (verification protocol): CoapInteropTest 1, RtspInteropTest 4,
+  SipInteropTest 3, SnmpInteropTest 5, SyslogInteropTest 1
+  → 14 tests, 0 failures (result XML verified; server-side traces confirmed per service:
+  rsyslog log entry, mediamtx RTSP session, asterisk REGISTER challenge/auth/unregister,
+  net-snmp USM counters)
+```
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

@@ -163,10 +163,17 @@ public final class UsmEngine {
     /**
      * Encrypts the scoped PDU data using the user's privacy protocol.
      *
+     * <p>{@code engineBoots}/{@code engineTime} must be the AUTHORITATIVE
+     * engine's values — the same pair placed in the message's USM
+     * security parameters (RFC 3826 §3.1.2.1: both sides of the exchange
+     * derive the IV from the msgAuthoritativeEngineBoots/Time the message
+     * carries). For a request that is the REMOTE (agent) engine; for a
+     * response the responder's own.
+     *
      * @param scopedPduBytes the plaintext scoped PDU bytes
      * @param user           the USM user with privacy credentials
-     * @param engineBoots    the engine boots value
-     * @param engineTime     the engine time value
+     * @param engineBoots    the authoritative engine's boots value
+     * @param engineTime     the authoritative engine's time value
      * @return the encryption result containing ciphertext and privacy parameters
      */
     public EncryptionResult encrypt(byte[] scopedPduBytes, UsmUser user,
@@ -195,8 +202,8 @@ public final class UsmEngine {
      * @param encryptedData the ciphertext
      * @param user          the USM user with privacy credentials
      * @param privParams    the privacy parameters from the message
-     * @param engineBoots   the engine boots value
-     * @param engineTime    the engine time value
+     * @param engineBoots   the authoritative engine's boots (from the message's USM)
+     * @param engineTime    the authoritative engine's time (from the message's USM)
      * @return the decrypted scoped PDU bytes
      */
     public byte[] decrypt(byte[] encryptedData, UsmUser user, byte[] privParams,
@@ -280,7 +287,7 @@ public final class UsmEngine {
     private EncryptionResult encryptAes(byte[] data, byte[] privKey,
                                          int boots, int time, int salt)
             throws GeneralSecurityException {
-        // Privacy parameters = local 64-bit salt
+        // Privacy parameters = local 64-bit salt (RFC 3826 §3.1.2.1)
         byte[] privParams = new byte[8];
         privParams[0] = (byte) (salt >> 56);
         privParams[1] = (byte) (salt >> 48);
@@ -291,11 +298,20 @@ public final class UsmEngine {
         privParams[6] = (byte) (salt >> 8);
         privParams[7] = (byte) salt;
 
-        // IV = boots(4) + time(4) + privParams(8)
+        // RFC 3826 §3.1.2.1: 128-bit IV =
+        // authoritative snmpEngineBoots(4) || snmpEngineTime(4) || salt(8)
         byte[] iv = buildAesIv(boots, time, privParams);
 
         byte[] aesKey = Arrays.copyOf(privKey, 16);
-        Cipher cipher = Cipher.getInstance("AES/CFB/NoPadding");
+        // RFC 3826 is CFB128 (the protocol is registered as
+        // usmAesCfb128Protocol, OID 1.3.6.1.6.3.10.1.2.4): full-block
+        // feedback. JCA's "AES/CFB" is CFB8 (8-bit segments) — the same
+        // length, DIFFERENT ciphertext; net-snmp's CFB128 decrypt of a
+        // CFB8 stream yields a parseable-looking garbage scoped PDU that
+        // fails ASN.1 and is silently discarded (verified live: no
+        // response, no report). Pinned against the NIST CFB128 vector in
+        // UsmEngineTest.
+        Cipher cipher = Cipher.getInstance("AES/CFB128/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,
                 new SecretKeySpec(aesKey, "AES"),
                 new IvParameterSpec(iv));
@@ -310,7 +326,7 @@ public final class UsmEngine {
         byte[] iv = buildAesIv(boots, time, privParams);
 
         byte[] aesKey = Arrays.copyOf(privKey, 16);
-        Cipher cipher = Cipher.getInstance("AES/CFB/NoPadding");
+        Cipher cipher = Cipher.getInstance("AES/CFB128/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,
                 new SecretKeySpec(aesKey, "AES"),
                 new IvParameterSpec(iv));

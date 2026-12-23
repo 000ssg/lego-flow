@@ -139,6 +139,12 @@
         </dependency>
         <dependency>
             <groupId>ssg</groupId>
+            <artifactId>lego-flow-snmp</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ssg</groupId>
             <artifactId>lego-flow-rtsp</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

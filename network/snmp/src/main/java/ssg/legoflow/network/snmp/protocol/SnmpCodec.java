@@ -45,12 +45,35 @@ public final class SnmpCodec {
      * @return the BER-encoded bytes
      */
     public static byte[] encodeMessage(SnmpMessage msg) {
-        Asn1Sequence message = Asn1Sequence.of(
-                Asn1Integer.of(msg.msgVersion()),
-                encodeHeaderData(msg),
-                new Asn1OctetString(msg.securityParams()),
-                encodeScopedPdu(msg.scopedPdu())
-        );
+        Asn1Sequence message;
+        if (msg.msgVersion() == SnmpMessage.VERSION_3) {
+            // RFC 3412 §4.3: the msgData field is the ScopedPduData
+            // CHOICE. With privacy in effect the field IS the ciphertext
+            // OCTET STRING (the encryptedPDU choice — the whole ScopedPdu
+            // encrypted, replacing the field); WITHOUT privacy it is the
+            // ScopedPdu SEQUENCE. Wrapping the ciphertext in a ScopedPdu
+            // SEQUENCE made net-snmp 5.9.4 silently discard the request
+            // (no response, no report); the bare ciphertext is what
+            // net-snmp sends in its encrypted responses (pinned in
+            // testDecodeNetSnmpV3AuthPrivResponse).
+            Asn1Type scopedData = msg.scopedPdu().isEncrypted()
+                    ? new Asn1OctetString(msg.scopedPdu().encryptedData())
+                    : encodeScopedPdu(msg.scopedPdu());
+            message = Asn1Sequence.of(
+                    Asn1Integer.of(msg.msgVersion()),
+                    encodeHeaderData(msg),
+                    new Asn1OctetString(msg.securityParams()),
+                    scopedData
+            );
+        } else {
+            // SNMPv1/v2c (RFC 3412 §4.1): version, community, data — the
+            // data field is the bare PDU, no header-data, no context.
+            message = Asn1Sequence.of(
+                    Asn1Integer.of(msg.msgVersion()),
+                    new Asn1OctetString(msg.securityParams()),
+                    encodePdu(msg.scopedPdu().pdu())
+            );
+        }
         ByteBuffer buffer = BerEncoder.encode(message);
         byte[] result = new byte[buffer.remaining()];
         buffer.get(result);
@@ -71,11 +94,26 @@ public final class SnmpCodec {
                 throw new SnmpCodecException("Expected SEQUENCE at top level");
             }
             List<Asn1Type> elements = seq.elements();
-            if (elements.size() < 4) {
-                throw new SnmpCodecException("Expected at least 4 elements in message SEQUENCE");
+            if (elements.size() != 3 && elements.size() < 4) {
+                // 3 = SNMPv1/v2c (version, community, data);
+                // 4 = SNMPv3 (version, header-data, security, scoped data).
+                throw new SnmpCodecException(
+                        "Expected 3 or 4 elements in message SEQUENCE, got " + elements.size());
             }
 
             int version = asInt(elements.get(0));
+            if (elements.size() == 3) {
+                // SNMPv1/v2c (RFC 3412 §4.1): version, community, data —
+                // the community rides the security-parameters slot and the
+                // data is the bare PDU (no context, no header-data).
+                if (version != SnmpMessage.VERSION_1 && version != SnmpMessage.VERSION_2C) {
+                    throw new SnmpCodecException("3-element message with version " + version);
+                }
+                byte[] community = asOctetBytes(elements.get(1));
+                SnmpPdu pdu = decodePdu(elements.get(2));
+                return new SnmpMessage(version, 0, 0, 0, 0, community,
+                        new ScopedPdu(new byte[0], "", pdu));
+            }
             Asn1Sequence headerSeq = asSequence(elements.get(1));
             byte[] secParams = asOctetBytes(elements.get(2));
 
@@ -85,7 +123,17 @@ public final class SnmpCodec {
             int msgFlags = flagsBytes.length > 0 ? flagsBytes[0] & 0xFF : 0;
             int secModel = asInt(headerSeq.elements().get(3));
 
-            ScopedPdu scopedPdu = decodeScopedPdu(elements.get(3));
+            // RFC 3412 §4.3 ScopedPduData CHOICE: with privacy the field
+            // is the CIPHERTEXT OCTET STRING (encryptedPDU arm — the whole
+            // ScopedPdu encrypted); the context fields are unknown until
+            // SnmpMessageExchange.decodeSecureResponse decrypts and
+            // replaces the ScopedPdu. Without privacy it is the ScopedPdu
+            // SEQUENCE. Accepting only the SEQUENCE arm made every
+            // net-snmp encrypted response "undecodable" — the manager
+            // dropped it and the exchange timed out.
+            ScopedPdu scopedPdu = elements.get(3) instanceof Asn1OctetString ciphertext
+                    ? ScopedPdu.encrypted(new byte[0], "", ciphertext.value())
+                    : decodeScopedPdu(elements.get(3));
 
             return new SnmpMessage(version, msgId, msgMaxSize, msgFlags,
                     secModel, secParams, scopedPdu);
@@ -105,6 +153,17 @@ public final class SnmpCodec {
      * @return the encoded SEQUENCE
      */
     public static Asn1Sequence encodeScopedPdu(ScopedPdu scopedPdu) {
+        // The ScopedPdu SEQUENCE is the UNENCRYPTED arm of the RFC 3412
+        // ScopedPduData CHOICE. The privacy arm is the bare ciphertext
+        // OCTET STRING, emitted by encodeMessage / carried by
+        // SnmpMessageExchange — a ScopedPdu SEQUENCE whose data field is
+        // ciphertext is not a wire form any reference stack parses.
+        if (scopedPdu.isEncrypted()) {
+            throw new IllegalArgumentException(
+                    "an encrypted ScopedPdu is not encoded as a ScopedPdu SEQUENCE "
+                            + "(RFC 3412 ScopedPduData: the encryptedPDU choice is a "
+                            + "bare ciphertext OCTET STRING in the msgData field)");
+        }
         return Asn1Sequence.of(
                 new Asn1OctetString(scopedPdu.contextEngineId()),
                 Asn1OctetString.of(scopedPdu.contextName()),
@@ -140,7 +199,15 @@ public final class SnmpCodec {
 
         byte[] contextEngineId = asOctetBytes(elements.get(0));
         String contextName = asOctetString(elements.get(1));
-        SnmpPdu pdu = decodePdu(elements.get(2));
+
+        Asn1Type dataElement = elements.get(2);
+        if (dataElement instanceof Asn1OctetString) {
+            // RFC 3414 §5.3: the data field is the privacy-encrypted
+            // ciphertext, not a PDU — decryption happens in the manager.
+            return ScopedPdu.encrypted(contextEngineId, contextName,
+                    asOctetBytes(dataElement));
+        }
+        SnmpPdu pdu = decodePdu(dataElement);
 
         return new ScopedPdu(contextEngineId, contextName, pdu);
     }
@@ -179,6 +246,7 @@ public final class SnmpCodec {
                 case SnmpPdu.SetRequest r -> r.errorStatus();
                 case SnmpPdu.InformRequest r -> r.errorStatus();
                 case SnmpPdu.TrapV2 r -> r.errorStatus();
+                case SnmpPdu.Report r -> r.errorStatus();
                 case SnmpPdu.GetBulkRequest _ ->
                         throw new AssertionError("unreachable");
             };
@@ -189,6 +257,7 @@ public final class SnmpCodec {
                 case SnmpPdu.SetRequest r -> r.errorIndex();
                 case SnmpPdu.InformRequest r -> r.errorIndex();
                 case SnmpPdu.TrapV2 r -> r.errorIndex();
+                case SnmpPdu.Report r -> r.errorIndex();
                 case SnmpPdu.GetBulkRequest _ ->
                         throw new AssertionError("unreachable");
             };
@@ -198,8 +267,25 @@ public final class SnmpCodec {
 
         elements.add(encodeVarBindList(pdu.varBindList()));
 
-        Asn1Sequence inner = Asn1Sequence.of(elements);
-        return Asn1ContextSpecific.implicitConstructed(pdu.tagNumber(), inner);
+        // The PDU is a context-tagged SEQUENCE (RFC 1901 §3.3, RFC 3416
+        // §4.3): the wire content is the DIRECT concatenation of the field
+        // TLVs (requestId, errorStatus, errorIndex, varBindList) — no inner
+        // SEQUENCE. Verified byte-for-byte against net-snmp 5.9.4 captures
+        // (both v2c and v3 requests); an inner SEQUENCE made net-snmp
+        // silently drop the PDU (no response to the whole exchange).
+        int total = 0;
+        for (Asn1Type element : elements) {
+            total += BerEncoder.encodedSize(element);
+        }
+        byte[] content = new byte[total];
+        int pos = 0;
+        for (Asn1Type element : elements) {
+            ByteBuffer b = BerEncoder.encode(element);
+            int n = b.remaining();
+            b.get(content, pos, n);
+            pos += n;
+        }
+        return new Asn1ContextSpecific(pdu.tagNumber(), true, null, content);
     }
 
     /**
@@ -240,6 +326,7 @@ public final class SnmpCodec {
             case 5 -> new SnmpPdu.GetBulkRequest(requestId, field2, field3, varBindList);
             case 6 -> new SnmpPdu.InformRequest(requestId, field2, field3, varBindList);
             case 7 -> new SnmpPdu.TrapV2(requestId, field2, field3, varBindList);
+            case 8 -> new SnmpPdu.Report(requestId, field2, field3, varBindList);
             default -> throw new SnmpCodecException("Unknown PDU tag number: " + tagNumber);
         };
     }

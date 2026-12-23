@@ -15,6 +15,7 @@ package ssg.legoflow.network.snmp.protocol;
  *   <li>[5] GetBulkRequest-PDU</li>
  *   <li>[6] InformRequest-PDU</li>
  *   <li>[7] SNMPv2-Trap-PDU</li>
+ *   <li>[8] Report-PDU</li>
  * </ul>
  *
  * @since 0.1.0
@@ -145,5 +146,30 @@ public sealed interface SnmpPdu {
                   VarBindList varBindList) implements SnmpPdu {
         @Override
         public int tagNumber() { return 7; }
+    }
+
+    /**
+     * Report PDU — agent-to-manager notification that a message was
+     * rejected or needs attention (RFC 3414 §4: engine discovery — a
+     * request with a zero-length engine ID MUST be answered with a
+     * Report carrying the authoritative engine ID in the message's USM
+     * security parameters; the varBindList then carries the usmStats
+     * counter naming the reason — usmStatsUnknownEngineIDs for
+     * discovery, usmStatsWrongDigests for an authentication failure,
+     * ...). Verified live against net-snmp 5.9.4: its
+     * {@code usm_handle_report} emits Reports for authentication
+     * failure, unknown engine, unknown user, unsupported security
+     * level, not-in-time-window and decryption errors.
+     *
+     * @param requestId   the request identifier (echoes the rejected request)
+     * @param errorStatus the error status (0)
+     * @param errorIndex  the error index (0)
+     * @param varBindList the variable bindings (the usmStats reason counter)
+     * @since 0.3.0
+     */
+    record Report(int requestId, int errorStatus, int errorIndex,
+                  VarBindList varBindList) implements SnmpPdu {
+        @Override
+        public int tagNumber() { return 8; }
     }
 }

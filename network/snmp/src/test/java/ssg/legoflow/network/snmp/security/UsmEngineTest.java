@@ -183,4 +183,44 @@ class UsmEngineTest {
         assertThatThrownBy(() -> new UsmEngine(null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void testAesPrivIsCfb128PerRfc3826() {
+        // RFC 3826's privacy protocol is registered as
+        // usmAesCfb128Protocol (OID 1.3.6.1.6.3.10.1.2.4) — CFB with
+        // 128-bit segments. JCA's "AES/CFB" is CFB8 (8-bit segments):
+        // same ciphertext LENGTH, different bytes. A CFB8 regression
+        // survives every round-trip test (both directions use the same
+        // mode) but breaks interop: net-snmp's CFB128 decrypt of CFB8
+        // stream output is a garbage scoped PDU that fails ASN.1 and is
+        // silently discarded (verified live: no response, no report).
+        // This pins the exact ciphertext — IV = boots(1)||time(2)||salt(0)
+        // (a fresh engine's first salt), key = 00..0f, data =
+        // "abcdefghijklmnop" — computed with openssl -aes-128-cfb
+        // (CFB8 of the same input: 0632d2c201007e2ea33105df6f5b89f3).
+        UsmEngine fresh = new UsmEngine(new byte[]{0x01, 0x02, 0x03});
+        byte[] key = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            key[i] = (byte) i;
+        }
+        UsmUser user = UsmUser.authPriv("pin", AuthProtocol.HMAC_SHA_96,
+                new byte[12], PrivProtocol.AES_128_CFB, key);
+        UsmEngine.EncryptionResult result = fresh.encrypt(
+                "abcdefghijklmnop".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                user, 1, 2);
+
+        assertThat(result.privParams())
+                .as("the fresh engine's first salt is 0")
+                .isEqualTo(new byte[8]);
+        assertThat(hex(result.encryptedData()))
+                .isEqualTo("06501cad742bcb87050126c1e1324fd3");
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
+    }
 }

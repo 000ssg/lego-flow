@@ -455,3 +455,19 @@ Why it exists: the earlier "all interop groups now pass" close (2026-12-21, "252
 
 ### Results (this entry)
 `interop-filetransfer` — FtpInteropTest 10 (0 fail; 1 skip = MLSD capability-gated, explicit reason), TelnetClientInteropTest 6, TelnetServerInteropTest 23 (the previously-always-skipped raw echo now runs and passes) — **39 tests, 0 failures, 1 reasoned skip**. `:lego-flow-ftp:test` 550/550. Result XML verified.
+
+## 2026-12-23: SNMP interop — implemented + verified against net-snmp (interop-infra)
+
+`SnmpInteropTest` (group `interop-infra`, reference: net-snmp 5.9.4 agent built from `docker/snmpd`, pinned v2c community + v3 authPriv user) covers v2c on the socket branch (GET, GETNEXT walk step, absent-OID semantics per RFC 1901 §4.1.2 — noError + noSuchObject VALUE) and v3 on the service branch (the full RFC 3414 §4 bootstrap: noAuthNoPriv probe → agent REPORT (usmStatsUnknownEngineIDs) carrying the engine identity → key localization → authPriv GET round trip; wrong passphrase → REPORT (usmStatsWrongDigests) surfaced as `SnmpReportException` — never a success, never a hang).
+
+Five wire-format defects in the `network/snmp` module, each proven against spec text + net-snmp source + live captures before fixing and pinned with golden vectors from reference bytes (the full record is in network/snmp/doc/REQUIREMENTS.md):
+1. v2c/v3 PDU layout — extra inner SEQUENCE (RFC 1901 §3.3 is a direct-TLV context-tagged SEQUENCE); net-snmp silently dropped the wrapped form.
+2. **RFC 3412 §4.3 ScopedPduData CHOICE** — with privacy the v3 msgData field is the bare ciphertext OCTET STRING (the whole ScopedPdu encrypted); the module encoded the ciphertext inside a ScopedPdu SEQUENCE (net-snmp silently discarded the request) and decoded only the SEQUENCE arm (every net-snmp encrypted response failed decode; the service manager's `onDatagram` swallowed the exception and the exchange read as a timeout). Both arms now encode and decode.
+3. AES privacy was CFB8 (JCA `AES/CFB` default); RFC 3826 is CFB128 — same length, different bytes.
+4. REPORT PDU (RFC 3416 tag [8]) unknown to the codec; net-snmp emits it for discovery and security rejections (varbind value Counter32, not Opaque).
+5. v2c absent-OID test premise (v1-style errorStatus) — verified live, fixed to the v2c semantics.
+
+Plus: dead 3-element v1/v2c message guard (rejected every v2c decode), and the RFC 3414 A.2 golden-key pin (1 MB expansion; independent-implementation values; proven live — the agent verified our request HMAC, we verified its response HMAC).
+
+### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.16)
+`interop-infra` — CoapInteropTest 1, RtspInteropTest 4, SipInteropTest 3, SnmpInteropTest 5, SyslogInteropTest 1: **14 tests, 0 failures** (per-class result XML verified; server-side traces confirmed per service — rsyslog log entry, mediamtx RTSP session, asterisk REGISTER challenge/auth/unregister, net-snmp usmStats counter deltas, CoAP response content asserted client-side). `:lego-flow-snmp:test` 341/341 incl. the golden vectors.

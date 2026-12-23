@@ -1,6 +1,6 @@
 # Reference servers for the `interop-infra` group ONLY
 # (Syslog via rsyslog, CoAP via Eclipse Californium, RTSP via MediaMTX +
-#  ffmpeg test-pattern publisher, SIP via Asterisk).
+#  ffmpeg test-pattern publisher, SIP via Asterisk, SNMP via net-snmp).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
 # Usage:     docker compose -f docker-compose.infra.yml up -d
@@ -31,6 +31,24 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  snmpd:
+    build:
+      context: ./docker/snmpd
+    container_name: snmpd-test
+    ports:
+      - "161:161/udp"  # SNMP agent (v2c + v3)
+    healthcheck:
+      # A v2c read of sysDescr proves the agent answers. NUMERIC OID, not
+      # the name: trixie ships no package with the standard MIB text files
+      # (RFC1213-MIB/...) so `system.sysDescr.0` does not resolve inside
+      # the container (the name-based check sat unhealthy for 6+ hours
+      # while the agent answered numeric OIDs fine — see the Dockerfile
+      # comment).
+      test: ["CMD-SHELL", "snmpget -v2c -c public 127.0.0.1 .1.3.6.1.2.1.1.1.0 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   mediamtx:
     image: bluenviron/mediamtx:1.23.0
