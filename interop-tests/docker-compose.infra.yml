@@ -1,7 +1,7 @@
 # Reference servers for the `interop-infra` group ONLY
 # (Syslog via rsyslog, CoAP via Eclipse Californium, RTSP via MediaMTX +
-#  ffmpeg test-pattern publisher, SIP via Asterisk, SNMP via net-snmp,
-#  DNS via bind9).
+#  ffmpeg test-pattern publisher, RTP via ffmpeg raw RTP/UDP publisher,
+#  SIP via Asterisk, SNMP via net-snmp, DNS via bind9).
 # Per-group compose files: each interop group owns exactly the services it
 # needs; no service appears in more than one group file.
 # Usage:     docker compose -f docker-compose.infra.yml up -d
@@ -136,3 +136,32 @@ services:
       timeout: 8s
       retries: 12
       start_period: 30s
+
+  # RTP (RFC 3550): an ffmpeg raw RTP/UDP publisher streams an endless
+  # lavfi test pattern to the HOST at host.docker.internal:51060. The lego
+  # test binds 0.0.0.0:51060 on the test host — the REVERSE direction of
+  # the other interops (container→host bridge traffic, no published port,
+  # so no dependence on the host's published-UDP forwarding). Verified:
+  # ffmpeg 9.1's unicast RTP muxer sends RTP ONLY (no RTCP, not even BYE
+  # with send_bye — checked on 51061), H.264 → payload type 96 (its SDP
+  # rtpmap: 96 H264/90000), 90 kHz clock, 3600 ticks/frame at 25 fps.
+  # Neither container nor host publishes anything, so readiness is:
+  # healthcheck on the PID-1 command line + the test polling for the first
+  # RTP datagram with a bounded budget.
+  ffmpeg-rtp:
+    image: jrottenberg/ffmpeg:latest
+    container_name: ffmpeg-rtp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # single line: the shell has no implicit continuation
+        for i in $$(seq 1 60); do ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -f lavfi -i testsrc=size=160x120:rate=25 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -f rtp udp://host.docker.internal:51060 && exit 0; sleep 2; done; exit 1
+    healthcheck:
+      test: ["CMD-SHELL", "tr '\\0' ' ' < /proc/1/cmdline | grep -q 'udp://host.docker.internal:51060' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+      start_period: 15s

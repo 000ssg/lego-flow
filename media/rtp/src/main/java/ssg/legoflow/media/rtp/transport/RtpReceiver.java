@@ -8,15 +8,27 @@ import ssg.legoflow.media.rtp.packet.RtpPacket;
 import ssg.legoflow.media.rtp.session.RtpSession;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 /**
  * RTP packet receiver using UDP transport with virtual threads.
  *
  * <p>Listens for incoming RTP packets on the transport's RTP channel,
- * decodes them, feeds them into the jitter buffer, and notifies a
- * consumer when packets are ready for playout.
+ * decodes them, feeds each source into its own jitter buffer, and
+ * notifies a consumer when packets are ready for playout.
+ *
+ * <p>Buffers are PER SSRC (RFC 3550 Sections 3.6 and 6.4.2: reordering,
+ * duplicate/late detection, and the interarrival jitter estimate are all
+ * per synchronization source). The buffer passed to the constructor is a
+ * TEMPLATE — each arriving source gets its own buffer configured like it
+ * (see {@link #jitterBuffers()}). A single shared buffer would let a
+ * foreign-source datagram (stray traffic on a shared port) corrupt the
+ * intended stream's sequence space and jitter estimate.
  *
  * <p>Runs on a virtual thread for efficient blocking I/O.
  *
@@ -28,21 +40,23 @@ public final class RtpReceiver implements AutoCloseable {
 
     private final RtpTransport transport;
     private final RtpSession session;
-    private final JitterBuffer jitterBuffer;
+    private final JitterBuffer bufferTemplate;
+    private final Map<Long, JitterBuffer> buffers = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile Thread receiveThread;
 
     /**
      * Creates a new RTP receiver.
      *
-     * @param transport    the UDP transport
-     * @param session      the RTP session
-     * @param jitterBuffer the jitter buffer for packet reordering
+     * @param transport      the UDP transport
+     * @param session        the RTP session
+     * @param bufferTemplate the jitter buffer configuration; each arriving
+     *                       SSRC gets its own buffer configured like it
      */
-    public RtpReceiver(RtpTransport transport, RtpSession session, JitterBuffer jitterBuffer) {
+    public RtpReceiver(RtpTransport transport, RtpSession session, JitterBuffer bufferTemplate) {
         this.transport = Objects.requireNonNull(transport, "transport");
         this.session = Objects.requireNonNull(session, "session");
-        this.jitterBuffer = Objects.requireNonNull(jitterBuffer, "jitterBuffer");
+        this.bufferTemplate = Objects.requireNonNull(bufferTemplate, "bufferTemplate");
     }
 
     /**
@@ -92,9 +106,13 @@ public final class RtpReceiver implements AutoCloseable {
                         packet.header().sequenceNumber(),
                         packet.payloadSize());
 
-                // Insert into jitter buffer
-                var result = jitterBuffer.insert(packet);
+                // Insert into this source's jitter buffer (per-SSRC: a
+                // foreign source must not enter this source's sequence
+                // space or jitter estimate — RFC 3550 3.6/6.4.2)
+                var sourceBuffer = buffers.computeIfAbsent(ssrc, k -> JitterBuffer.like(bufferTemplate));
+                var result = sourceBuffer.insert(packet);
                 if (result == JitterBuffer.InsertResult.ACCEPTED) {
+                    participant.updateJitter(sourceBuffer.jitter());
                     packetConsumer.accept(packet);
                 }
 
@@ -123,12 +141,16 @@ public final class RtpReceiver implements AutoCloseable {
     }
 
     /**
-     * Returns the jitter buffer used by this receiver.
+     * Returns the per-source jitter buffers, keyed by SSRC.
      *
-     * @return the jitter buffer
+     * <p>Each arriving synchronization source gets its own buffer
+     * (configured from the constructor template). The map is a snapshot;
+     * later arrivals may add entries.
+     *
+     * @return an unmodifiable snapshot of the source buffers
      */
-    public JitterBuffer jitterBuffer() {
-        return jitterBuffer;
+    public Map<Long, JitterBuffer> jitterBuffers() {
+        return Collections.unmodifiableMap(new HashMap<>(buffers));
     }
 
     @Override

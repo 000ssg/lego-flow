@@ -3,13 +3,27 @@
 ## Specifications Covered
 - RFC 3550 -- RTP: A Transport Protocol for Real-Time Applications (July 2003)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
+## Verification Levels
+
+Status "✅ Implemented" means the feature exists in code. HOW it is proven:
+
+| Level | Meaning |
+|-------|---------|
+| **Live** | Verified against a live reference implementation: the `interop-infra` group streams a real H.264 RTP feed from ffmpeg at the host, and `RtpInteropTest` asserts the wire contract end-to-end (run record: `interop-tests/doc/plans/WIP.md`) |
+| **Golden-pinned** | Byte-exact golden vectors, hand-derived from the RFC normative layouts, pin the wire bytes -- round-trip tests alone cannot prove layout |
+| **Unit** | Deterministic unit tests with explicit seams (clock `LongSupplier`, injected transport) instead of sleeps or wall-clock stimuli |
+
+Honest split for this module: the **data-plane wire contract is live-verified** (RTP header/codec against real ffmpeg packets, per-SSRC isolation under a foreign-SSRC injection, A.8 jitter from the live stream). **RTCP packet types are golden-pinned + unit-verified only** -- the reference RTP muxer sends RTP only (no RTCP, not even BYE), so RTCP is verified against the RFC layouts, not a live RTCP peer. A live RTCP exchange (SR/RR round trip, interval behavior against a real peer) remains a gap until a reference that sends RTCP joins the interop suite.
+
 ## Compliance Matrix
 
 ### RFC 3550 Section 5 -- RTP Data Transfer Protocol
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| 5.1 | RTP fixed header fields (V, P, X, CC, M, PT, seq, timestamp, SSRC) | ✅ Implemented | `RtpHeader` record with full validation; `RtpPacketTest`, `RtpCodecTest` |
+| 5.1 | RTP fixed header fields (V, P, X, CC, M, PT, seq, timestamp, SSRC) | ✅ Implemented | `RtpHeader` record with full validation; `RtpPacketTest`, `RtpCodecTest` (golden vectors); the full 5.1 contract is exercised live against the ffmpeg stream in the RTP interop |
 | 5.1 | Version field always 2 | ✅ Implemented | `RtpHeader` constructor rejects non-2 version; `RtpPacketTest` |
 | 5.1 | Padding bit and padding bytes | ✅ Implemented | `RtpCodec.decode()` strips padding using last byte; `RtpCodecTest` |
 | 5.1 | Extension bit and header extension | ✅ Implemented | `HeaderExtension` record, `RtpHeader.extension` flag; `RtpCodecTest` |
@@ -69,23 +83,23 @@
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
 | 8.1 | Random SSRC generation | ✅ Implemented | `RtpSession.generateSsrc()` via SecureRandom; `RtpSessionTest` |
-| 8.2 | SSRC collision detection | ✅ Implemented | `RtpSession.detectCollision()`; `RtpSessionTest` |
-| 8.2 | SSRC collision resolution (new SSRC) | ✅ Implemented | `RtpSession.resolveCollision()`; `RtpSessionTest` |
+| 8.2 | SSRC collision detection | ✅ Implemented | `RtpSession.detectCollision()`; `RtpSessionTest`; foreign-SSRC isolation verified live in the RTP interop (200 injected foreign packets, stream state unaffected) |
+| 8.2 | SSRC collision resolution (new SSRC) | ✅ Implemented | `RtpSession.resolveCollision()` -- replaces the local participant preserving CNAME and updates `localSsrc`; `RtpSessionTest` |
 | 8 | Participant table maintenance | ✅ Implemented | `RtpSession.participants` ConcurrentHashMap; `RtpSessionTest` |
 
 ### RFC 3550 Section 11 -- RTP over UDP
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| 11 | RTP on even UDP port, RTCP on next higher (odd) port | ✅ Implemented | `RtpTransport.bind()` enforces even RTP port, RTCP = RTP+1; `RtpTransportTest` |
-| 11 | Separate UDP channels for RTP and RTCP | ✅ Implemented | `RtpTransport` with two `DatagramChannel`; `RtpTransportTest` |
+| 11 | RTP on even UDP port, RTCP on next higher (odd) port | ✅ Implemented | `RtpTransport.bind()` enforces even RTP port, RTCP = RTP+1; `RtpTransportTest`; the interop binds the real host port (51060) and receives the live stream |
+| 11 | Separate UDP channels for RTP and RTCP | ✅ Implemented | `RtpTransport` with two `DatagramChannel` (SO_REUSEADDR for coexistence with a host-side relay socket; coexistence pinned in `RtpTransportTest`); `RtpTransportTest` |
 
 ### RFC 3550 Appendix A -- Algorithms
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
 | A.1 | RTP data header validity checks | ✅ Implemented | `RtpCodec.decode()` validates version, CSRC count, extension; `RtpCodecTest` |
-| A.8 | Interarrival jitter calculation (EWMA) | ✅ Implemented | `RtpParticipant.updateJitter()`, `JitterBuffer.adaptDelay()` with alpha=1/16; `JitterBufferTest`, `RtpParticipantTest` |
+| A.8 | Interarrival jitter calculation (EWMA) | ✅ Implemented | `JitterBuffer` A.8 estimate: EWMA (alpha=1/16) of `|Δarrival − Δtimestamp|` in media-clock ticks (arrival ns converted with `clockRateHz`), ACCEPTED packets only; published to `RtpParticipant` by `RtpReceiver`. Pinned with the explicit clock seam (exact values, `JitterBufferTest`), `RtpParticipantTest`, `RtpReceiverE2ETest`, and asserted **live** in the RTP interop (`participant.jitter()` from the real stream). Note: `adaptDelay()` is the separate playout-delay EWMA, not A.8 |
 
 ### Features Not Implemented
 

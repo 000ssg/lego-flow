@@ -7703,3 +7703,24 @@ Fixture pitfall caught live: a reverse zone whose origin IS the IP name makes th
 - network/dns/AGENTS.md — the truncated-datagram recovery invariant (Transport Strategy).
 - interop-tests/doc/REQUIREMENTS.md — the interop coverage surface + the group run.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.17.
+
+## 2026-12-24: interops-ext — RTP interop implemented + verified against a live ffmpeg H.264 stream (interop-infra 30/30); module defects D1–D8 fixed
+
+### Summary
+The RTP module's compliance matrix claimed A.8 "✅ Implemented" while A.8 was never computed (the cited `adaptDelay()` is a separate playout-delay mechanism), and the interop was a 1-test in-memory stub — the smnp "assumed, not verified" shape. Fixed per the evidence gate (spec text + ffmpeg 9.1 reference behavior captured live + the reference stream characterized with independent python captures BEFORE the assertions were written — 1146 packets: RTP only, no RTCP at all, PT 96 H264/90000, 3600 ticks/frame, STAP-A/FU-A frame structure, marker-on-final-fragment semantics):
+- **Module (media/rtp, 126 → 127 tests)** — D1 one jitter buffer per SSRC (RFC 3550 §3.6/§6.4.2; stray foreign SSRCs are real on shared ports); D2 real A.8 interarrival jitter (EWMA α=1/16 in media-clock ticks, clock-seam pinned, ACCEPTED-only, published to the participant for the RR); D3 receiver E2E over loopback UDP; D4 real RFC 8.2 collision resolution (participant replaced, CNAME preserved, localSsrc updated); D7 codec fresh-buffer-per-call (the broken pool let concurrent encoders overwrite in-flight bytes); D8 SO_REUSEADDR on the transport (coexist with a host-side relay socket holding a loopback alias of the port).
+- **Interop** — `RtpInteropTest` (interop-infra, 2 tests, was local-only): the new `ffmpeg-rtp` compose service publishes real H.264 RTP in the REVERSE direction (container → `host.docker.internal:51060`; the test binds the host port). Asserted live: contiguous 16-bit circular sequence span, timestamp steps exact multiples of 3600, NAL frame starts + marker semantics per RFC 6184, ≤1% in-transit loss, duplicate/late zero, A.8 jitter in range, per-SSRC accounting; plus foreign-SSRC isolation (200 injected datagrams → own buffer, stream counters untouched). RTCP stays golden-pinned (the reference sends no RTCP) — documented honestly in the new verification-level legend (live vs golden-pinned vs unit) in media/rtp/doc/COMPLIANCE.md.
+- **Environment (operational, documented in interop-tests AGENTS.md + WIP.md §8.18)** — Colima's grpc forwarder holds a `127.0.0.1:51060` relay socket and TEARS DOWN the container→host flow when the last host socket closes (re-binding does not revive it): the container must be RECREATED before each run, and the receiver needs SO_REUSEADDR to bind alongside the relay socket. CI ubuntu unaffected.
+
+### Verification
+`interop-infra` 30/30 green in TWO genuine runs (`--rerun-tasks`; per-class result XML reconciled — a fresh-looking XML does not prove a run: an UP-TO-DATE no-op and a build-cache restore both produced green-looking XML without executing). `:lego-flow-rtp:test` 127/127.
+
+### REFERENCES
+- media/rtp/doc/REQUIREMENTS.md — D1–D8 full record + the A.8 false-claim correction.
+- media/rtp/doc/ARCHITECTURE.md — per-SSRC state, A.8 vs playout-delay separation, SO_REUSEADDR.
+- media/rtp/doc/COMPLIANCE.md — A.8 line fix + the verification-level legend (honest live vs golden-pinned split; RTCP gap named).
+- media/rtp/doc/specs/README.md — RFC 3550/3551/6184 local copies with source URLs + frozen wire facts (incl. ffmpeg 9.1 live observations).
+- interop-tests/doc/REQUIREMENTS.md — the reverse-direction design, the Colima flow-lifecycle finding, reference characterization, results.
+- interop-tests/AGENTS.md — the recreate-before-run operational rule.
+- interop-tests/doc/ci-groups.md — interop-infra row (ffmpeg-rtp service) + tag conventions (rtp out of the local-only list).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.18.

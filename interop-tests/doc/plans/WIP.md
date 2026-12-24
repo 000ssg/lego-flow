@@ -858,6 +858,43 @@ server-side: bind9 dig probes (A/AAAA/PTR/NODATA/ANY zone dump) + the TC answer
   shape only a 512-byte truncation produces; no external DNS involved
 ```
 
+### 8.18 RTP interop — implemented + verified 2/2 (2026-12-24)
+
+`RtpInteropTest` (interop-infra, `ffmpeg-rtp` — an ffmpeg raw RTP/UDP publisher streaming an endless lavfi test pattern as H.264). The pre-effort state was a ONE-TEST in-memory self-wired stub tagged `interop-local-only` — a green run proved nothing about the wire. The direction is the REVERSE of the other interops: the container is the SENDER (bridge traffic to `host.docker.internal:51060`); the test binds `0.0.0.0:51060` on the host — no published port, no dependence on published-UDP forwarding.
+
+**Module defects found and fixed (the SNMP-shape hidden gaps — declared "implemented", actually not):**
+
+- **D1 — one shared jitter buffer for all sources.** `RtpReceiver` fed every arriving SSRC into a single buffer; any foreign-SSRC datagram (a stray PT72 16-byte datagram from another host process was captured LIVE on the test port during this work) corrupted the intended stream's sequence space / jitter. Fixed: per-SSRC buffers built from a constructor template (`RtpReceiver.jitterBuffers()`), RFC 3550 §3.6/§6.4.2.
+- **D2 — the A.8 interarrival jitter was never computed.** COMPLIANCE.md carried a "✅ Implemented" line pointing at `adaptDelay()` (playout-delay EWMA — a DIFFERENT mechanism). Fixed: real A.8 in `JitterBuffer` — EWMA(1/16) of `|Δarrival − Δtimestamp|` in media-clock ticks (ns→ticks via `clockRateHz`, difference domain to avoid tick overflow, ACCEPTED packets only), published to the participant; package-private `LongSupplier` clock seam pinned by exact-value unit tests; the COMPLIANCE line now matches the code.
+- **D3 — the receiver had no E2E coverage** (in-memory transport only). Added `RtpReceiverE2ETest` (4 loopback tests incl. foreign-source isolation, duplicate-not-delivered, garbage-tolerant decode).
+- **D4 — SSRC collision resolution was a stub.** `resolveCollision()` only logged. Fixed: real RFC 8.2 resolution (new non-colliding SSRC, participant replaced with the CNAME preserved, `localSsrc` updated).
+- **D7 — broken encode-buffer pool.** `RtpCodec.encode` returned the buffer to the caller AND offered it back to a shared pool in `finally` — concurrent encoders could clear/overwrite in-flight bytes; the pool was also unrefillable. Removed: fresh allocation per call (documented in the class javadoc).
+- **D8 (this phase) — `RtpTransport` could not bind on a Colima host.** The grpc forwarder holds a `127.0.0.1:<port>` relay socket for the container→host flow; the wildcard bind without `SO_REUSEADDR` is EADDRINUSE (verified: `bind 0.0.0.0:51060` fails with the relay socket present, succeeds with the flag). Fixed + pinned by `RtpTransportTest.testBindCoexistsWithLoopbackAlias`.
+
+**Colima flow-lifecycle finding (operational rule for RTP reruns):** the forwarder TEARS DOWN the container→host flow when the last host-side app socket closes; re-binding does NOT revive it (the ffmpeg 5-tuple is unchanged). Evidence: the in-container UDP counters (`OutDatagrams` rising while `InErrors`/`RcvbufErrors` rise at the same rate — the stream looping into ffmpeg's own 51060-bound socket) plus repeated 0-packet captures after probe-socket churn. Rule: **recreate the container before each run** (`docker compose ... up -d --force-recreate ffmpeg-rtp`) — the test's readiness failure message says exactly this. CI (ubuntu, no forwarder) is unaffected.
+
+**What the two tests assert live** (RTCP is NOT asserted — the reference's unicast rtp muxer was verified live to send RTP ONLY, not even a BYE with `send_bye`; the RTCP codec is pinned by RFC §6 golden vectors in the module):
+
+- `testReceivesFfmpegH264RtpStream`: 100-packet sample (60 s budget, D-38 scale) — RTPv2, constant PT 96 (the reference's rtpmap, `a=rtpmap:96 H264/90000`), 90 kHz clock stepping exact multiples of 3600 ticks (25 fps), frame-boundary markers (last packet of a run only; frame-complete runs end marked), RFC 6184 frame-start NAL types {1,5,7,8,24,25,28}, 16-bit circular seq continuity with a 1% in-transit-loss tolerance (a lego defect corrupts FIELDS — those are asserted at 100%), session/buffer bookkeeping, A.8 wiring bounded.
+- `testForeignSsrcIsIsolatedFromTheStream`: 200 foreign-SSRC datagrams occupying the stream's NEXT 200 sequence numbers from a second host socket (the shape that a shared sequence space corrupts — pre-fix the real packets at those numbers classify as duplicates and are dropped). Asserts the foreign source gets its own buffer (≥198 accounted), the stream's buffer shows zero duplicate/late, and the stream keeps flowing intact.
+- Live reference facts pinned: STAP-A bundling for small frames, IDR = SPS/PPS STAP-A + 5 FU-A fragments (marker on the final fragment), single-packet frames carry the marker. (An apparent "mid-run marker" seen by a python probe was the probe's OWN off-by-one run detector — it stole each next frame's first packet; the Java run detector is correct and the interop asserts 100% clean marker semantics.)
+
+```
+RtpInteropTest 2/2 (live, result XML verified — two genuine green runs,
+  the second forced with --rerun-tasks after a 463 ms UP-TO-DATE no-op
+  revealed the build cache restores prior result XML)
+:lego-flow-rtp:test 127/127 (11 classes; incl. the A.8 exact-value pins,
+  4 RTP + 4 RTCP golden vectors, RtpReceiverE2ETest 4/4, the new
+  SO_REUSEADDR pin)
+interop-infra group (verification protocol): CoapInteropTest 1,
+  DnsInteropTest 14, RtpInteropTest 2, RtspInteropTest 4, SipInteropTest 3,
+  SnmpInteropTest 5, SyslogInteropTest 1 → 30 tests, 0 failures
+  (result XML verified per class, fresh timestamps)
+independent python captures of the stream (308 pkts/12 s, 383/15 s,
+  1146/45 s parallel with the test) — all filtered stream-only: 100%
+  contiguous seq, ts steps % 3600, marker semantics per §8.18
+```
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

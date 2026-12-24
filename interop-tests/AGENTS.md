@@ -63,7 +63,7 @@ Per-group Docker Compose files (each group owns exactly its services):
 | `docker-compose.directory.yml` | interop-directory | openldap |
 | `docker-compose.filetransfer.yml` | interop-filetransfer | vsftpd, telnetd |
 | `docker-compose.messaging.yml` | interop-messaging | nats, prosody |
-| `docker-compose.infra.yml` | interop-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), asterisk (mounted `docker/asterisk/pjsip.conf`), net-snmp (built from `docker/snmpd`), bind9 (built from `docker/bind9`, authoritative-only fixture zone on 51053) |
+| `docker-compose.infra.yml` | interop-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), ffmpeg-rtp (RTP/UDP publisher — the REVERSE direction: the container sends to `host.docker.internal:51060`, the test binds the host port; no published port), asterisk (mounted `docker/asterisk/pjsip.conf`), net-snmp (built from `docker/snmpd`), bind9 (built from `docker/bind9`, authoritative-only fixture zone on 51053) |
 | `docker/sshd` (Dockerfile) | interop-ssh (cell 1) | OpenSSH 8.9p1 on 2222 |
 
 ## Local Environment — macOS / Colima (operational)
@@ -86,3 +86,14 @@ One Colima default breaks half the interop groups silently:
   against `127.0.0.1:5060` must get the 401 Digest challenge back.
 - Applies only to local macOS runs; CI (ubuntu) forwards UDP normally and
   needs nothing.
+
+The `ffmpeg-rtp` service (RTP interop) uses the REVERSE direction
+(container→host via `host.docker.internal`, no published port) and hits a
+second Colima quirk: the forwarder's relay socket holds
+`127.0.0.1:51060`, and the forwarder TEARS DOWN the flow when the last
+host-side socket closes (re-binding does not revive it). Operational rule:
+recreate the container before each run —
+`docker compose -f docker-compose.infra.yml up -d --force-recreate ffmpeg-rtp`.
+The `SO_REUSEADDR` needed for the receiver's bind alongside the relay
+socket is set inside the module (`media/rtp` `RtpTransport`); the test's
+readiness failure message carries the recreate command.

@@ -125,13 +125,13 @@ graph TD
     DupCheck{"Duplicate?<br/>(seq in buffer)"}
     LateCheck{"Late?<br/>(seq < expected)"}
     CapCheck{"Buffer full?"}
-    Accept["ACCEPTED<br/>(put in TreeMap)"]
+    Accept["ACCEPTED<br/>(put in circular buffer,<br/>A.8 jitter update)"]
     DupResult["DUPLICATE"]
     LateResult["LATE"]
     Overflow["Drop oldest<br/>then insert"]
     Poll["poll() -> next expected seq"]
     Skip["skip() -> next available"]
-    Adapt["adaptDelay(jitter)<br/>EWMA alpha=1/16"]
+    Adapt["adaptDelay(jitter)<br/>playout-delay EWMA"]
 
     Insert --> DupCheck
     DupCheck -->|yes| DupResult
@@ -148,7 +148,9 @@ graph TD
 - **Data Structure**: fixed-capacity circular buffer — `RtpPacket[]` plus a parallel `int[]` sequence array (chosen over a `TreeMap` for performance)
 - **Thread Safety**: `ReentrantLock` for concurrent producer (receiver) and single consumer (playout)
 - **Sequence Wrap-Around**: comparator computes `(a - b) & 0xFFFF` and checks if delta < 0x8000
-- **Adaptive Delay**: EWMA with alpha=1/16 per RFC 3550 Appendix A.8, clamped to [minDelay, maxDelay]
+- **One buffer per synchronization source**: `RtpReceiver` builds a buffer per arriving SSRC from a constructor-supplied template. Reordering, duplicate/late detection and jitter are per-source state (RFC 3550 3.6, 6.4.2) — a single shared buffer would let a stray foreign-SSRC datagram on a shared port corrupt the intended stream's sequence space and jitter estimate
+- **A.8 Interarrival Jitter**: EWMA (alpha = 1/16) of `|Δarrival − Δtimestamp|` in media-clock ticks, computed in the difference domain (no tick overflow on long sessions). The arrival instant is converted from nanoseconds to ticks with the buffer's `clockRateHz` (the media clock from the SDP rtpmap); without a clock rate the estimate stays 0. Updated only for ACCEPTED packets — a duplicate is a retransmission, not a new arrival sample. Published to the participant, which feeds the RTCP RR jitter field
+- **Adaptive Playout Delay**: separate EWMA clamped to [minDelay, maxDelay] (the A.8 jitter estimate is the *input* to delay adaptation, not the delay itself)
 
 ## RTCP Interval Calculation
 
@@ -194,9 +196,9 @@ graph TD
     Receiver --> Session2
 ```
 
-- **RtpTransport**: manages paired `DatagramChannel` for RTP and RTCP
-- **RtpSender**: encodes via `RtpCodec`, sends via transport, updates session stats
-- **RtpReceiver**: runs on `Thread.ofVirtual()`, decodes packets, checks SSRC collision, inserts into jitter buffer, notifies consumer callback
+- **RtpTransport**: manages paired `DatagramChannel` for RTP and RTCP; channels are bound with `SO_REUSEADDR` so a receiver can coexist with a host-side relay socket holding a loopback alias of the port (a container→host port forwarder, e.g. Colima's grpc forwarder holds `127.0.0.1:<port>` — without the flag the wildcard bind is EADDRINUSE on such a host)
+- **RtpSender**: encodes via `RtpCodec` (fresh buffer per call — the codec returns the buffer to the caller, so a shared pool would let concurrent encoders overwrite in-flight bytes), sends via transport, updates session stats
+- **RtpReceiver**: runs on `Thread.ofVirtual()`, decodes packets, checks SSRC collision, inserts into the source's jitter buffer, publishes the buffer's A.8 estimate to the participant, notifies the consumer callback
 - **AutoCloseable**: transport and receiver implement proper cleanup
 
 ## Receive Pipeline
@@ -207,7 +209,7 @@ sequenceDiagram
     participant Recv as RtpReceiver<br/>(virtual thread)
     participant Codec as RtpCodec
     participant Sess as RtpSession
-    participant JB as JitterBuffer
+    participant JB as JitterBuffer<br/>(per SSRC)
     participant App as Consumer
 
     loop receive loop
@@ -218,8 +220,10 @@ sequenceDiagram
         alt no collision
             Recv->>Sess: getOrCreateParticipant(ssrc)
             Recv->>Sess: recordReceived(seq, size)
+            Recv->>JB: buffers.computeIfAbsent(ssrc, like template)
             Recv->>JB: insert(packet)
             alt ACCEPTED
+                Recv->>Sess: updateJitter(buffer.jitter())
                 Recv->>App: packetConsumer.accept(packet)
             end
         else collision
