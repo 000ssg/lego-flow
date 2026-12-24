@@ -7767,3 +7767,20 @@ Fixed and verified live:
 - interop-tests/doc/REQUIREMENTS.md — the interop design + the group run.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.20.
 - demos/README.md — the new composition row.
+
+## 2026-12-24: CI 139166789010 (normal run on pushed be7747c7) fixed — two latent test defects exposed + a rule audit of the new #28 tests
+
+### Summary
+CI run 139166789010 (a normal test run — parts a/b/c + SSH, NOT interop) failed 3 tests. `DemoRtpAllTest` was the pre-existing stale collision assertion already fixed in `0922a4d3` (unpushed at the time of the run — the run was on the merge of `be7747c7` into master; self-resolves on the next push). The other two are latent test defects the run exposed:
+- **network/dns** — `DnssecValidatorEdgeTest`'s ECDSA key helper assumed `BigInteger.toByteArray()` is a fixed 32/33-byte encoding; a random P-256 coordinate encodes as 31 bytes with probability ~1/512 → `arraycopy(sourceIndex = -1)`. `DnssecValidatorCryptoTest` carried the identical latent helper. Fixed with a shared `DnssecTestKeys.fixed32` (right-aligned, all shapes) + deterministic pin tests for all three encoding shapes (`DnssecTestKeysTest` — the pin's first version used 2^247 and caught its own assumption on the first run: 2^247 is a 32-byte encoding, not 31).
+- **media/rtp** — `RtpTransportTest.testBindCoexistsWithLoopbackAlias`'s fixture pre-binds the loopback alias WITHOUT `SO_REUSEADDR`; the Linux kernel requires the flag on BOTH members of a wildcard+specific UDP pair, macOS only on the new socket → passed locally, EADDRINUSE on CI. Demonstrated on kernel 6.8 in a container BEFORE the fix (evidence gate); the fixture now matches the real relay socket, which carries the flag.
+- **web/http rule audit** (the user directive: "check if AGAIN violated rules for tests") — the #28 socket tests' positive-path budgets were load-free-shape (5 s/3 s/2 s one-shots, one unbounded `future.get()`, one 10 s latch shorter than the client's own 30 s budget); all raised to the D-38 30 s / D-39 90 s scale; the negative timeout-branch pins keep their fast values.
+
+### Verification
+`:lego-flow-dns:test` 528/528 · `:lego-flow-rtp:test` 127/127 · `:lego-flow-http:test` 627/627 — all green with fresh per-class result XMLs (mtimes reconciled; the UP-TO-DATE trap). `:interop-tests:compileTestJava` clean (opt-in module); Maven `test-compile -pl network/dns,media/rtp,web/http,interop-tests -am` clean (dual build system). The dns README badge follows the test-count change (525 → 528).
+
+### REFERENCES
+- network/dns/doc/REQUIREMENTS.md — the ECDSA encoding flake, the fix, the pin.
+- media/rtp/doc/REQUIREMENTS.md — the cross-kernel SO_REUSEADDR semantics + the probe evidence.
+- web/http/doc/REQUIREMENTS.md — the audit findings + the budget fixes.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.21 run record.

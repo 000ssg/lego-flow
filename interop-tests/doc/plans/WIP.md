@@ -999,6 +999,55 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   `:demos:test` 784/784. Maven full compile + `test-compile -pl
   interop-tests,demos -am` clean (dual build system).
 
+### 8.21 CI 139166789010 (normal run on pushed be7747c7) — two latent test defects + the #28 test rule audit (2026-12-24)
+
+- The run is a NORMAL test run (parts a/b/c + SSH, NOT interop) on the
+  merge of `be7747c7` (the pushed interops-ext tip through #27) into
+  master — `0922a4d3` (#28) was unpushed, so the run predates it.
+- 3 failing tests:
+  1. `DemoRtpAllTest` (part a) — the pre-existing stale collision
+     assertion ALREADY FIXED in `0922a4d3` (unpushed at run time);
+     self-resolves on the next push. Verified pre-existing on pristine
+     HEAD in a throwaway worktree during #28.
+  2. `DnssecValidatorEdgeTest.ecdsaSignatureWrongLengthThrows` (part c)
+     — `arraycopy: source index -1 out of bounds for byte[31]` in the
+     test's OWN EC key helper: `BigInteger.toByteArray()` is
+     minimum-length, and a random P-256 coordinate is a 31-byte
+     encoding with probability ~1/512 (the helper assumed 32/33).
+     `DnssecValidatorCryptoTest` carried the identical latent helper.
+     Fix: shared `DnssecTestKeys.fixed32` (right-aligns all shapes) +
+     `DnssecTestKeysTest` pinning the 31/32/33-byte shapes
+     deterministically — the pin's first version used 2^247 and caught
+     its own assumption on the first run (2^247 is a 32-byte encoding:
+     unsigned high byte 0x80 > 0x7F → sign byte prepended).
+  3. `RtpTransportTest.testBindCoexistsWithLoopbackAlias` (part c) —
+     EADDRINUSE at the transport's wildcard bind: the fixture's
+     pre-bound loopback alias lacked `SO_REUSEADDR`. Linux requires
+     the flag on BOTH members of a wildcard+specific UDP pair; the
+     macOS/BSD kernel is lenient — the fixture passed locally, failed
+     on CI. Demonstrated on kernel 6.8 (the CI runner's family) in a
+     container BEFORE the fix (evidence gate): no-flag alias →
+     EADDRINUSE (the exact CI signature), flagged alias → OK. The real
+     relay socket (Colima forwarder) carries the flag — the fixture now
+     matches it. Flake-Fix Discipline: environmental coupling, fixed
+     structurally (no retry/budget).
+- Rule audit of the new #28 tests (user directive: "check if AGAIN
+  violated rules for tests"): the web/http socket tests' positive-path
+  budgets were load-free-shape (5 s/3 s/2 s one-shots, one UNBOUNDED
+  `future.get()`, one 10 s sendAsync latch SHORTER than the client's
+  own 30 s budget) — all raised to the D-38 30 s / D-39 90 s scale
+  (quiet-timeout-tolerant loops, bounded collects); the negative
+  timeout-branch pins keep their fast values. `HttpInteropTest`'s
+  sendAsync latch follows (10 s → 90 s).
+- Verification: `:lego-flow-dns:test` 528/528 (badge 525 → 528) ·
+  `:lego-flow-rtp:test` 127/127 · `:lego-flow-http:test` 627/627 —
+  all green, fresh per-class result XMLs (mtimes reconciled).
+  `:interop-tests:compileTestJava` clean; Maven `test-compile -pl
+  network/dns,media/rtp,web/http,interop-tests -am` clean.
+- The interop-web group was NOT re-run: the only interop change is the
+  sendAsync latch (a test-side budget), verified by compilation; the
+  next `interop-web` run exercises it.
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

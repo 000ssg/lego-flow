@@ -21,12 +21,24 @@ import static org.assertj.core.api.Assertions.*;
 class HttpServerHostTest {
 
     /**
+     * The per-read SO_TIMEOUT is a kernel-timer quantum; the OVERALL
+     * deadline rides the D-38/D-39 90 s scale (the latch shape that
+     * outlasts a 30 s per-exchange worst case): this suite runs in a CI
+     * part worker under the documented 5–15 s dispatch regime, and a
+     * 5 s one-shot read read a starved peer as a failed exchange under
+     * load. A quiet timeout (the peer starved) retries inside the
+     * deadline; EOF — the server closing after the response — ends it.
+     */
+    private static final int READ_QUANTUM_MS = 30_000;
+    private static final long BUDGET_MS = 90_000;
+
+    /**
      * Raw-socket exchange: writes the request bytes and reads the
      * response until the server closes the connection.
      */
     private String exchange(int port, String request) throws IOException {
         try (var socket = new Socket("127.0.0.1", port)) {
-            socket.setSoTimeout(5000);
+            socket.setSoTimeout(READ_QUANTUM_MS);
             var out = socket.getOutputStream();
             out.write(request.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             out.flush();
@@ -34,7 +46,20 @@ class HttpServerHostTest {
             var in = socket.getInputStream();
             var chunk = new byte[8192];
             int n;
-            while ((n = in.read(chunk)) != -1) {
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(BUDGET_MS);
+            while (true) {
+                try {
+                    n = in.read(chunk);
+                } catch (java.net.SocketTimeoutException quiet) {
+                    if (System.nanoTime() >= deadline) {
+                        throw new AssertionError("no complete response within "
+                                + BUDGET_MS + " ms", quiet);
+                    }
+                    continue; // quiet read — the peer is starved, retry
+                }
+                if (n == -1) {
+                    break; // EOF — the server closed after the response
+                }
                 all.write(chunk, 0, n);
             }
             return all.toString(java.nio.charset.StandardCharsets.UTF_8);
@@ -153,7 +178,10 @@ class HttpServerHostTest {
                                 "GET /n" + n + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")));
             }
             for (var future : futures) {
-                assertThat(future.get()).startsWith("HTTP/1.1 200");
+                // bounded latch — an unbounded get turns a hung exchange
+                // into a hung test (only the CI watchdog would catch it)
+                assertThat(future.get(90, java.util.concurrent.TimeUnit.SECONDS))
+                        .startsWith("HTTP/1.1 200");
             }
             executor.shutdown();
             assertThat(host.getRequestCount()).isEqualTo(requests);
@@ -181,9 +209,12 @@ class HttpServerHostTest {
 
     @Test
     void testCustomReadTimeoutBindsTheSocket() throws Exception {
+        // any custom value proves the constructor parameter reaches the
+        // client sockets; it rides the 30 s scale so the positive
+        // exchange never depends on a sub-regime server-side budget
         var host = new HttpServerHost("127.0.0.1", 0,
                 (ctx, request) -> HttpResponse.of(HttpStatus.OK, "ok"),
-                Duration.ofSeconds(2));
+                Duration.ofSeconds(30));
         host.start();
         try {
             var response = exchange(host.getPort(),

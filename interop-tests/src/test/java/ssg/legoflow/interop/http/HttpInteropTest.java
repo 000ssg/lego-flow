@@ -118,7 +118,9 @@ class HttpInteropTest {
     void testSendAsyncCompletesWithTheNginxResponse() throws Exception {
         var response = client.sendAsync(NGINX_HOST, NGINX_PORT,
                 HttpRequest.of(HttpMethod.GET, "/health"))
-                .get(10, TimeUnit.SECONDS);
+                // the latch must outlast the client's own 30 s read budget
+                // (the D-39 90 s-over-30 s shape)
+                .get(90, TimeUnit.SECONDS);
 
         assertThat(response.getStatus().code()).isEqualTo(200);
         assertThat(response.getBodyAsString()).contains("\"status\":\"ok\"");

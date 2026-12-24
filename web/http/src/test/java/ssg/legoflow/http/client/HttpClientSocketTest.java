@@ -20,6 +20,15 @@ import static org.assertj.core.api.Assertions.*;
  */
 class HttpClientSocketTest {
 
+    /**
+     * The client's read budget for positive-path tests rides the D-38
+     * 30 s scale: this suite runs in a CI part worker under the
+     * documented 5–15 s dispatch regime, and a budget shorter than the
+     * regime fails under load instead of detecting a hang. The
+     * timeout-branch pins below keep their fast values.
+     */
+    private static final Duration READ_BUDGET = Duration.ofSeconds(30);
+
     private static ClientConfig config(Duration readTimeout) {
         var config = new ClientConfig(StandardProfiles.clientMinimal());
         config.setConnectTimeout(Duration.ofSeconds(5));
@@ -37,7 +46,7 @@ class HttpClientSocketTest {
                 });
         host.start();
         try {
-            var client = new HttpClient(config(Duration.ofSeconds(5)));
+            var client = new HttpClient(config(READ_BUDGET));
             var response = client.send("127.0.0.1", host.getPort(),
                     HttpRequest.of(HttpMethod.GET, "/x"));
             assertThat(response.getStatus().code()).isEqualTo(200);
@@ -61,7 +70,7 @@ class HttpClientSocketTest {
                 });
         host.start();
         try {
-            var client = new HttpClient(config(Duration.ofSeconds(5)));
+            var client = new HttpClient(config(READ_BUDGET));
             var request = HttpRequest.of(HttpMethod.POST, "/echo");
             request.setBody(ByteBuffer.wrap("round-trip".getBytes(StandardCharsets.UTF_8)));
             var response = client.send("127.0.0.1", host.getPort(), request);
@@ -77,7 +86,7 @@ class HttpClientSocketTest {
                 (ctx, request) -> HttpResponse.of(HttpStatus.NOT_FOUND, "no such thing"));
         host.start();
         try {
-            var client = new HttpClient(config(Duration.ofSeconds(5)));
+            var client = new HttpClient(config(READ_BUDGET));
             var response = client.send("127.0.0.1", host.getPort(),
                     HttpRequest.of(HttpMethod.GET, "/missing"));
             assertThat(response.getStatus().code()).isEqualTo(404);
@@ -117,7 +126,7 @@ class HttpClientSocketTest {
                 }
             });
             try {
-                var client = new HttpClient(config(Duration.ofSeconds(5)));
+                var client = new HttpClient(config(READ_BUDGET));
                 var response = client.send("127.0.0.1", server.getLocalPort(),
                         HttpRequest.of(HttpMethod.GET, "/probe"));
                 assertThat(response.getBodyAsString()).isEqualTo("ok");
@@ -163,7 +172,7 @@ class HttpClientSocketTest {
                 }
             });
             try {
-                var client = new HttpClient(config(Duration.ofSeconds(5)));
+                var client = new HttpClient(config(READ_BUDGET));
                 var response = client.send("127.0.0.1", server.getLocalPort(),
                         HttpRequest.of(HttpMethod.GET, "/x"));
                 assertThat(response.getStatus().code()).isEqualTo(200);
@@ -225,10 +234,13 @@ class HttpClientSocketTest {
                 (ctx, request) -> HttpResponse.of(HttpStatus.OK, "async-ok"));
         host.start();
         try {
-            var client = new HttpClient(config(Duration.ofSeconds(5)));
+            var client = new HttpClient(config(READ_BUDGET));
             var response = client.sendAsync("127.0.0.1", host.getPort(),
                     HttpRequest.of(HttpMethod.GET, "/x"))
-                    .get(5, java.util.concurrent.TimeUnit.SECONDS);
+                    // the latch must outlast the client's own read budget
+                    // (the D-39 90 s-over-30 s shape), or it masks a
+                    // legitimate client-side timeout as a test timeout
+                    .get(90, java.util.concurrent.TimeUnit.SECONDS);
             assertThat(response.getBodyAsString()).isEqualTo("async-ok");
         } finally {
             host.close();

@@ -21,6 +21,48 @@ class SocketHttpTransportTest {
     private static final Duration CONNECT = Duration.ofSeconds(5);
     private static final Duration READ = Duration.ofSeconds(3);
 
+    /**
+     * The D-38 30 s scale as the OVERALL read deadline for positive-path
+     * tests: this suite runs in a CI part worker under the documented
+     * 5–15 s dispatch regime, and a budget shorter than the regime
+     * fails under load instead of detecting a hang. The per-read slice
+     * stays a short kernel-timer quantum; quiet reads retry inside the
+     * deadline.
+     */
+    private static final long BUDGET_MS = 30_000;
+    private static final long SLICE_MS = 1_000;
+
+    /**
+     * Bounded collect loop: reads until {@code done} holds, the deadline
+     * outlasting the load regime; a quiet read (timeout while open)
+     * retries, only EOF terminates early (returns {@code null}).
+     */
+    private static byte[] collect(SocketHttpTransport transport,
+                                  java.util.function.IntPredicate done) throws IOException {
+        var buffer = ByteBuffer.allocate(16);
+        var out = new java.io.ByteArrayOutputStream();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BUDGET_MS);
+        while (System.nanoTime() < deadline) {
+            buffer.clear();
+            int n = transport.receiveWithTimeout(buffer, SLICE_MS, TimeUnit.MILLISECONDS);
+            if (n == -1) {
+                if (transport.hasReachedEof()) {
+                    return null;
+                }
+                continue; // quiet read — the peer is starved, retry within the budget
+            }
+            buffer.flip();
+            var bytes = new byte[n];
+            buffer.get(bytes);
+            out.write(bytes, 0, n);
+            if (done.test(out.size())) {
+                return out.toByteArray();
+            }
+        }
+        throw new AssertionError("read did not complete within " + BUDGET_MS
+                + " ms (collected " + out.size() + " bytes)");
+    }
+
     private record Peer(ServerSocket server, int port, Thread thread) implements AutoCloseable {
         @Override
         public void close() throws Exception {
@@ -73,25 +115,12 @@ class SocketHttpTransportTest {
             var transport = SocketHttpTransport.connect("127.0.0.1", peer.port(), CONNECT, READ);
             transport.send(ByteBuffer.wrap("hello".getBytes()));
 
-            var buffer = ByteBuffer.allocate(16);
-            var received = new StringBuilder();
             // The peer sends "hello" and '!' in separate writes — collect
-            // them; both are plain reads with a short budget.
-            while (received.length() < 6) {
-                buffer.clear();
-                int n = transport.receiveWithTimeout(buffer, 300, TimeUnit.MILLISECONDS);
-                if (n == -1) {
-                    if (transport.hasReachedEof()) {
-                        break;
-                    }
-                    continue; // quiet read
-                }
-                buffer.flip();
-                var bytes = new byte[n];
-                buffer.get(bytes);
-                received.append(new String(bytes));
-            }
-            assertThat(received.toString()).isEqualTo("hello!");
+            // them under the bounded loop (a 300 ms one-shot read read a
+            // starved peer as a lost response under CI load).
+            var got = collect(transport, size -> size >= 6);
+            assertThat(got).isNotNull();
+            assertThat(new String(got, java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("hello!");
             transport.close();
         }
     }
@@ -128,17 +157,14 @@ class SocketHttpTransportTest {
             }
         })) {
             var transport = SocketHttpTransport.connect("127.0.0.1", peer.port(), CONNECT, READ);
-            var buffer = ByteBuffer.allocate(16);
-            int n = transport.receiveWithTimeout(buffer, 3000, TimeUnit.MILLISECONDS);
-            assertThat(n).isEqualTo(3);
-            buffer.flip();
-            var bytes = new byte[n];
-            buffer.get(bytes);
-            assertThat(new String(bytes)).isEqualTo("bye");
+            var got = collect(transport, size -> size >= 3);
+            assertThat(got).isNotNull();
+            assertThat(new String(got, java.nio.charset.StandardCharsets.UTF_8)).startsWith("bye");
 
-            buffer.clear(); // the read fills the buffer — reset it for the next call
-            n = transport.receiveWithTimeout(buffer, 3000, TimeUnit.MILLISECONDS);
-            assertThat(n).isEqualTo(-1);
+            // The peer closed after the bytes — the next read reaches EOF
+            // (quiet reads while the FIN is in flight retry inside the
+            // budget instead of reading as a quiet -1).
+            assertThat(collect(transport, size -> false)).isNull();
             assertThat(transport.hasReachedEof()).isTrue();
             assertThat(transport.isOpen()).isFalse();
             transport.close();
@@ -212,9 +238,9 @@ class SocketHttpTransportTest {
             }
             transport.send(ByteBuffer.wrap(payload));
 
-            var buffer = ByteBuffer.allocate(16);
-            int n = transport.receiveWithTimeout(buffer, 2000, TimeUnit.MILLISECONDS);
-            assertThat(n).isEqualTo(16);
+            var got = collect(transport, size -> size >= 16);
+            assertThat(got).isNotNull();
+            assertThat(got.length).isEqualTo(16);
             transport.close();
         }
     }
