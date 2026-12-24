@@ -2,7 +2,7 @@
 
 ![Version](https://img.shields.io/badge/version-0.1.0-SNAPSHOT-blue)
 ![JDK](https://img.shields.io/badge/JDK-25-orange)
-![Tests](https://img.shields.io/badge/Tests-237-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-247-brightgreen)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 HTTP forward and reverse proxy module for the Lego Flow framework. Plugs into the existing HTTP server/client infrastructure via `HttpRequestHandler` and `HttpRouter`.
@@ -16,6 +16,7 @@ HTTP forward and reverse proxy module for the Lego Flow framework. Plugs into th
 - Via header per RFC 7230 section 5.7.1
 - X-Forwarded-For/Proto/Host support
 - Pluggable request/response filters
+- **ForwardProxyServer** — socket-bound host for the forward proxy: accepts connections on virtual threads, parses with the lego-flow `HttpProtocolCodec`, serves plain HTTP through the proxy, and runs the CONNECT relay on a real socket (live-verified against nginx + curl in the `interop-web` interop group)
 
 ### Reverse Proxy
 - Path-based routing to backend servers

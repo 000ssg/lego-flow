@@ -12,10 +12,16 @@ The **http-proxy** module provides HTTP forward and reverse proxy functionality,
 ## Key Interfaces
 
 ### Forward Proxy
-- **ForwardProxy** -- handles CONNECT tunneling and plain HTTP forwarding via `java.net.http.HttpClient`; default implementation opens real TCP connections to upstream servers with proper error handling (502/504)
+- **ForwardProxy** -- TRANSPORT-AGNOSTIC request handler: parses the target, applies access control/auth, adds proxy headers, and forwards plain HTTP via `java.net.http.HttpClient` with real TCP connections and proper error handling (502/504). `simulateUpstreamRequest()` is the upstream seam (overridable) — tests that override it exercise the DECISION logic only, never the real forward path
+- **ForwardProxyServer** -- the SOCKET-BOUND host (same shape as the UPnP device HTTP host): accept loop on virtual threads, `HttpProtocolCodec` parsing, plain requests dispatched to the proxy, CONNECT served by the server (upstream socket + `ConnectTunnel` relay). One request per connection, `Connection: close`; the config's read timeout is applied to the client AND upstream sockets and is the tunnel idle bound
 - **ProxyAccessControl** -- interface for allow/deny rules
-- **ConnectTunnel** -- bidirectional byte relay for HTTPS tunnels
+- **ConnectTunnel** -- bidirectional byte relay for HTTPS tunnels; an EOF/error in either direction tears the tunnel down in BOTH (closes the peer relay's streams — an upstream close must not park the client-side read for the socket timeout)
 - **ForwardProxyConfig** -- allowed methods, timeouts, auth requirements
+
+#### Forward-proxy invariants
+- The CONNECT relay lives in the SERVER path, never the handler path — a handler returns a response object and cannot relay bytes. Keep the guard checks in `ForwardProxyServer.handleConnect` in the same order as `ForwardProxy.handleRequest` (method, auth, target, access control).
+- Do not "simplify" `ConnectTunnel` back to a relay that stops on one direction's EOF without tearing down the other — the interop caught that shape live (client read parked for the full 30 s timeout after nginx closed).
+- The real upstream path (JDK `HttpClient` inside `simulateUpstreamRequest`) is verified only by `ForwardProxyServerTest` (loopback) and the `interop-web` interop (curl + nginx) — new forwarding behavior needs a test on the real path, not a mock override.
 
 ### Reverse Proxy
 - **ReverseProxy** -- path-based routing to backend servers

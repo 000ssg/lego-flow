@@ -7,10 +7,11 @@ Provides pluggable HTTP forward and reverse proxy functionality that integrates 
 ## Key Abstractions
 
 ### Forward Proxy Layer
-- `ForwardProxy` receives client requests, parses target from URI or Host header, applies access control, adds proxy headers, and forwards to upstream using `java.net.http.HttpClient`
+- `ForwardProxy` is the TRANSPORT-AGNOSTIC request handler: it receives client requests, parses target from URI or Host header, applies access control, adds proxy headers, and forwards to upstream using `java.net.http.HttpClient`
 - Default `simulateUpstreamRequest()` opens real TCP connections via JDK `HttpClient`, maps request/response headers, and handles errors (502 for connection failures, 504 for timeouts)
 - Hop-by-hop headers (`connection`, `transfer-encoding`, etc.) are stripped in both directions via `RESTRICTED_HEADERS` and `RESPONSE_HOP_BY_HOP` constant sets
-- `ConnectTunnel` handles HTTPS tunneling: two virtual threads relay bytes bidirectionally between client and upstream server
+- `ForwardProxyServer` is the SOCKET-BOUND host: an accept loop on virtual threads (the same shape as the UPnP device HTTP host) that parses with the lego-flow `HttpProtocolCodec`, dispatches plain requests to the proxy, and serves CONNECT — the handler path cannot relay bytes (it returns a response), so the relay lives in the server: upstream `Socket` + `ConnectTunnel` between the client and upstream streams. One request per connection, `Connection: close`; the config's read timeout is applied to both the client and upstream sockets and doubles as the tunnel idle bound
+- `ConnectTunnel` handles HTTPS tunneling: two virtual threads relay bytes bidirectionally between client and upstream server; when either direction hits EOF or an error it tears the tunnel down in BOTH directions (closes the peer relay's streams — without that, an upstream close parks the client-side read for the full socket timeout)
 - `ProxyAccessControl` interface allows pluggable host-based allow/deny rules
 
 ### Reverse Proxy Layer
@@ -48,18 +49,22 @@ Provides pluggable HTTP forward and reverse proxy functionality that integrates 
 ### Forward Proxy
 ```mermaid
 graph TD
-    A["Client Request"] --> B["ForwardProxy.handleRequest()"]
-    B --> C["Check method allowed"]
-    C --> D["Authenticate (if required)"]
+    S["ForwardProxyServer<br/>(accept loop, virtual threads)"] --> P["Parse with HttpProtocolCodec"]
+    P --> G{"CONNECT?"}
+    G -->|Yes| C1["Guard checks<br/>(auth, target, access control)"]
+    C1 --> C2["Connect upstream socket"]
+    C2 --> C3["200 Connection Established"]
+    C3 --> C4["ConnectTunnel<br/>(bidirectional relay)"]
+    G -->|No| B["ForwardProxy.handleRequest()"]
+    B --> CH["Check method allowed"]
+    CH --> D["Authenticate (if required)"]
     D --> E["Parse target from URI"]
     E --> F["Check access control"]
-    F --> G{"CONNECT?"}
-    G -->|Yes| H["ConnectTunnel<br/>(bidirectional relay)"]
-    G -->|No| I["Add proxy headers"]
+    F --> I["Add proxy headers"]
     I --> J["Apply filters"]
-    J --> K["Forward to upstream"]
+    J --> K["Forward to upstream via JDK HttpClient"]
     K --> L["Apply response filters"]
-    L --> M["Return"]
+    L --> M["Serialize response (Connection: close)"]
 ```
 
 ### Reverse Proxy

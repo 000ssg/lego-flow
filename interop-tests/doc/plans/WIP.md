@@ -895,6 +895,49 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   contiguous seq, ts steps % 3600, marker semantics per §8.18
 ```
 
+### 8.19 HTTP forward-proxy interop — implemented + verified 9/9 live (2026-12-24)
+
+- Task #27 (coverage survey). Module state before: the forward proxy had
+  NO socket-bound server component, the real upstream path
+  (`simulateUpstreamRequest`, JDK HttpClient) was never exercised (unit
+  tests overrode it with a mock), and the advertised CONNECT relay was
+  wired nowhere (`handleConnect` returned a bare 200; `ConnectTunnel`
+  isolated). COMPLIANCE claimed all four RFC 7231 §4.3.6 rows verified by
+  `ConnectTunnelTest` — the relay unit test proves nothing about a proxy
+  handling CONNECT. The "assumed, not verified" shape, again.
+- Module fixes (web/http-proxy): new `ForwardProxyServer` (accept loop on
+  virtual threads — the UPnP device HTTP host shape; `HttpProtocolCodec`
+  parsing preserves the absolute-form target verbatim; plain requests →
+  `ForwardProxy.handleRequest`; CONNECT → guard checks + upstream socket +
+  200 + the `ConnectTunnel` relay; read timeout on both sockets = tunnel
+  idle bound; `Connection: close`). `ConnectTunnel` EOF propagation fix
+  (the interop caught it live: after nginx closed, the client-side read
+  parked for the full 30 s timeout — now an EOF/error in either direction
+  closes the peer relay's streams and ends the tunnel in both). 10 new
+  loopback E2E unit tests (`ForwardProxyServerTest`) — the real forward
+  path for the first time, incl. origin-form rewrite, 403/407/502 branches
+  and the CONNECT relay both directions.
+- Interop: `HttpProxyInteropTest` (interop-web, 9 tests) — curl 8.x as the
+  reference client, live nginx 1.27 as origin, the lego proxy on an
+  ephemeral 127.0.0.1 port: forwarding + Via, absolute→origin form
+  rewrite (via the nginx /echo endpoint), JSON pass-through, 407
+  challenge / authenticated pass / wrong-password 407, allow-list 403,
+  unreachable upstream 502, and the CONNECT tunnel driven with a raw
+  socket through a real HTTP exchange to live nginx.
+- Environment: nginx-test healthy from `docker-compose.web.yml`; curl
+  8.7.1 on the host; no published-port changes (proxy on ephemeral port —
+  no conflict surface). Dependency mirror rule applied (lego-flow-http-proxy
+  in pom.xml + build.gradle.kts interop list).
+- Results: `:lego-flow-http-proxy:test` 247/247 (was 237; the pre-existing
+  ConnectTunnelTest still green after the EOF fix). `interop-web` 14/14
+  (HttpProxyInteropTest 9 + HttpNginxInteropTest 4 + HttpInteropTest 1)
+  in TWO genuine runs (second `--rerun-tasks`; per-class XML reconciled,
+  fresh timestamps).
+- Gate the assertions on: a 502 in `testUnreachableUpstreamIs502` proves
+  the real upstream path is live (a mock override would never 502); the
+  CONNECT tunnel test with `Connection: close` from nginx proves the
+  EOF-propagation fix (before it, the client read timed out at 30 s).
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

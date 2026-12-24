@@ -505,3 +505,25 @@ Independent python captures (308 packets/12 s, 383/15 s, 1146/45 s) established:
 
 ### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.18)
 `interop-infra` — CoapInteropTest 1, DnsInteropTest 14, RtpInteropTest 2, RtspInteropTest 4, SipInteropTest 3, SnmpInteropTest 5, SyslogInteropTest 1: **30 tests, 0 failures** — GREEN IN TWO GENUINE RUNS (the second forced with `--rerun-tasks`: a fresh-looking XML timestamp does NOT prove a run — a 434 ms UP-TO-DATE no-op and a 463 ms build-cache-restore both produced green-looking XML without executing; the XML reconciliation catches it). `:lego-flow-rtp:test` 127/127 (badge 126 → 127).
+
+## 2026-12-24: HTTP forward-proxy interop — implemented + verified against curl + live nginx (interop-web 14/14)
+
+### Scope
+`HttpProxyInteropTest` (group `interop-web`, 9 tests) covers the lego HTTP forward proxy as a REAL proxy: the new `ForwardProxyServer` (web/http-proxy) binds an ephemeral 127.0.0.1 port, the reference client is **curl 8.x** (RFC 7230/7231/7235 proxy client), and the origin is the group's live **nginx 1.27** on 8080. No compose change (nginx was already the group's service; curl is a host binary).
+
+### What the module work surfaced (full record: web/http-proxy/doc/REQUIREMENTS.md)
+The forward proxy had no socket-bound server component and its real upstream path (JDK HttpClient inside `simulateUpstreamRequest`) had never been exercised — the unit tests overrode it with a mock, and the advertised CONNECT relay was wired nowhere (`handleConnect` returned a bare 200; `ConnectTunnel` was isolated). New `ForwardProxyServer` (accept loop on virtual threads, `HttpProtocolCodec` parsing, CONNECT relay on a real socket) + 10 loopback E2E unit tests + the `ConnectTunnel` EOF-propagation fix (an upstream close must tear the tunnel down in BOTH directions — the interop's first run caught the parked client read timing out at 30 s against live nginx).
+
+### What the interop asserts live
+1. Forwarded GET reaches nginx (`/health` body + the response `Via: 1.1 <proxy-name>` header).
+2. The proxy rewrites the absolute-form request to ORIGIN FORM (nginx `/echo` answers `GET /echo` — not the absolute URL).
+3. Body + Content-Type pass through exactly (`/api/data` JSON byte-equal).
+4. Unauthenticated → 407 + `Proxy-Authenticate: Basic realm="lego-interop"`.
+5. `--proxy-user` round trip → 200 + body (RFC 7235 §4.3-4.4, RFC 7617).
+6. Wrong proxy password → 407 challenge.
+7. Allow-listed proxy without the origin host → 403.
+8. Unreachable upstream → 502.
+9. CONNECT (RFC 7231 §4.3.6): raw socket → `200 Connection Established` → a real HTTP exchange relayed through the tunnel to live nginx (200 + body), tunnel count asserted.
+
+### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.19)
+`interop-web` — HttpProxyInteropTest 9, HttpNginxInteropTest 4, HttpInteropTest 1: **14 tests, 0 failures** — GREEN IN TWO GENUINE RUNS (the second `--rerun-tasks`; per-class result XML reconciled, fresh timestamps). `:lego-flow-http-proxy:test` 247/247 (badge 237 → 247). Dependency mirror updated: `lego-flow-http-proxy` in `interop-tests/pom.xml` + the root `build.gradle.kts` interop list.

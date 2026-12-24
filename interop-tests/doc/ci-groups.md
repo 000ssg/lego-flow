@@ -25,7 +25,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-messaging-core` | `interoperability-tests` (active) | artemis, rabbitmq, mosquitto | MQTT, STOMP, AMQP 1.0 |
 | `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | Kafka |
 | `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
-| `interop-web` | `interoperability-tests` (active) | nginx | HTTP |
+| `interop-web` | `interoperability-tests` (active) | nginx | HTTP, HTTP forward proxy (lego `ForwardProxyServer` driven by curl) |
 | `interop-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
 | `interop-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
 | `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |

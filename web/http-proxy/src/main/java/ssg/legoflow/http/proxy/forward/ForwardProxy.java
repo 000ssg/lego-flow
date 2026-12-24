@@ -464,6 +464,16 @@ public class ForwardProxy implements AutoCloseable {
     }
 
     /**
+     * Returns the proxy authenticator.
+     *
+     * @return the authenticator, or null if none is configured
+     * @since 0.1.0
+     */
+    public ProxyAuthenticator getAuthenticator() {
+        return authenticator;
+    }
+
+    /**
      * Returns the proxy configuration.
      *
      * @return the configuration

@@ -7724,3 +7724,22 @@ The RTP module's compliance matrix claimed A.8 "✅ Implemented" while A.8 was n
 - interop-tests/AGENTS.md — the recreate-before-run operational rule.
 - interop-tests/doc/ci-groups.md — interop-infra row (ffmpeg-rtp service) + tag conventions (rtp out of the local-only list).
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.18.
+
+## 2026-12-24: interops-ext — HTTP forward-proxy interop implemented + verified against curl + live nginx (interop-web 14/14); the proxy's missing server component built
+
+### Summary
+The forward proxy module (web/http-proxy) had no socket-bound server component: every test drove the handler level with `simulateUpstreamRequest()` overridden by a MOCK, so the real forward path (JDK HttpClient → socket → origin) was never exercised anywhere, and the advertised CONNECT relay was wired nowhere (`handleConnect` returned a bare 200; `ConnectTunnel` was an isolated class the COMPLIANCE matrix cited as if it proved CONNECT handling) — the "assumed, not verified" shape again. Fixed and verified live:
+- **`ForwardProxyServer`** (new module component): the socket-bound host (accept loop on virtual threads, the UPnP device HTTP host shape) — `HttpProtocolCodec` parsing (the absolute-form request target is preserved verbatim for the proxy's target parse), plain requests dispatched to `ForwardProxy.handleRequest`, CONNECT served by the server (guard checks → upstream socket → `200 Connection Established` → the `ConnectTunnel` bidirectional relay), the config read timeout on both sockets as the tunnel idle bound, `Connection: close`.
+- **`ConnectTunnel` EOF propagation** (caught by the interop's first live run): an upstream close parked the client-side read for the full 30 s timeout; now an EOF/error in either direction closes the peer relay's streams and tears the tunnel down in both.
+- **10 loopback E2E unit tests** (`ForwardProxyServerTest`) exercise the REAL forward path for the first time (origin-form rewrite, body/header pass-through, 403/407/502 branches, CONNECT relay both directions).
+- **`HttpProxyInteropTest`** (new, interop-web, 9 tests): curl 8.x as the reference client, live nginx 1.27 as origin, the lego proxy on an ephemeral 127.0.0.1 port — forwarding + Via, absolute→origin form rewrite, JSON pass-through, the 407 challenge / authenticated / wrong-password flows (RFC 7235/7617), allow-list 403, unreachable upstream 502, and the CONNECT tunnel driven through a real HTTP exchange to live nginx.
+
+### Verification
+`:lego-flow-http-proxy:test` 247/247 (was 237). `interop-web` 14/14 (HttpProxyInteropTest 9 + HttpNginxInteropTest 4 + HttpInteropTest 1) in TWO genuine runs (`--rerun-tasks`; per-class result XML reconciled). Dependency mirror rule applied (`lego-flow-http-proxy` in interop-tests/pom.xml + the root build.gradle.kts interop list).
+
+### REFERENCES
+- web/http-proxy/doc/REQUIREMENTS.md — the defect record, the server component, the EOF-propagation fix, the testing rule for the real forward path.
+- web/http-proxy/doc/ARCHITECTURE.md — the server-path diagram, relay + idle-bound invariants.
+- web/http-proxy/doc/COMPLIANCE.md — the §4.3.6 CONNECT rows now cite the server path, the loopback E2E and the live interop.
+- interop-tests/doc/REQUIREMENTS.md — the interop design + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.19.
