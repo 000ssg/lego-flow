@@ -233,6 +233,55 @@ Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLI
 
 ---
 
+## Stub & Prototype Discipline (http-proxy lesson)
+
+The http-proxy module was declared "implemented" with **hidden fakes**
+where real behavior was required: a canned `simulateUpstreamRequest`
+that returned fabricated bodies instead of forwarding, a health checker
+whose DEFAULT probe was `_ -> true` (an unresolvable "host:8080"
+"verified" as healthy), a cluster probe that echoed the caller's own
+state back at itself, and docs claiming "real TCP forwarding" for a leg
+that never ran. The 80-95 % coverage measured over such code was
+*covering bugs*. Recurring defect shape: **assumed, not verified** —
+the implementation looks complete, reads as complete, and is tested —
+at the stub, not at the behavior. Guardrails, now mandatory:
+
+1. **Explicit marking, never implicit** — anything in prototype/stub
+   phase MUST be marked where it is declared (a `STUB` javadoc block
+   stating what is real, what is not, and where the real path lives),
+   in the module docs, and in any test that pins its output. It is
+   NEVER treated as READY/IMPLEMENTED in READMEs, COMPLIANCE.md rows,
+   or coverage reports. No hidden "simulators": a method whose name or
+   surroundings read as production behavior must not silently be fake.
+2. **Tests must not launder a stub** — a test that asserts a stub's
+   output as if it were the real behavior hides the gap (the
+   http-proxy suite asserted canned response bodies for 20+ months of
+   coverage). Either drive the REAL path (a self-started server /
+   loopback rig — the project's standing test rules) or mark the test
+   as pinning the STUB explicitly (name + comment), like
+   `testWebSocketUpgradeStubAnswers101`.
+3. **Seams are legal, silence is not** — an overridable seam
+   (`performUpstreamRequest`, `setRequestForwarder`, `setHealthCheckFunction`)
+   is fine for decision-logic unit tests WHEN the javadoc says
+   "overriding this seam = decision logic only, not the real path" AND
+   a real-path test exists for the same behavior. A seam with no
+   real-path sibling is a hole, not a design.
+4. **Errors are explicit, never guessed** — a capability the
+   implementation does not have must FAIL LOUDLY with a specific
+   message (an `https://` upstream gets 502 "TLS upstream not
+   supported — use CONNECT for <host>"), not be approximated (the old
+   code guessed TLS from port 443) or silently faked.
+5. **Coverage over stub-launched code is flagged** — when reviewing
+   coverage or "all tests pass" as evidence of quality, ask which lines
+   the stubs launched: percent-over-stub is not percent-over-behavior.
+   The coverage gate (D-40/D-55) measures lines; this discipline is the
+   semantic complement to it.
+
+Lesson record: `web/http-proxy/doc/REQUIREMENTS.md` + the strict-rule
+section history in the top `doc/REQUIREMENTS.md` (2026-12-24).
+
+---
+
 ## Flake-Fix Discipline (upnp lesson)
 
 The upnp E2E flake took five consecutive fixes in two days because each fix

@@ -1134,6 +1134,117 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   doc/REQUIREMENTS.md, interop-tests ci-groups.md interop-web row,
   interop-tests doc/REQUIREMENTS.md, demos/README.md.
 
+### 8.23 http ↔ http-proxy coupling + the strict stub rule (2026-12-24)
+
+- User directives: "http compliance refers to proxy as unimplemented
+  while there's http-proxy module to fill the gap. ensure proxy
+  functionality on base http is provided with http-proxy add-on and vice
+  versa — http-proxy uses http when needed. extend tests (unit,
+  integration, interop) and demos for combined http/http-proxy." Plus
+  the strict rule: "if anything is in prototype phase, it should be
+  EXPLICITLY marked and NEVER treated as READY/IMPLEMENTED. No hidden
+  prototypes/stubs/'simulators' … never hide problems in tests …
+  (80-95% of coverage, part of it is 'covering' BUGS!!)."
+- **Hidden fakes found and removed (http-proxy)** — the same
+  "assumed, not verified" defect shape as §8.19-8.22:
+  - `ForwardProxy` upstream leg was a CANNED response
+    (`simulateUpstreamRequest` returning fabricated bodies); the "real
+    TCP forwarding" claim in the module docs referred to a JDK client
+    that was never the default. Replaced with the lego `HttpClient`
+    (socket branch) — the proxy is now a lego client to the origin;
+    `performUpstreamRequest` is the documented seam (overriding it =
+    decision-logic-only, never the real path).
+  - `ReverseProxy` backend leg was the same canned shape
+    (`simulateBackendResponse`). Replaced with the lego `HttpClient`
+    backend leg; the `setRequestForwarder` seam remains, explicitly
+    marked decision-logic-only.
+  - `HealthChecker` DEFAULT probe was `_ -> true` (always healthy —
+    unresolvable hosts "verified" as up). Replaced with a real HTTP GET
+    probe (`probeBackend`, package-visible so tests pin the REAL probe:
+    live lego responder → healthy, dead port → unhealthy).
+  - `ClusterHealthMonitor` probe was a FLAG ECHO (the caller's own
+    state answered the check — circular, always consistent). Replaced
+    with a real HTTP GET to `healthCheckPath` bounded by a new
+    `probeTimeout` (5 s default; `ProxyClusterConfig` gained the
+    field, builder-only — verified no canonical-constructor callers).
+  - The TLS *guess* (port 443 ⇒ TLS) became an explicit edge: an
+    `https://` absolute-form target answers 502 "TLS upstream not
+    supported by this proxy — use CONNECT for <host>" — TLS rides the
+    CONNECT tunnel, which is the real relay.
+- **Explicit STUB marks (never treated as ready)**:
+  `ForwardProxy.handleConnect` (handler path cannot relay bytes —
+  decision answer only; the real relay is
+  `ForwardProxyServer.handleConnect`) and
+  `ReverseProxy.handleWebSocketUpgrade` (answers 101 without relaying).
+  Both carry STUB javadoc; the WebSocket pin test was renamed
+  `testWebSocketUpgradeStubAnswers101` so the suite itself says what it
+  pins.
+- **Shared core extended (D-14 "both branches, one core")**:
+  `HttpExchangeCore` gained `parseRequestOrBadRequest` (read → parse →
+  400-write, package-neutral); `ForwardProxyServer` deleted its forked
+  read/parse/write helpers (~5 methods) and now drives the SAME core
+  steps as `HttpServerHost`/`HttpServerService` — the proxy server is
+  the third driver of the one core, special-casing only CONNECT.
+- **Coupling both directions, proven on real I/O**:
+  - http-proxy USES http: the lego `HttpClient` is the forward
+    upstream AND reverse backend leg; `HttpServerHost` runs the
+    `ProxyHandler` edge ("proxy functionality on base http").
+  - http USES http-proxy: `ProxyHandler.forForwardProxy/forReverseProxy`
+    are plain `HttpRequestHandler`s for any base-http host/router.
+- **New tests** (all real-path, no seam overrides unless marked):
+  - `ReverseProxyChainIntegrationTest` (5): lego client →
+    `HttpServerHost(ProxyHandler)` → 2 live lego backends — 200 +
+    stripped path, round-robin both-served, POST body, 404 no-route,
+    503 all-unhealthy.
+  - `ForwardProxyChainIntegrationTest` (4): lego client →
+    `ForwardProxyServer` → live origin — absolute-form GET/POST, 502
+    on a genuine connection refusal through the REAL leg, and the
+    407 → `Proxy-Authorization` → 200 exchange (RFC 7235 §4.3-4.4).
+  - `ReverseProxyTest`/`ProxyHandlerTest`/`HealthCheckerTest`: the
+    five canned-body pins + the fake-default pin converted to live-
+    backend real-path tests (the hidden fakes' assertions were
+    asserting the stub's output as behavior — now the tests ride the
+    real leg).
+  - Demos rewritten as real loopback lego chains:
+    `SimpleForwardProxyDemo` (lego client → ForwardProxyServer → lego
+    origin; CONNECT deliberately absent — it is the marked STUB,
+    covered by `ForwardProxyServerTest` + interop), `ReverseProxyDemo`
+    (lego client → ProxyHandler edge → 2 backends: round-robin, POST,
+    503 health gate), `LoadBalancedProxyDemo` (3 live backends,
+    weighted RR + distribution shift), `DemoHttpProxyAll` (reverse
+    section now live backends; the 502 section now a genuine
+    connection refusal; class javadoc states which sections are real
+    legs vs explicit decision-logic pins).
+- **Interop (interop-web)**: new `HttpProxyCombinedInteropTest` (9) —
+  the lego client → lego proxy → nginx direction the sibling
+  `HttpProxyInteropTest` (curl → lego proxy) cannot reach: absolute-
+  form GET with `Via`, origin-form rewrite (`GET /echo`), exact
+  `/api/data` JSON bytes, POST, the 407/`Proxy-Authenticate`/
+  `Proxy-Authorization` round trip, 502 dead upstream, 403 allow-list,
+  and the reverse edge (lego client → `ProxyHandler` host → nginx
+  backend; 503 all-unhealthy).
+- **Verification (per the standing protocol — environment verified
+  healthy BEFORE the run)**: `:lego-flow-http:test` 644/644;
+  `:lego-flow-http-proxy:test` 256/256 (18 → 20 classes); demos proxy
+  classes 30/30; interop-web group 42/42 across 6 classes with fresh
+  per-class XML reconciliation (nginx compose up → healthy →
+  `./gradlew :interop-tests:test -PskipInteropTests=false
+  -Pinterop.group=interop-web --rerun-tasks` → nginx down).
+  Dependency mirror: UNCHANGED (lego-flow-http + lego-flow-http-proxy
+  already in both mirror files).
+- **The rule codified** (root AGENTS.md, new "Stub & Prototype
+  Discipline" section): prototype/stub/simulator code must be
+  EXPLICITLY marked (STUB javadoc + docs + test names), never treated
+  as READY/IMPLEMENTED; tests must not pin a stub's output as real
+  behavior; coverage measured over stub-launched code is flagged, not
+  counted as quality.
+- Docs: web/http doc/COMPLIANCE.md (§5.7 + §4.4 rows → provided by the
+  http-proxy add-on, live refs; test count 606 → 644), web/http +
+  web/http-proxy doc/REQUIREMENTS.md, http-proxy README/AGENTS.md/
+  ARCHITECTURE.md (JDK-HttpClient claims → lego client; STUB marks),
+  root AGENTS.md (the rule), interop-tests ci-groups.md +
+  doc/REQUIREMENTS.md, demos/README.md, top doc/REQUIREMENTS.md.
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

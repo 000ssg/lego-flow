@@ -7,17 +7,20 @@ Provides pluggable HTTP forward and reverse proxy functionality that integrates 
 ## Key Abstractions
 
 ### Forward Proxy Layer
-- `ForwardProxy` is the TRANSPORT-AGNOSTIC request handler: it receives client requests, parses target from URI or Host header, applies access control, adds proxy headers, and forwards to upstream using `java.net.http.HttpClient`
-- Default `simulateUpstreamRequest()` opens real TCP connections via JDK `HttpClient`, maps request/response headers, and handles errors (502 for connection failures, 504 for timeouts)
-- Hop-by-hop headers (`connection`, `transfer-encoding`, etc.) are stripped in both directions via `RESTRICTED_HEADERS` and `RESPONSE_HOP_BY_HOP` constant sets
-- `ForwardProxyServer` is the SOCKET-BOUND host: an accept loop on virtual threads (the same shape as the UPnP device HTTP host) that parses with the lego-flow `HttpProtocolCodec`, dispatches plain requests to the proxy, and serves CONNECT — the handler path cannot relay bytes (it returns a response), so the relay lives in the server: upstream `Socket` + `ConnectTunnel` between the client and upstream streams. One request per connection, `Connection: close`; the config's read timeout is applied to both the client and upstream sockets and doubles as the tunnel idle bound
+- `ForwardProxy` is the TRANSPORT-AGNOSTIC request handler: it receives client requests, parses target from URI or Host header, applies access control, adds proxy headers, and forwards to upstream using the lego-flow `HttpClient` (socket branch — a real TCP exchange, one request per connection). The whole client → proxy → origin chain therefore runs on lego components
+- `performUpstreamRequest()` opens the real exchange via the lego client and maps failures (502 for connection failure, 504 for the read deadline); it is the documented seam — overriding it is decision-logic-only, never the real path
+- Hop-by-hop headers (`connection`, `transfer-encoding`, `proxy-authorization`, `upgrade`, …) are stripped before the upstream leg (`removeHopByHopHeaders`)
+- `https://` absolute-form targets are NOT forwarded as plain requests — they answer 502 "TLS upstream not supported — use CONNECT"; TLS rides the CONNECT tunnel. The old port-443 TLS guess is gone
+- The handler-path CONNECT is an explicit STUB (a decision answer — a handler cannot relay bytes); the real bidirectional relay is the server path below
+- `ForwardProxyServer` is the SOCKET-BOUND host: an accept loop on virtual threads driving the shared `HttpExchangeCore` exchange steps (read → `parseRequestOrBadRequest` → `writeResponse` — the same core the base http hosts run, D-14 "both branches, one core"; the forked read/parse/write helpers were deleted), dispatches plain requests to the proxy, and serves CONNECT — upstream `Socket` + `ConnectTunnel` between the client and upstream streams. One request per connection, `Connection: close`; the config's read timeout is applied to both the client and upstream sockets and doubles as the tunnel idle bound
 - `ConnectTunnel` handles HTTPS tunneling: two virtual threads relay bytes bidirectionally between client and upstream server; when either direction hits EOF or an error it tears the tunnel down in BOTH directions (closes the peer relay's streams — without that, an upstream close parks the client-side read for the full socket timeout)
 - `ProxyAccessControl` interface allows pluggable host-based allow/deny rules
 
 ### Reverse Proxy Layer
-- `ReverseProxy` matches incoming paths to `ProxyRoute` definitions (longest-prefix-first), selects a `BackendServer` via `LoadBalancer`, rewrites headers, and forwards
+- `ReverseProxy` matches incoming paths to `ProxyRoute` definitions (longest-prefix-first), selects a `BackendServer` via `LoadBalancer`, rewrites headers, and forwards to the backend over the lego-flow `HttpClient` (the real backend leg; `performBackendRequest()` is the documented seam). The WebSocket upgrade answer is an explicit STUB (101 without relaying — a real WebSocket proxy needs a server-path tunnel)
 - `LoadBalancer` interface with `RoundRobinBalancer` (weighted) and `LeastConnectionsBalancer` implementations
-- `HealthChecker` runs periodic checks against backends using a `ScheduledExecutorService`
+- `HealthChecker` runs periodic checks against backends using a `ScheduledExecutorService`; the DEFAULT probe is a real HTTP GET to the backend's root over the lego client (healthy = status < 400). It is inert until the caller starts it — the handler owns no lifecycle
+- `ClusterHealthMonitor` runs the cluster-level probes: a real HTTP GET to `healthCheckPath` bounded by `probeTimeout`, feeding the flapping thresholds (consecutive failures → UNHEALTHY, consecutive successes → RECOVERED)
 
 ### Caching Layer
 - `CachingProxy` wraps `ReverseProxy` as a decorator, intercepting cacheable GET/HEAD requests
@@ -62,7 +65,7 @@ graph TD
     E --> F["Check access control"]
     F --> I["Add proxy headers"]
     I --> J["Apply filters"]
-    J --> K["Forward to upstream via JDK HttpClient"]
+    J --> K["Forward to upstream via lego HttpClient"]
     K --> L["Apply response filters"]
     L --> M["Serialize response (Connection: close)"]
 ```
@@ -111,8 +114,9 @@ graph TD
 - `ProxyAccessControl` -- custom access control rules
 - `ProxyFilter` -- request/response modification
 - `ProxyAuthenticator` -- custom authentication schemes
-- `ForwardProxy.simulateUpstreamRequest()` -- override for custom upstream communication (default uses `java.net.http.HttpClient`)
-- `ReverseProxy.setRequestForwarder()` -- custom backend communication
+- `ForwardProxy.performUpstreamRequest()` -- seam for custom upstream communication (default is the real lego `HttpClient` leg; overriding = decision-logic-only)
+- `ReverseProxy.performBackendRequest()` / `setRequestForwarder()` -- seam for custom backend communication (same contract)
+- `HealthChecker.setHealthCheckFunction()` -- custom probe (default is a real HTTP GET over the lego client)
 
 ## Related Documentation
 

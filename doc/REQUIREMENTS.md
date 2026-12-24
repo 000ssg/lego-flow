@@ -7802,3 +7802,18 @@ The user directive: the services version of HTTP (server + client) MUST be teste
 - web/http/AGENTS.md — the service-branch interfaces + the branch-neutral exchange invariants.
 - interop-tests/doc/ci-groups.md — the interop-web line (both roles, both branches).
 - interop-tests/doc/plans/WIP.md — Phase 8 ledger (the group run record).
+
+## 2026-12-24: http ↔ http-proxy coupling complete — real lego-client legs, the shared core's third driver, explicit STUBs, and the strict stub rule codified
+
+**Summary** — user directive: the http compliance matrix listed proxying as "Not Implemented" while the http-proxy module was declared "implemented" on hidden fakes. Both directions of the coupling are now real and tested: http-proxy USES http (the lego `HttpClient` is the forward upstream AND reverse backend leg; `HttpServerHost` runs the `ProxyHandler` edge), and http USES http-proxy (the add-on's `ProxyHandler` slots into any base-http host; the compliance §5.7/§4.4 rows now point at it with live refs). `ForwardProxyServer` deleted its forked exchange helpers and drives the shared `HttpExchangeCore` (D-14 extended to the proxy edge). The hidden fakes (canned upstream/backend responses, the always-healthy default probe, the flag-echo cluster probe, the port-443 TLS guess) were replaced with real legs/probes or explicit edges; the handler-path CONNECT and the WebSocket upgrade answer are explicitly marked STUBs, and the tests that pinned stub output were rewritten against real I/O (or renamed to say they pin a stub). New tests: two chain-integration classes (http-proxy), `HttpProxyCombinedInteropTest` (interop-web — lego client → lego proxy → nginx, both roles), the demos rewritten as real loopback lego chains. The user's strict rule ("no hidden prototypes/stubs/'simulators' — explicitly marked, never treated as READY/IMPLEMENTED; never hide problems in tests") is codified as the new **"Stub & Prototype Discipline"** section of the root AGENTS.md.
+
+**Verification** — `:lego-flow-http:test` 644/644; `:lego-flow-http-proxy:test` 256/256 (18 → 20 classes); `:demos:test` 777/777 (187 classes — the removed stub-pinning tests outweigh the added real-path ones); interop-web 42/42 across 6 classes (new `HttpProxyCombinedInteropTest` 9/9), nginx verified healthy BEFORE the run, genuine `--rerun-tasks`, per-class XML reconciled, nginx stopped after (WIP §8.23).
+
+### REFERENCES
+- web/http-proxy/doc/REQUIREMENTS.md — the hidden-fake discovery, the real legs/probes, the STUB marks, the converted tests, the chain integration classes.
+- web/http/doc/REQUIREMENTS.md — the shared-core extension (`parseRequestOrBadRequest`), the compliance re-scope, the coupling.
+- web/http/doc/COMPLIANCE.md — §5.7 + §4.4 → provided by the http-proxy add-on (live refs); Known Limitations re-scoped to the add-on's explicit STUBs.
+- AGENTS.md (root) — the new "Stub & Prototype Discipline" section (the strict rule).
+- interop-tests/doc/ci-groups.md — the interop-web line (both client roles for the forward proxy, the reverse edge).
+- interop-tests/doc/plans/WIP.md — §8.23 ledger entry (the verification record).
+- demos/README.md — badge 787 → 777 + the combined-chains composition row.

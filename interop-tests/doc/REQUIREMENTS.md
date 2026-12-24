@@ -568,3 +568,14 @@ The http-proxy/http-auth add-ons extend the http core — the missing coupling i
 
 ### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.22)
 `interop-web` — HttpServiceBranchInteropTest 8, HttpAuthInteropTest 7, HttpProxyInteropTest 9, HttpNginxInteropTest 4, HttpInteropTest 5: **33 tests, 0 failures** — genuine `--rerun-tasks` run, per-class XML reconciled with fresh timestamps for all five classes. `:lego-flow-http:test` 644/644 (was 627 — the 17 new in-module tests include the 9-test `HttpServiceBranchE2ETest`); `:demos:test --tests ServiceBranchServerClientDemoTest` 3/3. Dependency mirror: UNCHANGED (lego-flow-http + lego-flow-service already in both mirror files).
+
+## 2026-12-24: combined http ↔ http-proxy interop — the lego client → lego proxy → nginx direction (WIP §8.23)
+
+### What was added
+`HttpProxyCombinedInteropTest` (9 tests) in the `interop-web` group: the lego-flow `HttpClient` (socket branch) drives the http-proxy module's servers with nginx 1.27 as the reference origin — the direction the sibling `HttpProxyInteropTest` (curl → lego proxy) cannot reach. Forward chain: absolute-form GET with the `Via` announcement, origin-form rewrite proof (`GET /echo`), the exact `/api/data` JSON bytes, POST, the RFC 7235 407 → `Proxy-Authenticate: Basic realm="lego-interop"` → `Proxy-Authorization` → 200 round trip through the REAL lego-client upstream leg, 502 on a dead upstream (genuine connection refusal through that same leg), 403 allow-list denial. Reverse chain: lego client → lego `HttpServerHost` running the `ProxyHandler` edge → nginx backend (200 + exact JSON; 503 when the backend is marked unhealthy).
+
+### What the module work surfaced (full record: web/http-proxy/doc/REQUIREMENTS.md)
+The hidden fakes of the "assumed, not verified" shape: the forward "upstream" was a canned response, the reverse "backend" the same, the HealthChecker's DEFAULT probe was `_ -> true`, the ClusterHealthMonitor probe was a flag echo, and TLS was guessed from port 443. All replaced with the real lego-`HttpClient` legs / real HTTP probes / explicit 502 edges; the handler-path CONNECT and the WebSocket upgrade answer are now explicitly marked STUBs. The root AGENTS.md gained the "Stub & Prototype Discipline" section (the strict rule codified).
+
+### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.23)
+`interop-web` — HttpProxyCombinedInteropTest 9, HttpProxyInteropTest 9, HttpAuthInteropTest 7, HttpServiceBranchInteropTest 8, HttpInteropTest 5, HttpNginxInteropTest 4: **42 tests, 0 failures** — genuine `--rerun-tasks` run, nginx verified healthy BEFORE the run, per-class XML reconciled with fresh timestamps for all six classes, nginx stopped after. `:lego-flow-http-proxy:test` 256/256; `:lego-flow-http:test` 644/644. Dependency mirror: UNCHANGED (lego-flow-http + lego-flow-http-proxy already in both mirror files).

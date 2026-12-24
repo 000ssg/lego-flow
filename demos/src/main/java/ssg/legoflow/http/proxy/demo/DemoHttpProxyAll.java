@@ -46,6 +46,19 @@ import java.util.Set;
  *   <li>Error handling -- 502 Bad Gateway, 504 Gateway Timeout, 503 Service Unavailable</li>
  * </ol>
  *
+ * <h2>Real legs vs decision-logic pins</h2>
+ * <p>The REAL lego-HttpClient upstream/backend legs are exercised by
+ * {@link SimpleForwardProxyDemo}, {@link ReverseProxyDemo},
+ * {@link LoadBalancedProxyDemo} (live loopback chains) and by section
+ * 7 here (a genuine connection refusal → 502 through the real leg).
+ * Sections 1, 3, 6 and the cache section of this tour pin the
+ * DECISION logic (URI rewriting, filters, headers, cache policy) and
+ * set the {@code performUpstreamRequest} / {@code setRequestForwarder}
+ * seam EXPLICITLY — those sections do NOT test the real upstream
+ * path. Section 5's handler-path CONNECT is an explicit STUB (a
+ * decision answer only; the real bidirectional relay is the server
+ * path, covered by {@code ForwardProxyServerTest}).</p>
+ *
  * @since 0.1.0
  */
 public final class DemoHttpProxyAll {
@@ -128,7 +141,7 @@ public final class DemoHttpProxyAll {
 
         var proxy = new ForwardProxy(config, accessControl) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK,
                         "Upstream response from " + target.host() + target.path());
             }
@@ -176,48 +189,85 @@ public final class DemoHttpProxyAll {
         config.setProxyName("demo-all-reverse");
 
         var proxy = new ReverseProxy(config);
-
-        // Set up routes
-        var apiBackend1 = new BackendServer("api-1", 8081);
-        var apiBackend2 = new BackendServer("api-2", 8082);
-        proxy.addRoute(new ProxyRoute("/api",
-                List.of(apiBackend1, apiBackend2),
-                new RoundRobinBalancer(), true));
-
-        var staticBackend = new BackendServer("static", 8083);
-        proxy.addRoute(ProxyRoute.of("/static", staticBackend));
-
-        // API request routed to backend
-        var apiReq = HttpRequest.of(HttpMethod.GET, "/api/users");
-        apiReq.getHeaders().set(HttpHeaders.HOST, "myapp.com");
-        var apiResp = proxy.handleRequest(apiReq);
-        boolean apiOk = apiResp.getStatus() == HttpStatus.OK;
-        LOG.info("GET /api/users -> {}", apiResp.getStatus());
-
-        // Static request routed to different backend
-        var staticReq = HttpRequest.of(HttpMethod.GET, "/static/style.css");
-        staticReq.getHeaders().set(HttpHeaders.HOST, "myapp.com");
-        var staticResp = proxy.handleRequest(staticReq);
-        boolean staticOk = staticResp.getStatus() == HttpStatus.OK;
-        LOG.info("GET /static/style.css -> {}", staticResp.getStatus());
-
-        // No route -> 404
-        var notFoundReq = HttpRequest.of(HttpMethod.GET, "/unknown/path");
-        var notFoundResp = proxy.handleRequest(notFoundReq);
-        boolean notFoundOk = notFoundResp.getStatus() == HttpStatus.NOT_FOUND;
-        LOG.info("GET /unknown/path -> {} (expected 404)", notFoundResp.getStatus());
-
-        // Load balancing: multiple requests distribute across backends
-        for (int i = 0; i < 4; i++) {
-            var req = HttpRequest.of(HttpMethod.GET, "/api/resource");
-            proxy.handleRequest(req);
+        var apiHost1 = startDemoBackend("api-1");
+        var apiHost2 = startDemoBackend("api-2");
+        var staticHost = startDemoBackend("static");
+        if (apiHost1 == null || apiHost2 == null || staticHost == null) {
+            closeDemoBackend(apiHost1);
+            closeDemoBackend(apiHost2);
+            closeDemoBackend(staticHost);
+            return false;
         }
-        boolean lbOk = apiBackend1.getTotalRequests() > 0 && apiBackend2.getTotalRequests() > 0;
-        LOG.info("Load balancing: backend-1={}, backend-2={}",
-                apiBackend1.getTotalRequests(), apiBackend2.getTotalRequests());
 
-        proxy.close();
-        return apiOk && staticOk && notFoundOk && lbOk;
+        try {
+            // Set up routes against the live backends
+            var apiBackend1 = new BackendServer("127.0.0.1", apiHost1.getPort());
+            var apiBackend2 = new BackendServer("127.0.0.1", apiHost2.getPort());
+            proxy.addRoute(new ProxyRoute("/api",
+                    List.of(apiBackend1, apiBackend2),
+                    new RoundRobinBalancer(), true));
+
+            var staticBackend = new BackendServer("127.0.0.1", staticHost.getPort());
+            proxy.addRoute(ProxyRoute.of("/static", staticBackend));
+
+            // API request routed to a live backend
+            var apiReq = HttpRequest.of(HttpMethod.GET, "/api/users");
+            apiReq.getHeaders().set(HttpHeaders.HOST, "myapp.com");
+            var apiResp = proxy.handleRequest(apiReq);
+            boolean apiOk = apiResp.getStatus() == HttpStatus.OK;
+            LOG.info("GET /api/users -> {}", apiResp.getStatus());
+
+            // Static request routed to a different live backend
+            var staticReq = HttpRequest.of(HttpMethod.GET, "/static/style.css");
+            staticReq.getHeaders().set(HttpHeaders.HOST, "myapp.com");
+            var staticResp = proxy.handleRequest(staticReq);
+            boolean staticOk = staticResp.getStatus() == HttpStatus.OK
+                    && staticResp.getBodyAsString().startsWith("static");
+            LOG.info("GET /static/style.css -> {}", staticResp.getStatus());
+
+            // No route -> 404
+            var notFoundReq = HttpRequest.of(HttpMethod.GET, "/unknown/path");
+            var notFoundResp = proxy.handleRequest(notFoundReq);
+            boolean notFoundOk = notFoundResp.getStatus() == HttpStatus.NOT_FOUND;
+            LOG.info("GET /unknown/path -> {} (expected 404)", notFoundResp.getStatus());
+
+            // Load balancing: multiple requests distribute across the live backends
+            for (int i = 0; i < 4; i++) {
+                var req = HttpRequest.of(HttpMethod.GET, "/api/resource");
+                proxy.handleRequest(req);
+            }
+            boolean lbOk = apiBackend1.getTotalRequests() > 0 && apiBackend2.getTotalRequests() > 0;
+            LOG.info("Load balancing: backend-1={}, backend-2={}",
+                    apiBackend1.getTotalRequests(), apiBackend2.getTotalRequests());
+
+            proxy.close();
+            return apiOk && staticOk && notFoundOk && lbOk;
+        } finally {
+            apiHost1.close();
+            apiHost2.close();
+            staticHost.close();
+        }
+    }
+
+    /**
+     * Starts a live lego demo backend answering {@code "<marker> <uri>"}.
+     */
+    private static ssg.legoflow.http.server.HttpServerHost startDemoBackend(String marker) {
+        try {
+            var host = new ssg.legoflow.http.server.HttpServerHost("127.0.0.1", 0,
+                    (ctx, request) -> HttpResponse.of(HttpStatus.OK, marker + " " + request.getUri()));
+            host.start();
+            return host;
+        } catch (java.io.IOException e) {
+            LOG.error("Demo backend bind failed: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private static void closeDemoBackend(ssg.legoflow.http.server.HttpServerHost host) {
+        if (host != null) {
+            host.close();
+        }
     }
 
     // ======================== 3. PROXY FILTERS ==============================
@@ -235,7 +285,7 @@ public final class DemoHttpProxyAll {
 
         var proxy = new ForwardProxy(config) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 var resp = HttpResponse.of(HttpStatus.OK, "filtered content");
                 // Echo back if custom header was present on request
                 String custom = request.getHeaders().get("x-custom-request");
@@ -438,7 +488,7 @@ public final class DemoHttpProxyAll {
 
         var proxy = new ForwardProxy(config) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 // Echo back the proxy headers that were set on the forwarded request
                 var resp = HttpResponse.of(HttpStatus.OK, "headers ok");
                 String xff = request.getHeaders().get(ProxyHeaders.X_FORWARDED_FOR);
@@ -523,16 +573,21 @@ public final class DemoHttpProxyAll {
         boolean teOk = timeoutError.getStatus() == HttpStatus.GATEWAY_TIMEOUT;
         LOG.info("SocketTimeoutException -> {}", timeoutError.getStatus());
 
-        // Forward proxy with unreachable upstream returns 502
+        // Forward proxy with a REAL unreachable upstream returns 502:
+        // the port is bound then closed, so the lego-HttpClient leg hits
+        // a genuine connection refusal — the real error path, not a
+        // canned response.
+        int deadPort;
+        try (var s = new java.net.ServerSocket(0)) {
+            deadPort = s.getLocalPort();
+        } catch (java.io.IOException e) {
+            // cannot even bind — the demo cannot run
+            return false;
+        }
         var config = new ForwardProxyConfig();
         config.setProxyName("demo-all-error-proxy");
-        var proxy = new ForwardProxy(config) {
-            @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
-                return errorHandler.badGateway("upstream connection failed");
-            }
-        };
-        var req = HttpRequest.of(HttpMethod.GET, "http://example.com/unavailable");
+        var proxy = new ForwardProxy(config);
+        var req = HttpRequest.of(HttpMethod.GET, "http://127.0.0.1:" + deadPort + "/unavailable");
         var resp = proxy.handleRequest(req);
         boolean proxyErrorOk = resp.getStatus() == HttpStatus.BAD_GATEWAY;
         LOG.info("Proxy upstream error -> {}", resp.getStatus());

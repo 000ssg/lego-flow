@@ -140,6 +140,36 @@ public final class HttpExchangeCore {
     }
 
     /**
+     * Parses the request bytes; on failure writes the 400 to the client
+     * and returns {@code null}. The shared parse step the per-connection
+     * loop is built from — a host that needs to special-case a request
+     * BEFORE dispatching (e.g. a forward proxy that relays CONNECT)
+     * reads with {@link #readRequest}, parses with this, and writes with
+     * {@link #writeResponse} instead of forking the loop.
+     *
+     * @param requestBytes the complete request bytes (headers + body)
+     * @param out          the client output stream (receives the 400 on failure)
+     * @param codec        the codec that parses the request
+     * @return the parsed request, or {@code null} when parsing failed
+     *         (a 400 was written in that case — the request was never
+     *         understood, so the caller's counter counts parsed requests
+     *         only)
+     * @throws IOException if writing the 400 fails
+     * @since 0.3.0
+     */
+    public static HttpRequest parseRequestOrBadRequest(byte[] requestBytes, OutputStream out,
+                                                       HttpProtocolCodec codec) throws IOException {
+        try {
+            return codec.parseRequest(ByteBuffer.wrap(requestBytes));
+        } catch (Exception e) {
+            LOG.warn("Failed to parse HTTP request: {}", e.getMessage());
+            writeResponse(out, HttpResponse.of(HttpStatus.BAD_REQUEST,
+                    "Bad Request: " + e.getMessage()), codec);
+            return null;
+        }
+    }
+
+    /**
      * Serves one complete connection: read the request, parse it,
      * dispatch it to the handler, and write the response. The per-
      * connection loop both branches run — the socket branch over socket
@@ -166,13 +196,8 @@ public final class HttpExchangeCore {
         if (requestBytes == null || requestBytes.length == 0) {
             return null; // client closed the connection
         }
-        HttpRequest request;
-        try {
-            request = codec.parseRequest(ByteBuffer.wrap(requestBytes));
-        } catch (Exception e) {
-            LOG.warn("Failed to parse HTTP request: {}", e.getMessage());
-            writeResponse(out, HttpResponse.of(HttpStatus.BAD_REQUEST,
-                    "Bad Request: " + e.getMessage()), codec);
+        var request = parseRequestOrBadRequest(requestBytes, out, codec);
+        if (request == null) {
             return null;
         }
 

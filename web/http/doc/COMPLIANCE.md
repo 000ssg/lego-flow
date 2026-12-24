@@ -32,7 +32,7 @@ nginx). `unit`: isolated codec/handler tests.
 | §3.3.1 | Transfer-Encoding (chunked) | ✅ Implemented | `ChunkedCodec` with ENCODE/DECODE; `ChunkedCodecTest` |
 | §3.3.2 | Content-Length | ✅ Implemented | `FixedLengthCodec`; `FixedLengthCodecTest`; the client sets `Content-Length` when the request body has no delimitation (a body without one is truncated at the header end by the server-side reader) — live: `HttpClientSocketTest.testPostBodyRoundTrip` |
 | §3.3.3 | Message body length determination (close-delimited) | ✅ Implemented | `CloseDelimitedCodec` with framing determination; `CloseDelimitedCodecTest` |
-| §5.7 | Message forwarding (proxies) | ❌ Not Implemented | No proxy support |
+| §5.7 | Message forwarding (proxies) | ✅ Implemented | Provided by the `web/http-proxy` add-on module: `ForwardProxy`/`ForwardProxyServer` (absolute-form → origin-form rewriting, `Via` per §5.7.1) and `ReverseProxy` on the base-http hosts via `ProxyHandler`, the shared `HttpExchangeCore` driving all three; live: `HttpProxyInteropTest` + `HttpProxyCombinedInteropTest` (interop-web, vs nginx), `ForwardProxyChainIntegrationTest`/`ReverseProxyChainIntegrationTest` |
 | §6.1 | Connection management (keep-alive) | ✅ Implemented | `ConnectionManager.isKeepAlive`; `ConnectionManagerTest` |
 | §6.3 | Persistence (default keep-alive for HTTP/1.1) | ✅ Implemented | Default true in `ConnectionManager.isKeepAlive`; `KeepAliveDemoTest` |
 | §6.3.2 | HTTP pipelining | ✅ Implemented | `PipeliningHandler` with FIFO ordering; `PipeliningHandlerTest` |
@@ -103,7 +103,7 @@ nginx). `unit`: isolated codec/handler tests.
 |---------|------------|--------|-------------|
 | §2.1 | WWW-Authenticate / 401 | ✅ Implemented | `AuthorizationHandler.unauthorizedResponse`; `AuthorizationHandlerTest`; live both roles in the `interop-web` group — lego server (`HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme`) challenged by curl, and the lego client presenting `Authorization: Basic` to nginx `auth_basic` (`HttpAuthInteropTest`) |
 | §4.1 | Authorization header parsing/handling | ✅ Implemented | `AuthorizationHandler` with Basic/Bearer parsing, encoding, decoding; `AuthorizationHandlerTest` |
-| §4.4 | Proxy-Authenticate / 407 | ❌ Not Implemented | No proxy authentication |
+| §4.4 | Proxy-Authenticate / 407 | ✅ Implemented | Provided by the `web/http-proxy` add-on module: `BasicProxyAuth.createChallenge` answers 407 with `Proxy-Authenticate: Basic realm="..."`, `Proxy-Authorization` verified on retry (RFC 7617); live: `HttpProxyInteropTest` + `HttpProxyCombinedInteropTest` (interop-web, vs nginx — curl and lego client roles) |
 
 ### RFC 6455 — The WebSocket Protocol
 
@@ -133,12 +133,12 @@ nginx). `unit`: isolated codec/handler tests.
 | §6.1.2 | includeSubDomains directive | ✅ Implemented | `HstsPolicyTest` |
 
 ## Known Limitations
-- No proxy support (RFC 7230 §5.7) — no forward or reverse proxy
-- No proxy authentication (RFC 7235 §4.4) — no Proxy-Authenticate/407 handling
+- Proxying lives in the separate `web/http-proxy` add-on (this module supplies the exchange core and the hosts/clients it rides); the add-on's WebSocket upgrade and handler-path CONNECT are explicitly marked STUBs (the real CONNECT relay is the server path) — see `web/http-proxy/doc/COMPLIANCE.md`
+- Forward-proxy upstreams are plain HTTP over the lego client; TLS upstreams ride the CONNECT tunnel (an `https://` absolute-form target gets an explicit 502, not a guess)
 - SSL/TLS is modeled (`SslFilter`, `SslHandshakeHandler`, `SslConfig`) but delegates to JDK SSLEngine; not a from-scratch TLS implementation
 
 ## Test Coverage Summary
-- Total module tests: 606
+- Total module tests: 644
 - Key unit test classes: `HttpProtocolCodecTest`, `HttpRequestTest`, `HttpResponseTest`, `HttpStatusTest`, `HttpHeadersTest`, `ChunkedCodecTest`, `FixedLengthCodecTest`, `CloseDelimitedCodecTest`, `ByteRangeHandlerTest`, `IfRangeHandlerTest`, `MultipartByteRangeHandlerTest`, `ContentNegotiatorTest`, `CacheControlTest`, `CacheValidatorTest`, `ExpiresHandlerTest`, `PreconditionEvaluatorTest`, `InMemoryResponseCacheTest`, `AuthorizationHandlerTest`, `ConnectionManagerTest`, `PipeliningHandlerTest`, `UpgradeHandlerTest`, `WebSocketHandshakeTest`, `WebSocketFrameCodecTest`, `WebSocketSessionTest`, `WebSocketCloseCodeTest`, `WebSocketCloseHandshakeTest`, `WebSocketSubprotocolTest`, `WebSocketExtensionTest`, `HstsPolicyTest`, `SslFilterTest`, `SslHandshakeHandlerTest`, `HttpRouterTest`, `HttpServerTest`, `HttpClientTest`, `HttpClientSocketTest`, `HttpServerHostTest`, `SocketHttpTransportTest`, `RedirectHandlerTest`, `ConnectHandlerTest`, `OptionsTraceTest`, `DateHeaderGeneratorTest`, `ExpectContinueHandlerTest`
 - Key demo test classes: `SimpleServerClientDemoTest`, `UserManagementDemoTest`, `ChunkedTransferDemoTest`, `ByteRangeDemoTest`, `CachingDemoTest`, `CompressionDemoTest`, `ContentNegotiationDemoTest`, `KeepAliveDemoTest`, `WebSocketDemoTest`, `SecureServerDemoTest`, `StaticContentDemoTest`
 - Sections fully covered: Message syntax (RFC 7230), Semantics (RFC 7231), Conditional requests (RFC 7232), Byte ranges (RFC 7233), Caching (RFC 7234), Authentication (RFC 7235 partial), WebSocket (RFC 6455), HSTS (RFC 6797)

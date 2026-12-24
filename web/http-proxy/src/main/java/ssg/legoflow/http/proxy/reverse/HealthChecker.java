@@ -1,7 +1,13 @@
 package ssg.legoflow.http.proxy.reverse;
 
+import ssg.legoflow.http.client.HttpClient;
+import ssg.legoflow.http.config.ClientConfig;
+import ssg.legoflow.http.config.StandardProfiles;
+import ssg.legoflow.http.core.HttpMethod;
+import ssg.legoflow.http.core.HttpRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -17,6 +23,12 @@ import java.util.function.Function;
  * <p>Runs health checks against registered backend servers at configurable intervals.
  * Backends that fail the health check are marked as unhealthy and excluded from
  * load balancing until they pass again.</p>
+ *
+ * <p>The DEFAULT probe is a real HTTP GET to the backend's root path over
+ * the lego-flow {@link HttpClient} (the same lego client the reverse
+ * proxy uses for request forwarding) — healthy when the response status
+ * is below 400, unhealthy on connection failure or timeout. Replace it
+ * with {@link #setHealthCheckFunction} for a custom probe.</p>
  *
  * @since 0.1.0
  */
@@ -58,7 +70,7 @@ public class HealthChecker implements AutoCloseable {
         this.timeout = timeout;
         this.unhealthyThreshold = unhealthyThreshold;
         this.healthyThreshold = healthyThreshold;
-        this.healthCheckFunction = _ -> true; // default: always healthy
+        this.healthCheckFunction = backend -> probeBackend(backend, timeout);
     }
 
     /**
@@ -126,6 +138,32 @@ public class HealthChecker implements AutoCloseable {
                 }
             }
             LOG.info("Health checker stopped after {} checks", checkCount.get());
+        }
+    }
+
+    /**
+     * The default health probe: a real HTTP GET to the backend's root
+     * path over the lego-flow {@link HttpClient} — healthy when the
+     * response status is below 400, unhealthy on connection failure or
+     * timeout. Package-visible so tests can pin the real probe directly.
+     *
+     * @param backend the backend to probe
+     * @param budget  the connect AND read budget for the probe
+     * @return true when the probe answered with a status below 400
+     * @since 0.3.0
+     */
+    static boolean probeBackend(BackendServer backend, Duration budget) {
+        try {
+            var clientConfig = new ClientConfig(StandardProfiles.clientMinimal());
+            clientConfig.setConnectTimeout(budget);
+            clientConfig.setReadTimeout(budget);
+            var client = new HttpClient(clientConfig);
+            var response = client.send(backend.getHost(), backend.getPort(),
+                    HttpRequest.of(HttpMethod.GET, "/"));
+            return response.getStatus().code() < 400;
+        } catch (IOException e) {
+            LOG.debug("Health probe failed for {}: {}", backend.getId(), e.getMessage());
+            return false;
         }
     }
 

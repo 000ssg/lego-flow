@@ -19,7 +19,7 @@ class ForwardProxyTest {
         config.setProxyName("test-proxy");
         proxy = new ForwardProxy(config) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "upstream: " + target.host() + target.path());
             }
         };
@@ -71,7 +71,7 @@ class ForwardProxyTest {
         var accessControl = ProxyAccessControl.allowHosts(Set.of("allowed.com"));
         proxy = new ForwardProxy(config, accessControl) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "upstream");
             }
         };
@@ -85,7 +85,7 @@ class ForwardProxyTest {
         var accessControl = ProxyAccessControl.allowHosts(Set.of("allowed.com"));
         proxy = new ForwardProxy(config, accessControl) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "allowed");
             }
         };
@@ -158,7 +158,7 @@ class ForwardProxyTest {
         auth.addUser("user", "pass");
         proxy = new ForwardProxy(config) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "authenticated");
             }
         };
@@ -175,7 +175,7 @@ class ForwardProxyTest {
         config.setAddViaHeader(false);
         proxy = new ForwardProxy(config) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "no-via");
             }
         };

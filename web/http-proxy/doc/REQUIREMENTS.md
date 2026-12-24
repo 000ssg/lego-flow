@@ -172,3 +172,30 @@ The forward proxy had NO socket-bound server component: every test drove the han
 
 ### Docs
 README badge 237 → 247 + ForwardProxyServer feature line; ARCHITECTURE.md (server-path diagram, relay + idle-bound invariants); COMPLIANCE.md (the §4.3.6 rows now cite the server path, the loopback E2E and the LIVE interop — the lone "ConnectTunnelTest" verification removed); AGENTS.md (transport-agnostic vs socket-bound split, forward-proxy invariants, the real-forward-path testing rule).
+
+## 2026-12-24: the hidden fakes came out — real lego-client legs, real probes, explicit STUB marks + the strict rule
+
+### The defect (the "assumed, not verified" shape, tasks #45-47)
+The user's quality directive after the SNMP stub discovery ("an implementation must be complete and verified against specifications") was proven again in THIS module: it was declared "implemented" with hidden fakes where real behavior was required —
+- `ForwardProxy`'s upstream leg was a CANNED response (`simulateUpstreamRequest` returning fabricated bodies); the README/AGENTS claim of "real TCP connections via `java.net.http.HttpClient`" described a leg that was never the default path.
+- `ReverseProxy`'s backend leg was the same canned shape (`simulateBackendResponse`); unit tests asserted the canned bodies (`"backend:8080"`) as if they were behavior.
+- `HealthChecker`'s DEFAULT probe was `_ -> true` — an unresolvable `"b1":8080` "verified" as healthy, and a test (`testDefaultHealthCheckAlwaysHealthy`) PINNED that fake.
+- `ClusterHealthMonitor`'s probe was a FLAG ECHO — the caller's own state answered its own check (circular: always consistent, never true).
+- TLS was GUESSED from port 443; the docs said nothing about the fact that the forward path has no TLS upstream at all.
+
+### Fix (the strict rule applied)
+- **Real legs** — `ForwardProxy.performUpstreamRequest` (renamed from `simulateUpstreamRequest`) and `ReverseProxy.performBackendRequest` are now the lego-flow `HttpClient` (socket branch, one request per connection): the proxy is a lego client to the origin/backend, the whole chain runs on the same exchange core. Error mapping: read deadline → 504, refusal/other I/O → 502 (`ProxyErrorHandler`).
+- **Real probes** — `HealthChecker`'s default is a real HTTP GET to the backend's root over the lego client (healthy = status < 400); `probeBackend` is package-visible so tests pin the REAL probe (live lego responder → healthy, dead port → unhealthy). `ClusterHealthMonitor.checkBackend` is a real HTTP GET to `healthCheckPath` bounded by the new `ProxyClusterConfig.probeTimeout` (5 s default; builder-only — the record's canonical constructor had no callers).
+- **Explicit edges, no guesses** — an `https://` absolute-form target answers 502 "TLS upstream not supported by this proxy — use CONNECT for \<host\>"; TLS rides the CONNECT tunnel.
+- **Explicit STUB marks** — `ForwardProxy.handleConnect` (handler path: decision answer only; the real relay is `ForwardProxyServer.handleConnect`) and `ReverseProxy.handleWebSocketUpgrade` (101 without relaying) carry STUB javadoc; the pin test was renamed `testWebSocketUpgradeStubAnswers101`.
+- **Shared core** — `ForwardProxyServer` deleted its forked read/parse/write helpers (~5 methods) and drives the base http module's `HttpExchangeCore` (`readRequest` / `parseRequestOrBadRequest` / `writeResponse`) — the same D-14 core the base hosts run.
+- **Tests** — the five canned-body pins (`ReverseProxyTest` basic routing / Via / filter / longest-prefix, `ProxyHandlerTest.testReverseProxyHandler`) and the fake-default pin (`HealthCheckerTest`) converted to real-path tests against live lego `HttpServerHost` backends. New chain integration classes (the combined http ↔ http-proxy wiring, no seam overrides): `ForwardProxyChainIntegrationTest` (lego client → ForwardProxyServer → live origin: absolute-form GET/POST, 502 on a genuine refusal through the REAL leg, the 407 → `Proxy-Authorization` → 200 exchange) and `ReverseProxyChainIntegrationTest` (lego client → `HttpServerHost(ProxyHandler)` → 2 live backends: 200 + stripped path, round-robin both-served, POST body, 404 no-route, 503 all-unhealthy).
+- **Demos** (the `demos` module) — `SimpleForwardProxyDemo` / `ReverseProxyDemo` / `LoadBalancedProxyDemo` rewritten as real loopback lego chains (no canned responses, no seam overrides); `DemoHttpProxyAll`'s reverse section runs live backends and its 502 section hits a genuine connection refusal; the class javadoc states which sections are real legs vs explicit decision-logic pins.
+- **Interop** — new `HttpProxyCombinedInteropTest` in `interop-web` (9 tests): the lego client → lego proxy → nginx direction the sibling curl-driven class cannot reach — absolute-form GET with `Via`, origin-form rewrite, exact `/api/data` JSON bytes, POST, the 407/`Proxy-Authenticate`/`Proxy-Authorization` round trip, 502 dead upstream, 403 allow-list, and the reverse edge (lego client → `ProxyHandler` host → nginx backend, 503 all-unhealthy).
+- **Docs** — README (badge 247 → 256; the JDK-HttpClient and "WebSocket upgrade forwarding" claims corrected; the STUB marks), AGENTS.md (lego-client legs, seam contract, chain-integration classes, the rule), ARCHITECTURE.md (the real legs, the explicit STUBs, the shared core, the probe design), COMPLIANCE.md (the CONNECT stub wording, the live 407 refs, 256), the root AGENTS.md (the new "Stub & Prototype Discipline" section), web/http doc/COMPLIANCE.md (the §5.7 / §4.4 rows now point at this add-on with live refs).
+
+### Verification (protocol: compose up + healthy → run the group → reconcile per-class XML → WIP §8.23)
+- `:lego-flow-http-proxy:test` 256/256 (18 → 20 classes; +9 chain integration; the converted pins all ride the real leg).
+- `:lego-flow-http:test` 644/644 (fresh per-class XML — the core change is driver-neutral).
+- interop-web 42/42 across 6 classes in a genuine `--rerun-tasks` run, nginx verified healthy BEFORE the run, per-class XML reconciled, nginx stopped after.
+- Dependency mirror: UNCHANGED (`lego-flow-http` + `lego-flow-http-proxy` already in both mirror files).

@@ -44,7 +44,7 @@
 | §4.4 | `Proxy-Authorization: Basic <credentials>` header validation | ✅ Implemented | `BasicProxyAuthTest` |
 | §4.4 | Base64-encoded `username:password` decoding per RFC 7617 | ✅ Implemented | `BasicProxyAuthTest` |
 | §4.4 | Passwords containing colons are supported | ✅ Implemented | `BasicProxyAuthTest` |
-| §4.3–4.4 | Full 407 challenge/response authentication flow | ✅ Implemented | `ProxyAuthHandlerTest` |
+| §4.3–4.4 | Full 407 challenge/response authentication flow | ✅ Implemented | `ProxyAuthHandlerTest`; **live** in the `interop-web` interop vs nginx in BOTH client roles (`HttpProxyInteropTest` with curl, `HttpProxyCombinedInteropTest.testLegoClientUnauthorizedGets407ThenPasses` with the lego client) and loopback in `ForwardProxyChainIntegrationTest` |
 
 ### RFC 7234 — HTTP Caching
 
@@ -68,8 +68,10 @@
 
 CONNECT is served on a real socket by `ForwardProxyServer` (guard checks →
 upstream connect → `200 Connection Established` → the `ConnectTunnel`
-relay). The handler-level `ForwardProxy.handleConnect` is the
-transport-agnostic twin for the router integration.
+relay). The handler-level `ForwardProxy.handleConnect` is an explicit
+STUB for the router integration — a decision answer (200 + tunnel
+counter) that CANNOT relay bytes; it is marked STUB and must never be
+read as a working tunnel.
 
 | Section | Requirement | Status | Verification |
 |---------|-------------|--------|--------------|
@@ -79,5 +81,6 @@ transport-agnostic twin for the router integration.
 | §4.3.6 | Tunnel lifetime bounded by configurable idle timeout | ✅ Implemented | `ForwardProxyServer` applies the proxy config's read timeout to the client AND upstream sockets; a blocked relay read outlasting it raises `SocketTimeoutException`, which tears the tunnel down in both directions |
 
 ## Test Coverage Summary
-- Total module tests: 247
-- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ForwardProxyServerTest` (socket-bound E2E incl. the CONNECT relay), `ReverseProxyTest`, `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `InMemoryProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest`, `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyHandlerTest`
+- Total module tests: 256
+- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ForwardProxyServerTest` (socket-bound E2E incl. the CONNECT relay), `ForwardProxyChainIntegrationTest` + `ReverseProxyChainIntegrationTest` (the combined http ↔ http-proxy wiring — lego client → proxy server/edge → live lego backends, no seam overrides), `ReverseProxyTest` (real-backend-leg routing pins), `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `InMemoryProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest` (real-probe pins), `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyHandlerTest`
+- Per the root Stub & Prototype Discipline: the forward upstream and reverse backend legs are REAL (lego `HttpClient`); the handler-path CONNECT and the WebSocket upgrade answer are explicitly marked STUBs and are pinned only by tests whose names say so
