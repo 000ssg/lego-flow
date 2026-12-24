@@ -37,10 +37,10 @@ ssg.legoflow.http/
   staticcontent/   — ContentResolver, ClasspathContentResolver, DirectoryContentResolver, StaticContentHandler, StaticContentConfig
   feature/         — HttpFeature, HttpFeatureCategory, HttpFeatureSet, HttpFeatureRegistry
   config/          — ServerConfig, ClientConfig, HttpConfig, StandardProfiles, FeatureConfigurer
-  server/          — HttpServer, HttpRouter, request dispatching
+  server/          — HttpServer, HttpRouter, HttpServerHost, SimpleHttpContext, request dispatching
   client/          — HttpClient, HttpClientBuilder, request sending, response handling
   cluster/         — StickySessionFeature, CacheCoherenceFeature
-  transport/       — HttpTransport, InMemoryHttpTransport, PipelineHttpTransport
+  transport/       — HttpTransport, InMemoryHttpTransport, PipelineHttpTransport, SocketHttpTransport
 ```
 
 Demo applications live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
@@ -79,6 +79,42 @@ graph TD
     Parse --> FeatIn["Feature pipeline (reverse)"]
     FeatIn --> Resp["HttpResponse"]
 ```
+
+## Socket Wiring
+
+The protocol core is transport-agnostic; the wire ends are:
+
+- **`SocketHttpTransport`** (`transport/`) — the wire implementation of
+  the `HttpTransport` SPI over a real TCP socket. It honors the
+  requested per-read timeout slice by adjusting `SO_TIMEOUT` before
+  each read (slice-honoring), and distinguishes a quiet read (timed out
+  while open — `isOpen()` stays true) from a peer close
+  (`hasReachedEof()`).
+- **`HttpServerHost`** (`server/`) — the socket-bound server: accept
+  loop on virtual threads, `HttpProtocolCodec` parsing, dispatch to any
+  `HttpRequestHandler` (an `HttpRouter`, an auth middleware, a lambda),
+  `Connection: close` per connection. The same proven shape as the UPnP
+  device HTTP host and the http-proxy `ForwardProxyServer`.
+- **`HttpClient.send(host, port, request)`** — the real client
+  exchange: origin-form serialization with client-set `Host`,
+  `Content-Length` (when the body has no delimitation) and
+  `Connection: close`; the response is read with the streaming parser,
+  complete at `Content-Length` or, for length-less responses, at EOF.
+  One request per connection — no pooling in this release. The
+  `ClientConfig` read timeout is the budget for the WHOLE exchange
+  (first byte, body, EOF wait), not a per-read value.
+
+Invariants:
+
+- A response WITHOUT a `Content-Length` is only complete at EOF — a
+  keep-alive server that answered length-less would be indistinguishable
+  from a slow one; the client's `Connection: close` request removes that
+  ambiguity.
+- The server-side request reader truncates a body at the header end when
+  no `Content-Length` is present — which is why the client sets it.
+- `SimpleHttpContext` is a self-contained `HttpContext` (no-op
+  attributes/scopes): a socket exchange has no enclosing service
+  context, and handlers must keep request state in the message itself.
 
 ## SSL as DataFilter Pattern
 

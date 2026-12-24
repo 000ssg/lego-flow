@@ -7743,3 +7743,27 @@ The forward proxy module (web/http-proxy) had no socket-bound server component: 
 - web/http-proxy/doc/COMPLIANCE.md — the §4.3.6 CONNECT rows now cite the server path, the loopback E2E and the live interop.
 - interop-tests/doc/REQUIREMENTS.md — the interop design + the group run.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.19.
+
+## 2026-12-24: interops-ext — HTTP client socket wiring + Basic-auth interop in both roles (interop-web 25/25); the stub client made real, the http-auth/http-proxy add-ons coupled with the http core in a demo
+
+**The user directive driving this entry**: the http-related functionality (http-proxy, http-auth) is supposed to EXTEND the http core — where the coupling is missing it must be demoed AND interop-tested. The investigation found the coupling was missing at the deepest level: `web/http`'s `HttpClient.send()` was a STUB returning a canned 200 — the lego HTTP client had never touched a wire, `HttpClientTest.testClientSendReturnsOk` ASSERTED the fake, and the tagged `interop-web` `HttpInteropTest` was green solely because of the stub. No socket-bound server host existed in the module either (the proxy and UPnP had each built their own), and the http-auth add-on was verified only in-memory. The "assumed, not verified" shape, once more.
+
+Fixed and verified live:
+- **`SocketHttpTransport`** (web/http, new) — the wire `HttpTransport` over a real socket: slice-honoring per-read `SO_TIMEOUT`, quiet-read vs peer-close distinguished (`isOpen()` / `hasReachedEof()`).
+- **`HttpClient.send(host, port, request)`** (web/http, was a stub) — a real TCP exchange: origin-form serialization, client-set `Host`, `Connection: close`, and `Content-Length` (a body without a delimitation is truncated at the header end by the server-side reader — caught live by the first POST test); the response is complete at Content-Length or, for length-less responses, at EOF (the client requests a close). The `ClientConfig` read timeout (30 s default) bounds the WHOLE exchange. `sendAsync` on a virtual thread.
+- **`HttpServerHost`** (web/http, new) — the socket-bound server for ANY `HttpRequestHandler` (router / auth middleware / lambda): the `ForwardProxyServer` shape (accept loop on virtual threads, `HttpProtocolCodec`, 1 MiB cap, `Connection: close` per connection, configurable read bound). `SimpleHttpContext` for socket exchanges.
+- **`HttpInteropTest` REWRITTEN** — the fake 1-test interop becomes 5 real client→nginx tests (GET /, JSON /api/data, /echo origin-form, 404, sendAsync).
+- **`HttpAuthInteropTest`** (new, 7) — Basic auth (RFC 7617 / RFC 7235 §3) in BOTH roles: server — lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` driven by curl (401 + `WWW-Authenticate: Basic` challenge, `-u` 200, wrong password 401, excluded-path bypass); client — lego `HttpClient` presenting `Authorization: Basic` (via `BasicAuthScheme.encodeCredentials`) to nginx `auth_basic` on the new `/protected` fixture (401 + challenge, 200 + body, wrong password 401).
+- **nginx fixture lessons** (both caught live by pre-run probes): a `return`-based protected location skips `auth_basic` entirely (the `return` rewrite phase precedes the auth preaccess phase — first probe: 200 without credentials); the fix serves a static file (`alias`). The catch-all `location /` made 404 unreachable — narrowed to an exact match. Committed fixtures: `docker/htpasswd` (APR1-MD5), `docker/protected.txt`.
+- **Demo coupling** (demos): `multi/AuthenticatedClientServerDemo` — all 7 scenarios on real loopback sockets (direct client↔authed server; client → `ForwardProxyServer` with Basic proxy auth → the same authed origin: 407 / origin-401 / full-chain 200 with both credential pairs) + `AuthenticatedClientServerDemoTest`.
+- **Pre-existing demo defect found + fixed**: `DemoRtpAll`'s collision-resolution assertion could never hold after the RtpSession contract change (`resolveCollision` adopts the new SSRC immediately) — verified pre-existing on pristine HEAD in a throwaway worktree before touching it.
+
+`:lego-flow-http:test` 627/627 (was 606; 29 new socket-wiring tests, 1 stub-assertion removed). `interop-web` 25/25 (HttpAuthInteropTest 7 + HttpProxyInteropTest 9 + HttpNginxInteropTest 4 + HttpInteropTest 5) in TWO genuine runs (`--rerun-tasks`; per-class result XML reconciled, fresh timestamps — an unforced re-run after the fixture change was caught as a UP-TO-DATE no-op before it could read as a pass). `:demos:test` 784/784 (783 + the new demo test). Dual build systems: Maven full compile + `test-compile -pl interop-tests,demos -am` clean. Dependency mirror rule applied (`lego-flow-http-auth-core` + `lego-flow-http-auth-basic-digest` in interop-tests/pom.xml + the root build.gradle.kts interop list).
+
+### REFERENCES
+- web/http/doc/REQUIREMENTS.md — the discovery, the socket wiring, the tests, the interop, the demo, the fixture lessons, the RTP demo fix.
+- web/http/doc/ARCHITECTURE.md — the Socket Wiring section (transport, host, client, invariants).
+- web/http/doc/COMPLIANCE.md — the verification-level legend; live evidence on §2.1, §3.3.2, §6.5, RFC 7235 §2.1.
+- interop-tests/doc/REQUIREMENTS.md — the interop design + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.20.
+- demos/README.md — the new composition row.

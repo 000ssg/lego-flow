@@ -26,8 +26,17 @@ Mutable collection of features assembled for a specific use case (extended in pl
 ### HttpRouter
 Request routing to handlers based on path, method, and content type.
 
-### HttpServer / HttpClient
-Server and client implementations built on the service framework with configurable feature sets.
+### HttpServer / HttpClient / HttpServerHost
+- **HttpServer** — the transport-agnostic DP/DF service: routes and dispatches, owns no socket.
+- **HttpServerHost** — the SOCKET-BOUND server (the same proven shape as the UPnP device host and the http-proxy `ForwardProxyServer`): accept loop on virtual threads, `HttpProtocolCodec` parsing, dispatch to any `HttpRequestHandler` (router / middleware / lambda), `Connection: close` per connection, 1 MiB request cap, the configured read timeout on every client socket. `HttpServerHost.of(addr, port, router)` adapts a router.
+- **HttpClient** — `send(host, port, request)` is a REAL TCP exchange over `SocketHttpTransport` (plus `sendAsync` on a virtual thread). One request per connection — no pooling in this release.
+- **SocketHttpTransport** — the wire `HttpTransport` over a real socket; slice-honoring per-read timeouts; distinguishes quiet (timeout while open) from EOF (`hasReachedEof()`).
+- **SimpleHttpContext** — self-contained `HttpContext` for socket exchanges (no-op attributes/scopes).
+
+#### Socket-wiring invariants
+- The client sets `Host`, `Connection: close`, and — when the body has no delimitation — `Content-Length` before sending: a body without a length is truncated at the header end by the server-side reader, and a length-less RESPONSE is only complete at EOF (the client's `Connection: close` request is what makes EOF the terminator).
+- The `ClientConfig` read timeout is the budget for the WHOLE exchange (first byte, body, EOF wait) — it is enforced as an overall deadline in `readResponse`, not a per-read value.
+- The real forward path is verified by `HttpClientSocketTest` / `HttpServerHostTest` / `SocketHttpTransportTest` (loopback) and the `interop-web` group against nginx. New client/server behavior needs a test on the real path — never an assertion on a stub.
 
 ## Feature Categories
 

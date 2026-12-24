@@ -318,3 +318,16 @@ CI run 138096960490 failed `:demos:test` on `UdpMulticastDemoTest.testMultipleRe
 
 ### Verification
 - `:demos:test` — UdpMulticastDemoTest 3/3 (result XML), full `./gradlew test` green (249 tasks).
+
+## 2026-12-24: interops-ext — AuthenticatedClientServerDemo (the http add-ons coupled with the http core on real sockets) + the stale RTP collision assertion
+
+### User directive
+The http-related functionality (http-proxy, http-auth) is supposed to extend the http core — where the coupling is missing it must be demoed AND interop-tested. The socket-coupling demo below is the demos-module half of that directive (the interop half: interop-tests/doc/REQUIREMENTS.md, 2026-12-24).
+
+### Changes
+- **`ssg.legoflow.http.demo.multi.AuthenticatedClientServerDemo`** (new) — lego `HttpClient` (real socket transport) ↔ lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` (401 + `WWW-Authenticate: Basic` challenge, authenticated 200, wrong-password 401, excluded-path 200), then the same authed origin behind a lego `ForwardProxyServer` with Basic proxy auth (407 + `Proxy-Authenticate` challenge, proxy-passed origin 401, full chain 200 with BOTH credential pairs — the proxy forwards the end-to-end `Authorization` header untouched). All 7 scenarios on loopback TCP; `Results` record; `main()` for manual runs.
+- **`AuthenticatedClientServerDemoTest`** (new) — asserts all 7 scenarios.
+- **`DemoRtpAll.demoRtpSession`** (fixed, pre-existing defect) — the collision-resolution assertion `newSsrc != session.localSsrc()` could never hold after the RtpSession contract change (resolveCollision REPLACES the local participant and adopts the new SSRC immediately — media/rtp, 2026-12-24 #26/#39 work). Verified pre-existing on pristine HEAD (be7747c7) in a throwaway git worktree before fixing. The demo now asserts the real contract: the candidate differs from the old local SSRC AND is adopted (`newSsrc == session.localSsrc()`).
+
+### Verification
+- `:demos:test` 784/784 (was 783), all result XMLs reconciled.

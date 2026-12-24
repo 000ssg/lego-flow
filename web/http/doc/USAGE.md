@@ -12,7 +12,9 @@ over the injected transport (`HttpProtocolCodec`), plus the
 | Class | Role |
 |-------|------|
 | `HttpServer` | `handleRequest(ctx, request)` — method/path dispatch, the `HttpFeature` extension points |
-| `HttpClient` / `HttpClientBuilder` | Request execution (`standard()` pipeline, custom feature sets) |
+| `HttpServerHost` | The socket-bound server — puts any `HttpRequestHandler` on a real port (ephemeral with port 0; `getPort()` resolves after `start()`) |
+| `HttpClient` / `HttpClientBuilder` | `send(host, port, request)` — a real TCP exchange (`sendAsync` for the CompletableFuture shape) |
+| `SocketHttpTransport` | The wire `HttpTransport` — real socket I/O behind the client |
 | `HttpProtocolCodec` | Request/response line, header, body parsing + serialization |
 | `WebSocketFrameCodec` | Frames, masking, fragmentation, control messages |
 | `HttpFeatureRegistry` / `HttpFeature` | Pluggable request/response pipeline stages (category-registered) |
@@ -20,13 +22,23 @@ over the injected transport (`HttpProtocolCodec`), plus the
 
 ## Scenarios
 
-### A full exchange
+### A full exchange on a socket
 
 ```java
-var server = new HttpServer("pair-server", serverConfig);
-var response = server.handleRequest(ctx, request);
-var client = HttpClientBuilder().standard().build();
+var router = new HttpRouter();
+router.get("/ping", (ctx, req) -> HttpResponse.of(HttpStatus.OK, "pong"));
+var host = HttpServerHost.of("127.0.0.1", 0, router);   // auth middleware composes here
+host.start();
+
+var client = new HttpClient(new ClientConfig(StandardProfiles.clientStandard()));
+var response = client.send("127.0.0.1", host.getPort(),
+        HttpRequest.of(HttpMethod.GET, "/ping"));        // real TCP exchange
 ```
+
+The same `HttpRequestHandler` slot takes the http-auth add-on
+(`AuthMiddleware`) or a router — the add-ons extend the core without
+any core change. One request per connection (`Connection: close`);
+the client's read timeout bounds the whole exchange.
 
 ### Feature pipeline customization
 
@@ -38,7 +50,8 @@ pipeline is a registry call, not a code fork.
 
 In the `demos` module (`ssg.legoflow.http.demo`): `DemoHttpAll`,
 `multi/ClientServerPairDemo`, `multi/MultiServerDemo`,
-`multi/LoadBalancedDemo`.
+`multi/LoadBalancedDemo`, `multi/AuthenticatedClientServerDemo`
+(client + Basic-authed server + forward proxy, all on real sockets).
 
 ## References
 

@@ -527,3 +527,26 @@ The forward proxy had no socket-bound server component and its real upstream pat
 
 ### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.19)
 `interop-web` — HttpProxyInteropTest 9, HttpNginxInteropTest 4, HttpInteropTest 1: **14 tests, 0 failures** — GREEN IN TWO GENUINE RUNS (the second `--rerun-tasks`; per-class result XML reconciled, fresh timestamps). `:lego-flow-http-proxy:test` 247/247 (badge 237 → 247). Dependency mirror updated: `lego-flow-http-proxy` in `interop-tests/pom.xml` + the root `build.gradle.kts` interop list.
+
+## 2026-12-24: HTTP client + Basic-auth interop — the stub client made real, auth in both roles (interop-web 25/25)
+
+### Scope
+Two interop classes in `interop-web` after this entry: `HttpInteropTest` (5, REWRITTEN) and `HttpAuthInteropTest` (7, NEW) — alongside the existing `HttpProxyInteropTest` (9) and `HttpNginxInteropTest` (4): **25 tests total**.
+
+### What the module work surfaced (full record: web/http/doc/REQUIREMENTS.md)
+`HttpClient.send(HttpRequest)` was a STUB (canned 200) — the lego HTTP client had never touched a wire, and this group's old `HttpInteropTest` (1 test) was green solely because of the stub. Built: `SocketHttpTransport` (the wire `HttpTransport`), the real `HttpClient.send(host, port, request)` (+ `sendAsync`), and `HttpServerHost` (the socket-bound server for any `HttpRequestHandler`). The first POST round-trip caught the client's missing `Content-Length` (the server-side reader truncates a body without a length) — fixed in the client.
+
+### What the interop asserts live
+1. `HttpInteropTest` — lego client on a real socket → nginx: GET / (200 + body), `/api/data` (exact JSON + Content-Type), `/echo` (origin-form target proof), 404 (the fixture's catch-all `location /` was narrowed to an EXACT match, or 404 could never fire), `sendAsync`.
+2. `HttpAuthInteropTest`, SERVER role — lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` (InMemoryUserStore, realm `lego-interop-auth`) on an ephemeral port, driven by curl: 401 + `WWW-Authenticate: Basic realm="lego-interop-auth"` (no body leak), `-u legouser:legopass` → 200 + "protected data", wrong password → 401, excluded `/public` → 200 without credentials.
+3. `HttpAuthInteropTest`, CLIENT role — lego `HttpClient` presenting `Authorization: Basic` (encoded via `BasicAuthScheme.encodeCredentials`) to nginx `auth_basic` on `/protected`: 401 + `WWW-Authenticate: Basic realm="Lego Interop"` without credentials, 200 + "protected ok" with credentials, 401 on a wrong password.
+
+### Fixture lessons (caught live by pre-run probes, before any test run)
+- nginx `return` runs in the REWRITE phase, which PRECEDES the `auth_basic` preaccess phase — a `return`-based protected location skips authentication entirely (first probe: 200 without credentials). The fixture serves a STATIC FILE (`alias /etc/nginx/protected.txt`).
+- Committed fixtures: `docker/htpasswd` (APR1-MD5, `openssl passwd -apr1` — deterministic, no tooling in the container), `docker/protected.txt`; `docker-compose.web.yml` mounts both.
+
+### Demo coupling (user directive for this entry)
+The http-proxy/http-auth add-ons extend the http core — the missing coupling is now demoed: `demos` `multi/AuthenticatedClientServerDemo` (7 scenarios on real loopback sockets: direct client↔authed server 401/200/wrong-401/excluded-200, and client → `ForwardProxyServer` with Basic proxy auth → same authed origin 407/origin-401/full-chain-200) + `AuthenticatedClientServerDemoTest`.
+
+### Results (verification protocol: compose up + healthy → probe → run the group → reconcile per-class XML → WIP.md §8.20)
+`interop-web` — HttpAuthInteropTest 7, HttpProxyInteropTest 9, HttpNginxInteropTest 4, HttpInteropTest 5: **25 tests, 0 failures** — GREEN IN TWO GENUINE RUNS (the second `--rerun-tasks`; per-class XML reconciled, fresh timestamps — the unforced re-run after the fixture change was a UP-TO-DATE no-op, caught before it could read as a pass). `:lego-flow-http:test` 627/627 (was 606); `:demos:test` 784/784 (includes the pre-existing `DemoRtpAll` stale-collision-assertion fix — verified pre-existing on pristine HEAD in a throwaway worktree). Dual build systems: Gradle interop-web + module suites, Maven full compile + `test-compile -pl interop-tests,demos -am` clean. Dependency mirror: `lego-flow-http-auth-core` + `lego-flow-http-auth-basic-digest` in `interop-tests/pom.xml` + root `build.gradle.kts`.

@@ -13,11 +13,15 @@
 
 ## Compliance Matrix
 
+**Verification levels** — `live`: a real request/response exchange over
+TCP (loopback E2E in the module, or the `interop-web` group against
+nginx). `unit`: isolated codec/handler tests.
+
 ### RFC 7230 — Message Syntax and Routing
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §2.1 | Client/server messaging model | ✅ Implemented | `HttpServerTest`, `HttpClientTest` |
+| §2.1 | Client/server messaging model | ✅ Implemented | live: `HttpClientSocketTest` (loopback E2E), `HttpServerHostTest` (raw-socket client), the `interop-web` group (`HttpInteropTest` lego client → nginx); unit: `HttpServerTest`, `HttpClientTest` |
 | §2.6 | Protocol versioning (HTTP/1.0, HTTP/1.1) | ✅ Implemented | `HttpVersion` enum with parse; `HttpProtocolCodecTest` |
 | §2.7 | Uniform Resource Identifiers (URI in request line) | ✅ Implemented | `HttpRequest` carries URI; `HttpRequestTest` |
 | §3.1.1 | Request line format (method SP request-target SP HTTP-version CRLF) | ✅ Implemented | `HttpProtocolCodec.serializeRequest/parseRequest`; `HttpProtocolCodecTest` |
@@ -26,13 +30,13 @@
 | §3.2.2 | Field order and combining multiple values | ✅ Implemented | `HttpHeaders.add/getAll`; `HttpHeadersTest` |
 | §3.3 | Message body presence and framing | ✅ Implemented | Body carried as `ByteBuffer`; `HttpRequestTest`, `HttpResponseTest` |
 | §3.3.1 | Transfer-Encoding (chunked) | ✅ Implemented | `ChunkedCodec` with ENCODE/DECODE; `ChunkedCodecTest` |
-| §3.3.2 | Content-Length | ✅ Implemented | `FixedLengthCodec`; `FixedLengthCodecTest` |
+| §3.3.2 | Content-Length | ✅ Implemented | `FixedLengthCodec`; `FixedLengthCodecTest`; the client sets `Content-Length` when the request body has no delimitation (a body without one is truncated at the header end by the server-side reader) — live: `HttpClientSocketTest.testPostBodyRoundTrip` |
 | §3.3.3 | Message body length determination (close-delimited) | ✅ Implemented | `CloseDelimitedCodec` with framing determination; `CloseDelimitedCodecTest` |
 | §5.7 | Message forwarding (proxies) | ❌ Not Implemented | No proxy support |
 | §6.1 | Connection management (keep-alive) | ✅ Implemented | `ConnectionManager.isKeepAlive`; `ConnectionManagerTest` |
 | §6.3 | Persistence (default keep-alive for HTTP/1.1) | ✅ Implemented | Default true in `ConnectionManager.isKeepAlive`; `KeepAliveDemoTest` |
 | §6.3.2 | HTTP pipelining | ✅ Implemented | `PipeliningHandler` with FIFO ordering; `PipeliningHandlerTest` |
-| §6.5 | Connection close signaling | ✅ Implemented | `Connection: close` header handling; `ConnectionManagerTest` |
+| §6.5 | Connection close signaling | ✅ Implemented | `Connection: close` header handling; `ConnectionManagerTest`; the client requests it on every request and `HttpServerHost` answers with it (one request per connection) — live: `HttpClientSocketTest`, `HttpServerHostTest` |
 | §6.7 | Upgrade mechanism | ✅ Implemented | `UpgradeHandler`; `UpgradeHandlerTest` |
 
 ### RFC 7231 — Semantics and Content
@@ -97,7 +101,7 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §2.1 | WWW-Authenticate / 401 | ✅ Implemented | `AuthorizationHandler.unauthorizedResponse`; `AuthorizationHandlerTest` |
+| §2.1 | WWW-Authenticate / 401 | ✅ Implemented | `AuthorizationHandler.unauthorizedResponse`; `AuthorizationHandlerTest`; live both roles in the `interop-web` group — lego server (`HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme`) challenged by curl, and the lego client presenting `Authorization: Basic` to nginx `auth_basic` (`HttpAuthInteropTest`) |
 | §4.1 | Authorization header parsing/handling | ✅ Implemented | `AuthorizationHandler` with Basic/Bearer parsing, encoding, decoding; `AuthorizationHandlerTest` |
 | §4.4 | Proxy-Authenticate / 407 | ❌ Not Implemented | No proxy authentication |
 
@@ -135,6 +139,6 @@
 
 ## Test Coverage Summary
 - Total module tests: 606
-- Key unit test classes: `HttpProtocolCodecTest`, `HttpRequestTest`, `HttpResponseTest`, `HttpStatusTest`, `HttpHeadersTest`, `ChunkedCodecTest`, `FixedLengthCodecTest`, `CloseDelimitedCodecTest`, `ByteRangeHandlerTest`, `IfRangeHandlerTest`, `MultipartByteRangeHandlerTest`, `ContentNegotiatorTest`, `CacheControlTest`, `CacheValidatorTest`, `ExpiresHandlerTest`, `PreconditionEvaluatorTest`, `InMemoryResponseCacheTest`, `AuthorizationHandlerTest`, `ConnectionManagerTest`, `PipeliningHandlerTest`, `UpgradeHandlerTest`, `WebSocketHandshakeTest`, `WebSocketFrameCodecTest`, `WebSocketSessionTest`, `WebSocketCloseCodeTest`, `WebSocketCloseHandshakeTest`, `WebSocketSubprotocolTest`, `WebSocketExtensionTest`, `HstsPolicyTest`, `SslFilterTest`, `SslHandshakeHandlerTest`, `HttpRouterTest`, `HttpServerTest`, `HttpClientTest`, `RedirectHandlerTest`, `ConnectHandlerTest`, `OptionsTraceTest`, `DateHeaderGeneratorTest`, `ExpectContinueHandlerTest`
+- Key unit test classes: `HttpProtocolCodecTest`, `HttpRequestTest`, `HttpResponseTest`, `HttpStatusTest`, `HttpHeadersTest`, `ChunkedCodecTest`, `FixedLengthCodecTest`, `CloseDelimitedCodecTest`, `ByteRangeHandlerTest`, `IfRangeHandlerTest`, `MultipartByteRangeHandlerTest`, `ContentNegotiatorTest`, `CacheControlTest`, `CacheValidatorTest`, `ExpiresHandlerTest`, `PreconditionEvaluatorTest`, `InMemoryResponseCacheTest`, `AuthorizationHandlerTest`, `ConnectionManagerTest`, `PipeliningHandlerTest`, `UpgradeHandlerTest`, `WebSocketHandshakeTest`, `WebSocketFrameCodecTest`, `WebSocketSessionTest`, `WebSocketCloseCodeTest`, `WebSocketCloseHandshakeTest`, `WebSocketSubprotocolTest`, `WebSocketExtensionTest`, `HstsPolicyTest`, `SslFilterTest`, `SslHandshakeHandlerTest`, `HttpRouterTest`, `HttpServerTest`, `HttpClientTest`, `HttpClientSocketTest`, `HttpServerHostTest`, `SocketHttpTransportTest`, `RedirectHandlerTest`, `ConnectHandlerTest`, `OptionsTraceTest`, `DateHeaderGeneratorTest`, `ExpectContinueHandlerTest`
 - Key demo test classes: `SimpleServerClientDemoTest`, `UserManagementDemoTest`, `ChunkedTransferDemoTest`, `ByteRangeDemoTest`, `CachingDemoTest`, `CompressionDemoTest`, `ContentNegotiationDemoTest`, `KeepAliveDemoTest`, `WebSocketDemoTest`, `SecureServerDemoTest`, `StaticContentDemoTest`
 - Sections fully covered: Message syntax (RFC 7230), Semantics (RFC 7231), Conditional requests (RFC 7232), Byte ranges (RFC 7233), Caching (RFC 7234), Authentication (RFC 7235 partial), WebSocket (RFC 6455), HSTS (RFC 6797)

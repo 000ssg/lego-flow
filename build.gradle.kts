@@ -292,6 +292,8 @@ fun Project.setupInteropTestsModule() {
         // P1 protocol modules
         "testImplementation"(project(":lego-flow-http"))
         "testImplementation"(project(":lego-flow-http-proxy"))
+        "testImplementation"(project(":lego-flow-http-auth-core"))
+        "testImplementation"(project(":lego-flow-http-auth-basic-digest"))
         "testImplementation"(project(":lego-flow-mqtt"))
         "testImplementation"(project(":lego-flow-redis"))
         "testImplementation"(project(":lego-flow-mysql"))

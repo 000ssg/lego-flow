@@ -3,7 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 16, 2026
-- **Total Tests**: 542
+- **Total Tests**: 627
 - **Purpose**: Full HTTP/1.1 (RFC 2616) implementation with pluggable feature system
 
 ---
@@ -256,3 +256,88 @@
 
 - `AGENTS.md` — `HttpFeatureSet` is a mutable collection (extended in place via `add()`/`remove()`, which return `this`); the Feature Categories table gained HTTP2/HTTP3 (the enum has 13 values incl. CLUSTER); "SSL as DataFilter" restated to `SslFilter extends AbstractDataFilter<ByteBuffer>`; the Dual API bullet dropped the nonexistent async procedural wrapper (sync-only in this module — async wrappers live in dependent modules).
 - `doc/ARCHITECTURE.md` — the category enumeration now lists STATIC, HTTP2, HTTP3, CLUSTER.
+
+## 2026-12-24: Socket wiring — the real client transport, the socket-bound server host, and the http-auth coupling
+
+**Discovery (the "assumed, not verified" shape)**: `HttpClient.send(HttpRequest)`
+was a stub returning a canned 200 — the lego HTTP client had never touched
+a wire, `HttpClientTest.testClientSendReturnsOk` ASSERTED the fake, and the
+`interop-web` `HttpInteropTest` (tagged for CI) was green solely because of
+the stub. There was also no socket-bound server host in this module (the
+http-proxy `ForwardProxyServer` and the UPnP device host each had built
+their own). The http-auth add-on (AuthMiddleware + BasicAuthScheme) was
+verified only in-memory.
+
+**Implementation** (interops-ext #28):
+- `SocketHttpTransport` (`transport/`) — the wire `HttpTransport` over a
+  real `java.net.Socket`: slice-honoring per-read timeouts (SO_TIMEOUT set
+  to the requested slice per call), quiet-read vs EOF distinguished via
+  `isOpen()` / `hasReachedEof()`, 64 KiB read chunks.
+- `HttpClient` — `send(host, port, request)` now performs a REAL TCP
+  exchange: origin-form serialization, client-set `Host`, `Connection:
+  close`, and `Content-Length` (a request body without a delimitation is
+  truncated at the header end by the server-side reader — caught live by
+  the first POST round-trip test). The response is read with the
+  streaming parser; complete at Content-Length, or at EOF for length-less
+  responses (the client requests a close, so the server must close after
+  the body). The `ClientConfig` read timeout (30 s default, the D-38
+  scale) is the budget for the WHOLE exchange (first byte, body, EOF
+  wait) enforced as an overall deadline; connect timeout 10 s default.
+  `sendAsync` runs the exchange on a virtual thread.
+- `HttpServerHost` (`server/`) — the socket-bound server for ANY
+  `HttpRequestHandler` (router / middleware / lambda): accept loop on
+  virtual threads, `HttpProtocolCodec` parsing, 1 MiB request cap,
+  `Connection: close` per connection, configurable read timeout on every
+  client socket, `HttpServerHost.of(addr, port, router)` adapter.
+  `SimpleHttpContext` — self-contained `HttpContext` (no-op
+  attributes/scopes) for socket exchanges.
+- **Tests** (29 new, 1 stub-assertion removed; 627 total):
+  `SocketHttpTransportTest` (6 — raw loopback peer: round-trip,
+  quiet-vs-EOF, connect failure, close idempotency, 200 KiB send across
+  the chunk boundary), `HttpServerHostTest` (8 — RAW socket client: 200
+  + CL + close semantics, POST body delivery, handler 500, garbage 400,
+  router adapter, 8 concurrent requests, restart), `HttpClientSocketTest`
+  (8 — lego client over the wire: GET/POST/404, Host+Connection header
+  proof (lowercase names are legal per RFC 7230 §3.2), length-less
+  read-to-EOF, stalled-server timeout, connect-refused fast fail,
+  sendAsync).
+- **Interop** (interop-web): `HttpInteropTest` rewritten to the real
+  client → nginx (GET /, /api/data JSON, /echo origin-form, 404,
+  sendAsync); NEW `HttpAuthInteropTest` (7) in BOTH roles — server:
+  lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` driven by
+  curl (401 + `WWW-Authenticate: Basic` challenge, authenticated 200,
+  wrong password 401, excluded `/public` bypass); client: lego
+  `HttpClient` presenting `Authorization: Basic` (via
+  `BasicAuthScheme.encodeCredentials`) to nginx `auth_basic` (401
+  challenge, 200, wrong password 401). Group result: 25/25 in two
+  genuine `--rerun-tasks` runs. The nginx fixture gained a `/protected`
+  endpoint — serving it from a STATIC FILE (`alias`), because a
+  `return`-based location runs in the rewrite phase, which PRECEDES the
+  `auth_basic` preaccess phase and silently skips authentication (caught
+  live: 200 without credentials on the first probe), and the catch-all
+  `location /` narrowed to an exact match so the 404 negative path can
+  fire. Committed fixtures: `docker/htpasswd` (APR1-MD5, generated with
+  `openssl passwd -apr1`), `docker/protected.txt`.
+- **Demo coupling** (user directive: the http-proxy/http-auth add-ons
+  extend the http core — demo the coupling on real sockets):
+  `demos` `multi/AuthenticatedClientServerDemo` — lego client ↔
+  lego-authed server (401 challenge / 200 / wrong 401 / excluded 200)
+  and lego client → lego `ForwardProxyServer` (Basic proxy auth) →
+  same authed origin (407 challenge / proxy-passed origin 401 / full
+  chain 200 with both credentials). All 7 scenarios asserted by
+  `AuthenticatedClientServerDemoTest`; demos module 784/784.
+- **Dependency mirror**: `lego-flow-http-auth-core` +
+  `lego-flow-http-auth-basic-digest` added to `interop-tests/pom.xml`
+  and the root `build.gradle.kts` interop list (same modules, same
+  external references).
+- **Pre-existing demo defect found and fixed**: `DemoRtpAll`'s
+  collision-resolution assertion (`newSsrc != session.localSsrc()`)
+  could never hold after the RtpSession contract change (resolveCollision
+  adopts the new SSRC immediately) — verified pre-existing on pristine
+  HEAD in a throwaway worktree; the demo now asserts the real contract
+  (candidate differs from the old local SSRC AND is adopted).
+- Docs: README (badge 606→627, socket quick-starts, demo table),
+  AGENTS.md (socket-wiring invariants), ARCHITECTURE.md (Socket Wiring
+  section), COMPLIANCE.md (verification-level legend; live evidence on
+  §2.1, §3.3.2, §6.5, RFC 7235 §2.1), USAGE.md (entry points +
+  socket-exchange scenario).

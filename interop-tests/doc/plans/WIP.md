@@ -938,6 +938,67 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   CONNECT tunnel test with `Connection: close` from nginx proves the
   EOF-propagation fix (before it, the client read timed out at 30 s).
 
+### 8.20 HTTP client + Basic-auth interop — the stub client and the fake interop (2026-12-24)
+
+- Task #28 (http-auth basic interop), expanded by the user directive: the
+  http-proxy/http-auth add-ons EXTEND the http core — where the coupling
+  is missing it must be demoed AND interop-tested.
+- Discovery: `HttpClient.send(HttpRequest)` was a STUB returning a canned
+  200 — the lego HTTP client had never touched a wire,
+  `HttpClientTest.testClientSendReturnsOk` ASSERTED the fake, and the
+  tagged `HttpInteropTest` (interop-web) was green solely because of the
+  stub. No socket-bound server host existed in web/http either, and the
+  http-auth add-on was verified only in-memory. The exact "assumed, not
+  verified" shape.
+- Module work (web/http): `SocketHttpTransport` (the wire `HttpTransport`
+  — slice-honoring SO_TIMEOUT per read, quiet-vs-EOF via
+  `isOpen()`/`hasReachedEof()`); `HttpClient.send(host, port, request)`
+  real TCP exchange (origin form + client-set Host/Content-Length/
+  Connection: close; response complete at Content-Length or EOF; the
+  30 s read timeout bounds the WHOLE exchange — the first POST test
+  caught the missing Content-Length: the server-side reader truncates a
+  body without one); `HttpServerHost` (socket-bound server for ANY
+  `HttpRequestHandler` — router/middleware/lambda; the ForwardProxyServer
+  shape) + `SimpleHttpContext`. 29 new unit tests, 627/627 module total.
+- Interop (`interop-web`, 25 tests after): `HttpInteropTest` REWRITTEN to
+  the real client → nginx (GET /, JSON /api/data, /echo origin-form, 404,
+  sendAsync); NEW `HttpAuthInteropTest` (7) in BOTH roles — server: lego
+  `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` driven by curl
+  (401 + `WWW-Authenticate: Basic realm="lego-interop-auth"`, `-u` 200,
+  wrong password 401, excluded `/public` 200); client: lego `HttpClient`
+  with `Authorization: Basic` (via `BasicAuthScheme.encodeCredentials`)
+  → nginx `auth_basic` (`/protected`: 401 + challenge, 200 + body, wrong
+  password 401).
+- Nginx fixture lessons (both caught live by pre-run probes): a
+  `return`-based protected location runs in the REWRITE phase, which
+  PRECEDES the `auth_basic` preaccess phase — auth silently skipped
+  (200 without credentials); the fix serves a STATIC FILE (`alias`).
+  And the catch-all `location /` made 404 unreachable — narrowed to
+  `location = /`. Committed fixtures: `docker/htpasswd` (APR1-MD5 via
+  `openssl passwd -apr1`), `docker/protected.txt`.
+- Demo coupling (user directive): `demos` `multi/AuthenticatedClientServerDemo`
+  — all 7 scenarios on real loopback sockets: direct client↔authed server
+  (401/200/wrong-401/excluded-200) and client → `ForwardProxyServer`
+  (Basic proxy auth) → same authed origin (407 / origin-401 / full-chain
+  200 with BOTH credential pairs). 784/784 demos module.
+- Also found+fixed (pre-existing, verified on pristine HEAD in a
+  throwaway worktree): `DemoRtpAll`'s collision-resolution assertion
+  could never hold after the RtpSession contract change (resolveCollision
+  adopts the new SSRC immediately) — the demo now asserts the real
+  contract. (The `DemoModbusAllTest` connection-reset under the 784-test
+  full-suite load is a one-off load flake — passed in isolation and on
+  the re-run; logged here, not patched: different module, needs its own
+  classification per the Flake-Fix Discipline.)
+- Dependency mirror: `lego-flow-http-auth-core` +
+  `lego-flow-http-auth-basic-digest` added to `interop-tests/pom.xml` +
+  the root `build.gradle.kts` interop list.
+- Results: `:lego-flow-http:test` 627/627 (was 606). `interop-web`
+  25/25 (HttpAuthInteropTest 7 + HttpProxyInteropTest 9 +
+  HttpNginxInteropTest 4 + HttpInteropTest 5) in TWO genuine runs
+  (second `--rerun-tasks`; per-class XML reconciled, fresh timestamps).
+  `:demos:test` 784/784. Maven full compile + `test-compile -pl
+  interop-tests,demos -am` clean (dual build system).
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.
