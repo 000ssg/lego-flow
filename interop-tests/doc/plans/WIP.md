@@ -13,9 +13,9 @@ pipeline-time optimization. Find and implement missing interop tests for
 protocols that lack them but would benefit from cross-implementation
 validation. Keep SSH interop completely separate from all other interop jobs.
 
-## Current State (2026-12-22)
+## Current State (2026-12-24)
 
-### Active CI groups (10 in `interoperability-tests` job)
+### Active CI groups (11 in `interoperability-tests` job)
 | Group | Protocols | Status |
 |-------|-----------|--------|
 | `interop-messaging-core` | MQTT, STOMP, AMQP 1.0 | ✅ CI active |
@@ -26,6 +26,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | `interop-filetransfer` | FTP, Telnet | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
 | `interop-messaging` | NATS, XMPP/prosody | ⚠️ ran 0 tests in CI until the §8.9 re-tag |
 | `interop-infra` | Syslog, CoAP, RTSP, SIP | ✅ 2026-12-22 — CoAP §8.6, RTSP 4/4 (§8.11), SIP 3/3 (§8.12); re-tagged in §8.9 |
+| `interop-iot` | Modbus TCP | ✅ NEW 2026-12-24 — 10/10 against pymodbus 3.17 (§8.25) |
 | `interop-kafka` | Kafka | ✅ 7/7 tests pass (2026-12-22 — transaction tests fixed, §8.3 + §8.4) |
 | `interop-wamp` | WAMP | ✅ 4/4 tests pass (2026-12-22 — RPC callee answered with RESULT instead of YIELD; the "request ID mismatch" was a misdiagnosis, §8.10) |
 
@@ -57,7 +58,7 @@ validation. Keep SSH interop completely separate from all other interop jobs.
 | 3 | Update CI workflow with new interop-rest groups | ci.yml | ✅ done |
 | 4 | Update build files (pom.xml, build.gradle.kts) and docs | mirror rule | ✅ done |
 | 5 | Enable WAMP (fix Crossbar HELLO format compatibility) | wamp | ✅ done |
-| 6 | Consider new interop tests for protocols missing them | graphql, http-auth | ⬜ open |
+| 6 | Consider new interop tests for protocols missing them | http-auth ✅ (§8.20), modbus ✅ (§8.25, new `interop-iot` group), graphql ⬜ | 🟦 in progress |
 | 7 | Verify build and test compilation | mvn + gradle | ✅ done |
 
 ## Execution Conditions
@@ -1302,6 +1303,15 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   the group's established baseline → containers stopped, none left.
   The LIST/NLST exercises also prove the passive data leg end-to-end
   (identity-mapped range).
+
+### 8.25 Modbus interop — new `interop-iot` group, implemented + verified 10/10 (2026-12-24)
+
+- **The gap** — `network/modbus` had no live interop: the in-module tests covered lego-against-lego socket pairs only. Task: the lego `ModbusClient` (socket branch) against a pymodbus reference device, in a NEW CI group `interop-iot` (the first IoT-protocol group).
+- **The reference (verified live before pinning — the evidence gate)** — pymodbus **3.17.0** (the de-facto industry Modbus stack; built into `docker/modbus-server` from `python:3.12-slim`). The 3.x server contract, verified from the installed source: `ModbusDeviceContext(di=,co=,ir=,hr=)` (deprecated in 3.x, removed in v4 — pinned at 3.17) + `ModbusSequentialDataBlock(address, values)` — **1-INDEXED**: it builds `SimData(address-1)` internally, so `address=1` starts at PDU address 0 — + `ModbusServerContext({1: device})` + `ModbusTcpServer(context=, address=("0.0.0.0",502))` (framer default `FramerType.SOCKET` = Modbus TCP) under `asyncio.run`. The `pymodbus.device` module does NOT exist in 3.17; PDU classes are named `PDUreadCoils` etc. Reference behavior pinned live: out-of-range read → exception frame function_code 131 (0x83 marker) + exception_code 2 (ILLEGAL DATA ADDRESS); unknown unit id → exception_code **11** — a pymodbus-specific "device does not exist", NON-STANDARD (lego `ExceptionCode.of(11)` throws `IllegalArgumentException`) → the no-device case is deliberately NOT tested (unit-id-1 routing is the primary assertion); noted here rather than tested.
+- **Port mapping** — the compose file publishes **5020:502** (NOT 502): a standard published port is an environmental coupling on the GH-hosted runner (§8.24, the port-21 lesson) — the container keeps the standard 502 internally (the reference-side port stays standard; only the host side moves, the filetransfer `2121:21` pattern); 5020 is free across every group compose file. Healthcheck = bare TCP connect (Modbus TCP is a persistent-connection protocol — the server accepts and waits for the first frame; the slim image has no bash/nc, so a Python one-liner).
+- **Order independence** — JUnit's deterministic-but-unordered method run order must not let one test's write read another test's state (the filetransfer one-login lesson). Region ownership: the initial-state reads touch ONLY regions no write test writes (coils 16..31; discrete inputs + input registers = READ-ONLY tables per the Modbus data model — no write function code exists; holding 16..23), each write test owns a disjoint sub-range (coil 8; coils 9..15; register 8; registers 9..11; FC 23 reads 14..15 / writes 12..13) and re-establishes/reads its own state.
+- **The artifacts** — `docker/modbus-server/{Dockerfile,server.py}` (single device, unit id 1; a `trace_pdu` hook logs every request PDU — the reference-side view of the exchange for a failed run); `docker-compose.iot.yml` (new per-group file — each group owns exactly its services); `ModbusInteropTest` (`@Tag("interop-iot")`, PER_CLASS, 10 tests: initial-state reads ×4 across all four tables, single/multi write-readback ×4, FC 23 atomic read-write, out-of-range → ILLEGAL_DATA_ADDRESS exception frame); build wiring (BOTH the Gradle `setupInteropTestsModule` and `interop-tests/pom.xml` — the mirror rule); CI (new `interop-iot` matrix entry, `failIfNoTests: "true"` + the two stale `rest-*` legend comments in ci.yml updated to the current group names).
+- **Verification (protocol)** — environment checked (no 5020 conflict) → compose up, healthy → the published leg verified FROM THE HOST (`127.0.0.1:5020` accepts) → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-iot --rerun-tasks` BUILD SUCCESSFUL, 101 executed (no FROM-CACHE) → per-class XML reconciled (fresh mtime): ModbusInteropTest **10 = 10 pass**, all 10 methods accounted for → reference-side cross-check: `docker logs modbus-test` shows all 19 request exchanges (transaction ids 1..19: FC 1, 2, 3, 4, 5, 6, 15, 16, 23) covering all 10 tests, including the out-of-range frame → containers stopped. Two PRE-RUN compile failures (AssertJ 3.24 predates `allTrue()`/`allFalse()` for boolean[] — added in 3.25; the `ModbusClient` constructor's checked `IOException` must be declared on `@BeforeAll`) were compile-only — no tests executed in either, so the container state was pristine and the passing run WAS the pristine-state verification.
 
 ## Known Issues / Blockers
 

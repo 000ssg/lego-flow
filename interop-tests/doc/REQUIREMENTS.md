@@ -590,3 +590,26 @@ Environmental coupling (Flake-Fix Discipline: fix the coupling, not the symptom)
 
 ### Results (verification protocol)
 Environment checked (no running containers, no 2121 conflict) → compose up, both healthy → the published leg verified FROM THE HOST (the previously unverified hop): `127.0.0.1:2121`, `127.0.0.1:30000` (pre-bound passive range), `127.0.0.1:2223` all accept → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-filetransfer --rerun-tasks` BUILD SUCCESSFUL (99 executed, no FROM-CACHE) → per-class XML reconciled with fresh mtimes: FtpInteropTest 10 = 9 pass + 1 reasoned skip (MLSD capability gate — vsftpd 3.0.5), all 10 methods accounted for; TelnetClientInteropTest 6/6; TelnetServerInteropTest 23/23 — 39 tests, 38 pass, 1 reasoned skip (the group's established baseline; the LIST/NLST exercises prove the passive data leg end-to-end) → containers stopped, none left. README compose table row updated (`vsftpd (2121:21), telnetd (2223:23)`).
+
+## 2026-12-24: Modbus interop — new `interop-iot` group, lego `ModbusClient` ↔ pymodbus 3.17 (WIP §8.25)
+
+### Scope
+First live interop for `network/modbus` (the in-module tests covered lego-against-lego socket pairs only) and the first IoT-protocol CI group. `ModbusInteropTest` (10 tests, `@Tag("interop-iot")`) drives the lego `ModbusClient` (socket branch) against a pymodbus reference device: initial-state reads across all four tables (coils, discrete inputs, input registers, holding registers), single/multi write-readback on coils and holding registers, the FC 23 atomic read-write, and the out-of-range exception frame.
+
+### The reference (evidence gate — verified live before pinning)
+pymodbus **3.17.0** (the de-facto industry Modbus stack) built into `docker/modbus-server` from `python:3.12-slim`: the 3.x server contract `ModbusDeviceContext(di=,co=,ir=,hr=)` + `ModbusSequentialDataBlock(address, values)` — 1-INDEXED (`SimData(address-1)` internally, so `address=1` starts at PDU address 0) + `ModbusServerContext({1: device})` + `ModbusTcpServer(address=("0.0.0.0",502))` (framer default `FramerType.SOCKET`) under `asyncio.run`; the `pymodbus.device` module does not exist in 3.17. Reference behavior pinned live: out-of-range read → exception frame function_code 131 + exception_code 2 (ILLEGAL DATA ADDRESS); unknown unit id → exception_code 11, a pymodbus-specific NON-STANDARD code (lego `ExceptionCode.of(11)` throws `IllegalArgumentException`) — the no-device case is deliberately not tested (unit-id-1 routing is the primary assertion).
+
+### Design decisions
+- **Host port 5020, NOT 502** — a standard published port is an environmental coupling on the GH-hosted runner (the §8.24 port-21 lesson): the container keeps 502 internally, only the host side moves (the filetransfer `2121:21` pattern). Healthcheck = bare TCP connect (persistent-connection protocol; slim image has no bash/nc).
+- **Order independence (region ownership)** — JUnit's deterministic-but-unordered method order must not let one test's write read another test's state (the filetransfer one-login lesson): the initial-state reads touch only regions no write test writes (coils 16..31; discrete inputs + input registers are READ-ONLY tables — no write FC exists; holding 16..23); each write test owns a disjoint sub-range (coil 8; coils 9..15; register 8; registers 9..11; FC 23 reads 14..15 / writes 12..13) and re-establishes/reads its own state.
+
+### Changes
+- NEW `docker/modbus-server/{Dockerfile,server.py}` — the reference device (unit id 1; a `trace_pdu` hook logs every request PDU — the reference-side view for a failed run).
+- NEW `docker-compose.iot.yml` — the `interop-iot` group file (`modbus-test`, `5020:502`).
+- NEW `src/test/java/ssg/legoflow/interop/modbus/ModbusInteropTest.java` — 10 tests, PER_CLASS lifecycle.
+- Dependency mirror (both files): `lego-flow-modbus` in `interop-tests/pom.xml` + root `build.gradle.kts` (`setupInteropTestsModule`).
+- `.github/workflows/ci.yml` — new `interop-iot` matrix entry (`failIfNoTests: "true"`); the two stale `rest-*` legend comments updated to the current group names.
+- Docs: `doc/ci-groups.md` (Groups + Service isolation tables), `README.md` (compose table, quick start, CI table — 11 groups), `AGENTS.md` (compose table), `doc/plans/WIP.md` §8.25.
+
+### Results (verification protocol)
+Environment checked (no 5020 conflict) → compose up, healthy → the published leg verified FROM THE HOST (`127.0.0.1:5020` accepts) → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-iot --rerun-tasks` BUILD SUCCESSFUL (101 executed, no FROM-CACHE) → per-class XML reconciled (fresh mtime): ModbusInteropTest **10 = 10 pass**, all 10 methods accounted for → reference-side cross-check: `docker logs modbus-test` shows all 19 request exchanges (transaction ids 1..19: FC 1, 2, 3, 4, 5, 6, 15, 16, 23) covering all 10 tests, including the out-of-range frame → containers stopped. Two pre-run compile failures (AssertJ 3.24 predates `allTrue()`/`allFalse()` for boolean[]; the constructor's checked `IOException` on `@BeforeAll`) were compile-only — no tests executed, the container state stayed pristine, and the passing run was the pristine-state verification.

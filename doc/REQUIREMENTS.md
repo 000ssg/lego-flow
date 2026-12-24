@@ -7829,3 +7829,16 @@ The user directive: the services version of HTTP (server + client) MUST be teste
 - interop-tests/doc/plans/WIP.md — §8.24 ledger entry.
 - interop-tests/docker-compose.filetransfer.yml — the `2121:21` mapping + the passive identity-mapping constraint.
 - interop-tests/README.md — compose table row (`vsftpd (2121:21), telnetd (2223:23)`).
+
+## 2026-12-24: Modbus interop — new `interop-iot` CI group, lego `ModbusClient` ↔ pymodbus 3.17 (10/10 live)
+
+**Summary** — first live interop for `network/modbus` (in-module tests covered lego-against-lego socket pairs only) and the first IoT-protocol CI group (`interop-iot`, the 11th in `interoperability-tests`). `ModbusInteropTest` (10 tests) drives the lego `ModbusClient` (socket branch) against a pymodbus 3.17 reference device: initial-state reads across all four tables, single/multi write-readback, the FC 23 atomic read-write, and the out-of-range exception frame. The reference contract was verified live from the installed 3.17 source before pinning (the 1-INDEXED `ModbusSequentialDataBlock`; the non-standard exception code 11 for unknown unit id — the no-device case is deliberately not tested). The compose file publishes **5020:502** — the container keeps standard 502 internally, only the host side moves (the §8.24 privileged-port coupling lesson, the filetransfer `2121:21` pattern). Order independence via region ownership (the filetransfer one-login lesson). New artifacts: `docker/modbus-server/` (Dockerfile + a `trace_pdu`-logging device), `docker-compose.iot.yml`, `ModbusInteropTest`; the dependency mirror rule applied (both `interop-tests/pom.xml` and the root `build.gradle.kts`); the ci.yml matrix gained the `interop-iot` entry (the two stale `rest-*` legend comments fixed to the current group names).
+
+**Verification** — environment checked (no 5020 conflict) → compose up, healthy → the published leg verified FROM THE HOST → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-iot --rerun-tasks` BUILD SUCCESSFUL (101 executed) → per-class XML reconciled (fresh mtime): **10 = 10 pass**, all 10 methods accounted for → reference-side cross-check: the container log shows all 19 request exchanges (FC 1, 2, 3, 4, 5, 6, 15, 16, 23) covering all 10 tests, including the out-of-range frame → containers stopped.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the reference verification, the design decisions, the changes, the results.
+- interop-tests/doc/plans/WIP.md — §8.25 ledger entry; the Current State table (11 groups) and Phase 6 updated.
+- interop-tests/docker-compose.iot.yml — the `5020:502` mapping + the healthcheck rationale.
+- interop-tests/doc/ci-groups.md — the `interop-iot` row in the Groups and Service isolation tables.
+- interop-tests/README.md — compose table, quick start, and CI table (11 groups).

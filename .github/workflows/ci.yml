@@ -986,13 +986,16 @@ jobs:
   #      interop-messaging-core:   MQTT, STOMP, AMQP  — mosquitto, rabbitmq, artemis
   #      interop-kafka:            Kafka               — kafka (KRaft)
   #      interop-wamp:             WAMP                — crossbar
-  #      interop-web:         HTTP                — nginx
-  #      interop-database:    Redis, PG, MySQL    — redis, postgres, mysql
-  #      interop-email:       SMTP, IMAP          — mailpit, dovecot (built)
-  #      interop-directory:   LDAP                — openldap
-  #      interop-filetransfer: FTP, Telnet        — vsftpd, telnetd
-  #      interop-messaging:   NATS, XMPP          — nats, prosody
-  #      interop-infra:       Syslog, CoAP, RTSP, SIP — rsyslog, californium, mediamtx+ffmpeg, asterisk
+  #      interop-web:              HTTP                — nginx
+  #      interop-database:         Redis, PG, MySQL    — redis, postgres, mysql
+  #      interop-email:            SMTP, IMAP          — mailpit, dovecot (built)
+  #      interop-directory:        LDAP                — openldap
+  #      interop-filetransfer:     FTP, Telnet         — vsftpd, telnetd
+  #      interop-messaging:        NATS, XMPP          — nats, prosody
+  #      interop-iot:              Modbus TCP          — pymodbus (built)
+  #      interop-infra:            Syslog, CoAP, RTSP, SIP, RTP, SNMP, DNS
+  #                                    — rsyslog, californium, mediamtx+ffmpeg,
+  #                                      asterisk, net-snmp (built), bind9 (built)
   #    SSH interop lives in the separate ssh-interop job below (4 cells).
   #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
@@ -1015,13 +1018,14 @@ jobs:
           #   core              -> artemis + rabbitmq + mosquitto
           #   kafka             -> kafka
           #   wamp              -> crossbar
-          #   rest-web          -> nginx
-          #   rest-database     -> redis + postgres + mysql
-          #   rest-email        -> mailpit + dovecot (built from the distro package)
-          #   rest-directory    -> openldap
-          #   rest-filetransfer -> vsftpd + telnetd
-          #   rest-messaging    -> nats + prosody
-          #   rest-infra        -> rsyslog + californium (coap)
+          #   web               -> nginx
+          #   database          -> redis + postgres + mysql
+          #   email             -> mailpit + dovecot (built from the distro package)
+          #   directory         -> openldap
+          #   filetransfer      -> vsftpd + telnetd
+          #   messaging         -> nats + prosody
+          #   iot               -> pymodbus (built)
+          #   infra             -> rsyslog + californium (coap) + ...
           - group: interop-messaging-core
             file: docker-compose.core.yml
             containers: "artemis-test rabbitmq-test mosquitto-test"
@@ -1057,6 +1061,10 @@ jobs:
           - group: interop-messaging
             file: docker-compose.messaging.yml
             containers: "nats-test prosody-test"
+            failIfNoTests: "true"
+          - group: interop-iot
+            file: docker-compose.iot.yml
+            containers: "modbus-test"
             failIfNoTests: "true"
           - group: interop-infra
             file: docker-compose.infra.yml
@@ -1097,9 +1105,10 @@ jobs:
         run: |
           COMPOSE_FILE=${{ matrix.file }}
           echo "Starting per-group services from ${COMPOSE_FILE}..."
-          # --build: the rest-email compose builds dovecot from the
-          # distro package (no official image on Docker Hub); for the
-          # image-only services it is a no-op.
+          # --build: the email compose builds dovecot from the distro
+          # package (no official image on Docker Hub) and the iot compose
+          # builds the pymodbus device; for the image-only services it is
+          # a no-op.
           docker compose -f "${COMPOSE_FILE}" up -d --build
           echo "Waiting for ${{ matrix.containers }} to become healthy..."
           timeout=180
