@@ -12,8 +12,19 @@ services:
       context: ./docker/ftp-server
     container_name: ftp-test
     ports:
-      - "21:21"            # FTP control
-      - "30000-30009:30000-30009"  # FTP passive data ports
+      # Host port 2121, NOT 21: the GH-hosted ubuntu runner intermittently
+      # REFUSES the published privileged control port while other published
+      # ports on the same host work in the same second (CI 139393713886:
+      # FtpInteropTest connect refused on localhost:21 — container healthy,
+      # alive, and the telnet test's localhost:2223 connecting in the same
+      # JVM 0.5 s later — the published-port leg was the only differential).
+      # The container stays on the standard port 21 internally (isolated);
+      # only the host-side mapping moves, per the telnet 2223:23 precedent
+      # below. 2121 is free across every group compose file.
+      - "2121:21"          # FTP control
+      - "30000-30009:30000-30009"  # FTP passive data ports — identity-mapped: the PASV
+                                   # reply advertises these ports with pasv_address=127.0.0.1,
+                                   # so the host side MUST equal the container side
     healthcheck:
       # bash /dev/tcp probe (no nc in the ubuntu image; apt-get inside a
       # healthcheck is not viable — it races dpkg and fails with exit 100).

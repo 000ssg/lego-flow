@@ -39,7 +39,7 @@ runs) start in isolation and never mix instances across groups.
 | `docker-compose.database.yml` | `interop-database` | redis (6379), postgres (5432), mysql (3306) |
 | `docker-compose.email.yml` | `interop-email` | mailpit (25) |
 | `docker-compose.directory.yml` | `interop-directory` | openldap (389) |
-| `docker-compose.filetransfer.yml` | `interop-filetransfer` | vsftpd (21), telnetd (2223) |
+| `docker-compose.filetransfer.yml` | `interop-filetransfer` | vsftpd (2121:21), telnetd (2223:23) |
 | `docker-compose.messaging.yml` | `interop-messaging` | nats (4222), prosody (5222) |
 | `docker-compose.infra.yml` | `interop-infra` | rsyslog (514/udp), coap (5683/udp) |
 

@@ -30,7 +30,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>Configuration via system properties:
  *   interop.ftp.host (default: localhost)
- *   interop.ftp.port (default: 21)
+ *   interop.ftp.port (default: 2121 — the custom host port the compose
+ *   file publishes; the container stays on 21 internally)
  *   interop.ftp.username (default: anonymous)
  *   interop.ftp.password (default: guest)
  */
@@ -39,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FtpInteropTest {
 
     private final String host = System.getProperty("interop.ftp.host", "localhost");
-    private final int port = Integer.parseInt(System.getProperty("interop.ftp.port", "21"));
+    private final int port = Integer.parseInt(System.getProperty("interop.ftp.port", "2121"));
     private final String username = System.getProperty("interop.ftp.username", "anonymous");
     private final String password = System.getProperty("interop.ftp.password", "guest");
 

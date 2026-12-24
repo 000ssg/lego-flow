@@ -1245,6 +1245,64 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   root AGENTS.md (the rule), interop-tests ci-groups.md +
   doc/REQUIREMENTS.md, demos/README.md, top doc/REQUIREMENTS.md.
 
+### 8.24 CI 139393713886 — the filetransfer job: the published privileged port 21, refused by the runner (2026-12-24)
+
+- **The failure** — `FtpInteropTest > initializationError`:
+  `ConnectException: Connection refused (connect failed)` at
+  `FtpClient.connect` (the `@BeforeAll` control connect to
+  `localhost:21`). All 29 telnet tests in the same JVM passed; 30 tests
+  completed, 1 failed.
+- **Evidence trail (the environment was verified before attributing)** —
+  the in-container healthcheck (`/dev/tcp/127.0.0.1/21` inside the
+  container) passed and `docker compose ps` showed
+  `0.0.0.0:21->21/tcp, [::]:21->21/tcp` published 54 s before the failed
+  connect; `docker compose down` 21 s AFTER the failure printed
+  `ftp-test Stopping → Stopped` — the container was RUNNING the whole
+  window (vsftpd alive; the §8.15 SIGSEGV observation did not recur — a
+  PID-1 crash would have exited the container). The differential: the
+  telnet tests dialed `localhost:2223` in the SAME JVM, the SAME second,
+  through the SAME docker host — and connected. Same "localhost"
+  resolution, same runner, same daemon: the ONLY differential was the
+  published host port (21 vs 2223). The RST arrived at the
+  `connect()` level (no listener at kernel level on the dialed
+  addr:port) — the host-side published port 21 was the leg that was never
+  verified: the healthcheck proves the in-container listener, the
+  published leg (host:21 → container:21) was assumed.
+- **Classification (Flake-Fix Discipline)** — environmental coupling:
+  the GH-hosted ubuntu runner intermittently refuses the published
+  privileged control port (a port-21-specific host behavior — the
+  unprivileged published port on the same host works in the same second).
+  Fix the coupling, not the symptom: the user's proposal — custom port
+  range, not standard FTP ports — with the exact precedent already in
+  this compose file (telnet `2223:23` "to avoid conflict").
+- **The change** — `docker-compose.filetransfer.yml`: host mapping
+  `21:21` → `2121:21` (2121 is free across every group compose file; the
+  container STAYS on 21 internally — the conflict is host-level, the
+  in-container port is isolated, and the in-container healthcheck +
+  `EXPOSE` are unchanged). The passive range `30000-30009` remains
+  identity-mapped — the PASV reply advertises those ports with
+  `pasv_address=127.0.0.1`, so the host side MUST equal the container
+  side (a remap there would break the data leg). `FtpInteropTest`
+  default `interop.ftp.port` 21 → 2121 (+ javadoc); `interop-tests/pom.xml`
+  (the Maven path pins the property explicitly — both occurrences).
+  Gradle path: no `interop.ftp.*` in the root build → the test default
+  is the single source there.
+- **Verification (protocol)** — environment checked (no running
+  containers / no 2121 conflict) → compose up, BOTH healthy → the
+  published leg verified FROM THE HOST (the previously unverified hop):
+  `127.0.0.1:2121` (control), `127.0.0.1:30000` (pre-bound passive
+  range), `127.0.0.1:2223` (telnet) all accept →
+  `./gradlew :interop-tests:test -PskipInteropTests=false
+  -Pinterop.group=interop-filetransfer --rerun-tasks` BUILD SUCCESSFUL,
+  99 executed (no FROM-CACHE) → per-class XML reconciled, fresh mtimes
+  past the source edits: FtpInteropTest 10 = 9 pass + 1 reasoned skip
+  (MLSD capability gate, TestAbortedException — vsftpd 3.0.5), all 10
+  methods accounted for; TelnetClientInteropTest 6/6;
+  TelnetServerInteropTest 23/23 — 39 tests, 38 pass, 1 reasoned skip,
+  the group's established baseline → containers stopped, none left.
+  The LIST/NLST exercises also prove the passive data leg end-to-end
+  (identity-mapped range).
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

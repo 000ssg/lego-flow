@@ -7817,3 +7817,15 @@ The user directive: the services version of HTTP (server + client) MUST be teste
 - interop-tests/doc/ci-groups.md — the interop-web line (both client roles for the forward proxy, the reverse edge).
 - interop-tests/doc/plans/WIP.md — §8.23 ledger entry (the verification record).
 - demos/README.md — badge 787 → 777 + the combined-chains composition row.
+
+## 2026-12-24: CI 139393713886 — the filetransfer job's published privileged FTP port moves to a custom range
+
+**Summary** — the `interoperability-tests` interop-filetransfer job failed with `FtpInteropTest > initializationError` (`ConnectException: Connection refused` at the control connect to `localhost:21`) while all 29 telnet tests in the same JVM passed. Verified environment: the in-container healthcheck had passed and the port mapping was published 54 s earlier; the container (and vsftpd) was alive 21 s after the failure. The telnet tests dialed `localhost:2223` in the same JVM, same second, same docker host — and connected: the only differential was the PUBLISHED host port. The in-container healthcheck proves the in-container listener; the published leg (host:21 → container:21) was assumed, not verified — and the GH-hosted runner intermittently refuses the privileged port 21 while unprivileged published ports work. Classification: environmental coupling (Flake-Fix Discipline — fix the coupling). Per the user's proposal (custom port range, not standard FTP ports), with the telnet `2223:23` precedent already in the file: the host mapping moves to `2121:21` (2121 free across all group compose files; the container stays on 21 internally — the conflict is host-level). The passive range stays identity-mapped (the PASV reply advertises those ports with `pasv_address=127.0.0.1` — a remap would break the data leg). Test default `interop.ftp.port` → 2121 (Gradle path) and `interop-tests/pom.xml` (Maven path, both occurrences).
+
+**Verification** — environment checked (no conflicts) → compose up, both healthy → the previously unverified published leg verified FROM THE HOST (`127.0.0.1:2121`, `127.0.0.1:30000`, `127.0.0.1:2223` all accept) → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-filetransfer --rerun-tasks` BUILD SUCCESSFUL (99 executed) → per-class XML reconciled: FtpInteropTest 10 = 9 pass + 1 reasoned skip (MLSD capability gate), TelnetClient 6/6, TelnetServer 23/23 — 39 tests, 38 pass, 1 reasoned skip, the group's baseline → containers stopped.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the failure, the evidence trail, the classification, the change, the results.
+- interop-tests/doc/plans/WIP.md — §8.24 ledger entry.
+- interop-tests/docker-compose.filetransfer.yml — the `2121:21` mapping + the passive identity-mapping constraint.
+- interop-tests/README.md — compose table row (`vsftpd (2121:21), telnetd (2223:23)`).
