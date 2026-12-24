@@ -32,6 +32,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
 | `interop-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
 | `interop-iot` | `interoperability-tests` (active) | modbus (pymodbus, built) | Modbus TCP |
+| `interop-rpc` | `interoperability-tests` (active) | graphql (graphql-yoga + graphql-ws, built) | GraphQL over HTTP (lego client → yoga, curl → lego handler) + subscriptions (lego `GraphQLWebSocketClient` → graphql-ws) |
 | `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, ffmpeg-rtp, asterisk, net-snmp, bind9 | Syslog, CoAP, RTSP, RTP, SIP, SNMP, DNS |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
@@ -117,6 +118,7 @@ host without port conflicts.
 | interop-filetransfer | docker-compose.filetransfer.yml | ftp-test, telnet-test |
 | interop-messaging | docker-compose.messaging.yml | nats-test, prosody-test |
 | interop-iot | docker-compose.iot.yml | modbus-test |
+| interop-rpc | docker-compose.rpc.yml | graphql-test |
 | interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, ffmpeg-rtp, asterisk-test, snmpd-test, dns-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 

@@ -1,0 +1,26 @@
+# Reference schema for the interop-rpc GraphQL tests.
+# The lego server-role tests define the SAME Query/Mutation shape
+# programmatically (the subscription root is reference-side only —
+# the lego HTTP transport carries queries and mutations).
+
+type User {
+  id: ID!
+  name: String!
+  email: String
+  friends: [User!]!
+}
+
+type Query {
+  user(id: ID!): User
+  users: [User!]!
+  boom: String
+}
+
+type Mutation {
+  createUser(name: String!, email: String): User!
+  fail: String
+}
+
+type Subscription {
+  tick: Int!
+}

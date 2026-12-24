@@ -205,6 +205,12 @@
         </dependency>
         <dependency>
             <groupId>ssg</groupId>
+            <artifactId>lego-flow-graphql</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ssg</groupId>
             <artifactId>lego-flow-coap</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

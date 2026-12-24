@@ -39,7 +39,18 @@ public final class GraphQLHttpClient implements GraphQLTransport, AutoCloseable 
      */
     public GraphQLHttpClient(String endpoint, Map<String, String> headers) {
         this.endpoint = endpoint;
-        this.httpClient = HttpClient.newHttpClient();
+        // Pin HTTP/1.1: the default client (Version.HTTP_2) opens each
+        // cleartext connection with a h2c UPGRADE probe (`Connection:
+        // Upgrade` + `Upgrade: h2c`). Node-based GraphQL servers route
+        // that probe to their websocket `upgrade` handler — which
+        // destroys the socket and the request never executes (verified
+        // live against graphql-yoga: the JDK client receives zero
+        // bytes). GraphQL over HTTP on a cleartext endpoint without
+        // h2c prior knowledge is HTTP/1.1 — the probe buys nothing
+        // here and breaks the exchange.
+        this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
         this.headers = Map.copyOf(headers);
     }
 

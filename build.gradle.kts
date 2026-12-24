@@ -327,6 +327,7 @@ fun Project.setupInteropTestsModule() {
         "testImplementation"(project(":lego-flow-rtp"))
         "testImplementation"(project(":lego-flow-sip"))
         "testImplementation"(project(":lego-flow-grpc"))
+        "testImplementation"(project(":lego-flow-graphql"))
         // Kafka and WAMP
         "testImplementation"(project(":lego-flow-kafka"))
         "testImplementation"(project(":lego-flow-wamp"))

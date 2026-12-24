@@ -42,6 +42,7 @@ runs) start in isolation and never mix instances across groups.
 | `docker-compose.filetransfer.yml` | `interop-filetransfer` | vsftpd (2121:21), telnetd (2223:23) |
 | `docker-compose.messaging.yml` | `interop-messaging` | nats (4222), prosody (5222) |
 | `docker-compose.iot.yml` | `interop-iot` | modbus — pymodbus (5020:502, built from `docker/modbus-server`) |
+| `docker-compose.rpc.yml` | `interop-rpc` | graphql — graphql-yoga + graphql-ws (8400:4000, built from `docker/graphql-server`) |
 | `docker-compose.infra.yml` | `interop-infra` | rsyslog (514/udp), coap (5683/udp) |
 
 ## SSH interop scope
@@ -105,6 +106,8 @@ docker compose -f docker-compose.filetransfer.yml up -d
 docker compose -f docker-compose.messaging.yml up -d
 # iot group (Modbus)
 docker compose -f docker-compose.iot.yml up -d
+# rpc group (GraphQL)
+docker compose -f docker-compose.rpc.yml up -d
 # infra group (Syslog, CoAP)
 docker compose -f docker-compose.infra.yml up -d
 ```
@@ -157,6 +160,7 @@ docker compose -f docker-compose.directory.yml down
 docker compose -f docker-compose.filetransfer.yml down
 docker compose -f docker-compose.messaging.yml down
 docker compose -f docker-compose.iot.yml down
+docker compose -f docker-compose.rpc.yml down
 docker compose -f docker-compose.infra.yml down
 ```
 
@@ -174,7 +178,7 @@ The SSH cell 1 target is addressed via `interop.sshd.host` /
 
 ## Test Coverage
 
-33 test classes, ~300 tests. SSH classes:
+40 test classes, ~370 tests. SSH classes:
 
 | Test class | Tests | Reference | Scope |
 |------------|-------|-----------|-------|
@@ -187,13 +191,13 @@ The SSH cell 1 target is addressed via `interop.sshd.host` /
 
 All other protocol classes (HTTP, MQTT, AMQP, Kafka, WAMP, DNS, Redis,
 PostgreSQL, MySQL, LDAP, SMTP, FTP, IMAP, NATS, STOMP, XMPP, Telnet,
-Terminal emulators, COAP, gRPC, RTP, RTSP, SIP, Syslog, Modbus) are listed in
+Terminal emulators, COAP, gRPC, RTP, RTSP, SIP, Syslog, Modbus, GraphQL) are listed in
 [ci-groups.md](doc/ci-groups.md) and their respective module compliance docs.
 
 ## CI Integration
 
 Interoperability tests run against Docker containers in GitHub Actions CI.
-Tests are split into 11 groups for parallel execution — see
+Tests are split into 12 groups for parallel execution — see
 [ci-groups.md](doc/ci-groups.md) for details:
 
 | Group | CI job | Services |
@@ -208,6 +212,7 @@ Tests are split into 11 groups for parallel execution — see
 | `interop-filetransfer` | `interoperability-tests` ✅ | vsftpd, telnetd |
 | `interop-messaging` | `interoperability-tests` ✅ | nats, prosody |
 | `interop-iot` | `interoperability-tests` ✅ | modbus (pymodbus, built) |
+| `interop-rpc` | `interoperability-tests` ✅ | graphql (yoga + graphql-ws, built) |
 | `interop-infra` | `interoperability-tests` ✅ | rsyslog, californium, mediamtx + ffmpeg, asterisk |
 | `interop-ssh` | `ssh-interop` ✅ | OpenSSH Docker + in-process |
 

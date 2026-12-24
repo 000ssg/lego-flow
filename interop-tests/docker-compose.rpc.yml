@@ -1,0 +1,31 @@
+# Reference servers for the `interop-rpc` group ONLY
+# (GraphQL via graphql-yoga — the maintained reference implementation of
+# the GraphQL spec: GraphQL over HTTP + graphql-transport-ws subscriptions).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.rpc.yml up -d
+# Verify:    docker compose -f docker-compose.rpc.yml ps
+# Teardown:  docker compose -f docker-compose.rpc.yml down
+
+services:
+  graphql:
+    build:
+      context: ./docker/graphql-server
+    container_name: graphql-test
+    ports:
+      # Host port 8400, NOT 4000: yoga's default 4000 stays the
+      # in-container port (the reference-side port); only the host-side
+      # mapping moves to the custom range (the standard-published-port
+      # coupling lesson of CI 139393713886 — the filetransfer 2121:21
+      # and iot 5020:502 patterns). 8400 is free across every group
+      # compose file.
+      - "8400:4000"   # GraphQL over HTTP + websocket subscriptions
+    healthcheck:
+      # A real GraphQL round trip: node:slim has no curl/nc, node 22's
+      # fetch is the probe. A 200 with a __typename answer proves the
+      # HTTP leg end to end (the server accepts AND answers).
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/graphql', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({query:'{ __typename }'})}).then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s

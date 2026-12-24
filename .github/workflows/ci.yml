@@ -993,6 +993,7 @@ jobs:
   #      interop-filetransfer:     FTP, Telnet         — vsftpd, telnetd
   #      interop-messaging:        NATS, XMPP          — nats, prosody
   #      interop-iot:              Modbus TCP          — pymodbus (built)
+  #      interop-rpc:              GraphQL             — graphql-yoga + graphql-ws (built)
   #      interop-infra:            Syslog, CoAP, RTSP, SIP, RTP, SNMP, DNS
   #                                    — rsyslog, californium, mediamtx+ffmpeg,
   #                                      asterisk, net-snmp (built), bind9 (built)
@@ -1025,6 +1026,7 @@ jobs:
           #   filetransfer      -> vsftpd + telnetd
           #   messaging         -> nats + prosody
           #   iot               -> pymodbus (built)
+          #   rpc               -> graphql-yoga + graphql-ws (built)
           #   infra             -> rsyslog + californium (coap) + ...
           - group: interop-messaging-core
             file: docker-compose.core.yml
@@ -1066,6 +1068,10 @@ jobs:
             file: docker-compose.iot.yml
             containers: "modbus-test"
             failIfNoTests: "true"
+          - group: interop-rpc
+            file: docker-compose.rpc.yml
+            containers: "graphql-test"
+            failIfNoTests: "true"
           - group: interop-infra
             file: docker-compose.infra.yml
             # mediamtx-test / ffmpeg-publisher have NO healthcheck (the
@@ -1106,9 +1112,10 @@ jobs:
           COMPOSE_FILE=${{ matrix.file }}
           echo "Starting per-group services from ${COMPOSE_FILE}..."
           # --build: the email compose builds dovecot from the distro
-          # package (no official image on Docker Hub) and the iot compose
-          # builds the pymodbus device; for the image-only services it is
-          # a no-op.
+          # package (no official image on Docker Hub), the iot compose
+          # builds the pymodbus device, and the rpc compose builds the
+          # graphql-yoga + graphql-ws reference; for the image-only
+          # services it is a no-op.
           docker compose -f "${COMPOSE_FILE}" up -d --build
           echo "Waiting for ${{ matrix.containers }} to become healthy..."
           timeout=180
