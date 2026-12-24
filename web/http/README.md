@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-627-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-644-brightgreen.svg)]()
 
 Full RFC 2616 HTTP/1.1 implementation with a pluggable feature system, SSL/TLS support, WebSocket upgrade, static content serving, and standard profiles for server and client configurations. Real socket transport both ways: the `HttpClient` performs actual TCP request/response exchanges, and `HttpServerHost` puts any request handler (router, auth middleware, lambda) on a real port.
 

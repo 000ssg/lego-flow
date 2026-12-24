@@ -1048,6 +1048,92 @@ independent python captures of the stream (308 pkts/12 s, 383/15 s,
   sendAsync latch (a test-side budget), verified by compilation; the
   next `interop-web` run exercises it.
 
+### 8.22 HTTP service branch — `HttpServerService` + `HttpClientService` built and interop-verified (interop-web 33/33) (2026-12-24)
+
+- User directive (#41): "you mentioned direct sockets, but not services
+  version of http — that is MUST to test also (both unit/integration and
+  interop), so include services-based http server and http client into
+  interops/demos!" — the FOURTH "assumed, not verified" instance of the
+  effort: `PipelineHttpTransport` was a placeholder with ZERO usages;
+  the HTTP module had no service branch at all.
+- Design: the D-14 "both branches, one core" shape the DNS module uses.
+  The branch-neutral exchange logic was factored into
+  `HttpExchangeCore` — new `serveExchange` (the per-connection read →
+  parse → dispatch → write loop incl. the 400 parse-fail and 500
+  handler-fail paths) alongside the existing `prepareRequest` /
+  `readRequest` / `writeResponse` / `readResponse`. The SOCKET branch
+  was refactored to delegate to the shared `serveExchange`/`readResponse`
+  with count semantics preserved (627/627 before the service classes
+  were added — behavior preserved, not just moved).
+- New classes (web/http): `HttpServerService` + `HttpServerChannelHandler`
+  — a non-blocking `ServerSocketChannel` on the channel manager's
+  selector; each accepted connection gets a per-connection
+  `PipelineHttpTransport` created idempotently from BOTH `onConnect` and
+  the first `onRead` (D-16 — the manager's accept path is not ordered
+  with the first read) exposed through a stream view to the SAME
+  `serveExchange` on a vthread per connection; the D-12 flush-before-
+  close teardown (drain → remove the channel→transport map entry → close
+  the transport → close the accepted socket deterministically).
+  `HttpClientService` — each `send` is a PER-EXCHANGE connection, the
+  DNS one-shot TCP fallback shape: a fresh non-blocking channel +
+  `PipelineHttpTransport` registered under its OWN unique service name
+  (`http-<name>-ex-<id>` — the manager keys channels by name; same-
+  named concurrent services cross-wire their pipelines). `send` is NOT
+  retryable (a POST may have been delivered). `PipelineHttpTransport`
+  gained the 2-arg constructor (8 KB protocol-sized initial ring for
+  the short-lived connections). Fail-fast `ChannelManager not
+  configured` validation BEFORE the socket opens (no bound-listener
+  leak on a misconfigured context).
+- Budget scales: the service SERVER's per-connection read/flush
+  defaults to 90 s (it must outlast the client's legitimate write-
+  delivery worst case — the D-38/D-39 client-outlasts-server rule);
+  the client CONNECT budget 30 s D-38 (the async connect's `onConnect`
+  dispatch rides the selector loop; a refused port fails fast through
+  the manager's EOF path with the cause); the client READ budget 30 s
+  API default (socket-branch parity; the whole-response-read deadline)
+  with the 90 s D-39 rig in the E2E/interop tests (the client must
+  outlast the server's 90 s per-exchange worst case). Fast-fail
+  negative budgets stay fast (500 ms).
+- Two races proven by failing tests and fixed structurally: (a) a
+  `server.disconnect()` landing BEFORE the manager's async-accept
+  dispatch closes the listener with the connection still in the backlog
+  → the client sees RST, not the clean FIN — the teardown E2E test now
+  awaits the new `liveConnections()` observable before driving the
+  disconnect (the pg `clients()` precedent); (b) the server-side
+  `requestCount` is incremented on the exchange vthread AFTER the
+  response write — it can trail the client's read; the tests assert it
+  through a bounded-poll `awaitState`, never a single read.
+- In-module: 17 new tests — `HttpServiceBranchE2ETest` (9: GET, POST
+  body echo, 400 on a RAW-socket malformed request, 404, 500, the
+  length-less-response EOF pin against a raw `java.net.ServerSocket`
+  responder, 10 concurrent exchanges, bounded connect failure, idle-
+  exchange unblock on server disconnect), `HttpServerServiceTest` (4),
+  `HttpClientServiceTest` (4) → 644 total (badge 627 → 644).
+- Interop, BOTH roles: `HttpServiceBranchInteropTest` (8, `interop-web`)
+  — CLIENT role: lego `HttpClientService` → nginx 1.27 (GET /, `/api/
+  data` exact JSON + content-type, `/echo` origin-form proof, 404,
+  `Authorization: Basic` → 200 + "protected ok" against nginx
+  `auth_basic`); SERVER role: lego `HttpServerService` on an ephemeral
+  port driven by curl (GET /, POST exact-body echo, 404).
+- Demo: `ssg.legoflow.http.demo.ServiceBranchServerClientDemo` (service
+  client ↔ service server: GET, POST body echo, 404, request-count
+  settle) + `ServiceBranchServerClientDemoTest` (3) — a row in the
+  demos/README.md composition table.
+- Verification (protocol): compose up + nginx healthy (curl /health) →
+  `./gradlew :interop-tests:test -PskipInteropTests=false
+  -Pinterop.group=interop-web --rerun-tasks` → interop-web 33/33,
+  per-class XML reconciled FRESH for all five classes (HttpAuth
+  InteropTest 7, HttpInteropTest 5, HttpNginxInteropTest 4,
+  HttpProxyInteropTest 9, HttpServiceBranchInteropTest 8).
+  `:lego-flow-http:test` 644/644 (71 fresh per-class XMLs: the 627 +
+  17 new). `:demos:test --tests ServiceBranchServerClientDemoTest` 3/3
+  fresh. Dependency mirror: UNCHANGED (lego-flow-http + lego-flow-
+  service already in both mirror files).
+- Docs: web/http AGENTS.md + ARCHITECTURE.md ("Transport Wiring — Both
+  Branches, One Core"), web/http doc/REQUIREMENTS.md, top
+  doc/REQUIREMENTS.md, interop-tests ci-groups.md interop-web row,
+  interop-tests doc/REQUIREMENTS.md, demos/README.md.
+
 ## Known Issues / Blockers
 
 1. ~~**CoAP** ⛔ disabled~~ ✅ RESOLVED 2026-12-22 (§8.6): the old socket-branch client's dual-stack wildcard socket was the D-13b defect (single-stack loopback traffic loses reply datagrams on JDK 25 / Darwin 25.6); the test is retargeted to the service-branch client (family-matched socket) + `127.0.0.1`. The old "UDP reachability" note conflated that with an ENVIRONMENTAL finding first attributed to "Docker Desktop for macOS": published UDP host→container port-forwarding silently drops datagrams on this host (verified with a 0.0.0.0-bound in-container UDP echo; TCP host→container works). CORRECTION (§8.12): the runtime is **Colima**, and its default ssh port forwarder is the culprit — `colima start --port-forwarder=grpc` fixes forwarded UDP host-wide (SIP and CoAP then both verify through Docker). CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`. `CoapInteropTest.testGet` PASS.

@@ -7784,3 +7784,21 @@ CI run 139166789010 (a normal test run — parts a/b/c + SSH, NOT interop) faile
 - media/rtp/doc/REQUIREMENTS.md — the cross-kernel SO_REUSEADDR semantics + the probe evidence.
 - web/http/doc/REQUIREMENTS.md — the audit findings + the budget fixes.
 - interop-tests/doc/plans/WIP.md — Phase 8 §8.21 run record.
+
+## 2026-12-24: services-branch HTTP — `HttpServerService` + `HttpClientService` built, tested, interop-verified, demoed (user directive)
+
+### Summary
+The user directive: the services version of HTTP (server + client) MUST be tested like the direct-socket versions — unit/integration AND interop, included in interops/demos. Investigation found the 4th instance of the "assumed, not verified" defect shape: `PipelineHttpTransport` was an 18-line placeholder with ZERO usages — the service-branch HTTP client/server did not exist. Built on the D-14 "both branches, one core" decision (the DNS precedent): the branch-neutral exchange logic was extracted into `web/http` `HttpExchangeCore` (the socket branch's `HttpServerHost`/`HttpClient` now delegate to it — behavior preserved), and only the byte source/sink differs per branch:
+- **`HttpServerService`** + **`HttpServerChannelHandler`** — the service-bound server: manager-driven accept path, per-connection `PipelineHttpTransport` (idempotent from `onConnect` AND first `onRead` — D-16), the exchange on a virtual thread per connection, the D-12 flush-before-close teardown, the 90 s per-connection read/flush budget (the D-38/D-39 client-outlasts-server rule).
+- **`HttpClientService`** — the service client: a per-exchange connection per `send` (the DNS one-shot TCP fallback shape — a unique service name per exchange, the manager keys channels by name), driving the SAME `HttpExchangeCore.prepareRequest`/`readResponse`; 30 s connect (D-38) / 30 s read defaults; not retryable (a POST may have been delivered).
+- `PipelineHttpTransport` gained the protocol-sized initial-ring constructor — the placeholder is now the production service-branch transport.
+
+### Verification
+`:lego-flow-http:test` 644/644 (627 + 17: `HttpServiceBranchE2ETest` 9 — service client ↔ service server on the manager rig incl. the length-less EOF branch, concurrent exchanges, bounded connect failure, the idle-exchange teardown; `HttpServerServiceTest`/`HttpClientServiceTest` 8). `interop-web` 33/33 in a genuine `--rerun-tasks` run with nginx healthy (per-class XML reconciled, fresh timestamps): the new `HttpServiceBranchInteropTest` 8/8 — service client → nginx (origin-form /echo, JSON + Content-Type pass-through, 404, the RFC 7617 auth round trip) + service server ← curl (200, the POST body round trip — the Content-Length body must arrive complete and be echoed exactly, 404). `:demos:test` the new `ServiceBranchServerClientDemoTest` 3/3 (fresh XML); the demo runs the manager rig + both services end to end. No interop dependency-mirror change was needed (`lego-flow-http` + `lego-flow-service` were already in both mirror files).
+
+### REFERENCES
+- web/http/doc/REQUIREMENTS.md — the discovery, the design, the classes, the tests, the interop, the demo.
+- web/http/doc/ARCHITECTURE.md — the Transport Wiring section (both branches, one core, invariants).
+- web/http/AGENTS.md — the service-branch interfaces + the branch-neutral exchange invariants.
+- interop-tests/doc/ci-groups.md — the interop-web line (both roles, both branches).
+- interop-tests/doc/plans/WIP.md — Phase 8 ledger (the group run record).

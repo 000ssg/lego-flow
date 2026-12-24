@@ -550,3 +550,21 @@ The http-proxy/http-auth add-ons extend the http core — the missing coupling i
 
 ### Results (verification protocol: compose up + healthy → probe → run the group → reconcile per-class XML → WIP.md §8.20)
 `interop-web` — HttpAuthInteropTest 7, HttpProxyInteropTest 9, HttpNginxInteropTest 4, HttpInteropTest 5: **25 tests, 0 failures** — GREEN IN TWO GENUINE RUNS (the second `--rerun-tasks`; per-class XML reconciled, fresh timestamps — the unforced re-run after the fixture change was a UP-TO-DATE no-op, caught before it could read as a pass). `:lego-flow-http:test` 627/627 (was 606); `:demos:test` 784/784 (includes the pre-existing `DemoRtpAll` stale-collision-assertion fix — verified pre-existing on pristine HEAD in a throwaway worktree). Dual build systems: Gradle interop-web + module suites, Maven full compile + `test-compile -pl interop-tests,demos -am` clean. Dependency mirror: `lego-flow-http-auth-core` + `lego-flow-http-auth-basic-digest` in `interop-tests/pom.xml` + root `build.gradle.kts`.
+
+## 2026-12-24: HTTP service-branch interop — `HttpServerService` + `HttpClientService` verified live in both roles (interop-web 33/33)
+
+### Scope
+`interop-web` carries five classes / 33 tests after this entry: `HttpServiceBranchInteropTest` (8, NEW), `HttpAuthInteropTest` (7), `HttpProxyInteropTest` (9), `HttpNginxInteropTest` (4), `HttpInteropTest` (5).
+
+### What the module work surfaced (full record: web/http/doc/REQUIREMENTS.md)
+`PipelineHttpTransport` was a placeholder with ZERO usages — the HTTP module had no service branch at all (the fourth "assumed, not verified" instance of the effort). Built per the D-14 "both branches, one core" decision: the branch-neutral exchange logic factored into `HttpExchangeCore` (the socket branch now delegates to it, behavior preserved), `HttpServerService` + `HttpServerChannelHandler` (channel-manager-selector-driven server; per-connection `PipelineHttpTransport`, D-16 idempotent creation, D-12 flush-before-close teardown, 90 s per-connection read/flush budget), and `HttpClientService` (per-exchange connection, the DNS one-shot shape, a unique per-exchange service name — the manager keys channels by name).
+
+### What the interop asserts live
+1. CLIENT role — lego `HttpClientService` → nginx 1.27: GET / (200 + body), `/api/data` (exact JSON + `content-type: application/json`), `/echo` (origin-form target proof), 404, `Authorization: Basic` → 200 + "protected ok" against nginx `auth_basic` on `/protected`.
+2. SERVER role — lego `HttpServerService` on an ephemeral 127.0.0.1 port driven by curl: GET / (200 + "lego service branch"), `curl -X POST -d <body>` (200 + exact body echo), GET unknown path → 404 + "Not Found".
+
+### Demo coupling (user directive for this entry)
+`demos` `ssg.legoflow.http.demo.ServiceBranchServerClientDemo` (service client ↔ service server on the channel-manager rig: GET, POST body echo, 404, request-count settle) + `ServiceBranchServerClientDemoTest` (3) — a row in the demos/README.md composition table.
+
+### Results (verification protocol: compose up + healthy → run the group → reconcile per-class XML → WIP.md §8.22)
+`interop-web` — HttpServiceBranchInteropTest 8, HttpAuthInteropTest 7, HttpProxyInteropTest 9, HttpNginxInteropTest 4, HttpInteropTest 5: **33 tests, 0 failures** — genuine `--rerun-tasks` run, per-class XML reconciled with fresh timestamps for all five classes. `:lego-flow-http:test` 644/644 (was 627 — the 17 new in-module tests include the 9-test `HttpServiceBranchE2ETest`); `:demos:test --tests ServiceBranchServerClientDemoTest` 3/3. Dependency mirror: UNCHANGED (lego-flow-http + lego-flow-service already in both mirror files).
