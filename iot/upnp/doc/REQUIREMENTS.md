@@ -1321,3 +1321,7 @@ parked-state classes one by one, redesign the test's isolation.
   failures in the XML.
 
 README Tests badge: 551 → 554.
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the four CI run-ID citations (136301938294 ×2, 136766760707 ×2) from the `ControlPoint` invariant bullet and the `ControlPointFailedRetryTest` / `MediaServerDeviceSsdpE2ETest` entries: the invariants (time-bounded failed-device backoff, time-bounded in-flight fetch claim, wire-split discovery wait, UDN-scoped message log) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entries now point here).

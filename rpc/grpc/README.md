@@ -107,3 +107,12 @@ ProtoMessage decoded = ProtobufCodec.decode(encoded, descriptor);
 - No reflection service (grpc.reflection.v1)
 - No channelz
 - Remote (non-loopback) client calls do **not** reach the network: `GrpcChannel` with an `authority` simulates the HTTP/2 exchange in-process and answers every call against a real endpoint with an UNIMPLEMENTED trailer — real TCP I/O is pending (loopback channels dispatch to an in-process `GrpcServer`)
+
+---
+
+**Part of the [Lego Flow](../../README.md) framework.**
+
+## Documentation
+
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

@@ -145,3 +145,8 @@ FtpInteropTest against the pinned vsftpd 3.0.5 reference (CI 138384964604 + loca
 ### Verification
 - `./gradlew :lego-flow-ftp:test` — 550 tests, 0 failures (the global-ordering first attempt broke the 3 active-mode E2E tests — caught locally before any interop run; the passive-only guard is the final shape).
 - `interop-filetransfer` group against the live references: 39 tests, 0 failures, 1 skip (MLSD — capability-gated, interop-tests entry) — result XML verified.
+
+## 2026-12-25: Docs audit — README Tests badge 548 → 550 + specs/README current-state compliance
+
+- The README Tests badge lagged the two tests `1f4e6cc6` (the CI 138384964604 fix) added to `FtpClientTest` — that commit recorded "550/550" in its message but did not update the shield. Full-suite XML reconciliation (local `./gradlew test`): 550 tests, 0 failures.
+- `doc/specs/README.md` — removed the fetch date ("fetched 2026-12-23"): current-state docs carry no dates (strict rule); the source URLs remain the provenance.

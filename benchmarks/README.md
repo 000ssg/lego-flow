@@ -117,3 +117,7 @@ Benchmarks are excluded from the standard build on both systems: `mvn`
 commands use `-pl '!benchmarks'` and the CI release workflows exclude
 `:benchmarks:test`. There is no dedicated CI job — run benchmarks locally
 and record the numbers alongside the change they measure.
+
+## Documentation
+
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)

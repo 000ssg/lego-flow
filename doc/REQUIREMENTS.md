@@ -7893,3 +7893,15 @@ The user directive: the services version of HTTP (server + client) MUST be teste
 - messaging/amqp/doc/REQUIREMENTS.md — the stale Phase-2 javadoc correction.
 - web/http3/README.md + rpc/grpc/README.md — the simulation disclosures.
 - messaging/xmpp/doc/COMPLIANCE.md — the corrected §6.1 rows + limitations.
+
+## 2026-12-25: docs-vs-implementation audit — all modules reviewed against the strict documentation rules; 19 fixes (2 stale badges, 3 date violations, 9 AGENTS.md run-ID/dates, 12 missing README doc-links)
+
+**Summary** — repo-wide documentation audit per the strict scoping rules (user directive: review ALL documents to match the implementation AND the strict rules). **Badges vs. implementation**: full `./gradlew test` (all 58 test-bearing modules green) + per-module XML reconciliation — exactly two stale Tests badges: `network/ftp` 548 → 550 (the two tests `1f4e6cc6` added without a badge update) and `service` 491 → 492 (the `de173236` test, same). **Current-state date violations** (README/ARCHITECTURE/COMPLIANCE must carry no dates/"as of"): `network/ldap/doc/ARCHITECTURE.md` (a dated pointer), `network/ftp/doc/specs/README.md` (fetch date), `messaging/wamp/doc/specs/README.md` (fetch date + "as of" wording — the pinned clone commit remains the stable identifier). **AGENTS.md volatile-info rule** (no CI run IDs / per-run narratives / dates): nine module AGENTS.md files carried run-ID citations inside invariant prose (service ×1, postgresql/redis/mysql/imap/smtp/telnet-gateway ×2 each behind the deterministic-teardown decision, dns ×2 + 1 date, upnp ×4) — the run IDs were stripped, the invariants and budget policies kept verbatim, and the entries now point at each module's doc/REQUIREMENTS.md, where every cited case history was verified to already exist (a move, not a deletion). **README doc-link rule** (every README links its own doc trio): 12 missing links across blocks, service, service/cluster-coordination, rpc/grpc, network/cluster, benchmarks — added (cluster/benchmarks link the docs they have; no COMPLIANCE.md there by design). **Verified clean** (no fix needed): the "branch reference" grep hits are the transport-branch vocabulary (socket vs DP/DF service branch), not git branches; the root development guide is the rule-defining master document (CI history is its purpose); all 60 module READMEs otherwise link their doc trios.
+
+### REFERENCES
+- network/ftp/doc/REQUIREMENTS.md — badge 550 + specs/README date removal.
+- service/doc/REQUIREMENTS.md — badge 492 + Compliance link + AGENTS.md run-ID removal.
+- network/ldap/doc/REQUIREMENTS.md — ARCHITECTURE date removal.
+- messaging/wamp/doc/REQUIREMENTS.md — specs/README date/"as of" removal.
+- blocks, service/cluster-coordination, rpc/grpc, network/cluster, benchmarks — doc/REQUIREMENTS.md — the README Documentation-section fixes.
+- database/postgresql, database/redis, database/mysql, email/imap, email/smtp, network/telnet/telnet-gateway, iot/upnp, network/dns — doc/REQUIREMENTS.md — the AGENTS.md run-ID/date removals (case histories remain in those same documents).

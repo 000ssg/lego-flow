@@ -66,3 +66,7 @@
 | Files created/modified | 45 |
 | Lines added/removed | +1590 / 0 |
 | Tests added | 0 (documentation only) |
+
+## 2026-12-25: Docs audit — README Documentation section
+
+- `README.md` (aggregator) — added a Documentation section linking the module's `doc/ARCHITECTURE.md` + `doc/REQUIREMENTS.md`.

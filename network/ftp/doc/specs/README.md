@@ -1,7 +1,7 @@
 # FTP — Local Specification Copies
 
 Local copies of the specifications implemented/validated by this module,
-with the source URLs (fetched 2026-12-23).
+with the source URLs.
 
 | File | Spec | Source URL |
 |------|------|------------|

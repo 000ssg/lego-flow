@@ -876,3 +876,9 @@ CI 138133924006 surfaced the second shape of the same-name problem: `MqttClientS
 
 ### Verification
 - `:lego-flow-service:test` — 492 tests, 0 failures (result XML verified).
+
+## 2026-12-25: Docs audit — README badge 491 → 492 + Compliance link + AGENTS.md run-ID removal
+
+- README Tests badge 491 → 492: the `SelectableChannelManagerErrorBranchTest` test added by `de173236` (the commit message records "492 green") was not reflected in the shield. Full-suite XML reconciliation: 492 tests, 0 failures.
+- `README.md` — added the missing `doc/COMPLIANCE.md` link to the Documentation section.
+- `AGENTS.md` — removed the three CI run-ID citations (136648972422, the closed-ring drain case) from the channel-transport invariant prose: the invariants and the pin tests are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entries now point here).

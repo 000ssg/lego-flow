@@ -142,7 +142,7 @@ an unknown filter. The decoder accepts BOTH forms (dual-accepting), so
 peers sending either layout interoperate. Wire-form regression is pinned
 by golden-byte tests in `LdapFilterCodecRoundTripTest` (round-trip tests
 alone cannot catch a layout deviation — encode and decode in the same
-codebase agree with each other). See `doc/REQUIREMENTS.md` (2026-12-22).
+codebase agree with each other). See `doc/REQUIREMENTS.md`.
 
 ### Directory Backend
 - `DirectoryBackend` — interface for pluggable storage

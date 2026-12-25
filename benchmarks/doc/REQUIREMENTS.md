@@ -106,3 +106,7 @@
 
 - `AGENTS.md` — the "Maven-only" note replaced: BOTH builds exist (Maven reactor module + the `:benchmarks:runBenchmarks` JavaExec task in the root build script; standard `mvn` commands exclude via `-pl '!benchmarks'`); the "non-blocking CI gates" claim removed (no dedicated CI job); the JMH convention corrected to warmup 3×2 s / measurement 5×3 s.
 - `README.md` — the Benchmark Suite section gained the comparison / service / blocks / buffer-pooling families (17 classes in 9 packages, not 4); the CI Integration section rewritten (no `benchmarks` artifact upload exists in the pipeline).
+
+## 2026-12-25: Docs audit — README Documentation section
+
+- `README.md` — added a Documentation section linking `doc/ARCHITECTURE.md` + `doc/REQUIREMENTS.md` (no COMPLIANCE.md — a benchmark harness, not a protocol implementation).

@@ -241,3 +241,7 @@ plus the OpenLDAP 2.6.15 source trace established the mechanism.
   byte-identical to lego's (0). LegO's interop test therefore asserts the
   wire-level contract (request accepted, clean result, any returned entry
   matches the assertion) and the exact bytes are pinned at unit level.
+
+## 2026-12-25: Docs audit — ARCHITECTURE.md date removal
+
+- `doc/ARCHITECTURE.md` — removed the date from the pointer to `doc/REQUIREMENTS.md` in the filter-encoding section: current-state docs carry no dates (strict rule); the pointer itself and the case history in this document are unchanged.

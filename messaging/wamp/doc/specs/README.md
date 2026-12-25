@@ -9,11 +9,11 @@ spec copies live in the protocol module, not in `interop-tests`.
 - **Canonical repository**: <https://github.com/wamp-proto/wamp-proto> —
   "The Web Application Messaging Protocol", the current WAMP 2.0 IETF draft
   (kramdown source).
-- **Clone commit**: `6b39f053a6c05e19928cbe9cbf3f553dbe6615f5` (master,
-  fetched 2026-12-22; `rfc/wamp.md` header: docName
+- **Clone commit**: `6b39f053a6c05e19928cbe9cbf3f553dbe6615f5` (master;
+  `rfc/wamp.md` header: docName
   `draft-oberstet-hybi-crossbar-wamp-04`, date 2025-09-16).
 - **Why a local copy**: wamp-proto.org (the rendered-spec site) is fully
-  down as of 2026-12-22 (404 on all paths) — the GitHub repository is the
+  down (404 on all paths) — the GitHub repository is the
   canonical source. The copies below freeze "what was implemented based on
   WHAT" so a current-spec-vs-implementation diff can be computed later
   against a pinned document instead of a drifting one.

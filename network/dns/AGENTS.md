@@ -107,13 +107,13 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   the response data; `onDisconnect`/`onError` keep the backstop close) —
   waiting for the client's FIN + the manager's EOF dispatch held each
   connection's state open for the whole stall window, and that backlog is
-  what killed the 1 g CI worker on the one-shot loop (run 136453263455);
+  what killed the 1 g CI worker on the one-shot loop;
   the one-shot server owns that socket's lifecycle. The
   `DnsOneShotTcpConnectRaceTest` loop count (500 exchanges) is a
   machine-load parameter sized to the D-16 pin's demonstrated strength
   (~1 %/exchange pre-fix failure rate), never to machine load — if the
   loop's churn matters in a CI failure, resize the count first
-  (`doc/REQUIREMENTS.md`, 2026-12-19).
+  (`doc/REQUIREMENTS.md`).
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`
@@ -152,8 +152,8 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   The contested-port TEST must never assume a freed port stays available:
   a released ephemeral port is a re-allocation target for any concurrent
   port-0 bind (TCP and UDP are separate namespaces — a sibling listener can
-  hold the numeric port while the test's UDP blocker held it, CI
-  136735245049), and no retry backoff outwaits a holder that keeps the port
+  hold the numeric port while the test's UDP blocker held it), and no retry
+  backoff outwaits a holder that keeps the port
   — pin the rollback with a second CONTESTED start, and the positive start
   on a fresh port-0 instance (mechanism + the redesign in this module's
   `doc/REQUIREMENTS.md`).

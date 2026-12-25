@@ -285,3 +285,7 @@ progressive results, shared registration, CANCEL/INTERRUPT, meta API); a
 section-by-section diff audit of those advanced sections against
 `doc/specs/` (fetching the remaining `rfc/text/advanced/*` files) is the
 follow-up — the pinned copy is its baseline.
+
+## 2026-12-25: Docs audit — specs/README current-state compliance
+
+- `doc/specs/README.md` — removed the "fetched 2026-12-22" date (the pinned clone-commit hash remains the stable spec identifier) and the "as of 2026-12-22" wording in the wamp-proto.org-down note: current-state docs carry no dates and no "as of" (strict rule). The draft's own header date (2025-09-16) is a fact about the spec and stays.
