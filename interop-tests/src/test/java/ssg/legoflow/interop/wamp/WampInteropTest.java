@@ -24,10 +24,24 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Tests: session establishment, pub/sub, RPC call.
  * Requires: docker compose -f interop-tests/docker-compose.wamp.yml up -d
  *
+ * <p>Load-tolerance budgets (D-38): every positive-path receive latch
+ * (SUBSCRIBED / REGISTERED / RESULT / EVENT) rides the 30 s policy scale
+ * — a hang detector that must outlast the documented 5–15 s whole-JVM
+ * dispatch regime these jobs run under, never a presumed load-free
+ * budget. CI 139532935985 is the demonstrated case: the pub/sub EVENT
+ * latch starved exactly the old 5 s budget while the SUBSCRIBED latch
+ * and the sibling RPC round trip (CALL → INVOCATION → YIELD → RESULT)
+ * passed in the same window — the router and the published 8081 leg were
+ * healthy; the delivery delay was load, not protocol. The class
+ * backstop (@Timeout) must outlast the sum of the worst-case latch
+ * budgets inside a test (two connects at 30 + 30 s each + the two 30 s
+ * latches = 180 s): a genuinely hung session fails at the backstop with
+ * the JUnit diagnostic instead of eating the job's remaining wall time.
+ *
  * @since 0.1.0
  */
 @Tag("interop-wamp")
-
+@Timeout(value = 240, unit = TimeUnit.SECONDS)
 class WampInteropTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(WampInteropTest.class);
@@ -83,7 +97,7 @@ class WampInteropTest {
                 subscribeLatch.countDown();
             }
         });
-        assertThat(subscribeLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(subscribeLatch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(subAckRef.get()).isNotNull();
 
         // Client B publishes events
@@ -101,7 +115,7 @@ class WampInteropTest {
             }
         });
         publisher.publish("test.topic", List.of("world", 99));
-        assertThat(eventLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(eventLatch.await(30, TimeUnit.SECONDS)).isTrue();
         WampMessage.Event event = (WampMessage.Event) eventRef.get();
         assertThat(event.args()).containsExactly("world", 99);
 
@@ -143,7 +157,7 @@ class WampInteropTest {
                 callee.send(new WampMessage.Yield(inv.requestId(), Map.of(), List.of(sum)));
             }
         });
-        assertThat(registerLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(registerLatch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(regAckRef.get()).isNotNull();
 
         // Client B calls the procedure
@@ -161,7 +175,7 @@ class WampInteropTest {
             }
         });
         caller.call("com.example.add", List.of(10, 20));
-        assertThat(callLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(callLatch.await(30, TimeUnit.SECONDS)).isTrue();
         WampMessage.Result result = (WampMessage.Result) resultRef.get();
         assertThat(result.args()).containsExactly(30);
 

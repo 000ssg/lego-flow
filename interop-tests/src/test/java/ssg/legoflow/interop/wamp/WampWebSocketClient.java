@@ -45,6 +45,10 @@ public class WampWebSocketClient {
     /**
      * Connects to the WAMP router and establishes a session.
      *
+     * <p>Budgets ride the D-38 30 s positive-path scale (the handshake
+     * and the WELCOME await are both receive-side waits that must
+     * outlast the whole-JVM stall regime these jobs run under).
+     *
      * @throws Exception if connection fails
      */
     public void connect() throws Exception {
@@ -89,7 +93,7 @@ public class WampWebSocketClient {
                 });
 
         try {
-            webSocket = wsStage.toCompletableFuture().get(10, TimeUnit.SECONDS);
+            webSocket = wsStage.toCompletableFuture().get(30, TimeUnit.SECONDS);
         } catch (Exception e) {
             if (errorRef.get() != null) {
                 throw new Exception("WebSocket connection failed", errorRef.get());
@@ -110,7 +114,16 @@ public class WampWebSocketClient {
         ));
         String helloJson = serializer.serialize(hello);
         LOG.info("Sending HELLO: {}", helloJson);
-        webSocket.sendText(helloJson, true);
+        // Await the HELLO write: connect() runs on the TEST thread (no
+        // listener-thread deadlock — see send()), so a failed write fails
+        // loudly here instead of surfacing later as a starved WELCOME
+        // latch.
+        try {
+            webSocket.sendText(helloJson, true)
+                    .toCompletableFuture().get(30, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new Exception("HELLO write failed", e);
+        }
 
         // Wait for WELCOME
         CountDownLatch welcomeLatch = new CountDownLatch(1);
@@ -122,7 +135,7 @@ public class WampWebSocketClient {
         };
         messageHandler.set(welcomeHandler);
 
-        if (!welcomeLatch.await(10, TimeUnit.SECONDS)) {
+        if (!welcomeLatch.await(30, TimeUnit.SECONDS)) {
             throw new Exception("Timed out waiting for WELCOME");
         }
 
@@ -236,7 +249,20 @@ public class WampWebSocketClient {
         String json = serializer.serialize(msg);
         LOG.info("Sending: {}", json);
         try {
-            webSocket.sendText(json, true);
+            // Fire-and-forget — but the stage's failure is surfaced, not
+            // discarded: a silent write failure would otherwise hide
+            // behind a starved receive latch. Awaiting the stage here
+            // would DEADLOCK when send runs on the JDK listener thread
+            // (testRpcCall's YIELD sends from inside onMessage — the
+            // listener thread is the only thread that completes the
+            // write), so the surfacing is a non-blocking handler.
+            webSocket.sendText(json, true)
+                    .handle((v, ex) -> {
+                        if (ex != null) {
+                            LOG.error("Failed to send WAMP message: {}", json, ex);
+                        }
+                        return v;
+                    });
         } catch (Exception e) {
             throw new RuntimeException("Failed to send WAMP message", e);
         }

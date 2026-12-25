@@ -5,6 +5,7 @@ import ssg.legoflow.ftp.client.FtpClient;
 import ssg.legoflow.ftp.client.FtpClientConfig;
 import ssg.legoflow.ftp.client.FtpFileEntry;
 import ssg.legoflow.ftp.protocol.FtpReply;
+import java.net.ConnectException;
 import java.time.Duration;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,6 +16,20 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the newest build both ubuntu:22.04 and 24.04 ship; built from
  * {@code docker/ftp-server}) — anonymous login, writable
  * {@code /pub}, passive ports 30000-30009.
+ *
+ * <p>The connect is retried (5 attempts, growing backoff) because the
+ * host-side PUBLISHED port hop on GH-hosted runners is intermittently
+ * refused even while the in-container listener is alive and healthy: CI
+ * 139393713886 (the privileged 21:21 mapping) and CI 139532935985 (the
+ * custom 2121:21 mapping) both show the container healthy in the compose
+ * ps and alive at test time, the sibling telnet published port answering
+ * in the same window, and a clean {@code ConnectException} from the test
+ * JVM — the coupling is the published leg itself, on privileged AND
+ * custom host ports alike, so a single attempt is not trusted from the
+ * host side. Only {@code ConnectException} is retried (the demonstrated
+ * transient); other IOExceptions are protocol-level and fail fast. The
+ * backoff keeps a genuinely down server under the fast-fail negative
+ * budget (all 5 refused attempts land in &lt; 5 s).
  *
  * <p>Login is done ONCE per client connection: vsftpd (correctly, per
  * RFC 959) rejects USER on an already-authenticated session with
@@ -57,6 +72,9 @@ class FtpInteropTest {
         }
     }
 
+    /** D-31/D-54 retry shape — growing backoff between attempts. */
+    private static final long[] CONNECT_BACKOFF_MS = {200, 500, 1000, 2000};
+
     @BeforeAll
     void connect() throws Exception {
         FtpClientConfig config = FtpClientConfig.builder()
@@ -64,8 +82,25 @@ class FtpInteropTest {
                 .soTimeout(Duration.ofSeconds(30))
                 .build();
         this.client = new FtpClient(config);
-        FtpReply reply = client.connect(host, port);
-        assertThat(reply.code()).isEqualTo(220);
+        ConnectException lastRefusal = null;
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            try {
+                FtpReply reply = client.connect(host, port);
+                assertThat(reply.code()).isEqualTo(220);
+                return;
+            } catch (ConnectException e) {
+                // Published-leg transient (class javadoc). FtpClient.connect
+                // closed its socket, so the client is reusable on the next
+                // attempt.
+                lastRefusal = e;
+                if (attempt < CONNECT_BACKOFF_MS.length + 1) {
+                    Thread.sleep(CONNECT_BACKOFF_MS[attempt - 1]);
+                }
+            }
+        }
+        throw new IllegalStateException("FTP connect to " + host + ":" + port
+                + " refused on all 5 attempts — the published-leg hop is "
+                + "down, not transient", lastRefusal);
     }
 
     @AfterAll

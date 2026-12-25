@@ -400,6 +400,11 @@ fun Project.setupInteropTestsModule() {
         systemProperty("interop.stomp.passcode", findProperty("interop.stomp.passcode") ?: "guest")
         systemProperty("interop.amqp.vhost", findProperty("interop.amqp.vhost") ?: "/")
         systemProperty("interop.amqp.queue", findProperty("interop.amqp.queue") ?: "interop-test-queue")
+        // File transfer (mirrors the Maven failsafe ftp/telnet entries)
+        systemProperty("interop.ftp.host", findProperty("interop.ftp.host") ?: "localhost")
+        systemProperty("interop.ftp.port", findProperty("interop.ftp.port") ?: "2121")
+        systemProperty("interop.telnet.host", findProperty("interop.telnet.host") ?: "localhost")
+        systemProperty("interop.telnet.port", findProperty("interop.telnet.port") ?: "2223")
         // REST protocols
         systemProperty("interop.mysql.host", findProperty("interop.mysql.host") ?: "localhost")
         systemProperty("interop.mysql.port", findProperty("interop.mysql.port") ?: "3306")
