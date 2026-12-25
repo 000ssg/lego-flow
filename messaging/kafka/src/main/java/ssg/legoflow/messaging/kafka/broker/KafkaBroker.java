@@ -732,7 +732,10 @@ public final class KafkaBroker implements AutoCloseable {
         for (var entry : byTopic.entrySet()) {
             responses.add(new AddPartitionsToTxnResponse.TopicResponse(entry.getKey(), entry.getValue()));
         }
-        return KafkaCodec.encodeAddPartitionsToTxnResponse(version, new AddPartitionsToTxnResponse(responses));
+        // v4 (KIP-482 batched) echoes the client's transactional id as the
+        // ResultsByTransaction key — a real broker echoes the request's id.
+        return KafkaCodec.encodeAddPartitionsToTxnResponse(version,
+                new AddPartitionsToTxnResponse(req.transactionalId(), responses));
     }
 
     private byte[] handleListGroups(ByteBuffer body, short version) {

@@ -7881,3 +7881,15 @@ The user directive: the services version of HTTP (server + client) MUST be teste
 - interop-tests/doc/REQUIREMENTS.md — the evidence-gated mechanisms (both), the changes, the verification record.
 - interop-tests/doc/plans/WIP.md — §8.28 ledger entry; the filetransfer + wamp Current State rows.
 - build.gradle.kts — the `interop.ftp.*`/`interop.telnet.*` system properties (mirror of the Maven failsafe config).
+
+## 2026-12-25: stub/pseudo-implementation sweep — five findings (XMPP SASL fake, RTSP socket-branch fake, gRPC/HTTP3 simulation, Kafka v4 fabricated id, AMQP stale marker); fakes marked, docs corrected, the Kafka fabrication fixed
+
+**Summary** — repo-wide sweep for stub/pseudo implementations (all main-source `STUB`/`simulate`/`placeholder`/`not implemented` markers, classified per the Stub & Prototype Discipline). **Five findings**: (1) **messaging/xmpp** — `SaslAuthenticator` SIMULATED authentication success (no `<auth>` sent, no `<success>`/`<failure>` awaited; SCRAM `processChallenge` returned a fabricated placeholder) and `XmppClient.login()` marked the stream authenticated on that; the remote IoT paths (`SensorManager`/`ControlManager`) fabricated remote results — the interop never logs in, so the pass did not validate auth. (2) **media/rtsp** — the socket-branch `RtspServer` accepts real TCP connections and closes them without servicing any request (the protocol core + service branch are real; the interop validated the client role only). (3) **rpc/grpc** — "remote mode" `GrpcChannel` does not reach the network (answers UNIMPLEMENTED; pending #32 — disclosure sharpened). (4) **web/http3** — the QUIC layer is a simulated transport and `Http3Server.start()` does not bind (pending #33 — README now discloses it). (5) **messaging/kafka** — the v4 KIP-482 `AddPartitionsToTxn` response hardcoded the literal `"txn"` as the transactional id (record did not carry it) — FIXED: the id is a field, the broker echoes the request's id, the codec round-trips it (null ↔ null compact string), new pins for the echo + a 2-byte-varint size case. All fakes now carry EXPLICIT STUB markers + stub-named pin tests (the http-proxy precedent); README/COMPLIANCE rows corrected to the real state (XMPP §6.1 rows were "✅ Implemented"); follow-up implementation tasks created (XMPP real SASL, RTSP socket-branch wiring). Modules verified: kafka 1323/1323 (badge 1321→1323), xmpp 292/292, rtsp 267/267, amqp 446/446 — fresh XML, 0 failures.
+
+### REFERENCES
+- messaging/xmpp/doc/REQUIREMENTS.md — the SASL/STUB findings, the markers, the renamed pin tests, the follow-up task.
+- media/rtsp/doc/REQUIREMENTS.md — the socket-branch STUB finding + markers + follow-up task.
+- messaging/kafka/doc/REQUIREMENTS.md — the v4 fabricated-id fix + pins + badge.
+- messaging/amqp/doc/REQUIREMENTS.md — the stale Phase-2 javadoc correction.
+- web/http3/README.md + rpc/grpc/README.md — the simulation disclosures.
+- messaging/xmpp/doc/COMPLIANCE.md — the corrected §6.1 rows + limitations.

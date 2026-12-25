@@ -24,7 +24,7 @@ Demo Applications (StreamingServerDemo, ClientPlaybackDemo)
 
 - **RTSP (RFC 7826)** — full protocol implementation for media streaming control
 - **Protocol codec** — dual-mode: static one-shot encode/decode (thread-safe) and stream-oriented ByteBuffer accumulation (per-connection)
-- **Server** — virtual-thread-per-connection with `RtspHandler` callback pattern, session management, media source registry
+- **Server** — `RtspHandler` callback pattern, session management, media source registry; the protocol core (`handleRequest`) and the service branch are real — the SOCKET branch (`start()`'s accept loop) is a STUB that drops accepted connections without servicing them (see `RtspServer` javadoc)
 - **Client** — OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER with automatic CSeq numbering
 - **Session management** — server-side `RtspSession` with unique session IDs, client-side `RtspClientSession` tracking
 - **Stream controller** — media stream lifecycle with state transitions (INIT, READY, PLAYING, PAUSED)

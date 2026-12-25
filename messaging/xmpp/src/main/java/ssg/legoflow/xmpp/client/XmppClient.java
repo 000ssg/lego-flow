@@ -137,6 +137,15 @@ public class XmppClient implements AutoCloseable {
      * @param password the password
      * @return a future indicating authentication success
      */
+    /**
+     * STUB (see {@link SaslAuthenticator}): the SASL exchange is NOT
+     * performed — {@code authenticate()} simulates success without
+     * sending an {@code <auth>} element, and this method then marks the
+     * stream authenticated/bound/active on that simulation. A session
+     * logged in through this path has NOT authenticated with the
+     * server. The real path (send {@code <auth>}, await
+     * {@code <success>}, then the bind IQ) is pending.
+     */
     public CompletableFuture<Boolean> login(String username, String password) {
         Objects.requireNonNull(username, "username must not be null");
         Objects.requireNonNull(password, "password must not be null");

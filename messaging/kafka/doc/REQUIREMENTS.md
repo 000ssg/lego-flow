@@ -1141,3 +1141,18 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 - `:lego-flow-kafka:test` — 1321/1321 (incl. the two corrected pins).
 - `:interop-tests` interop-kafka group vs live cp-kafka 7.6.1 KRaft — 7/7, incl. the strengthened `testTransactionAbort` (LEO==2 marker proof via ListOffsets + read_committed empty + read_uncommitted visible).
 - `:demos` kafka demo tests green (consumer default flipped to read_committed).
+
+## 2026-12-25: stub sweep — the v4 AddPartitionsToTxn response no longer fabricates a "txn" transactional id
+
+### Finding (the 2026-12-25 stub/pseudo-implementation sweep)
+The v4 (KIP-482 batched) `AddPartitionsToTxn` response encoder wrote the LITERAL `"txn"` as the `ResultsByTransaction` key — `AddPartitionsToTxnResponse` did not carry the client's transactional id, so a lego broker answering a v4 request echoed a fabricated id that matched no client transaction. Dormant in the interop (a lower version is negotiated) but a wire-level protocol violation on activation.
+
+### Changes
+- `AddPartitionsToTxnResponse` — canonical `(transactionalId, topics)` + the 1-arg convenience ctor (null id = unspecified, written as a null compact string, the established flexible-null convention).
+- `AddPartitionsToTxnCodec.batchResponse` — encode writes `resp.transactionalId()` (length-correct varint sizing via `varintSize`); decode captures the key and round-trips it (null ↔ varint 0).
+- `KafkaBroker` — the handler echoes `req.transactionalId()`, as a real broker does.
+- **Pins**: the pinned v4 byte array updated (the old `"txn"` bytes → the null compact varint for the no-id fixture); NEW `v4ResponseEchoesTransactionalId` (id echo + leading key bytes pinned) and `v4ResponseLongTransactionalId` (130-char id → 2-byte unsigned varint `0x83 0x01` — the size computation is length-correct).
+- README Tests badge 1321 → 1323.
+
+### Verification
+- `:lego-flow-kafka:test` — 1323/1323 (fresh XML; the full codec suite incl. the two new pins).

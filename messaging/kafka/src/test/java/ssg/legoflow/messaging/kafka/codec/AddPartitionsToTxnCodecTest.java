@@ -196,8 +196,7 @@ class AddPartitionsToTxnCodecTest {
                 0x00, 0x00, 0x00, 0x00,                     // ThrottleTimeMs = 0
                 0x00, 0x00,                                 // top-level ErrorCode = 0 (ignorable, spec default)
                 0x02,                                       // numResultsByTransaction varint = 1+1
-                0x04,                                       // placeholder txnId compact count = 3+1 ("txn" is 3 bytes)
-                't', 'x', 'n',                              // "txn" (single-transaction batch placeholder)
+                0x00,                                       // txnId compact varint 0 = null (fixture uses the no-id convenience ctor)
                 0x02,                                       // numTopicResults varint = 1+1
                 0x07,                                       // name compact count = 6+1
                 't', 'o', 'p', 'i', 'c', 'A',              // "topicA"
@@ -226,6 +225,34 @@ class AddPartitionsToTxnCodecTest {
                     AddPartitionsToTxnCodec.decodeRequest(v, bb(AddPartitionsToTxnCodec.encodeRequest(v, original)));
             assertEquals(original, decoded, "request round-trip failed at v" + v);
         }
+    }
+
+    @Test
+    @DisplayName("v4 response echoes the client's transactional id as the ResultsByTransaction key (KIP-482)")
+    void v4ResponseEchoesTransactionalId() {
+        var original = new AddPartitionsToTxnResponse("txn-1", List.of(
+                new AddPartitionsToTxnResponse.TopicResponse("topicA",
+                        List.of(new AddPartitionsToTxnResponse.PartitionResponse(3, (short) 0)))));
+        byte[] encoded = AddPartitionsToTxnCodec.encodeResponse((short) 4, original);
+        // 4 (ThrottleTimeMs) + 2 (ErrorCode) + 1 (numResultsByTransaction=0x02) → key at 7:
+        assertEquals(0x06, encoded[7] & 0xFF); // compact count = 5+1 ("txn-1" is 5 bytes)
+        assertEquals("txn-1", new String(encoded, 8, 5, java.nio.charset.StandardCharsets.UTF_8));
+        var decoded = AddPartitionsToTxnCodec.decodeResponse((short) 4, bb(encoded));
+        assertEquals(original, decoded);
+    }
+
+    @Test
+    @DisplayName("v4 response: long transactional id (2-byte compact varint) round-trips — the size computation is length-correct")
+    void v4ResponseLongTransactionalId() {
+        String longId = "t".repeat(130); // 131-byte compact count = 2-byte unsigned varint (≥ 128)
+        var original = new AddPartitionsToTxnResponse(longId, List.of(
+                new AddPartitionsToTxnResponse.TopicResponse("topicA",
+                        List.of(new AddPartitionsToTxnResponse.PartitionResponse(3, (short) 0)))));
+        byte[] encoded = AddPartitionsToTxnCodec.encodeResponse((short) 4, original);
+        assertEquals(0x83, encoded[7] & 0xFF); // 131 = 0b10000011 → low 7 bits 0b0000011 | continuation
+        assertEquals(0x01, encoded[8] & 0xFF); // ... high byte 0x01
+        var decoded = AddPartitionsToTxnCodec.decodeResponse((short) 4, bb(encoded));
+        assertEquals(original, decoded);
     }
 
     @Test

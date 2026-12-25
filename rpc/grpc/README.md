@@ -106,4 +106,4 @@ ProtoMessage decoded = ProtobufCodec.decode(encoded, descriptor);
 - No health checking protocol (grpc.health.v1)
 - No reflection service (grpc.reflection.v1)
 - No channelz
-- Remote (non-loopback) client calls construct HTTP/2 frames but require wire I/O integration for production use
+- Remote (non-loopback) client calls do **not** reach the network: `GrpcChannel` with an `authority` simulates the HTTP/2 exchange in-process and answers every call against a real endpoint with an UNIMPLEMENTED trailer — real TCP I/O is pending (loopback channels dispatch to an in-process `GrpcServer`)
