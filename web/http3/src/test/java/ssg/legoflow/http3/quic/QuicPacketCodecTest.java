@@ -2,287 +2,436 @@ package ssg.legoflow.http3.quic;
 
 import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
+import java.util.HexFormat;
 import java.util.List;
 import static org.assertj.core.api.Assertions.*;
+
 /**
- * Tests for {@link QuicPacketCodec} — variable-length integer encoding/decoding
- * and packet encode/decode round-trips for each packet type.
+ * Tests for {@link QuicPacketCodec} — the RFC 9000 wire format.
+ *
+ * <p>Golden vectors are derived from the spec text: the variable-length
+ * integer examples of RFC 9000 Appendix A.1, the header layouts of
+ * §17.2 (long header), §17.2.1 (Version Negotiation), §17.2.2 (Initial),
+ * §17.2.5 (Retry), §17.3.1 (1-RTT), and the frame layouts of §19.
+ * Live-capture vectors from reference implementations (Caddy, aioquic)
+ * are added by the interop effort.</p>
  *
  * @since 0.1.0
  */
 class QuicPacketCodecTest {
 
-    // ── Variable-length integer encoding (RFC 9000 §16) ──
+    private static final QuicPacketCodec CODEC = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
+    private static final QuicPacketCodec ENCODER = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
+    private static final byte[] DCID = new byte[]{(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE};
+    private static final byte[] SCID = new byte[]{0x01, 0x02, 0x03, 0x04};
+
+    private static byte[] bytes(String hex) {
+        return HexFormat.of().parseHex(hex.replace(" ", ""));
+    }
+
+    private static String hex(ByteBuffer buf) {
+        var b = new byte[buf.remaining()];
+        buf.duplicate().get(b);
+        return HexFormat.of().formatHex(b);
+    }
+
+    // ── Variable-length integers: RFC 9000 A.1 golden values ──
 
     @Test
-    void testVarIntEncodeDecode1Byte() {
-        // Values 0-63 use 1 byte
+    void testVarIntGolden1Byte() {
+        // Appendix A.1: the single byte 0x25 decodes to 37
         var buf = ByteBuffer.allocate(16);
         QuicPacketCodec.encodeVarInt(buf, 37);
         buf.flip();
 
-        assertThat(buf.remaining()).isEqualTo(1);
+        assertThat(hex(buf)).isEqualTo("25");
         assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(37);
     }
 
     @Test
-    void testVarIntEncodeDecode1ByteMax() {
+    void testVarIntGolden1ByteVs2Byte() {
+        // Appendix A.1: 37 is encoded identically as 0x25 or 0x4025
         var buf = ByteBuffer.allocate(16);
-        QuicPacketCodec.encodeVarInt(buf, 63);
+        QuicPacketCodec.encodeVarInt(buf, 64 + 37 - 64); // 37 via 1-byte
         buf.flip();
 
-        assertThat(buf.remaining()).isEqualTo(1);
-        assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(63);
+        assertThat(QuicPacketCodec.decodeVarInt(ByteBuffer.wrap(bytes("4025")))).isEqualTo(37);
     }
 
     @Test
-    void testVarIntEncodeDecode1ByteZero() {
-        var buf = ByteBuffer.allocate(16);
-        QuicPacketCodec.encodeVarInt(buf, 0);
-        buf.flip();
-
-        assertThat(buf.remaining()).isEqualTo(1);
-        assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(0);
-    }
-
-    @Test
-    void testVarIntEncodeDecode2Bytes() {
-        // Values 64-16383 use 2 bytes
+    void testVarIntGolden2Bytes() {
+        // Appendix A.1: 0x7bbd decodes to 15,293
         var buf = ByteBuffer.allocate(16);
         QuicPacketCodec.encodeVarInt(buf, 15293);
         buf.flip();
 
-        assertThat(buf.remaining()).isEqualTo(2);
+        assertThat(hex(buf)).isEqualTo("7bbd");
         assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(15293);
     }
 
     @Test
-    void testVarIntEncodeDecode2BytesMin() {
-        var buf = ByteBuffer.allocate(16);
-        QuicPacketCodec.encodeVarInt(buf, 64);
-        buf.flip();
-
-        assertThat(buf.remaining()).isEqualTo(2);
-        assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(64);
-    }
-
-    @Test
-    void testVarIntEncodeDecode2BytesMax() {
-        var buf = ByteBuffer.allocate(16);
-        QuicPacketCodec.encodeVarInt(buf, 16383);
-        buf.flip();
-
-        assertThat(buf.remaining()).isEqualTo(2);
-        assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(16383);
-    }
-
-    @Test
-    void testVarIntEncodeDecode4Bytes() {
-        // Values 16384-1073741823 use 4 bytes
+    void testVarIntGolden4Bytes() {
+        // Appendix A.1: 0x9d7f3e7d decodes to 494,878,333
         var buf = ByteBuffer.allocate(16);
         QuicPacketCodec.encodeVarInt(buf, 494878333);
         buf.flip();
 
-        assertThat(buf.remaining()).isEqualTo(4);
+        assertThat(hex(buf)).isEqualTo("9d7f3e7d");
         assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(494878333);
     }
 
     @Test
-    void testVarIntEncodeDecode4BytesMin() {
-        var buf = ByteBuffer.allocate(16);
-        QuicPacketCodec.encodeVarInt(buf, 16384);
-        buf.flip();
-
-        assertThat(buf.remaining()).isEqualTo(4);
-        assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(16384);
-    }
-
-    @Test
-    void testVarIntEncodeDecode8Bytes() {
-        // Values > 1073741823 use 8 bytes
+    void testVarIntGolden8Bytes() {
+        // Appendix A.1: 0xc2197c5eff14e88c decodes to 151,288,809,941,952,652
         var buf = ByteBuffer.allocate(16);
         QuicPacketCodec.encodeVarInt(buf, 151288809941952652L);
         buf.flip();
 
-        assertThat(buf.remaining()).isEqualTo(8);
+        assertThat(hex(buf)).isEqualTo("c2197c5eff14e88c");
         assertThat(QuicPacketCodec.decodeVarInt(buf)).isEqualTo(151288809941952652L);
     }
 
     @Test
-    void testVarIntEncodeNegativeThrows() {
+    void testVarIntBoundarySizes() {
+        assertThat(QuicPacketCodec.varintBytes(0)).isEqualTo(1);
+        assertThat(QuicPacketCodec.varintBytes(63)).isEqualTo(1);
+        assertThat(QuicPacketCodec.varintBytes(64)).isEqualTo(2);
+        assertThat(QuicPacketCodec.varintBytes(16383)).isEqualTo(2);
+        assertThat(QuicPacketCodec.varintBytes(16384)).isEqualTo(4);
+        assertThat(QuicPacketCodec.varintBytes(1073741823L)).isEqualTo(4);
+        assertThat(QuicPacketCodec.varintBytes(1073741824L)).isEqualTo(8);
+        assertThat(QuicPacketCodec.varintBytes(4611686018427387903L)).isEqualTo(8);
+    }
+
+    @Test
+    void testEncodeVarIntTooLargeThrows() {
         var buf = ByteBuffer.allocate(16);
-        assertThatThrownBy(() -> QuicPacketCodec.encodeVarInt(buf, -1))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QuicPacketCodec.encodeVarInt(buf, 1L << 62))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("too large");
     }
 
-    // ── Packet encode/decode round-trips ──
+    // ── First-byte layout: type bits in mask 0x30 (RFC 9000 §17.2) ──
 
     @Test
-    void testInitialPacketRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var packet = new QuicPacket(QuicPacketType.INITIAL, 12345L, 0, List.of(ping), QuicPacketCodec.QUIC_VERSION_1);
+    void testFirstByteTypeBitsLongHeader() {
+        // type is in bits 5-4 of byte 0; PN length in bits 1-0; 1-byte PN → 0
+        assertThat(hex(ENCODER.encodePacket(
+                new QuicPacket(QuicPacketType.INITIAL, DCID, SCID, QuicPacket.EMPTY,
+                        QuicPacket.EMPTY, List.of(), 0, List.of(new QuicFrame.Ping())))))
+                .startsWith("c0");
+        assertThat(hex(ENCODER.encodePacket(
+                new QuicPacket(QuicPacketType.ZERO_RTT, DCID, SCID, QuicPacket.EMPTY,
+                        QuicPacket.EMPTY, List.of(), 0, List.of(new QuicFrame.Ping())))))
+                .startsWith("d0");
+        assertThat(hex(ENCODER.encodePacket(
+                new QuicPacket(QuicPacketType.HANDSHAKE, DCID, SCID, QuicPacket.EMPTY,
+                        QuicPacket.EMPTY, List.of(), 0, List.of(new QuicFrame.Ping())))))
+                .startsWith("e0");
+        assertThat(hex(ENCODER.encodePacket(
+                new QuicPacket(QuicPacketType.RETRY, DCID, SCID,
+                        new byte[]{0x01}, bytes("11".repeat(16)), List.of(), 0, List.of()))))
+                .startsWith("f0");
+    }
 
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
+    @Test
+    void testDecodeFirstByteTypeRegression() {
+        // Regression: a reference Handshake packet's first byte 0xE3 must
+        // decode as HANDSHAKE, 0xD3 as ZERO_RTT, 0xC3 as INITIAL —
+        // the type bits sit in mask 0x30, the PN length in mask 0x03.
+        // 4-byte PN (low bits 11), Length 4 covering the PN only.
+        var versionDcidScid = bytes("00000001 04 cafebabe 04 01020304".replace(" ", ""));
+        var lengthAndPn = bytes("04 01020304".replace(" ", ""));
+        var initial = merge(new byte[]{(byte) 0xC3},
+                merge(versionDcidScid, merge(bytes("00"), lengthAndPn))); // + token len 0
+        var zeroRtt = merge(new byte[]{(byte) 0xD3}, merge(versionDcidScid, lengthAndPn));
+        var handshake = merge(new byte[]{(byte) 0xE3}, merge(versionDcidScid, lengthAndPn));
 
+        assertThat(CODEC.decodePacket(ByteBuffer.wrap(initial)).type())
+                .isEqualTo(QuicPacketType.INITIAL);
+        assertThat(CODEC.decodePacket(ByteBuffer.wrap(zeroRtt)).type())
+                .isEqualTo(QuicPacketType.ZERO_RTT);
+        assertThat(CODEC.decodePacket(ByteBuffer.wrap(handshake)).type())
+                .isEqualTo(QuicPacketType.HANDSHAKE);
+    }
+
+    private static byte[] merge(byte[] a, byte[] b) {
+        var out = new byte[a.length + b.length];
+        System.arraycopy(a, 0, out, 0, a.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    // ── Initial packet: hand-crafted golden vector (RFC 9000 §17.2.2) ──
+
+    @Test
+    void testInitialGoldenVectorEncodeAndDecode() {
+        // C0 = long|fixed|type 00|1-byte PN
+        // Length = PN(1) + CRYPTO frame(5) = 6
+        var golden = bytes(
+                "c0" +
+                        "00000001" +                    // version 1
+                        "04 cafebabe" +                 // DCID len 4, CA FE BA BE
+                        "04 01020304" +                 // SCID len 4
+                        "03 aabbcc" +                   // token len 3, AA BB CC
+                        "06" +                          // Length 6
+                        "01" +                          // packet number 1
+                        "06 00 02 dead");               // CRYPTO: offset 0, len 2, DE AD
+
+        var packet = new QuicPacket(QuicPacketType.INITIAL, DCID, SCID,
+                bytes("aabbcc"), QuicPacket.EMPTY, List.of(), 1,
+                List.of(new QuicFrame.Crypto(0, bytes("dead"))));
+
+        assertThat(hex(ENCODER.encodePacket(packet))).isEqualTo(hex(ByteBuffer.wrap(golden)));
+
+        var decoded = CODEC.decodePacket(ByteBuffer.wrap(golden));
+        assertThat(decoded).isEqualTo(packet);
         assertThat(decoded.type()).isEqualTo(QuicPacketType.INITIAL);
-        assertThat(decoded.connectionId()).isEqualTo(12345L);
-        assertThat(decoded.version()).isEqualTo(QuicPacketCodec.QUIC_VERSION_1);
+        assertThat(decoded.destinationCid()).containsExactly(DCID);
+        assertThat(decoded.sourceCid()).containsExactly(SCID);
+        assertThat(decoded.token()).containsExactly((byte) 0xAA, (byte) 0xBB, (byte) 0xCC);
+        assertThat(decoded.packetNumber()).isEqualTo(1);
+        assertThat(decoded.frames()).containsExactly(new QuicFrame.Crypto(0, bytes("dead")));
     }
 
+    // ── 2-byte Length varint arm (> 63 payload) ──
+
     @Test
-    void testHandshakePacketRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var crypto = QuicFrame.connectionFrame(QuicFrameType.CRYPTO, ByteBuffer.wrap(new byte[]{0x01, 0x02}));
-        var packet = new QuicPacket(QuicPacketType.HANDSHAKE, 9999L, 1, List.of(crypto), QuicPacketCodec.QUIC_VERSION_1);
+    void testInitialTwoByteLengthVarint() {
+        var data = new byte[100];
+        var packet = new QuicPacket(QuicPacketType.INITIAL, DCID, SCID, QuicPacket.EMPTY,
+                QuicPacket.EMPTY, List.of(), 0, List.of(new QuicFrame.Crypto(0, data)));
 
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
-
-        assertThat(decoded.type()).isEqualTo(QuicPacketType.HANDSHAKE);
-        assertThat(decoded.connectionId()).isEqualTo(9999L);
+        var encoded = ENCODER.encodePacket(packet);
+        // header: 1 + 4 + 5 + 5 + 1 (token len) = 16 → Length varint at offset 16
+        // payload = PN(1) + frame(1 + 1 + 2 + 100) = 105 → 2-byte varint 0x4069
+        assertThat(encodesTo(encoded, 16, 18)).isEqualTo("4069");
+        var decoded = CODEC.decodePacket(encoded);
+        assertThat(decoded.frames()).hasSize(1);
+        assertThat(((QuicFrame.Crypto) decoded.frames().getFirst()).data()).hasSize(100);
     }
 
-    @Test
-    void testZeroRttPacketRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var stream = QuicFrame.streamFrame(4, ByteBuffer.wrap("early".getBytes()), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ZERO_RTT, 42L, 0, List.of(stream), QuicPacketCodec.QUIC_VERSION_1);
-
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
-
-        assertThat(decoded.type()).isEqualTo(QuicPacketType.ZERO_RTT);
-        assertThat(decoded.connectionId()).isEqualTo(42L);
+    private static String encodesTo(ByteBuffer buf, int from, int to) {
+        var view = buf.duplicate();
+        view.position(from);
+        view.limit(to);
+        return hex(view);
     }
 
+    // ── Retry packet: golden vector (RFC 9000 §17.2.5) ──
+
     @Test
-    void testRetryPacketRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var packet = new QuicPacket(QuicPacketType.RETRY, 777L, 0, List.of(), QuicPacketCodec.QUIC_VERSION_1);
+    void testRetryGoldenVector() {
+        // F0 = long|fixed|type 03|unused 0000 — no PN, no Length; token ends
+        // where the 16-byte integrity tag begins
+        var golden = bytes(
+                "f0" +
+                        "00000001" +
+                        "04 cafebabe" +
+                        "04 01020304" +
+                        "5511223344" +                 // retry token, 5 bytes (no length field)
+                        "11111111111111111111111111111111");
+        var packet = new QuicPacket(QuicPacketType.RETRY, DCID, SCID,
+                bytes("5511223344"), bytes("11".repeat(16)), List.of(), 0, List.of());
 
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
+        assertThat(hex(ENCODER.encodePacket(packet))).isEqualTo(hex(ByteBuffer.wrap(golden)));
 
+        var decoded = CODEC.decodePacket(ByteBuffer.wrap(golden));
         assertThat(decoded.type()).isEqualTo(QuicPacketType.RETRY);
-        assertThat(decoded.connectionId()).isEqualTo(777L);
+        assertThat(decoded.token()).containsExactly(bytes("5511223344"));
+        assertThat(decoded.retryIntegrityTag()).containsExactly(bytes("11".repeat(16)));
+        assertThat(decoded.frames()).isEmpty();
+        assertThat(decoded.packetNumber()).isEqualTo(0);
     }
 
     @Test
-    void testOneRttPacketRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 54321L, 10, List.of(ping), QuicPacketCodec.QUIC_VERSION_1);
-
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
-
-        assertThat(decoded.type()).isEqualTo(QuicPacketType.ONE_RTT);
-        assertThat(decoded.connectionId()).isEqualTo(54321L);
+    void testRetryWithoutIntegrityTagThrows() {
+        // shorter than the 16-byte tag
+        var truncated = bytes("f0 00000001 04 cafebabe 04 01020304 02 0102".replace(" ", ""));
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(truncated)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("integrity tag");
     }
 
+    // ── Version Negotiation: golden vector (RFC 9000 §17.2.1) ──
+
     @Test
-    void testPacketWithStreamFrame() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var data = ByteBuffer.wrap("hello QUIC".getBytes());
-        var stream = QuicFrame.streamFrame(4, data, 0, true);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 100L, 5, List.of(stream), QuicPacketCodec.QUIC_VERSION_1);
+    void testVersionNegotiationGoldenVector() {
+        // C0 = long|fixed + unused 0 (fixed bit per the SHOULD); version 0
+        var golden = bytes(
+                "c0" +
+                        "00000000" +                    // version 0
+                        "04 cafebabe" +
+                        "04 01020304" +
+                        "00000001 00000002");           // supported versions 1, 2
+        var packet = new QuicPacket(QuicPacketType.VERSION_NEGOTIATION, DCID, SCID,
+                QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(1, 2), 0, List.of());
 
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
+        assertThat(hex(ENCODER.encodePacket(packet))).isEqualTo(hex(ByteBuffer.wrap(golden)));
 
-        assertThat(decoded.frames()).hasSize(1);
-        assertThat(decoded.frames().getFirst().type()).isEqualTo(QuicFrameType.STREAM);
+        var decoded = CODEC.decodePacket(ByteBuffer.wrap(golden));
+        assertThat(decoded.type()).isEqualTo(QuicPacketType.VERSION_NEGOTIATION);
+        assertThat(decoded.version()).isZero();
+        assertThat(decoded.supportedVersions()).containsExactly(1, 2);
+        assertThat(decoded.destinationCid()).containsExactly(DCID);
     }
 
-    @Test
-    void testPacketWithMultipleFrames() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var stream = QuicFrame.streamFrame(0, ByteBuffer.wrap(new byte[]{1, 2, 3}), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 200L, 1, List.of(ping, stream), QuicPacketCodec.QUIC_VERSION_1);
-
-        var encoded = codec.encodePacket(packet);
-        var decoded = codec.decodePacket(encoded);
-
-        assertThat(decoded.frames()).hasSizeGreaterThanOrEqualTo(2);
-    }
-
-    // ── Data-filter entry (doFilter) paths ──
+    // ── 1-RTT short header: 4-byte DCID (RFC 9000 §17.3.1) ──
 
     @Test
-    void testFilterEncodeMode() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 1L, 7, List.of(ping),
-                QuicPacketCodec.QUIC_VERSION_1);
-        var wire = codec.encodePacket(packet);
-
-        var result = codec.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
-
-        assertThat(result).hasSize(1);
-        assertThat(result[0].remaining()).isEqualTo(wire.remaining());
-    }
-
-    @Test
-    void testFilterDecodeMode() {
+    void testOneRttGoldenVectorWith4ByteDcid() {
         var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 2L, 8, List.of(ping),
-                QuicPacketCodec.QUIC_VERSION_1);
-        var wire = codec.encodePacket(packet);
+        codec.setShortHeaderCidLength(4);
+        var golden = bytes("40 deadbeef 00 01"); // fixed bit, 1-byte PN, DCID, PN 0, PING
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT, bytes("deadbeef"),
+                QuicPacket.EMPTY, QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(), 0,
+                List.of(new QuicFrame.Ping()));
 
-        var result = codec.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
+        assertThat(hex(ENCODER.encodePacket(packet))).isEqualTo(hex(ByteBuffer.wrap(golden)));
 
-        assertThat(result).hasSize(1);
-        var decoded = codec.decodePacket(result[0]);
+        var decoded = codec.decodePacket(ByteBuffer.wrap(golden));
         assertThat(decoded.type()).isEqualTo(QuicPacketType.ONE_RTT);
-        assertThat(decoded.packetNumber()).isEqualTo(8);
+        assertThat(decoded.destinationCid()).containsExactly(bytes("deadbeef"));
+        assertThat(decoded.frames()).containsExactly(new QuicFrame.Ping());
     }
 
-    // ── Frame-type branches in encode/decodeFrames ──
+    // ── Frame golden vectors (RFC 9000 §19) ──
 
     @Test
-    void testStreamFrameNullPayloadRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var stream = new QuicFrame(QuicFrameType.STREAM, 4, null, 0, true);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 3L, 9, List.of(stream),
-                QuicPacketCodec.QUIC_VERSION_1);
+    void testStreamFrameFlagCombinations() {
+        // flags live in the low three bits of the type: OFF=0x04 LEN=0x02 FIN=0x01
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(
+                new QuicFrame.Stream(4, 0, bytes("6162"), false)))))
+                .matches(".*0a04026162$");
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(
+                new QuicFrame.Stream(4, 0, bytes("6162"), true)))))
+                .matches(".*0b04026162$");
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(
+                new QuicFrame.Stream(4, 5, bytes("6162"), true)))))
+                .matches(".*0f0405026162$");
+        // FIN-only: empty data, LEN field present with length 0
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(
+                new QuicFrame.Stream(4, 5, new byte[0], true)))))
+                .matches(".*0f040500$");
 
-        var decoded = codec.decodePacket(codec.encodePacket(packet));
-
-        assertThat(decoded.frames()).hasSize(1);
-        assertThat(decoded.frames().getFirst().type()).isEqualTo(QuicFrameType.STREAM);
+        // decode round-trips each combination
+        for (var frame : List.of(
+                new QuicFrame.Stream(4, 0, bytes("6162"), false),
+                new QuicFrame.Stream(4, 0, bytes("6162"), true),
+                new QuicFrame.Stream(4, 5, bytes("6162"), true),
+                new QuicFrame.Stream(4, 5, new byte[0], true))) {
+            var decoded = CODEC.decodePacket(ENCODER.encodePacket(oneRttWith(frame)));
+            assertThat(decoded.frames()).containsExactly(frame);
+        }
     }
 
     @Test
-    void testPaddingFrameDecodes() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var padding = new QuicFrame(QuicFrameType.PADDING, 0, ByteBuffer.allocate(0), 0, false);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 4L, 10,
-                List.of(padding, ping), QuicPacketCodec.QUIC_VERSION_1);
+    void testStreamFrameWithoutLenFlagConsumesPacketRemainder() {
+        // type 0x0D = OFF|FIN, no LEN bit: the data extends to the end of
+        // the packet (RFC 9000 §19.8)
+        var golden = bytes("40 deadbeef 00 0d 04 05 aabbcc");
+        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
+        codec.setShortHeaderCidLength(4);
 
-        var decoded = codec.decodePacket(codec.encodePacket(packet));
+        var decoded = codec.decodePacket(ByteBuffer.wrap(golden));
 
-        assertThat(decoded.frames()).anySatisfy(f ->
-                assertThat(f.type()).isEqualTo(QuicFrameType.PADDING));
+        assertThat(decoded.frames()).containsExactly(
+                new QuicFrame.Stream(4, 5, bytes("aabbcc"), true));
     }
 
     @Test
-    void testCryptoFramePayloadRoundTrip() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var crypto = QuicFrame.connectionFrame(QuicFrameType.CRYPTO,
-                ByteBuffer.wrap(new byte[]{(byte) 0xDE, (byte) 0xAD}));
-        var packet = new QuicPacket(QuicPacketType.HANDSHAKE, 5L, 11, List.of(crypto),
-                QuicPacketCodec.QUIC_VERSION_1);
+    void testAckFrameGoldenVectorWithEcn() {
+        // type 0x03 (ECN): largest 10, delay 2500, 1 extra range (gap 5, len 4),
+        // ECN counts 1 2 3
+        var golden = bytes("03 0a 49c4 01 03 05 04 01 02 03".replace(" ", ""));
+        var ack = new QuicFrame.Ack(10, 2500,
+                List.of(new QuicFrame.AckRange(0, 3), new QuicFrame.AckRange(5, 4)),
+                new QuicFrame.EcnCounts(1, 2, 3));
 
-        var decoded = codec.decodePacket(codec.encodePacket(packet));
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(ack))))
+                .endsWith(hex(ByteBuffer.wrap(golden)));
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(oneRttWith(ack))).frames())
+                .containsExactly(ack);
+    }
 
-        assertThat(decoded.frames()).hasSize(1);
-        assertThat(decoded.frames().getFirst().type()).isEqualTo(QuicFrameType.CRYPTO);
-        assertThat(decoded.frames().getFirst().payload().remaining()).isEqualTo(2);
+    @Test
+    void testCryptoFrameGoldenVector() {
+        // CRYPTO: type 0x06, offset 7, len 2, DE AD
+        var crypto = new QuicFrame.Crypto(7, bytes("dead"));
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(crypto))))
+                .endsWith("060702dead");
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(oneRttWith(crypto))).frames())
+                .containsExactly(crypto);
+    }
+
+    @Test
+    void testConnectionCloseGoldenVector() {
+        // 0x1c: error 256 (0x4100), frame type 6, reason "oops"
+        var close = new QuicFrame.ConnectionClose(256, 6, bytes("6f6f7073"));
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(close))))
+                .endsWith("1c410006046f6f7073");
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(oneRttWith(close))).frames())
+                .containsExactly(close);
+    }
+
+    @Test
+    void testConnectionCloseAppGoldenVector() {
+        // 0x1d: no frame type field, error 7, reason "app"
+        var close = new QuicFrame.ConnectionCloseApp(7, bytes("617070"));
+        assertThat(hex(ENCODER.encodePacket(oneRttWith(close))))
+                .endsWith("1d0703617070");
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(oneRttWith(close))).frames())
+                .containsExactly(close);
+    }
+
+    @Test
+    void testNewConnectionIdGoldenVector() {
+        var frame = new QuicFrame.NewConnectionId(3, 2,
+                bytes("cafebabe"), bytes("ab".repeat(16)));
+        var encoded = ENCODER.encodePacket(oneRttWith(frame));
+        assertThat(hex(encoded)).endsWith("18030204cafebabe" + "ab".repeat(16));
+        assertThat(CODEC.decodePacket(encoded).frames()).containsExactly(frame);
+    }
+
+    @Test
+    void testFrameTypeFromCodeStreamRange() {
+        assertThat(QuicFrameType.fromCode(0x08)).isEqualTo(QuicFrameType.STREAM);
+        assertThat(QuicFrameType.fromCode(0x0B)).isEqualTo(QuicFrameType.STREAM);
+        assertThat(QuicFrameType.fromCode(0x0F)).isEqualTo(QuicFrameType.STREAM);
+        assertThat(QuicFrameType.fromCode(0x10)).isEqualTo(QuicFrameType.MAX_DATA);
+        assertThat(QuicFrameType.fromCode(0x03)).isEqualTo(QuicFrameType.ACK_ECN);
+        assertThat(QuicFrameType.fromCode(0x1d)).isEqualTo(QuicFrameType.CONNECTION_CLOSE_APP);
+    }
+
+    // ── Packet round-trips (content equality) ──
+
+    @Test
+    void testZeroRttRoundTrip() {
+        var packet = new QuicPacket(QuicPacketType.ZERO_RTT, DCID, SCID, QuicPacket.EMPTY,
+                QuicPacket.EMPTY, List.of(), 5,
+                List.of(new QuicFrame.Stream(4, 0, bytes("6561726c79"), false)));
+
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(packet))).isEqualTo(packet);
+    }
+
+    @Test
+    void testHandshakeRoundTrip() {
+        var packet = new QuicPacket(QuicPacketType.HANDSHAKE, DCID, SCID, QuicPacket.EMPTY,
+                QuicPacket.EMPTY, List.of(), 1,
+                List.of(new QuicFrame.Crypto(0, bytes("0102")), new QuicFrame.Ping()));
+
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(packet))).isEqualTo(packet);
+    }
+
+    @Test
+    void testMultipleFramesRoundTrip() {
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT,
+                bytes("0102030405060708"), QuicPacket.EMPTY,
+                QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(), 2,
+                List.of(new QuicFrame.Padding(), new QuicFrame.Ping(),
+                        new QuicFrame.Stream(0, 0, bytes("010203"), false)));
+
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(packet))).isEqualTo(packet);
     }
 
     // ── Packet-number length arms (2/3/4 bytes) ──
@@ -299,81 +448,110 @@ class QuicPacketCodecTest {
 
     @Test
     void testPacketNumberFourBytesRoundTrip() {
-        // The 4-byte arm writes the packet number as a 32-bit int, so the
-        // round-trip value must fit in 32 bits (5 e9 exceeds 2^32)
+        // the 4-byte arm writes the packet number as a 32-bit int, so the
+        // round-trip value must fit in 32 bits
         roundTripOneRtt(3_000_000_000L);
     }
 
     private static void roundTripOneRtt(long packetNumber) {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.ENCODE);
-        var ping = new QuicFrame(QuicFrameType.PING, 0, ByteBuffer.allocate(0), 0, false);
-        var packet = new QuicPacket(QuicPacketType.ONE_RTT, 9L, packetNumber,
-                List.of(ping), QuicPacketCodec.QUIC_VERSION_1);
-
-        var decoded = codec.decodePacket(codec.encodePacket(packet));
-
-        assertThat(decoded.packetNumber()).isEqualTo(packetNumber);
-        assertThat(decoded.connectionId()).isEqualTo(9L);
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT,
+                bytes("0900000000000000"), QuicPacket.EMPTY,
+                QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(), packetNumber,
+                List.of(new QuicFrame.Ping()));
+        assertThat(CODEC.decodePacket(ENCODER.encodePacket(packet)))
+                .isEqualTo(packet);
     }
 
-    // ── VarInt error arm ──
+    private static QuicPacket oneRttWith(QuicFrame frame) {
+        return new QuicPacket(QuicPacketType.ONE_RTT,
+                bytes("0102030405060708"), QuicPacket.EMPTY,
+                QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(), 0, List.of(frame));
+    }
+
+    // ── Data-filter pass-through seam ──
 
     @Test
-    void testEncodeVarIntTooLargeThrows() {
-        var buf = ByteBuffer.allocate(16);
-        assertThatThrownBy(() -> QuicPacketCodec.encodeVarInt(buf, 1L << 62))
+    void testFilterEncodeModePassesThrough() {
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT,
+                bytes("0100000000000000"), QuicPacket.EMPTY,
+                QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(), 7, List.of(new QuicFrame.Ping()));
+        var wire = ENCODER.encodePacket(packet);
+
+        var result = ENCODER.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
+
+        assertThat(result).hasSize(1);
+        assertThat(result[0].remaining()).isEqualTo(wire.remaining());
+    }
+
+    @Test
+    void testFilterDecodeModePassesThrough() {
+        var packet = new QuicPacket(QuicPacketType.ONE_RTT,
+                bytes("0200000000000000"), QuicPacket.EMPTY,
+                QuicPacket.EMPTY, QuicPacket.EMPTY, List.of(), 8, List.of(new QuicFrame.Ping()));
+        var wire = ENCODER.encodePacket(packet);
+
+        var result = CODEC.filter(new ssg.legoflow.blocks.DefaultContext(), wire);
+
+        assertThat(result).hasSize(1);
+        var decoded = CODEC.decodePacket(result[0]);
+        assertThat(decoded.type()).isEqualTo(QuicPacketType.ONE_RTT);
+        assertThat(decoded.packetNumber()).isEqualTo(8);
+    }
+
+    // ── Protocol-violation decode arms ──
+
+    @Test
+    void testZeroFixedBitLongHeaderThrows() {
+        var bad = bytes("80 00000001 00 00".replace(" ", ""));
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(bad)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("too large");
-    }
-
-    // ── Hand-crafted long headers: DCID length arms ──
-
-    @Test
-    void testDecodeLongHeaderShortDcid() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
-        // First byte: long header (0x80) | fixed (0x40) | INITIAL type 00 |
-        // 1-byte PN (low 2 bits 00)
-        var first = (byte) 0xC0;
-        var bytes = new byte[]{
-                first,
-                0x00, 0x00, 0x00, 0x01, // version
-                4,                      // DCID length 4 (< 8: byte-wise read)
-                (byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE,
-                0,                      // SCID length 0
-                0,                      // token length 0 (varint)
-                0,                      // payload length 0 (varint)
-                42                      // 1-byte packet number
-        };
-
-        var decoded = codec.decodePacket(ByteBuffer.wrap(bytes));
-
-        assertThat(decoded.type()).isEqualTo(QuicPacketType.INITIAL);
-        assertThat(decoded.connectionId()).isEqualTo(0xCAFEBABEL);
-        assertThat(decoded.packetNumber()).isEqualTo(42);
+                .hasMessageContaining("Fixed Bit");
     }
 
     @Test
-    void testDecodeLongHeaderLongDcid() {
-        var codec = new QuicPacketCodec(QuicPacketCodec.Mode.DECODE);
-        // INITIAL type 00, 1-byte PN — same first byte as the short-DCID case
-        var first = (byte) 0xC0;
-        var cid = new byte[12];
-        for (int i = 0; i < 12; i++) cid[i] = (byte) i;
-        var bytes = new byte[]{
-                first,
-                0x00, 0x00, 0x00, 0x01, // version
-                12,                     // DCID length 12 (> 8: read 8, skip rest)
-                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-                0,                      // SCID length 0
-                0,                      // token length 0 (varint)
-                0,                      // payload length 0 (varint)
-                7                       // 1-byte packet number
-        };
+    void testZeroFixedBitShortHeaderThrows() {
+        var bad = bytes("00 deadbeef 00 01");
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(bad)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Fixed Bit");
+    }
 
-        var decoded = codec.decodePacket(ByteBuffer.wrap(bytes));
+    @Test
+    void testConnectionIdTooLongThrows() {
+        var cid = new byte[21];
+        for (int i = 0; i < cid.length; i++) {
+            cid[i] = (byte) i;
+        }
+        var bad = merge(new byte[]{(byte) 0xC0},
+                merge(bytes("00000001"), merge(new byte[]{21},
+                        merge(cid, merge(bytes("00 00 00".replace(" ", "")), bytes("00 00"))))));
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(bad)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("exceeds the maximum");
+    }
 
-        assertThat(decoded.type()).isEqualTo(QuicPacketType.INITIAL);
-        assertThat(decoded.connectionId()).isEqualTo(0x0001020304050607L);
-        assertThat(decoded.packetNumber()).isEqualTo(7);
+    @Test
+    void testLengthShorterThanPacketNumberThrows() {
+        // Initial with Length 0 but a 1-byte PN present: Length must cover PN + frames
+        var bad = bytes("c0 00000001 01 01 01 01 00 00".replace(" ", ""));
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(bad)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("packet number");
+    }
+
+    @Test
+    void testUnknownFrameTypeThrows() {
+        var bad = bytes("40 0102030405060708 00 20");
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(bad)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown QUIC frame type");
+    }
+
+    @Test
+    void testUnsupportedVersionThrows() {
+        var bad = bytes("c0 ffffffff 00 00".replace(" ", ""));
+        assertThatThrownBy(() -> CODEC.decodePacket(ByteBuffer.wrap(bad)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported QUIC version");
     }
 }

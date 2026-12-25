@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-405-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-414-brightgreen.svg)]()
 
 Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC 9000) with QPACK header compression (RFC 9204). Provides stream multiplexing without head-of-line blocking, 0-RTT connection establishment, connection migration, and server push. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 

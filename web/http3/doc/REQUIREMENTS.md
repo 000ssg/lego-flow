@@ -252,3 +252,88 @@ overshoot to threshold-stimulus tests (now a root AGENTS.md Testing rule
   seam lines covered.
 - README Tests badge: 405 (unchanged — the two tests were rewritten in
   place).
+
+## 2026-12-25: QUIC wire format made spec-exact (RFC 9000 C1 of the socket-wiring effort)
+
+### Scope
+The first commit of the HTTP/3 maximal-implementation effort (#33): the
+`quic/` packet and frame wire format is now byte-exact per the pinned
+RFC 9000 text (`doc/specs/rfc9000.txt`), with golden vectors. No socket
+I/O, TLS, or protection yet — those are the subsequent commits.
+
+### Defects fixed (evidence: pinned spec text, not claims)
+- **Length field never backfilled** — the long-header Length varint was
+  encoded as a 0 placeholder and never rewritten; a real peer computes
+  the protected range from it and drops the packet. The codec now
+  measures the frame region first and writes Length = Packet Number +
+  frames at its true size.
+- **Fixed 8-byte DCID / empty SCID** — connection IDs were a single
+  `long`; v1 CIDs are variable 0..20-byte byte sequences and the
+  Source Connection ID is carried explicitly. `QuicPacket` now carries
+  `destinationCid`/`sourceCid` byte sequences (content-based equality),
+  plus the Initial token, the 16-byte Retry Integrity Tag, and the
+  Version Negotiation version list.
+- **Retry packet had no layout** — encoded through the normal long
+  header (wrong: Retry has no Packet Number and no Length; its token is
+  terminated by the 16-byte integrity tag per §17.2.5) and could not be
+  decoded. Encode/decode added for Retry and Version Negotiation
+  (§17.2.1: version field 0, echoed CIDs up to 2040 B, 32-bit version
+  list).
+- **Generic frame codec misparsed most frame families** — every frame
+  was read as "length varint + payload", which misparses CRYPTO
+  (offset varint before length), NEW_TOKEN, RESET_STREAM, STOP_SENDING,
+  MAX_DATA (a bare value, no length), ACK (ranges/ECN), CONNECTION_CLOSE
+  (reason phrase), etc. `QuicFrame` is now a sealed hierarchy with one
+  record per §19 frame family and per-family encode/decode.
+- **STREAM flags** — v1 encodes the OFF/LEN/FIN flags in the low three
+  bits of the type value (0x08..0x0f); the codec emitted a bare 0x08 and
+  `QuicFrameType.fromCode` rejected 0x09..0x0f, so a reference
+  implementation's STREAM frames were undecodable. Flags are now derived
+  from the record fields (OFF when offset > 0, LEN always, FIN per
+  frame) and the decoder honors the no-LEN form (data extends to the end
+  of the packet).
+- **Frame-code registry gaps** — added `ACK_ECN` (0x03) and
+  `CONNECTION_CLOSE_APP` (0x1d); `fromCode` maps the 0x08..0x0f STREAM
+  range.
+- **Missing protocol-violation arms** — zero Fixed Bit, CID length > 20
+  (2040 for VN), Length < PN length, truncated varint (was a
+  BufferUnderflow), truncated Retry tag, unsupported version now raise
+  `IllegalArgumentException` with the spec citation instead of
+  misparsing.
+- **Re-derivation note** — an earlier audit claimed the long-header type
+  bits were misplaced ("type in 0x0C"). Re-derived against the pinned
+  spec: the Long Packet Type is in mask 0x30 of byte 0 (§17.2), so the
+  existing `typeBits << 4` encoding and `(firstByte >> 4) & 0x03`
+  decode were already correct; the C1 regression test pins
+  0xC3 → Initial, 0xD3 → 0-RTT, 0xE3 → Handshake.
+
+### Changes
+- `quic/QuicPacket` — record reshaped: variable DCID/SCID byte
+  sequences, Initial token, Retry Integrity Tag, VN version list;
+  content-based equals/hashCode; `version()` derived (0 for VN).
+- `quic/QuicPacketType` — `VERSION_NEGOTIATION` added.
+- `quic/QuicFrameType` — `ACK_ECN`, `CONNECTION_CLOSE_APP`; `fromCode`
+  STREAM range.
+- `quic/QuicFrame` — single record replaced by a sealed interface with
+  22 per-family records; byte-sequence records carry content-based
+  equality.
+- `quic/QuicPacketCodec` — full rewrite of packet encode/decode
+  (two-stage Length, variable CIDs, Retry, VN, short-header peer CID
+  length via `setShortHeaderCidLength`) and per-family frame
+  encode/decode; `decodeVarInt` bounds-checked; `doFilter` documented
+  as a pass-through seam.
+- `quic/QuicConnection` — frame dispatch migrated to pattern matching
+  over the sealed hierarchy; the old `frame.offset()`-as-value field
+  abuse in MAX_DATA/MAX_STREAM_DATA handling removed.
+- `QuicPacketCodecTest` — rewritten: 37 tests, spec-pinned golden
+  vectors (A.1 varint values, hand-crafted Initial/Retry/VN/1-RTT
+  datagrams, STREAM flag combinations, ACK with ECN, CONNECTION_CLOSE,
+  NEW_CONNECTION_ID, protocol-violation arms).
+- `doc/specs/` — pinned RFC 9000/9001 text + README (evidence anchors).
+- `QuicConnectionTest` — PING constructions migrated to the sealed
+  hierarchy.
+
+### Verification
+- `./gradlew :lego-flow-http3:test` — 414 tests, 0 failures (fresh XML
+  reconciliation across 26 classes).
+- README Tests badge: 405 → 414.

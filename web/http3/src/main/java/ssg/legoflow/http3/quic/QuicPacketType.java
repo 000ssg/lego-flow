@@ -4,8 +4,8 @@ package ssg.legoflow.http3.quic;
  * QUIC packet types as defined in RFC 9000.
  *
  * <p>Long header packets use {@link #INITIAL}, {@link #ZERO_RTT},
- * {@link #HANDSHAKE}, and {@link #RETRY}. Short header packets
- * use {@link #ONE_RTT} after the handshake completes.</p>
+ * {@link #HANDSHAKE}, {@link #RETRY}, and {@link #VERSION_NEGOTIATION}.
+ * Short header packets use {@link #ONE_RTT} after the handshake completes.</p>
  *
  * @since 0.1.0
  */
@@ -24,5 +24,8 @@ public enum QuicPacketType {
     RETRY,
 
     /** 1-RTT packet — short header, used after handshake completion. */
-    ONE_RTT
+    ONE_RTT,
+
+    /** Version Negotiation packet — server response to an unsupported version, version field 0. */
+    VERSION_NEGOTIATION
 }
