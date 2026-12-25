@@ -1010,6 +1010,17 @@ jobs:
     needs: [build-split, build-once]
     # Enable on PR by adding the 'run-interop' label (disabled by default).
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
+    # One compose project PER GROUP: every interop job runs `docker compose`
+    # from the interop-tests/ directory, so without this every group shares
+    # ONE project (named after the directory) on a shared GH-hosted VM —
+    # one group's `down --remove-orphans` (the Stop step) then removes the
+    # OTHER groups' running containers, and a stale container left on a
+    # recycled VM (exited with a frozen `unhealthy` health, or alive holding
+    # the published ports) contaminates the next job's `up`/`inspect`.
+    # Container names are unique per group, so per-group projects cannot
+    # interfere across groups.
+    env:
+      COMPOSE_PROJECT_NAME: lego-${{ matrix.group }}
     strategy:
       fail-fast: false
       matrix:
@@ -1110,43 +1121,115 @@ jobs:
         working-directory: interop-tests
         run: |
           COMPOSE_FILE=${{ matrix.file }}
-          echo "Starting per-group services from ${COMPOSE_FILE}..."
+          DIAG="$GITHUB_WORKSPACE/interop-diag-${{ matrix.group }}-${{ github.run_attempt }}.log"
+          echo "Starting per-group services from ${COMPOSE_FILE} (project: ${COMPOSE_PROJECT_NAME})..."
+          # diagnose: the failure surface of this gate is the runner's
+          # DOCKER ENVIRONMENT (shared GH-hosted VMs, recycled with stale
+          # containers, transient OOM/port events) — the job must dump the
+          # state it could not see when the old gate failed blind (CI
+          # 139875670989: ftp-test read `unhealthy` 10 s after a fresh
+          # start — impossible for a fresh container under moby's health
+          # semantics with retries=15/start_period=10s, i.e. the gate
+          # polled a contaminated container state, and the log recorded
+          # nothing to tell which).
+          diagnose() {
+            {
+              echo "=== interop diagnostics: ${COMPOSE_FILE} @ $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+              echo "--- VM: $(nproc 2>/dev/null || echo '?') cores, memory ---"
+              free -m 2>/dev/null || true
+              echo "--- docker ps -a (project ${COMPOSE_PROJECT_NAME}) ---"
+              docker ps -a --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --format 'table {{.Names}}\t{{.Status}}\t{{.State}}' || true
+              for c in ${{ matrix.containers }}; do
+                echo "--- container: $c ---"
+                # index, not {{.State.X}}: RestartCount/ExitCode/OOMKilled
+                # are omitempty (absent when 0/false) and a bare template
+                # reference errors on a missing map key, killing the whole
+                # format — index prints <no value> instead.
+                docker inspect --format 'state={{.State.Status}} restarts={{index .State "RestartCount"}} exit={{index .State "ExitCode"}} oom={{index .State "OOMKilled"}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}}' "$c" 2>&1 || true
+                echo "--- health (last 3 checks) ---"
+                docker inspect --format '{{json .State.Health}}' "$c" 2>&1 | head -c 4000 || true
+                echo ""
+                echo "--- logs (tail 100) ---"
+                docker logs --tail 100 "$c" 2>&1 || true
+              done
+            } | tee -a "$DIAG"
+          }
+          wait_healthy() {
+            local timeout=180 elapsed=0 interval=5 c status all_healthy
+            while [ $elapsed -lt $timeout ]; do
+              all_healthy=true
+              for c in ${{ matrix.containers }}; do
+                status=$(docker inspect --format='{{.State.Health.Status}}' "$c" 2>/dev/null || echo "not_found")
+                if [ "$status" != "healthy" ]; then
+                  all_healthy=false
+                  echo "  $c: $status"
+                fi
+              done
+              if [ "$all_healthy" = true ]; then
+                echo "All services healthy!"
+                docker compose -f "${COMPOSE_FILE}" ps
+                return 0
+              fi
+              elapsed=$((elapsed + interval))
+              echo "Waiting... (${elapsed}s / ${timeout}s)"
+              sleep $interval
+            done
+            return 1
+          }
+          # Pre-clean: a recycled runner may carry a STALE container from a
+          # prior run — force-killed before its Stop step, left exited with
+          # a frozen `unhealthy` health status, or still alive holding the
+          # published ports. `compose up` cannot use a foreign stale
+          # container (a name collision aborts the whole up, verified
+          # locally) and `down` cannot remove it either (no project label),
+          # so the gate would read the stale container's frozen state, or
+          # die on a port collision, with no recovery. Container names are
+          # unique per group, so removal by name can never touch another
+          # group's services.
+          for c in ${{ matrix.containers }}; do
+            docker rm -f "$c" >/dev/null 2>&1 || true
+          done
           # --build: the email compose builds dovecot from the distro
           # package (no official image on Docker Hub), the iot compose
           # builds the pymodbus device, and the rpc compose builds the
           # graphql-yoga + graphql-ws reference; for the image-only
           # services it is a no-op.
-          docker compose -f "${COMPOSE_FILE}" up -d --build
+          if ! docker compose -f "${COMPOSE_FILE}" up -d --build; then
+            echo "ERROR: docker compose up failed"
+            diagnose
+            exit 1
+          fi
           echo "Waiting for ${{ matrix.containers }} to become healthy..."
-          timeout=180
-          elapsed=0
-          interval=5
-          while [ $elapsed -lt $timeout ]; do
-            all_healthy=true
-            for c in ${{ matrix.containers }}; do
-              status=$(docker inspect --format='{{.State.Health.Status}}' "$c" 2>/dev/null || echo "not_found")
-              if [ "$status" != "healthy" ]; then
-                all_healthy=false
-                echo "  $c: $status"
-              fi
-            done
-            if [ "$all_healthy" = true ]; then
-              echo "All services healthy!"
-              docker compose -f "${COMPOSE_FILE}" ps
-              break
-            fi
-            elapsed=$((elapsed + interval))
-            echo "Waiting... (${elapsed}s / ${timeout}s)"
-            sleep $interval
-          done
-          for c in ${{ matrix.containers }}; do
-            status=$(docker inspect --format='{{.State.Health.Status}}' "$c" 2>/dev/null || echo "not_found")
-            if [ "$status" != "healthy" ]; then
-              echo "ERROR: $c is not healthy (status: $status)"
-              docker logs "$c" 2>&1 | tail -30
+          # Self-healing: the failure class of the FTP gate (three
+          # consecutive runs, three shapes: published-port refusal,
+          # host-side refusal, in-container health failure) is a transient
+          # runner-environment event, not a budget deficit — the structural
+          # answer is ONE bounded environment reset (down + up + full
+          # re-wait) with a diagnostic dump on both sides, not a longer
+          # wait (Flake-Fix Discipline: classify before fixing).
+          if ! wait_healthy; then
+            echo "First start did not reach healthy — dumping diagnostics, then ONE bounded environment reset..."
+            diagnose
+            docker compose -f "${COMPOSE_FILE}" down --remove-orphans
+            if ! docker compose -f "${COMPOSE_FILE}" up -d --build; then
+              echo "ERROR: docker compose up (reset) failed"
+              diagnose
               exit 1
             fi
-          done
+            if ! wait_healthy; then
+              echo "ERROR: services still not healthy after the bounded reset"
+              diagnose
+              exit 1
+            fi
+          fi
+
+      - name: Upload interop diagnostics (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: interop-diag-${{ matrix.group }}
+          path: interop-diag-${{ matrix.group }}-*.log
+          if-no-files-found: ignore
 
       - name: Run ${{ matrix.group }} interop tests (Gradle)
         run: ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=${{ matrix.group }} -Pinterop.failIfNoTests=${{ matrix.failIfNoTests }} --no-daemon
