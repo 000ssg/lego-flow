@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-230-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-238-brightgreen.svg)]()
 
 Full HTTP/2 implementation compliant with RFC 7540 and RFC 9113. Provides binary framing, HPACK header compression, stream multiplexing with flow control, server push, and H2c upgrade. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 
@@ -15,7 +15,8 @@ Full HTTP/2 implementation compliant with RFC 7540 and RFC 9113. Provides binary
 - **Stream multiplexing** — concurrent streams over a single TCP connection, full stream state machine per RFC 7540 §5
 - **Flow control** — connection-level and stream-level windows, automatic WINDOW_UPDATE emission
 - **Server push** — PUSH_PROMISE frames with configurable push policy
-- **H2c upgrade** — HTTP/1.1 → HTTP/2 cleartext upgrade handshake
+- **H2c** — cleartext prior-knowledge HTTP/2 (RFC 9113 §8.3): the `Http2Config.h2c()` scheme, the 24-byte client preface, and the HTTP/1.1 → HTTP/2 upgrade handshake
+- **Service branch (DP/DF/service)** — `Http2ServerService` (the manager's accept path, a long-lived per-connection frame loop, a persistent multiplexed connection) and `Http2ClientService` (one persistent connection, sequential requests over it) on the manager-driven channel datapath
 - **HttpRouter bridge** — `Http2RequestAdapter` maps HTTP/2 streams to `HttpRequest`/`HttpResponse`; no handler changes needed
 - **Http2Feature** — plugs into the `http` module's feature system (`HttpFeatureCategory.HTTP2`)
 - **Standard profiles** — `Http2Profiles.serverHttp2()`, `clientHttp2()`, `serverHttp2Full()`
@@ -61,6 +62,26 @@ var pushFrames = server.handlePushPromise(connection, requestStream.streamId(),
     pushRequest, pushResponse);
 ```
 
+### HTTP/2 Service Branch (h2c over the manager datapath)
+
+```java
+// Server: the manager's accept path, a long-lived multiplexed connection
+var server = Http2ServerService.builder("127.0.0.1", 8443,
+        (ctx, req) -> HttpResponse.of(HttpStatus.OK, "hello h2"))
+    .name("h2-server")
+    .config(Http2Config.h2c())
+    .build();
+server.connect(ctx);
+
+// Client: ONE persistent connection, sequential requests over it
+var client = Http2ClientService.builder("127.0.0.1", server.port())
+    .name("h2-client")
+    .build();
+client.connect(ctx);
+HttpResponse response = client.send(
+    ssg.legoflow.http.core.HttpRequest.of(ssg.legoflow.http.core.HttpMethod.GET, "/hello"));
+```
+
 ### H2c Upgrade (cleartext HTTP/2)
 
 ```java
@@ -91,8 +112,8 @@ Connection-level settings (max concurrent streams, initial window size, push) ar
 | `hpack/`      | HpackEncoder, HpackDecoder, HpackStaticTable, HpackDynamicTable, HpackHuffman |
 | `stream/`     | Http2Stream, Http2StreamState, Http2StreamManager, Http2FlowControl |
 | `connection/` | Http2Settings, Http2Connection, Http2ConnectionPreface            |
-| `server/`     | Http2Server, Http2ServerHandler, Http2RequestAdapter              |
-| `client/`     | Http2Client                                                        |
+| `server/`     | Http2Server, Http2ServerHandler, Http2RequestAdapter, Http2ServerService, Http2ServerChannelHandler |
+| `client/`     | Http2Client, Http2ClientService                                    |
 | `feature/`    | Http2Feature, Http2UpgradeHandler                                 |
 | `config/`     | Http2Config, Http2Profiles                                        |
 | `transport/`  | Http2Transport, InMemoryHttp2Transport, PipelineHttp2Transport    |

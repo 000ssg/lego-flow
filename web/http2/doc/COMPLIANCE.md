@@ -38,6 +38,7 @@
 | §8.2 | Server push | ✅ Implemented | PUSH_PROMISE + response on reserved stream; `ServerPushDemoTest` |
 | §8.2.1 | Push requests | ✅ Implemented | `ServerPushDemoTest` |
 | §3.2 | H2c upgrade (HTTP/1.1 Upgrade to h2c) | ✅ Implemented | `Http2UpgradeHandler`; `H2cUpgradeDemoTest` |
+| §8.3 | Prior-knowledge h2c (cleartext HTTP/2, no upgrade) | ✅ Implemented | `Http2Config.h2c()`, `Http2ClientService` preface; `Http2ServiceBranchE2ETest`; interop vs caddy:2 (`interop-tests` `Http2InteropTest`) |
 
 ### RFC 7541 — HPACK Header Compression
 
@@ -55,16 +56,18 @@
 
 ## Known Limitations
 - Stream priority (RFC 9113 §5.3) supports dependency tree, exclusive dependencies, and weight-proportional scheduling; deprecated in RFC 9113 but implemented for backward compatibility
-- No HTTP/2 ALPN negotiation (h2 over TLS) — only h2c (cleartext) upgrade is implemented
+- No HTTP/2 ALPN negotiation (h2 over TLS) — cleartext h2c is implemented in both the upgrade (§3.2) and prior-knowledge (§8.3, service branch) forms
 - No server-side flow control auto-tuning — uses fixed window sizes
 - The CONTINUATION frame is defined but header blocks are assumed to fit in a single HEADERS frame in practice
 - No HTTP/2 padding support for DATA or HEADERS frames
 - Sensitive headers (Authorization, Cookie, etc.) are automatically encoded as "never indexed" per RFC 7541 Section 7.1.3; custom sensitive headers can be configured via `HpackEncoder.setSensitiveHeaders()`
 
 ## Test Coverage Summary
-- Total module tests: 222
-- Test breakdown: config=36, connection=26, feature=21, frame=27, hpack=42, server=16, stream=48, transport=6
-- Key unit test classes: `Http2FrameTest`, `Http2FrameCodecTest`, `HpackDecoderTest`, `HpackEncoderTest`, `HpackHuffmanTest`, `HpackStaticTableTest`, `Http2StreamTest`, `Http2StreamManagerTest`, `Http2FlowControlTest`, `Http2SettingsTest`, `Http2ConnectionTest`, `Http2RequestAdapterTest`, `Http2ServerTest`
+- Total module tests: 238
+- Test breakdown: config=36, connection=26, feature=21, frame=27, hpack=42, server=24, stream=48, transport=7, client=7
+- Key unit test classes: `Http2FrameTest`, `Http2FrameCodecTest`, `HpackDecoderTest`, `HpackEncoderTest`, `HpackHuffmanTest`, `HpackStaticTableTest`, `Http2StreamTest`, `Http2StreamManagerTest`, `Http2FlowControlTest`, `Http2SettingsTest`, `Http2ConnectionTest`, `Http2RequestAdapterTest`, `Http2ServerTest`, `Http2ClientTest`
+- L3 E2E (loopback socket, manager rig): `Http2ServiceBranchE2ETest` (8 tests — round trips, multiplexed connection reuse, multi-DATA-frame bodies, 500 handler failure, disconnect fail-fast)
+- Interop (real socket, caddy:2 h2c): `interop-tests` `Http2InteropTest` (5 tests — the full h2c exchange, the HPACK new-name round trip both directions, 64 KiB request body, byte-exact 60 KiB response body, persistent-connection reuse)
 - Key demo test classes: `SimpleHttp2DemoTest`, `MultiplexingDemoTest`, `ServerPushDemoTest`, `H2cUpgradeDemoTest`, `FlowControlDemoTest`
 - Sections fully covered: Frame format/codec (§4-6), SETTINGS (§6.5), Flow control (§5.2), Stream states (§5.1), HPACK static/dynamic table and Huffman (RFC 7541)
 - Key areas needing improvement: ALPN negotiation, padding, CONTINUATION frame splitting

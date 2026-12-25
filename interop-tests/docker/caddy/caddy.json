@@ -1,0 +1,34 @@
+{
+  "admin": { "disabled": true },
+  "apps": {
+    "http": {
+      "servers": {
+        "srv0": {
+          "listen": [":8443"],
+          "protocols": ["h1", "h2c"],
+          "routes": [
+            {
+              "match": [{ "path": ["/hello"] }],
+              "handle": [{ "handler": "static_response", "status_code": 200, "body": "Hello, HTTP/2!" }]
+            },
+            {
+              "match": [{ "path": ["/probe"] }],
+              "handle": [
+                { "handler": "headers", "response": { "set": { "X-Echo-Probe": ["{http.request.header.x-interop-probe}"] } } },
+                { "handler": "static_response", "status_code": 200, "body": "probe ok" }
+              ]
+            },
+            {
+              "match": [{ "path": ["/large"] }],
+              "handle": [{ "handler": "rewrite", "uri": "/data/large" }, { "handler": "file_server", "root": "/" }]
+            },
+            {
+              "match": [{ "path": ["/"] }],
+              "handle": [{ "handler": "static_response", "status_code": 200, "body": "caddy h2c interop" }]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

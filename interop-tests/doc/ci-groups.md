@@ -25,7 +25,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-messaging-core` | `interoperability-tests` (active) | artemis, rabbitmq, mosquitto | MQTT, STOMP, AMQP 1.0 |
 | `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | Kafka |
 | `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
-| `interop-web` | `interoperability-tests` (active) | nginx | HTTP (lego `HttpClient` on a real socket; curl-driven nginx checks), HTTP forward proxy BOTH client roles (lego `ForwardProxyServer` driven by curl — `HttpProxyInteropTest`; driven by the lego client — `HttpProxyCombinedInteropTest`, the combined http ↔ http-proxy chain incl. the 407 round trip and the reverse `ProxyHandler` edge), HTTP Basic auth both roles (lego `HttpServerHost` + `AuthMiddleware` driven by curl; lego client → nginx `auth_basic`), HTTP service branch both roles (lego `HttpClientService` → nginx; lego `HttpServerService` ← curl) |
+| `interop-web` | `interoperability-tests` (active) | nginx, caddy | HTTP (lego `HttpClient` on a real socket; curl-driven nginx checks), HTTP forward proxy BOTH client roles (lego `ForwardProxyServer` driven by curl — `HttpProxyInteropTest`; driven by the lego client — `HttpProxyCombinedInteropTest`, the combined http ↔ http-proxy chain incl. the 407 round trip and the reverse `ProxyHandler` edge), HTTP Basic auth both roles (lego `HttpServerHost` + `AuthMiddleware` driven by curl; lego client → nginx `auth_basic`), HTTP service branch both roles (lego `HttpClientService` → nginx; lego `HttpServerService` ← curl), HTTP/2 h2c (lego `Http2ClientService` → caddy:2 prior-knowledge h2c — `Http2InteropTest`: the full exchange, the HPACK new-name round trip both directions, multi-DATA-frame bodies both directions, persistent-connection reuse) |
 | `interop-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
 | `interop-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
 | `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |
@@ -111,7 +111,7 @@ host without port conflicts.
 | interop-messaging-core | docker-compose.core.yml | artemis-test, rabbitmq-test, mosquitto-test |
 | interop-kafka | docker-compose.kafka.yml | kafka-test |
 | interop-wamp | docker-compose.wamp.yml | wamp-router-test |
-| interop-web | docker-compose.web.yml | nginx-test |
+| interop-web | docker-compose.web.yml | nginx-test, caddy-test |
 | interop-database | docker-compose.database.yml | redis-test, postgres-test, mysql-test |
 | interop-email | docker-compose.email.yml | mailpit-test, dovecot-test (built from `docker/dovecot`) |
 | interop-directory | docker-compose.directory.yml | openldap-test |

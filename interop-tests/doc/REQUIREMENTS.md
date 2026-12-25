@@ -614,6 +614,32 @@ pymodbus **3.17.0** (the de-facto industry Modbus stack) built into `docker/modb
 ### Results (verification protocol)
 Environment checked (no 5020 conflict) → compose up, healthy → the published leg verified FROM THE HOST (`127.0.0.1:5020` accepts) → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-iot --rerun-tasks` BUILD SUCCESSFUL (101 executed, no FROM-CACHE) → per-class XML reconciled (fresh mtime): ModbusInteropTest **10 = 10 pass**, all 10 methods accounted for → reference-side cross-check: `docker logs modbus-test` shows all 19 request exchanges (transaction ids 1..19: FC 1, 2, 3, 4, 5, 6, 15, 16, 23) covering all 10 tests, including the out-of-range frame → containers stopped. Two pre-run compile failures (AssertJ 3.24 predates `allTrue()`/`allFalse()` for boolean[]; the constructor's checked `IOException` on `@BeforeAll`) were compile-only — no tests executed, the container state stayed pristine, and the passing run was the pristine-state verification.
 
+## 2026-12-25: HTTP/2 h2c interop — lego `Http2ClientService` (service branch) ↔ caddy:2 (WIP §8.27)
+
+### Scope
+First live interop for `web/http2` — the module had NO socket path (all 230 tests ran on the in-memory transport, and the service branch had no h2 server/client service). Caddy joins nginx in the existing `interop-web` group (no new group). `Http2InteropTest` (5 tests, `@Tag("interop-web")`, PER_CLASS) runs the lego `Http2ClientService` (the manager-driven datapath, the persistent multiplexed connection) against caddy:2 prior-knowledge h2c: (1) the full h2c exchange (`/hello`); (2) the HPACK new-name round trip BOTH directions — a custom request header encoded by lego, DECODED by Caddy, echoed back as the `X-Echo-Probe` response header and DECODED by lego (the exact wire path of the GOAWAY-9 compression-error defect class); (3) a 64 KiB POST body = 4× the max frame (request-side multi-DATA); (4) the 61440-byte `/large` body reassembled byte-exact (response-side, all 1024 lines asserted); (5) 3 sequential requests over the one persistent connection.
+
+### The reference (evidence gate — verified live before pinning)
+**caddy:2** (v2.11.9), JSON config `protocols: ["h1","h2c"]` on one listener (h2c is a JSON-config-only capability — the Caddyfile cannot express it; `h1` must be included). Prior-knowledge h2c ONLY — Caddy does not implement the RFC 7540 "HTTP/1.1" preface variant (answers it with an HTTP/1.1 400) nor the `Upgrade: h2c` mechanism. Pinned live: SETTINGS all RFC 9113 §6.5.2.1 standard values (an earlier decode misread them as non-standard); Caddy placeholder semantics — `static_response` bodies do NOT expand placeholders, the `headers` handler `response.set` values DO, and the request-header placeholder is `{http.request.header.<name>}` (the short `{header.<name>}` form is a literal). **The GOAWAY-9 (compression error) mystery is CLOSED**: lego's hpack is RFC-compliant (verified live BOTH directions against Caddy) — the earlier failure was a HAND-BUILT probe with a wrong incremental new-name type byte (`0x25` = a dynamic-table-size update in that HPACK layout, not a new-name literal; the correct byte is `0x40` — x/net v0.60.0 `encodeTypeByte` + RFC 7541 C.2.1 vector + a live Caddy 200).
+
+### Module changes found on the way (in `web/http2`)
+- `:scheme` was hardcoded "https" → `Http2Config.scheme()` + `Http2Config.h2c()` (h2c MUST send "http", RFC 9113 §8.1.2.3).
+- `Http2FrameCodec.decode(ByteBuffer)` — streaming decode for the socket loop (TCP delivers arbitrary chunks, never frame-aligned units).
+- `Http2Server.responseFrames(...)` shared static (in-memory server + channel handler build responses identically).
+- `PipelineHttp2Transport(DataChannel, initialRingCapacity)` — the 8 KB ring start (the 64 KB pre-allocation × accepted-connections OOM shape).
+- NEW service branch: `Http2ServerService` + `Http2ServerChannelHandler` (long-lived per-connection vthread frame loop, idempotent session creation from `onConnect`/first-`onRead`, dispatch on HALF_CLOSED_REMOTE, D-12 GOAWAY-flush-before-close) and `Http2ClientService` (one persistent connection, preface in `connect()`, RST_STREAM → IOException).
+- New in-module E2E `Http2ServiceBranchE2ETest` (8 tests, loopback manager rig). Module suite 230 → 238, 0 failures.
+
+### Changes
+- NEW `interop-tests/docker/caddy/{caddy.json,large.txt}` — the h2c reference (four routes) + the 61440-byte large body (1024 deterministic lines).
+- `docker-compose.web.yml` — the `caddy` service (`caddy-test`, `8443:8443`, in-container `curl` healthcheck over h1).
+- NEW `src/test/java/ssg/legoflow/interop/http/Http2InteropTest.java` — 5 tests, PER_CLASS lifecycle.
+- Build wiring: `interop.caddy.host`/`interop.caddy.port` in BOTH the root `build.gradle.kts` and `interop-tests/pom.xml` (the mirror rule); `lego-flow-http2` was already in both interop dependency lists (mirror verified, no change).
+- Docs: `doc/ci-groups.md` (Groups + Service isolation tables), `README.md` (compose table, quick start, CI table, counts 40→41 / ~370→~375), `AGENTS.md` (compose table), `doc/plans/WIP.md` §8.27, `web/http2` README/ARCHITECTURE/COMPLIANCE/REQUIREMENTS/AGENTS.
+
+### Results (verification protocol)
+The reference verified live BEFORE any test ran (all four routes over h1 AND h2c — `/large` byte-exact via `cmp`, the header echo over both) → environment checked (colima up, no 8443/8080 conflict, no running containers) → compose up, BOTH healthy → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-web` BUILD SUCCESSFUL → per-class XML reconciled (fresh mtimes): Http2InteropTest **5/5**, HttpAuthInteropTest 7/7, HttpInteropTest 5/5, HttpNginxInteropTest 4/4, HttpProxyCombinedInteropTest 9/9, HttpProxyInteropTest 9/9, HttpServiceBranchInteropTest 8/8 — **47 tests, 0 failures** → containers stopped, none left. Three PRE-RUN interop-test assertion-literal bugs (a 6-zero prefix vs the fixture's 5, the missing trailing-newline tail, `"|x".repeat(24)` repeating `|x` instead of 24 x's) — the wire body was byte-exact in every run, the assertions were the defect; the in-module E2E also had two pre-run test bugs (a late-client connect expected to succeed; a single-arm closed-connection pin flipped under full-suite load → both arms pinned, D-55).
+
 ## 2026-12-24: GraphQL interop — new `interop-rpc` group, lego GraphQL client/handler ↔ graphql-yoga + graphql-ws (WIP §8.26)
 
 ### Scope

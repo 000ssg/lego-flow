@@ -365,6 +365,8 @@ fun Project.setupInteropTestsModule() {
         // System properties for Docker targets (mirrors Maven failsafe plugin config)
         systemProperty("interop.nginx.host", findProperty("interop.nginx.host") ?: "localhost")
         systemProperty("interop.nginx.port", findProperty("interop.nginx.port") ?: "8080")
+        systemProperty("interop.caddy.host", findProperty("interop.caddy.host") ?: "localhost")
+        systemProperty("interop.caddy.port", findProperty("interop.caddy.port") ?: "8443")
         systemProperty("interop.mosquitto.host", findProperty("interop.mosquitto.host") ?: "localhost")
         systemProperty("interop.mosquitto.port", findProperty("interop.mosquitto.port") ?: "1883")
         systemProperty("interop.redis.host", findProperty("interop.redis.host") ?: "localhost")

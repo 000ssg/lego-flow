@@ -382,6 +382,8 @@
                         <interop.group>${interop.group}</interop.group>
                         <interop.nginx.host>localhost</interop.nginx.host>
                         <interop.nginx.port>8080</interop.nginx.port>
+                        <interop.caddy.host>localhost</interop.caddy.host>
+                        <interop.caddy.port>8443</interop.caddy.port>
                         <interop.mosquitto.host>localhost</interop.mosquitto.host>
                         <interop.mosquitto.port>1883</interop.mosquitto.port>
                         <interop.redis.host>localhost</interop.redis.host>
@@ -467,6 +469,8 @@
                     <systemPropertyVariables>
                         <interop.nginx.host>localhost</interop.nginx.host>
                         <interop.nginx.port>8080</interop.nginx.port>
+                        <interop.caddy.host>localhost</interop.caddy.host>
+                        <interop.caddy.port>8443</interop.caddy.port>
                         <interop.mosquitto.host>localhost</interop.mosquitto.host>
                         <interop.mosquitto.port>1883</interop.mosquitto.port>
                         <interop.redis.host>localhost</interop.redis.host>

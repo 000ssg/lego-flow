@@ -58,11 +58,30 @@ public class Http2Server {
     }
 
     public List<Http2Frame> handleRequest(Http2Connection connection, Http2Stream stream) {
-        var outFrames = new ArrayList<Http2Frame>();
-
         var request = requestAdapter.adapt(stream);
         var response = dispatchRequest(request);
-        var responseHeaders = requestAdapter.adaptResponseHeaders(response);
+        return responseFrames(requestAdapter, connection, stream, response);
+    }
+
+    /**
+     * Builds the response frames (HEADERS + DATA) for an already-served
+     * request. Shared frame construction: the router-driven
+     * {@link #handleRequest} and the service-branch channel handler both
+     * end here, so the two dispatch paths can never drift apart on the
+     * wire encoding (the D-14 "both branches, one core" shape).
+     *
+     * @param adapter    the request/response header adapter
+     * @param connection the connection the response is written on
+     * @param stream     the request stream
+     * @param response   the served response
+     * @return the response frames to write, in order
+     */
+    public static List<Http2Frame> responseFrames(Http2RequestAdapter adapter,
+                                                  Http2Connection connection, Http2Stream stream,
+                                                  HttpResponse response) {
+        var outFrames = new ArrayList<Http2Frame>();
+
+        var responseHeaders = adapter.adaptResponseHeaders(response);
 
         var encodedHeaders = connection.encoder().encode(responseHeaders);
         boolean hasBody = response.getBody() != null && response.getBody().hasRemaining();
@@ -100,7 +119,7 @@ public class Http2Server {
         var promiseHeaders = new HttpHeaders();
         promiseHeaders.set(":method", promisedRequest.getMethod().name());
         promiseHeaders.set(":path", promisedRequest.getUri());
-        promiseHeaders.set(":scheme", "https");
+        promiseHeaders.set(":scheme", config.scheme());
         if (promisedRequest.getHeaders().contains(HttpHeaders.HOST)) {
             promiseHeaders.set(":authority", promisedRequest.getHeaders().get(HttpHeaders.HOST));
         }

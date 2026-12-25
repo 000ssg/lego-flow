@@ -1,7 +1,7 @@
 # Lego Flow Interoperability Tests
 
 Integration tests that connect Lego Flow protocol implementations to real
-reference server implementations (nginx, mosquitto, OpenSSH, MINA SSHD,
+reference server implementations (nginx, caddy, mosquitto, OpenSSH, MINA SSHD,
 Kafka, crossbar, ...) for protocol compliance validation.
 
 ## Documentation
@@ -35,7 +35,7 @@ runs) start in isolation and never mix instances across groups.
 | `docker-compose.core.yml` | `interop-messaging-core` | artemis (5675, 8161), rabbitmq (5672, 61613, 15672), mosquitto (1883) |
 | `docker-compose.kafka.yml` | `interop-kafka` | kafka (9092) |
 | `docker-compose.wamp.yml` | `interop-wamp` | crossbar (8081) |
-| `docker-compose.web.yml` | `interop-web` | nginx (8080) |
+| `docker-compose.web.yml` | `interop-web` | nginx (8080), caddy (8443, h2c) |
 | `docker-compose.database.yml` | `interop-database` | redis (6379), postgres (5432), mysql (3306) |
 | `docker-compose.email.yml` | `interop-email` | mailpit (25) |
 | `docker-compose.directory.yml` | `interop-directory` | openldap (389) |
@@ -92,7 +92,7 @@ docker compose -f docker-compose.core.yml up -d
 docker compose -f docker-compose.kafka.yml up -d
 # wamp group
 docker compose -f docker-compose.wamp.yml up -d
-# web group (HTTP/nginx)
+# web group (HTTP/nginx, HTTP/2 h2c/caddy)
 docker compose -f docker-compose.web.yml up -d
 # database group (Redis, PostgreSQL, MySQL)
 docker compose -f docker-compose.database.yml up -d
@@ -178,7 +178,7 @@ The SSH cell 1 target is addressed via `interop.sshd.host` /
 
 ## Test Coverage
 
-40 test classes, ~370 tests. SSH classes:
+41 test classes, ~375 tests. SSH classes:
 
 | Test class | Tests | Reference | Scope |
 |------------|-------|-----------|-------|
@@ -205,7 +205,7 @@ Tests are split into 12 groups for parallel execution — see
 | `interop-messaging-core` | `interoperability-tests` ✅ | mosquitto, rabbitmq, artemis |
 | `interop-kafka` | `interoperability-tests` ✅ (failIfNoTests=false) | kafka |
 | `interop-wamp` | `interoperability-tests` ✅ (failIfNoTests=false) | crossbar |
-| `interop-web` | `interoperability-tests` ✅ | nginx |
+| `interop-web` | `interoperability-tests` ✅ | nginx, caddy (h2c) |
 | `interop-database` | `interoperability-tests` ✅ | redis, postgres, mysql |
 | `interop-email` | `interoperability-tests` ✅ | mailpit, dovecot (built) |
 | `interop-directory` | `interoperability-tests` ✅ | openldap |

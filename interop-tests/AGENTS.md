@@ -57,7 +57,7 @@ Per-group Docker Compose files (each group owns exactly its services):
 | `docker-compose.core.yml` | interop-messaging-core | artemis, rabbitmq, mosquitto |
 | `docker-compose.kafka.yml` | interop-kafka | kafka (KRaft) |
 | `docker-compose.wamp.yml` | interop-wamp | crossbar |
-| `docker-compose.web.yml` | interop-web | nginx |
+| `docker-compose.web.yml` | interop-web | nginx, caddy (h2c — JSON config `protocols: ["h1","h2c"]`; prior-knowledge only, no Upgrade support; host port 8443) |
 | `docker-compose.database.yml` | interop-database | redis, postgres, mysql |
 | `docker-compose.email.yml` | interop-email | mailpit, dovecot (built from `docker/dovecot`) |
 | `docker-compose.directory.yml` | interop-directory | openldap |
