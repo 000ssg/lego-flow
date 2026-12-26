@@ -415,3 +415,144 @@ spec's printed vectors, not by round-trip (Protocol Fix Discipline).
   reconciliation; the 63 new tests are byte-for-byte golden-vector pins
   extracted programmatically from the pinned spec texts — zero hand
   transcription).
+
+## 2026-12-26: RFC 8446 TLS 1.3 handshake over CRYPTO, self-contained and golden-pinned (C3 of the socket-wiring effort)
+
+C2 left the TLS layer as a disclosed limitation (the SSLEngine-based
+`QuicTlsEngine` prototype operates at the record level and cannot drive
+QUIC's CRYPTO-frame handshake). C3 implements the TLS 1.3 handshake of
+the QUIC profile (RFC 9001 §8: no PSK in the initial flight) as a
+self-contained message-level state machine — no JDK SSLEngine — with
+every derived value pinned by the RFC 8448 Section 3 trace (the spec's
+own handshake capture, reproduced byte-for-byte).
+
+### Findings (evidence gate)
+- **The X25519 base point is never needed.** RFC 7748 §6 defines the
+  public key as `X25519(a, 9)` — the u-coordinate 9 of the base point —
+  so the self-contained ladder (RFC 7748 §5: clamped scalar, a24 =
+  121665, cswap ladder) computes both the public key and the shared
+  secret from the raw 32-byte private scalar. The earlier
+  KeyAgreement-with-base-point derivation carried a base-point
+  constant that could not be verified against the spec text and was
+  replaced entirely (no base-point encoding exists in the module
+  anymore).
+- **The RFC 8448 trace key pair is fully self-consistent** once the
+  constants are extracted programmatically from the pinned spec (a
+  hand-typed probe key — one byte transcribed wrong — had produced
+  phantom "implementation disagreements" in earlier sessions; lesson:
+  never hand-transcribe key material). Verified: derive(client) ==
+  spec client public, derive(server) == spec server public, shared
+  both directions == the spec's DHE IKM.
+- **RFC 9001 §5.2 initial keys are sender-keyed**: the sender's
+  initial secret ("client in"/"server in") derives that flight's
+  keys, and the receiver derives the SAME key from the same original
+  DCID — the first-run test driver was decrypting each flight with
+  the receiver-role key (wrong direction) and failed the INITIAL
+  round trip.
+- **The spec's Section 3 Certificate print is corrupted**: it carries a
+  one-byte shift in the certificate body (a `0x84` inserted at DER
+  offset 170 with the last byte dropped) that makes it invalid
+  ASN.1. The same certificate's later prints in the spec are valid —
+  the golden pins the valid print, verified as real X.509 (CN=rsa,
+  1024-bit, sha256WithRSAEncryption) with its self-signature
+  cryptographically verifying against its own public key.
+- RFC 8446 §4.4.1 transcript: the running HASH of the message
+  concatenation (never re-hashed per message); the §7.1 key schedule's
+  two-step master secret; the finished-key BaseKey is the SIGNER's
+  handshake traffic secret.
+- ClientHello SNI requires the uint16 ServerNameList length vector;
+  the ServerHello ALPN extension is ignored by clients (RFC 7301 —
+  the EncryptedExtensions one is authoritative); the Finished
+  verify_data length is the negotiated hash length (32 for
+  SHA-256 suites, 48 for TLS_AES_256_GCM_SHA384).
+
+### Changes
+- `quic/QuicTls13Messages` — new: RFC 8446 §6/§7.4 wire codec for the
+  seven handshake message types (parse + serialize): ClientHello
+  (SNI/ALPN/supported_versions/supported_groups/sig_algorithms/
+  key_share/quic_transport_parameters), ServerHello,
+  EncryptedExtensions, Certificate, CertificateVerify, Finished,
+  NewSessionTicket (with extensions); malformed key share → alert 46.
+- `quic/QuicTls13Cipher` — new: the three QUIC-permitted suites
+  (RFC 9001 §8) with hash/key length and AEAD mapping, `fromId` /
+  `fromJdkName`.
+- `quic/QuicTls13Ecdhe` — new: self-contained x25519 (RFC 7748 §5
+  ladder, clamped scalar, a24 = 121665, BigInteger field
+  p = 2^255 − 19); public key = `X25519(k, u=9)`, shared secret = the
+  ladder; fixed-prefix PKCS#8/SPKI wraps for JDK key construction
+  (byte-identical to the RFC 8410 encodings).
+- `quic/QuicTls13Transcript` — new: RFC 8446 §4.4.1 running
+  transcript hash (Hash over the concatenation; the digest is never
+  re-hashed).
+- `quic/QuicTls13Signature` — new: CertificateVerify verification
+  (ECDSA P-256/P-384 + RSA-PSS) over the transcript-hash
+  signature scheme message.
+- `quic/QuicTls13Trust` — new: server-certificate validation policy
+  (pinned exact certificate / JVM system trust) with the alert 42 /
+  120 failure mapping.
+- `quic/QuicTls13CryptoStream` — new: RFC 9000 §12 CRYPTO stream
+  reassembly: out-of-order segments buffered until contiguous,
+  retransmitted bytes ignored, the byte stream framed into handshake
+  messages (type + uint24 length + body) with incomplete tails held
+  back.
+- `quic/QuicTransportParameters` — new: RFC 9000 §18.2
+  encode/decode of the TLS-extension transport parameters (incl.
+  original_destination_connection_id, RFC 9000 §4.2.1).
+- `quic/QuicTlsHandshake` — new: the five-flight client/server state
+  machine (ClientHello → ServerHello → EE‖Certificate‖
+  CertificateVerify‖Finished → Finished → NewSessionTicket);
+  `accept(offset, data)` returns the next flight's CRYPTO bytes;
+  phases INITIAL → HANDSHAKE → ESTABLISHED; `sendKeys` /
+  `receiveKeys` per security phase; suite selection (first of the
+  server preference the client offered — RFC 8446 §4.1.4; empty
+  varargs default to the RFC 8448 trace order AES-128-GCM,
+  ChaCha20-Poly1305, AES-256-GCM); key_share selection (non-x25519 →
+  alert 40); Finished verification (tamper → alert 51); duplicate
+  ServerHello → alert 80; NewSessionTicket carrying the server
+  transport parameters (RFC 9001 §8.2).
+- `quic/QuicTlsException` — now carries the RFC 8446 §6
+  AlertDescription (`alert()`, `NO_ALERT = -1` for local errors; the
+  connection layer maps it to CRYPTO_ERROR `0x0100 + alert`,
+  RFC 9001 §4.8) + `alert(code, ...)` factory.
+- `quic/QuicKeySchedule` — the cipher-suite-hash-parameterized TLS 1.3
+  key schedule (RFC 8446 §7.1): HKDF-Extract/Expand/Expand-Label with
+  the transcript hash as context, the two-step master secret, the
+  finished key, the application secrets, the exporter and resumption
+  secrets.
+- `quic/QuicAead` — AES-256-GCM (the TLS_AES_256_GCM_SHA384 suite's
+  AEAD) + parameterized error messages.
+- `doc/specs/{rfc8446,rfc8448}.txt` — the pinned RFC 8446 / RFC 8448
+  copies (evidence sources; rfc8448 adds the Section 3 trace the
+  goldens pin).
+- Tests (42 new, five classes): `QuicTls13MessagesTest` (13: the RFC
+  8448 §3 messages parsed field-by-field — the spec's own bytes —
+  plus serializer round-trips), `QuicTls13EcdheTest` (4: the trace
+  private keys derive the trace public keys, the trace DHE both
+  ways, malformed key share → alert 46, generated-pair agreement),
+  `QuicTls13ScheduleTest` (10: every RFC 8448 §3 key-schedule value
+  at its transcript state, incl. the two-step master and the
+  finished keys), `QuicTls13CryptoStreamTest` (5: contiguous /
+  out-of-order / retransmitted / incomplete-tail reassembly),
+  `QuicTlsHandshakeTest` (10: the full five-flight handshake with
+  per-phase key agreement in both directions, ALPN + transport
+  parameters both ways, the NewSessionTicket with the server
+  transport parameters; suite negotiation for all three suites;
+  the negative paths — tampered server/client Finished → 51,
+  untrusted certificate → 42, host-name mismatch → 120, no common
+  suite → 40, non-x25519 key share → 40, duplicate ServerHello → 80).
+- Test resources: `cert.der` / `key.pk8` — the self-signed
+  interop EC P-256 pair for the CertificateVerify signature path.
+- `doc/COMPLIANCE.md` — the RFC 8446 section (golden-pinned rows), the
+  re-scoped TLS limitation (handshake implemented and pinned; live
+  packet-path wiring pending C4/C5), coverage 477 → 519.
+- `README.md` — Tests badge 477 → 519.
+
+### Verification
+- `mvn -o test -pl web/http3` — 519 tests, 0 failures (fresh surefire
+  reconciliation, 37 classes; 477 + 42).
+- All 5 x25519 golden constants and all 7 wire-message golden
+  constants verified byte-exact against the pinned
+  `doc/specs/rfc8448.txt` (programmatic extraction, content-anchored —
+  the certificate provenance finding above is recorded in the
+  `QuicTls13Golden` javadoc); the golden certificate's self-signature
+  verifies against its own public key.

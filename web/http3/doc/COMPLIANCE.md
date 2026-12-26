@@ -4,6 +4,8 @@
 - RFC 9114 — HTTP/3
 - RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport
 - RFC 9001 — Using TLS to Secure QUIC
+- RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3
+- RFC 7748 — X25519 Function for Diffie-Hellman
 - RFC 9002 — QUIC Loss Detection and Congestion Control
 - RFC 9204 — QPACK: Field Compression for HTTP/3
 
@@ -64,11 +66,32 @@
 | §2.6.1 | One-time key generation (counter 0, first 32 bytes) | ✅ Implemented | `QuicAead.poly1305Key`; Appendix A.4 vectors in `QuicAeadTest` |
 | §2.8 | AEAD_CHACHA20_POLY1305_IETF (counter-1 payload stream, MAC buffer) | ✅ Implemented | `QuicAead`; §2.8.2 + Appendix A.5 vectors in `QuicAeadTest` |
 
+### RFC 8446 — TLS 1.3 (the QUIC profile of RFC 9001 §8)
+
+| Section | Requirement | Status | Verification |
+|---------|------------|--------|-------------|
+| §4.4.1 | Transcript hash (Hash over the message concatenation) | ✅ Implemented | `QuicTls13Transcript` (running digest, never re-hashed); the §3 trace transcript states pinned in `QuicTls13ScheduleTest` |
+| §5 | Handshake messages (ClientHello/ServerHello/EE/Certificate/CertificateVerify/Finished/NewSessionTicket) | ✅ Implemented | `QuicTls13Messages` (parse + serialize); the RFC 8448 §3 wire messages pinned byte-for-byte in `QuicTls13MessagesTest` |
+| §6.1/§6.2 | ClientHello/ServerHello fields, key_share selection | ✅ Implemented | suite order, SNI, supported versions/groups, signature schemes parsed field-by-field from the spec's own bytes; non-x25519 key share → alert 40 in `QuicTlsHandshakeTest` |
+| §6.7/§6.8 | Certificate + CertificateVerify (signature verification) | ✅ Implemented | `QuicTls13Signature` (ECDSA P-256/P-384, RSA-PSS) over the transcript-hash message; `QuicTls13Trust` pinned/system policies (alerts 42/120 pinned in `QuicTlsHandshakeTest`) |
+| §6.9/§6.10 | Finished verify_data (length = the negotiated hash) | ✅ Implemented | `QuicTlsHandshake` verification; tamper → alert 51 pinned in `QuicTlsHandshakeTest` |
+| §7.1 | Key schedule (derived/handshake/master two-step/application/exporter/resumption secrets) | ✅ Implemented | `QuicKeySchedule` (cipher-suite-hash-parameterized, transcript context); every RFC 8448 §3 value pinned in `QuicTls13ScheduleTest` |
+| §7.4 | (EC)DHE = X25519 for QUIC | ✅ Implemented | `QuicTls13Ecdhe` — self-contained RFC 7748 §5 ladder (clamped scalar, a24 = 121665), public key = `X25519(k, u=9)` (RFC 7748 §6 — no base-point encoding); the trace key pair pinned in `QuicTls13EcdheTest` |
+| §8 | The QUIC profile: no PSK in the initial flight, NewSessionTicket with quic_transport_parameters | ✅ Implemented | `QuicTlsHandshake` five-flight state machine (incl. the server-transport-parameter ticket per RFC 9001 §8.2); full handshake + per-phase key agreement both ways in `QuicTlsHandshakeTest` |
+| §12 | Alerts | ✅ Implemented | `QuicTlsException.alert` (RFC 8446 §6 codes; mapped to CRYPTO_ERROR `0x0100 + alert` per RFC 9001 §4.8); the 51/42/120/40/80 paths pinned |
+
+### RFC 7748 — X25519
+
+| Section | Requirement | Status | Verification |
+|---------|------------|--------|-------------|
+| §5 | The X25519 scalar multiplication (clamping, a24 ladder) | ✅ Implemented | `QuicTls13Ecdhe.x25519` (self-contained, little-endian); the trace pair's derive/shared values pinned in `QuicTls13EcdheTest` (plus the RFC 9001 §5.2 initial keys, which share the ladder) |
+| §6 | Public key derivation `X25519(a, 9)` | ✅ Implemented | the trace private keys derive the trace public keys, pinned in `QuicTls13EcdheTest` |
+
 ### RFC 9001 — Using TLS to Secure QUIC
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §4 | TLS 1.3 integration with QUIC | ✅ Implemented | `QuicTlsEngine` wraps JDK `SSLEngine` for TLS 1.3, ALPN (h3), handshake data produce/consume for CRYPTO frames; `QuicTlsEngineTest` |
+| §4 | TLS 1.3 integration with QUIC | ✅ Implemented | self-contained `QuicTlsHandshake` (RFC 8446 §5-§8 above) drives the CRYPTO-frame flight sequence; `QuicTls13CryptoStream` reassembles RFC 9000 §12 CRYPTO frames (out-of-order, retransmit, framing); `QuicTlsHandshakeTest`; the SSLEngine-based `QuicTlsEngine` remains the superseded prototype path (`QuicTlsEngineTest`) |
 | §4.6 | 0-RTT early data | ✅ Implemented | `ZeroRttDemo`; `ZeroRttDemoTest` |
 | §4.9 | Session resumption | ✅ Implemented | 0-RTT enabled via `Http3Config.enable0Rtt`; `ZeroRttDemoTest` |
 | §5.1 | HKDF key schedule (HKDF-Expand-Label, key/iv/hp derivation) | ✅ Implemented | `QuicKeySchedule`; every Appendix A.1 value pinned in `QuicKeyScheduleTest` (incl. the A.1 printed HkdfLabel info form) |
@@ -98,7 +121,7 @@
 | §5 | Huffman encoding | ✅ Implemented | `QpackHuffman`; `QpackHuffmanTest` |
 
 ## Known Limitations
-- TLS 1.3 integration uses JDK SSLEngine which operates at the TLS record level — the key schedule and packet-protection primitives are implemented and golden-vector-pinned (`QuicKeySchedule`, `QuicAead`, `QuicHeaderProtection`, `QuicPacketProtection`), but the live connection path (QuicConnection/QuicTlsEngine) does not yet apply per-packet encryption to packets sent/received; wiring the two is the next step of the socket effort
+- The TLS 1.3 handshake is implemented and golden-pinned at the message level (`QuicTlsHandshake` + the `QuicTls13*` classes; the SSLEngine-based `QuicTlsEngine` is the superseded prototype), and the packet-protection primitives are golden-pinned (`QuicKeySchedule`, `QuicAead`, `QuicHeaderProtection`, `QuicPacketProtection`) — but the live connection path (QuicConnection) does not yet feed real datagrams into the CRYPTO stream / apply per-packet protection to packets sent/received; that wiring (UDP transport, loss recovery, socket I/O) is the next step of the socket effort
 - QUIC transport runs over simulated UDP channels in tests, not true kernel-level UDP
 - No real QUIC version negotiation between endpoints (the codec encodes/decodes Version Negotiation packets; the server endpoint does not generate them yet)
 - No QUIC stateless reset support
@@ -107,9 +130,9 @@
 - QUIC ACK frames support multiple ranges and ECN counts in the codec; loss-recovery ACK generation still emits the simplified single-range form
 
 ## Test Coverage Summary
-- Total module tests: 477
-- Test breakdown: quic=259, qpack=92, http3=59, server=15, client=16, feature=16, config=10, transport=9
-- Key unit test classes: `QuicConnectionTest`, `QuicStreamTest`, `QuicStreamManagerTest`, `QuicFlowControlTest`, `QuicPacketCodecTest`, `QuicSettingsTest`, `QuicPoly1305Test`, `QuicAeadTest`, `QuicKeyScheduleTest`, `QuicHeaderProtectionTest`, `QuicPacketProtectionTest`, `QpackEncoderTest`, `QpackDecoderTest`, `QpackHuffmanTest`, `QpackStaticTableTest`, `QpackDynamicTableTest`, `Http3FrameCodecTest`, `Http3SettingsTest`, `Http3ConnectionTest`, `Http3ClientTest`, `Http3RequestAdapterTest`, `Http3ServerTest`
+- Total module tests: 519
+- Test breakdown: quic=301, qpack=92, http3=59, server=15, client=16, feature=16, config=10, transport=9
+- Key unit test classes: `QuicConnectionTest`, `QuicStreamTest`, `QuicStreamManagerTest`, `QuicFlowControlTest`, `QuicPacketCodecTest`, `QuicSettingsTest`, `QuicPoly1305Test`, `QuicAeadTest`, `QuicKeyScheduleTest`, `QuicHeaderProtectionTest`, `QuicPacketProtectionTest`, `QuicTlsHandshakeTest`, `QuicTls13MessagesTest`, `QuicTls13EcdheTest`, `QuicTls13ScheduleTest`, `QuicTls13CryptoStreamTest`, `QpackEncoderTest`, `QpackDecoderTest`, `QpackHuffmanTest`, `QpackStaticTableTest`, `QpackDynamicTableTest`, `Http3FrameCodecTest`, `Http3SettingsTest`, `Http3ConnectionTest`, `Http3ClientTest`, `Http3RequestAdapterTest`, `Http3ServerTest`
 - Key demo test classes: `SimpleHttp3DemoTest`, `MultiplexingDemoTest`, `ServerPushDemoTest`, `ZeroRttDemoTest`, `ConnectionMigrationDemoTest`
 - Sections fully covered: HTTP/3 framing (§7), QUIC stream states (§3), QUIC flow control (§4), QPACK static/dynamic table and Huffman (RFC 9204), QUIC packet types (§7/§17)
 - Key areas needing improvement: wiring per-packet protection into the live connection path (the primitives are implemented), QUIC version negotiation, stateless reset, ECN, CUBIC congestion control

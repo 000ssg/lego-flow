@@ -39,7 +39,7 @@ graph TD
         Q1["QuicPacket / QuicPacketCodec<br/>(long/short headers, pkt numbers)"]
         Q2["QuicStream<br/>(bidir, unidir)"]
         Q3["QuicConnection<br/>(handshake, close, migrate)"]
-        Q4["QuicTlsEngine<br/>(TLS 1.3 via SSLEngine)"]
+        Q4["QuicTlsHandshake<br/>(self-contained TLS 1.3)"]
         Q5["QuicLossDetection<br/>(ACK, PTO, RTT)"]
         Q6["QuicCongestionController<br/>(Reno, slow start, recovery)"]
     end
@@ -84,7 +84,7 @@ The packet-protection stack, each layer pinned by the spec's printed golden vect
 #### QuicConnection
 
 Owns the lifecycle of a single QUIC connection:
-- TLS 1.3 handshake via `QuicTlsEngine` (JDK SSLEngine) with `HandshakePhase` tracking (INITIAL, HANDSHAKE, ESTABLISHED, CLOSED)
+- TLS 1.3 handshake — the self-contained `QuicTlsHandshake` (QUIC profile; `QuicTlsEngine` is the superseded prototype path) — with `HandshakePhase` tracking (INITIAL, HANDSHAKE, ESTABLISHED, CLOSED)
 - ALPN negotiation ("h3"), cipher suite, and protocol version storage
 - Stream creation and management via `QuicStreamManager`
 - Packet send/receive via `sendFrame`/`receivePacket`, driven by the transport adapters
@@ -103,9 +103,9 @@ In simulated mode (no real UDP peer), the handshake completes via `completeSimul
 
 Individual QUIC stream (bidirectional or unidirectional). Provides ordered, reliable byte delivery within the stream. Streams are independent at the transport level — loss on one stream does not block others.
 
-#### QuicTlsEngine
+#### QuicTlsHandshake
 
-TLS 1.3 integration specific to QUIC: wraps the JDK `SSLEngine` and drives the handshake at the TLS-message level (producing/consuming CRYPTO frame data), with ALPN ("h3") and cipher suite negotiation. Per-packet key derivation is not performed (see COMPLIANCE known limitations).
+The self-contained TLS 1.3 handshake of the QUIC profile (RFC 9001 §8, no PSK in the initial flight): a five-flight client/server state machine (ClientHello → ServerHello → EE‖Certificate‖CertificateVerify‖Finished → Finished → NewSessionTicket) over the CRYPTO byte stream. The `QuicTls13*` classes are its primitives: `QuicTls13Messages` (the RFC 8446 §6/§7.4 wire codec), `QuicTls13Cipher` (the three QUIC-permitted suites), `QuicTls13Ecdhe` (the self-contained RFC 7748 §5 x25519 ladder — public key = `X25519(k, u=9)`, no base-point encoding), `QuicTls13Transcript` (the RFC 8446 §4.4.1 running hash), `QuicTls13Signature` (CertificateVerify: ECDSA + RSA-PSS), `QuicTls13Trust` (pinned/system validation), `QuicTls13CryptoStream` (RFC 9000 §12 CRYPTO reassembly), and the cipher-suite-hash-parameterized key schedule in `QuicKeySchedule` (RFC 8446 §7.1, incl. the two-step master secret). It exports per-phase send/receive keying material for the packet protection; the live datagram path wiring is the next step of the socket effort. The SSLEngine-based `QuicTlsEngine` remains as the superseded prototype path (record-level TLS; retained with its tests).
 
 #### QuicLossDetection
 

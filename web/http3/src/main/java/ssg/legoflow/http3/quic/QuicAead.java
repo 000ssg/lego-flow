@@ -27,10 +27,12 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class QuicAead {
 
-    /** The AEAD algorithms QUIC v1 can negotiate (RFC 9001 §5.2). */
+    /** The AEAD algorithms QUIC v1 can negotiate (RFC 9001 §5.3). */
     public enum Algorithm {
         /** AES-128 in GCM mode, 12-byte nonce, 16-byte tag. */
         AEAD_AES_128_GCM,
+        /** AES-256 in GCM mode, 12-byte nonce, 16-byte tag. */
+        AEAD_AES_256_GCM,
         /** ChaCha20 + Poly1305 (IETF variant), 12-byte nonce, 16-byte tag. */
         AEAD_CHACHA20_POLY1305
     }
@@ -58,8 +60,8 @@ public final class QuicAead {
      */
     public static byte[] encrypt(Algorithm aead, byte[] key, byte[] nonce, byte[] aad, byte[] plaintext) {
         switch (aead) {
-            case AEAD_AES_128_GCM -> {
-                byte[] gcm = aesGcm(key, nonce, aad, plaintext);
+            case AEAD_AES_128_GCM, AEAD_AES_256_GCM -> {
+                byte[] gcm = aesGcm(aead, key, nonce, aad, plaintext);
                 return gcm; // JDK GCM output is ciphertext ‖ tag
             }
             case AEAD_CHACHA20_POLY1305 -> {
@@ -85,16 +87,16 @@ public final class QuicAead {
             throw new QuicTlsException("AEAD ciphertext shorter than the tag length (" + TAG_LENGTH + " bytes)");
         }
         switch (aead) {
-            case AEAD_AES_128_GCM -> {
+            case AEAD_AES_128_GCM, AEAD_AES_256_GCM -> {
                 try {
                     Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
                     c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
                     c.updateAAD(aad);
                     return c.doFinal(ciphertextTag);
                 } catch (AEADBadTagException e) {
-                    throw new QuicTlsException("AEAD authentication tag mismatch (AEAD_AES_128_GCM)", e);
+                    throw new QuicTlsException("AEAD authentication tag mismatch (" + aead + ")", e);
                 } catch (GeneralSecurityException e) {
-                    throw new QuicTlsException("AES-128-GCM decryption failed", e);
+                    throw new QuicTlsException("AES-GCM decryption failed (" + aead + ")", e);
                 }
             }
             case AEAD_CHACHA20_POLY1305 -> {
@@ -129,15 +131,15 @@ public final class QuicAead {
         return out;
     }
 
-    /** Encrypts with AES-128-GCM via the JDK; returns ciphertext ‖ tag. */
-    private static byte[] aesGcm(byte[] key, byte[] nonce, byte[] aad, byte[] plaintext) {
+    /** Encrypts with AES-GCM via the JDK; returns ciphertext ‖ tag. */
+    private static byte[] aesGcm(Algorithm aead, byte[] key, byte[] nonce, byte[] aad, byte[] plaintext) {
         try {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
             c.updateAAD(aad);
             return c.doFinal(plaintext);
         } catch (GeneralSecurityException e) {
-            throw new QuicTlsException("AES-128-GCM encryption failed", e);
+            throw new QuicTlsException("AES-GCM encryption failed (" + aead + ")", e);
         }
     }
 

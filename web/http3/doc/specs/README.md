@@ -13,6 +13,9 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | RFC 8439 — ChaCha20, Poly1305 and the AEAD Construction | <https://www.rfc-editor.org/rfc/rfc8439.txt> | [rfc8439.txt](rfc8439.txt) |
 | RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport | <https://www.rfc-editor.org/rfc/rfc9000.txt> | [rfc9000.txt](rfc9000.txt) |
 | RFC 9001 — Using TLS to Secure QUIC | <https://www.rfc-editor.org/rfc/rfc9001.txt> | [rfc9001.txt](rfc9001.txt) |
+| RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3 | <https://www.rfc-editor.org/rfc/rfc8446.txt> | [rfc8446.txt](rfc8446.txt) |
+| RFC 8448 — Example Handshake Traces for TLS 1.3 | <https://www.rfc-editor.org/rfc/rfc8448.txt> | [rfc8448.txt](rfc8448.txt) |
+| RFC 7748 — X25519 Function for Diffie-Hellman | <https://www.rfc-editor.org/rfc/rfc7748.txt> | fetched per-need (the §5 ladder is implemented in `QuicTls13Ecdhe` and pinned by the RFC 8448 trace values) |
 
 ## Spec facts used in implementation and tests (evidence anchors)
 
@@ -39,6 +42,10 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | Nonce = IV XOR full packet number left-padded to 12 bytes; sample = 16 bytes of the protected packet at offset pn_offset + 4; long header masks byte 0 low 4 bits, short low 5 | rfc9001.txt §5.3/§5.4/§5.5 | `QuicHeaderProtection`; `QuicHeaderProtectionTest` |
 | Protected-packet goldens: A.2 client Initial (1200 B, 4-byte PN at 18), A.3 server Initial (135 B, 2-byte PN at 18), A.5 short header (21 B, 3-byte PN at 1, pn 654360564 truncated), A.4 Retry tag (AES-128-GCM over ODCID ‖ Retry-minus-tag, empty plaintext) | rfc9001.txt A.2-A.4 | `QuicPacketProtection`; `QuicPacketProtectionTest` (byte-identical) |
 | ChaCha20-Poly1305: LE Poly1305 (p = 2^130 − 5), counter-0 one-time key, counter-1 payload stream, MAC buffer `AAD ‖ pad16 ‖ C ‖ pad16 ‖ le64 ‖ le64` | rfc8439.txt §2.5-§2.8, A.3-A.5 | `QuicPoly1305`, `QuicAead`, `QuicChaCha20`; `QuicPoly1305Test`, `QuicAeadTest` |
+| TLS 1.3 handshake messages: ClientHello/ServerHello/EncryptedExtensions/Certificate/CertificateVerify/Finished/NewSessionTicket wire layouts; the §3 trace messages pinned byte-for-byte (196/90/40/445/136/36/36 octets) | rfc8446.txt §5, §6, §7.4; rfc8448.txt §3 | `QuicTls13Messages`; `QuicTls13MessagesTest` (parse field-by-field + round-trips) |
+| Transcript = Hash over the message concatenation (running digest, never re-hashed per message); the §7.1 key schedule with the two-step master secret; the finished-key BaseKey = the signer's handshake traffic secret | rfc8446.txt §4.4.1, §7.1, §7.3 | `QuicTls13Transcript`, `QuicKeySchedule`; `QuicTls13ScheduleTest` (every §3 trace value at its transcript state) |
+| x25519: the §5 scalar multiplication (clamped scalar, a24 = 121665, cswap ladder); public key = `X25519(k, u=9)` — the base point enters as its u-coordinate 9 only, no base-point encoding | RFC 7748 §5-§6 (rfc7748.txt); rfc8448.txt §3 trace key pair | `QuicTls13Ecdhe`; `QuicTls13EcdheTest` (the trace private keys derive the trace public keys; the trace DHE both ways) |
+| The §3 trace Certificate: the spec's Section 3 print (line 388) carries a one-byte shift in the certificate body (invalid ASN.1); the later prints are valid — the golden pins the valid print (self-signature verified) | rfc8448.txt §3 | `QuicTls13Golden.CERTIFICATE_WIRE` (provenance recorded in the constant's javadoc); `QuicTls13MessagesTest` |
 
 ## Spec version vs. implementation status
 
@@ -51,4 +58,9 @@ Discipline — "the docs say" is not evidence, the spec text is).
   (`QuicKeySchedule`, `QuicAead`, `QuicPoly1305`, `QuicHeaderProtection`,
   `QuicPacketProtection`), pinned by the A.1-A.5 + RFC 8439 golden
   vectors. The live connection path applies them in C5.
-- **TLS 1.3 over CRYPTO (C3)** — RFC 9001 §4-§6: pending.
+- **TLS 1.3 over CRYPTO (C3)** — RFC 8446 §4-§8 (the QUIC profile of
+  RFC 9001 §8) + RFC 7748 x25519: implemented as the self-contained
+  `QuicTlsHandshake` + `QuicTls13*` primitives, pinned by the RFC 8448
+  Section 3 trace (all key-schedule values, the trace key pair, and
+  the seven wire messages byte-exact against `rfc8448.txt`). The live
+  datagram path applies it in C5.
