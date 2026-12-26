@@ -202,3 +202,7 @@
 
 - `AGENTS.md` — the transport row gained `GrpcTransport` (byte-level SPI over the service `ByteTransport`) + `InMemoryGrpcTransport`; `GrpcTimeout` described as value + unit (n/u/m/S/M/H).
 - `README.md` — the timeout line corrected to the real `GrpcTimeout` grammar: value + unit suffix (n, u, m, S, M, H), e.g. `300n`, `30M`, `2H` (the old "nS/nM/nH" forms are unparseable by the pattern).
+
+## 2026-12-25: Docs audit — README Documentation section
+
+- `README.md` — added the missing footer + Documentation section linking `doc/ARCHITECTURE.md`, `doc/REQUIREMENTS.md`, `doc/COMPLIANCE.md` (rule: every README links its own doc trio).

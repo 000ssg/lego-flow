@@ -28,10 +28,10 @@ The protocol core (`XmppClient`, `XmppServer`, `XmppCodec`, `XmppStream`) never 
 
 ## Features
 
-- **XMPP Core (RFC 6120)** — XML stream establishment, TLS negotiation, SASL authentication, resource binding
+- **XMPP Core (RFC 6120)** — XML stream establishment, TLS negotiation, SASL authentication *(STUB — the PLAIN/SCRAM encoding is real but the exchange is simulated; `login()` does not authenticate with the server — see [doc/COMPLIANCE.md](doc/COMPLIANCE.md) §6.1)*, resource binding
 - **XMPP IM (RFC 6121)** — presence (available, away, dnd, xa), messaging, roster with subscription states
-- **IoT Sensor Data (XEP-0323)** — read sensor values, momentary/historical data requests
-- **IoT Control (XEP-0325)** — set actuator values, control commands with confirmation
+- **IoT Sensor Data (XEP-0323)** — read sensor values, momentary/historical data requests *(local registry reads are real; the remote path is a STUB — a fabricated empty response, no IQ sent)*
+- **IoT Control (XEP-0325)** — set actuator values, control commands with confirmation *(local applies are real; the remote path is a STUB — simulated success, no IQ sent)*
 - **IoT Discovery (XEP-0347)** — device registration, discovery, and provisioning
 - **Multi-User Chat (XEP-0045)** — room creation, join/leave, occupant management, room messages
 - **Publish-Subscribe (XEP-0060)** — node creation, item publish, subscription management

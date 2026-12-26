@@ -1,0 +1,53 @@
+# Reference servers for the `interop-filetransfer` group ONLY
+# (FTP via vsftpd, Telnet via telnetd).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.filetransfer.yml up -d
+# Verify:    docker compose -f docker-compose.filetransfer.yml ps
+# Teardown:  docker compose -f docker-compose.filetransfer.yml down
+
+services:
+  ftp:
+    build:
+      context: ./docker/ftp-server
+    container_name: ftp-test
+    ports:
+      # Host port 2121, NOT 21: the GH-hosted ubuntu runner intermittently
+      # REFUSES the published privileged control port while other published
+      # ports on the same host work in the same second (CI 139393713886:
+      # FtpInteropTest connect refused on localhost:21 — container healthy,
+      # alive, and the telnet test's localhost:2223 connecting in the same
+      # JVM 0.5 s later — the published-port leg was the only differential).
+      # The container stays on the standard port 21 internally (isolated);
+      # only the host-side mapping moves, per the telnet 2223:23 precedent
+      # below. 2121 is free across every group compose file.
+      - "2121:21"          # FTP control
+      - "30000-30009:30000-30009"  # FTP passive data ports — identity-mapped: the PASV
+                                   # reply advertises these ports with pasv_address=127.0.0.1,
+                                   # so the host side MUST equal the container side
+    healthcheck:
+      # bash /dev/tcp probe (no nc in the ubuntu image; apt-get inside a
+      # healthcheck is not viable — it races dpkg and fails with exit 100).
+      # 127.0.0.1 explicitly: `localhost` can resolve ::1 first and the
+      # probe would miss the IPv4-only listener.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/21' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  telnet:
+    build:
+      context: ./docker/telnetd
+    container_name: telnet-test
+    ports:
+      - "2223:23"    # Telnet (mapped to 2223 to avoid conflict)
+    healthcheck:
+      # 127.0.0.1 explicitly: the container's busybox nc resolves `localhost`
+      # to ::1 first (RFC 6724) and does not fall back to IPv4, while telnetd
+      # listens on 0.0.0.0:23 only — the probe failed every interval (CI
+      # 137260197649: telnet-test unhealthy, job aborted before tests).
+      test: ["CMD-SHELL", "nc -z -w1 127.0.0.1 23 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-405-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-477-brightgreen.svg)]()
 
 Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC 9000) with QPACK header compression (RFC 9204). Provides stream multiplexing without head-of-line blocking, 0-RTT connection establishment, connection migration, and server push. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 
@@ -23,7 +23,16 @@ graph TD
 
 ## Features
 
-- **QUIC transport** (RFC 9000) — UDP-based, connection IDs, TLS 1.3 integration, loss detection, congestion control
+> **Transport status** — the QUIC layer runs on a **simulated transport**
+> (in-process channels — no real UDP I/O, no real QUIC packet protection,
+> no version negotiation between endpoints; connection migration is
+> modeled at the API level), and `Http3Server.start()` does **not** bind
+> a socket. The QPACK codec, HTTP/3 framing, request adapter, and
+> client/server protocol logic are real and tested over the in-memory
+> transport. Socket wiring (real QUIC over UDP) is pending — see
+> [doc/COMPLIANCE.md](doc/COMPLIANCE.md) (Limitations).
+
+- **QUIC transport** (RFC 9000) — UDP-based, connection IDs, TLS 1.3 integration, loss detection, congestion control *(simulated transport — see the status note above)*
 - **QPACK header compression** (RFC 9204) — static table (99 entries), dynamic table with encoder/decoder streams, no head-of-line blocking
 - **Stream multiplexing** — concurrent streams over a single QUIC connection, no head-of-line blocking at transport level
 - **0-RTT connection establishment** — resumed connections send application data with the first flight
@@ -32,7 +41,7 @@ graph TD
 - **Alt-Svc discovery** — advertise HTTP/3 availability to HTTP/1.1 and HTTP/2 clients (`Http3UpgradeHandler`)
 - **HttpRouter bridge** — `Http3RequestAdapter` maps HTTP/3 streams to `HttpRequest`/`HttpResponse`; no handler changes needed
 - **Http3Feature** — plugs into the `http` module's feature system (`HttpFeatureCategory.HTTP3`)
-- **TLS 1.3 handshake** — SSLEngine-based with `HandshakePhase` tracking (INITIAL/HANDSHAKE/ESTABLISHED/CLOSED), ALPN/cipher/protocol negotiation
+- **TLS 1.3 handshake** — SSLEngine-based with `HandshakePhase` tracking (INITIAL/HANDSHAKE/ESTABLISHED/CLOSED), ALPN/cipher/protocol negotiation *(completes in simulated mode when no real TLS peer data is available — see the status note above)*
 - **QPACK dynamic table instructions** — encoder instructions (Insert With Name/Literal, Duplicate, Set Capacity), decoder instructions (Section Ack, Stream Cancel, Insert Count Increment)
 - **HTTP/3 client requests** — QPACK-encoded HEADERS frames, DATA frames for body, proper response parsing (`Http3Client.send` / `sendAsync`)
 

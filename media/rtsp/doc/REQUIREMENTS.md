@@ -121,3 +121,42 @@ endings, writer-tested in that module); the handler now calls
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-22: RtspConnection TCP client transport + RTSP/1.0 version wording (mediamtx interop)
+
+### Scope
+- **New `client/RtspConnection`** — a real TCP socket-branch connection
+  for the RTSP client: connect/read timeouts, `send(RtspRequest)` /
+  `receive()` over `RtspCodec`, `AutoCloseable`. The standalone
+  `RtspClient` path stays test-only; `RtspClient(URI, RtspConnection)`
+  (and String-URI overloads) route requests over the connection so the
+  interop test exercises real networking.
+- **Version wording fixed**: RFC 7826 defines RTSP/1.0 as the only
+  version — the module's "RTSP 2.0" prose was wrong in 8 files
+  (package-info, RtspServer + banner now `LegoFlow-RTSP/1.0`,
+  RtspRequest/Response/Codec/Status/Method, RtspClient javadocs, and the
+  affected test expectations).
+- **Tests**: new `RtspConnectionTest`; wording pins updated in the
+  codec/request/response tests.
+
+### Verification
+- `./gradlew :lego-flow-rtsp:test` — all green.
+- `interop-tests` RtspInteropTest 4/4 against live mediamtx 1.23.0
+  (gortsplib contract verified by raw probes first — SETUP to the media
+  control URL, client_port in Transport, RTSP/1.0) — see
+  interop-tests/doc/REQUIREMENTS.md 2026-12-22 (RTSP+SIP entry).
+
+## 2026-12-25: stub sweep — the socket-branch server is a STUB (marked)
+
+### Finding (the 2026-12-25 stub/pseudo-implementation sweep)
+`RtspServer`'s socket branch is not wired: `start()` binds a real `ServerSocket` and accepts real connections, but `handleClient` closes each one (500 ms sleep) WITHOUT reading a request or writing a response — a TCP client connecting to the socket-branch server is silently dropped. The protocol core (`handleRequest` — the path `RtspServerTest` exercises) and the service branch (`server.service.RtspServerService`) are real; the interop (RtspInteropTest 4/4 vs mediamtx) validates the CLIENT role only, which is how the server-role fake survived.
+
+### Changes
+- **STUB markers**: `RtspServer` class javadoc (real core + service branch vs the socket-branch stub; the real entry points) + `handleClient` javadoc + the log line.
+- **Docs**: README Server feature bullet carries the stub caveat.
+
+### Follow-up
+Wiring the real `handleRequest` core into the socket branch (RTSP persistent-connection read loop + interleaved RTP/AVP data — mirror the service-branch handler) + a loopback L3 test + a server-role interop if feasible is a dedicated task.
+
+### Verification
+- `:lego-flow-rtsp:test` — 267/267 (fresh XML; no behavior change — markers and docs only).

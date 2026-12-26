@@ -55,6 +55,47 @@ Per-group Docker Compose files (each group owns exactly its services):
 | Compose file | Group | Services |
 |--------------|-------|----------|
 | `docker-compose.core.yml` | interop-messaging-core | artemis, rabbitmq, mosquitto |
-| `docker-compose.kafka.yml` | interop-kafka | kafka |
+| `docker-compose.kafka.yml` | interop-kafka | kafka (KRaft) |
 | `docker-compose.wamp.yml` | interop-wamp | crossbar |
+| `docker-compose.web.yml` | interop-web | nginx, caddy (h2c — JSON config `protocols: ["h1","h2c"]`; prior-knowledge only, no Upgrade support; host port 8443) |
+| `docker-compose.database.yml` | interop-database | redis, postgres, mysql |
+| `docker-compose.email.yml` | interop-email | mailpit, dovecot (built from `docker/dovecot`) |
+| `docker-compose.directory.yml` | interop-directory | openldap |
+| `docker-compose.filetransfer.yml` | interop-filetransfer | vsftpd, telnetd |
+| `docker-compose.messaging.yml` | interop-messaging | nats, prosody |
+| `docker-compose.iot.yml` | interop-iot | modbus (pymodbus, built from `docker/modbus-server`) |
+| `docker-compose.rpc.yml` | interop-rpc | graphql (graphql-yoga 5.24.6 + graphql-ws 5.16.2, built from `docker/graphql-server`; the dual stack is forced — yoga 5.x has NO websocket transport, verified across 5.24.6/4.0.5/3.9.2) |
+| `docker-compose.infra.yml` | interop-infra | rsyslog, californium, mediamtx + ffmpeg (RTSP test pattern), ffmpeg-rtp (RTP/UDP publisher — the REVERSE direction: the container sends to `host.docker.internal:51060`, the test binds the host port; no published port), asterisk (mounted `docker/asterisk/pjsip.conf`), net-snmp (built from `docker/snmpd`), bind9 (built from `docker/bind9`, authoritative-only fixture zone on 51053) |
 | `docker/sshd` (Dockerfile) | interop-ssh (cell 1) | OpenSSH 8.9p1 on 2222 |
+
+## Local Environment — macOS / Colima (operational)
+
+The laptop runs Docker under **Colima** (a Lima VM), not Docker Desktop.
+One Colima default breaks half the interop groups silently:
+
+- **Symptom**: a service's published **UDP** port silently times out from
+  the host (datagrams drop in the VM boundary) while TCP on the SAME
+  service works — read it as "the server is down" when the container is
+  healthy. Affected locally: CoAP (5683/udp), SIP (5060/udp), Syslog
+  (514/udp).
+- **Root cause**: Colima's default `ssh` port forwarder does not forward
+  UDP.
+- **Fix (one-time, persists in `~/.colima/default/colima.yaml`)**:
+  `colima stop && colima start --port-forwarder=grpc`.
+- **Validation** (do not trust a missing echo — e.g. `nc -ul` prints to
+  stdout and does NOT echo): send a datagram from the host and confirm
+  receipt in the CONTAINER's logs / behavior, e.g. a raw SIP REGISTER
+  against `127.0.0.1:5060` must get the 401 Digest challenge back.
+- Applies only to local macOS runs; CI (ubuntu) forwards UDP normally and
+  needs nothing.
+
+The `ffmpeg-rtp` service (RTP interop) uses the REVERSE direction
+(container→host via `host.docker.internal`, no published port) and hits a
+second Colima quirk: the forwarder's relay socket holds
+`127.0.0.1:51060`, and the forwarder TEARS DOWN the flow when the last
+host-side socket closes (re-binding does not revive it). Operational rule:
+recreate the container before each run —
+`docker compose -f docker-compose.infra.yml up -d --force-recreate ffmpeg-rtp`.
+The `SO_REUSEADDR` needed for the receiver's bind alongside the relay
+socket is set inside the module (`media/rtp` `RtpTransport`); the test's
+readiness failure message carries the recreate command.

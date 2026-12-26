@@ -71,13 +71,20 @@ public class ConnectTunnel implements AutoCloseable {
         active.set(true);
         LOG.debug("Starting CONNECT tunnel to {}:{}", targetHost, targetPort);
 
+        // On EOF or error in one direction the tunnel tears down in BOTH:
+        // the finishing relay closes the other relay's input (waking its
+        // blocked read) and its output (delivering FIN to that peer).
+        // Without this, an upstream close parks the client-side read for
+        // the full socket timeout instead of ending the tunnel.
         Thread clientToServer = Thread.ofVirtual()
                 .name("tunnel-c2s-" + targetHost + ":" + targetPort)
-                .start(() -> relay(clientInput, serverOutput, bytesRelayedToServer, "client->server"));
+                .start(() -> relay(clientInput, serverOutput, serverInput, clientOutput,
+                        bytesRelayedToServer, "client->server"));
 
         Thread serverToClient = Thread.ofVirtual()
                 .name("tunnel-s2c-" + targetHost + ":" + targetPort)
-                .start(() -> relay(serverInput, clientOutput, bytesRelayedToClient, "server->client"));
+                .start(() -> relay(serverInput, clientOutput, clientInput, serverOutput,
+                        bytesRelayedToClient, "server->client"));
 
         try {
             clientToServer.join();
@@ -90,7 +97,9 @@ public class ConnectTunnel implements AutoCloseable {
         }
     }
 
-    private void relay(InputStream in, OutputStream out, AtomicLong counter, String direction) {
+    private void relay(InputStream in, OutputStream out,
+                       InputStream otherInput, OutputStream otherOutput,
+                       AtomicLong counter, String direction) {
         byte[] buffer = new byte[BUFFER_SIZE];
         try {
             int bytesRead;
@@ -105,6 +114,16 @@ public class ConnectTunnel implements AutoCloseable {
             }
         } finally {
             active.set(false);
+            closeQuietly(otherInput);
+            closeQuietly(otherOutput);
+        }
+    }
+
+    private static void closeQuietly(java.io.Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException e) {
+            // tunnel teardown: the peer is going away regardless
         }
     }
 

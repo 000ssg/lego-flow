@@ -1,8 +1,14 @@
 package ssg.legoflow.http.proxy.cluster;
 
+import ssg.legoflow.http.client.HttpClient;
+import ssg.legoflow.http.config.ClientConfig;
+import ssg.legoflow.http.config.StandardProfiles;
+import ssg.legoflow.http.core.HttpMethod;
+import ssg.legoflow.http.core.HttpRequest;
 import ssg.legoflow.http.proxy.reverse.BackendServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -202,12 +208,26 @@ public final class ClusterHealthMonitor implements AutoCloseable {
         return running;
     }
 
+    /**
+     * The periodic probe: a real HTTP GET to
+     * {@code http://<host>:<port><healthCheckPath>} over the lego-flow
+     * {@link HttpClient} — healthy when the response status is below
+     * 400, unhealthy on connection failure or timeout (bounded by the
+     * config's {@code probeTimeout}). The result feeds the flapping
+     * thresholds through {@link #recordCheck}.
+     */
     private void checkBackend(BackendServer backend) {
-        // In a real implementation, this would send an HTTP GET to
-        // http://host:port/healthCheckPath and check the response.
-        // For now, we simulate based on the backend's own health flag.
-        // The actual HTTP probe is delegated to the caller.
-        recordCheck(backend, backend.isHealthy());
+        try {
+            var clientConfig = new ClientConfig(StandardProfiles.clientMinimal());
+            clientConfig.setConnectTimeout(config.probeTimeout());
+            clientConfig.setReadTimeout(config.probeTimeout());
+            var client = new HttpClient(clientConfig);
+            var response = client.send(backend.getHost(), backend.getPort(),
+                    HttpRequest.of(HttpMethod.GET, config.healthCheckPath()));
+            recordCheck(backend, response.getStatus().code() < 400);
+        } catch (IOException e) {
+            recordCheck(backend, false);
+        }
     }
 
     private void fireEvent(String backendId, HealthEvent.EventType event) {

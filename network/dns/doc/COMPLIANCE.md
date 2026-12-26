@@ -18,7 +18,7 @@
 | 4.1.1 | QR flag (query/response) | ✅ Implemented | `DnsHeader.qr()`; `DnsMessage.isResponse()` |
 | 4.1.1 | OPCODE field (4 bits) | ✅ Implemented | `OpCode` enum: QUERY, IQUERY, STATUS, NOTIFY, UPDATE |
 | 4.1.1 | AA flag (authoritative answer) | ✅ Implemented | `DnsHeader.aa()`; set by `AuthoritativeZone.handleQuery()` |
-| 4.1.1 | TC flag (truncation) | ✅ Implemented | `DnsHeader.tc()`; `DnsServer` sets TC on UDP overflow |
+| 4.1.1 | TC flag (truncation) | ✅ Implemented + interop-verified | Server: `DnsServer` sets TC on UDP overflow. Client: recovers TC from the intact 12-byte header of a wire-truncated datagram — bind9 cuts the tail mid-record, so the full `DnsCodec.decode` is not the detection path (`DnsCodec.decodeHeader` in `UdpTransport` and `DnsClientService`) |
 | 4.1.1 | RD flag (recursion desired) | ✅ Implemented | `DnsHeader.rd()`; set by `DnsMessage.query()` |
 | 4.1.1 | RA flag (recursion available) | ✅ Implemented | `DnsHeader.ra()`; set by resolvers in responses |
 | 4.1.1 | RCODE field (4 bits) | ✅ Implemented | `ResponseCode` enum: NOERROR through NOTZONE (11 codes) |
@@ -151,7 +151,7 @@
 |---------|------------|--------|-------------|
 | 7.1 | Stub resolver (forward to upstream) | ✅ Implemented | `StubResolver` |
 | 7.2 | Response caching based on TTL | ✅ Implemented | `DnsCache` with TTL-based expiry |
-| 5.2.1 | UDP query with TCP fallback on truncation | ✅ Implemented | `DnsClient.query()` retries with `queryTcp()` on TC flag |
+| 5.2.1 | UDP query with TCP fallback on truncation | ✅ Implemented + interop-verified | `DnsClient.query()` / `DnsClientService.query()` retry over TCP on TC. Verified live against bind9 9.20: a 4×255-byte TXT answer exceeds the 512-byte UDP limit, bind9 truncates with TC=1, the client retries over TCP and receives the full answer (`DnsInteropTest.testTruncatedUdpResponseFallsBackToTcp`) |
 
 ## Known Limitations
 

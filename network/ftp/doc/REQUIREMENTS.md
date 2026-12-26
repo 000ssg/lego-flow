@@ -129,3 +129,24 @@ See doc/plans/opt_2/WIP.md (Phase 9, O2-17).
 ## 2026-12-18: docs — badge sync
 
 - `README.md` — the missing Tests badge added.
+
+## 2026-12-23: interops-ext — passive data-connection ordering fix (vsftpd interop deadlock) + FEAT-based `supports()`
+
+### Background
+FtpInteropTest against the pinned vsftpd 3.0.5 reference (CI 138384964604 + local re-runs): NLST/LIST/FEAT timed out at 30 s and the control channel desynced (a stale 211 reply read as the PASV answer). Root cause (evidence: live A/B + container pcap + the ftplib reference source): vsftpd 3.0.5 — the newest vsftpd both ubuntu:22.04 and ubuntu:24.04 ship (apt-cache verified) — waits for the client's passive data connection BEFORE answering 150 to ANY data command (LIST/NLST/MLSD/RETR/STOR). A 150-first passive client (the old `transferData` order) deadlocks: the client waits for 150, the server waits for the data connection; after the server's data-connection deadline it answers 425. Verified live, repeatedly: preconnected data socket → 150 in 0.00 s; 150-first → no 150. The Python ftplib reference follows the same order in `ntransfercmd` (PASV → data connect → command).
+
+### Changes
+- `FtpClient.transferData` — passive mode opens the data connection BEFORE the transfer command; active mode keeps 150-first (the server initiates the data connection only after PORT + command — an early client-side accept would be the symmetric deadlock; the active E2E tests pin it).
+- `FtpClient.supports(feature)` — FEAT-based capability predicate (case-insensitive startsWith on the advertised set); the adaptation primitive for limited servers (vsftpd 3.0.5 advertises EPRT/EPSV/MDTM/PASV/REST STREAM/SIZE/TVFS — no MLSD).
+- `FtpClientTest` — `testFeaturesReportsServerExtensions` (multi-line 211 parse against the in-repo server: header/trailer/leading-space handling) + `testSupportsGatesOnAdvertisedSet` (positive + case-insensitive + negative arms).
+- `doc/ARCHITECTURE.md` — design decision §8 (passive data-connection ordering: mechanism + invariant).
+- `doc/specs/` — local copies of RFC 959 (ietf.org copy incl. the errata appendix: FEAT/EPSV) + RFC 3659, with source URLs.
+
+### Verification
+- `./gradlew :lego-flow-ftp:test` — 550 tests, 0 failures (the global-ordering first attempt broke the 3 active-mode E2E tests — caught locally before any interop run; the passive-only guard is the final shape).
+- `interop-filetransfer` group against the live references: 39 tests, 0 failures, 1 skip (MLSD — capability-gated, interop-tests entry) — result XML verified.
+
+## 2026-12-25: Docs audit — README Tests badge 548 → 550 + specs/README current-state compliance
+
+- The README Tests badge lagged the two tests `1f4e6cc6` (the CI 138384964604 fix) added to `FtpClientTest` — that commit recorded "550/550" in its message but did not update the shield. Full-suite XML reconciliation (local `./gradlew test`): 550 tests, 0 failures.
+- `doc/specs/README.md` — removed the fetch date ("fetched 2026-12-23"): current-state docs carry no dates (strict rule); the source URLs remain the provenance.

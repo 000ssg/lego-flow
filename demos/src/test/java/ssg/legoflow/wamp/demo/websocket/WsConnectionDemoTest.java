@@ -24,7 +24,7 @@ class WsConnectionDemoTest {
 
         var realm = new Realm("ws.test.realm");
 
-        clientTransport.send(new WampMessage.Hello("ws.test.realm", Map.of("roles", Map.of())));
+        clientTransport.send(new WampMessage.Hello("ws.test.realm", Map.of(), Map.of()));
 
         var hello = (WampMessage.Hello) routerTransport.receive();
         assertThat(hello.realm()).isEqualTo("ws.test.realm");
@@ -111,7 +111,7 @@ class WsConnectionDemoTest {
 
         var realmManager = new RealmManager();
 
-        clientTransport.send(new WampMessage.Hello("nonexistent.realm", Map.of()));
+        clientTransport.send(new WampMessage.Hello("nonexistent.realm", Map.of(), Map.of()));
         var hello = (WampMessage.Hello) routerTransport.receive();
 
         var realmOpt = realmManager.getRealm(hello.realm());

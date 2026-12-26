@@ -28,7 +28,11 @@ abstract class WampBinarySerializer {
         switch (msg) {
             case WampMessage.Hello m -> {
                 list.add(m.realm());
-                list.add(m.details());
+                // Crossbar/autobahn expects [1, realm, {details, roles}] (3 elements)
+                var combined = new java.util.HashMap<String, Object>();
+                if (m.details() != null) combined.putAll(m.details());
+                if (m.roles() != null) combined.put("roles", m.roles());
+                list.add(combined);
             }
             case WampMessage.Welcome m -> {
                 list.add(m.sessionId());
@@ -161,9 +165,14 @@ abstract class WampBinarySerializer {
         int typeCode = ((Number) array.get(0)).intValue();
         var type = WampMessageType.fromCode(typeCode);
         return switch (type) {
-            case HELLO -> new WampMessage.Hello(
-                    (String) array.get(1),
-                    asMap(array.get(2)));
+            case HELLO -> {
+                Map<String, Object> details = new java.util.HashMap<>(asMap(array.get(2)));
+                Map<String, Object> roles = (Map<String, Object>) details.remove("roles");
+                yield new WampMessage.Hello(
+                        (String) array.get(1),
+                        details,
+                        roles != null ? roles : Map.of());
+            }
             case WELCOME -> new WampMessage.Welcome(
                     asLong(array.get(1)),
                     asMap(array.get(2)));

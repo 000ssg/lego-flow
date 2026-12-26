@@ -99,3 +99,66 @@ changes.
 (1039/1175) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 222 → 230.
+
+## 2026-12-25: h2c socket wiring — service branch + live interop vs caddy (task #31)
+
+The module had no socket path: all 230 tests ran on the in-memory transport
+and the service branch (the manager-driven datapath) had no h2 server/client
+service — the HTTP/1.1 module got its service branch first, h2 never followed.
+
+**Wire fixes**
+
+- `:scheme` was hardcoded "https" → `Http2Config.scheme()` + `Http2Config.h2c()`:
+  h2c MUST send "http" (RFC 9113 §8.1.2.3). The scheme is now honored in the
+  client request frames and the server PUSH_PROMISE frames.
+- `Http2FrameCodec.decode(ByteBuffer)` — streaming decode for the socket loop:
+  TCP delivers arbitrary chunks, never frame-aligned units; an incomplete tail
+  stays in the internal accumulator until the next feed. The batch
+  `decodeFrames(ByteBuffer[])` now shares the splitter.
+- `Http2Server.responseFrames(adapter, connection, stream, response)` — the
+  HEADERS+DATA construction is a shared static: the in-memory server and the
+  new channel handler build responses identically.
+- `PipelineHttp2Transport(DataChannel, initialRingCapacity)` — the 8 KB ring
+  start removes the 64 KB pre-allocation multiplied by the number of accepted
+  connections (the DNS one-shot OOM shape, run 136373492986).
+
+**The service branch (mirrors the HTTP/1.1 service branch)**
+
+- `Http2ServerService` + `Http2ServerChannelHandler` — one
+  `PipelineHttp2Transport` + `Http2Connection` per accepted channel, served by
+  a long-lived per-connection vthread frame loop. The deliberate HTTP/2
+  divergence from HTTP/1.1: the connection is PERSISTENT and multiplexed — the
+  loop runs until EOF/service-stop, and a quiet read slice on a live
+  multiplexed connection is normal (continue, don't break; the 90 s per-slice
+  budget is a hang detector). The session is created idempotently
+  (`computeIfAbsent`) from BOTH `onConnect` and the first `onRead` (WIP D-16:
+  a fast client's preface can be read before `onConnect` — buffered, not
+  dropped). Request dispatch when the stream reaches HALF_CLOSED_REMOTE
+  (bodyless HEADERS-END_STREAM and body DATA-END_STREAM alike) with a
+  per-session dispatched set. Teardown is the D-12 flush-before-close shape:
+  GOAWAY (while the ring/queue is still open) → flush → close.
+- `Http2ClientService` — ONE persistent connection established in
+  `doConnect` (the full client preface — 24-byte magic + first SETTINGS —
+  written there); `send()` writes the request frames and then reads + feeds
+  ALL frames through `Http2Connection.processFrame` (auto SETTINGS-ACK /
+  PING-ACK / WINDOW_UPDATE), returning on the active stream's END_STREAM;
+  RST_STREAM on the active stream → IOException.
+
+**In-module E2E** — `Http2ServiceBranchE2ETest` (8 tests, loopback manager
+rig): GET/POST round trip, multiplexed reuse (3 sequential requests, the
+server keeps exactly ONE live connection), a 64 KiB body spanning 4× the 16 KiB
+max frame, the 500 handler-exception path, server-disconnect fail-fast
+(two valid arms pinned — markEof → IOException vs the manager having closed
+the socket → IllegalStateException; the dispatch timing decides which),
+refused-port fail-fast (< 5 s).
+
+**Result**: 238 tests (was 230), 0 failures. README Tests badge: 230 → 238.
+
+**Interop** — `interop-tests/Http2InteropTest` (5 tests) against caddy:2
+h2c in the `interop-web` group; full group 47/47 green. The GOAWAY-9
+(compression error) mystery is closed: lego's hpack is RFC-compliant (verified
+live both directions against Caddy) — the earlier failure came from a
+hand-built probe with a wrong incremental new-name type byte (0x25 = a
+dynamic-table-size update in that HPACK layout, not a new-name literal; the
+correct byte is 0x40 — x/net v0.60.0 `encodeTypeByte` + RFC 7541 C.2.1 vector
++ a live Caddy 200). Details: `interop-tests/doc/plans/WIP.md` §8.27.

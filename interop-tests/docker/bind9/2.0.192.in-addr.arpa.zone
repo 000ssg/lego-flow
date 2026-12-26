@@ -1,0 +1,18 @@
+$TTL 3600
+$ORIGIN 2.0.192.in-addr.arpa.
+;
+; Reverse zone for the PTR leg of DnsInteropTest. Conventional /24
+; in-addr.arpa zone: the label `1` (IP 192.0.2.1) joins the origin to
+; the name 1.2.0.192.in-addr.arpa — the same relative-owner semantics
+; every real reverse deployment uses. (A zone whose origin is the full
+; IP name would need `@` for the apex; the /24 form is the realistic
+; fixture and exercises those semantics live.)
+;
+@   IN  SOA  ns1.interop.example. admin.interop.example. (
+        2026122301 ; serial
+        3600       ; refresh
+        1800       ; retry
+        604800     ; expire
+        3600 )     ; minimum
+@   IN  NS   ns1.interop.example.
+1   IN  PTR  one.interop.example.

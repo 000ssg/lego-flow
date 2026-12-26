@@ -8,11 +8,11 @@ class WampMessageTest {
 
     @Test
     void testHelloMessage() {
-        var hello = new WampMessage.Hello("realm1", Map.of("roles", Map.of("caller", Map.of())));
+        var hello = new WampMessage.Hello("realm1", Map.of(), Map.of("caller", Map.of()));
 
         assertThat(hello.type()).isEqualTo(WampMessageType.HELLO);
         assertThat(hello.realm()).isEqualTo("realm1");
-        assertThat(hello.details()).containsKey("roles");
+        assertThat(hello.roles()).containsKey("caller");
     }
 
     @Test
@@ -61,7 +61,7 @@ class WampMessageTest {
     void testSealedInterfacePermitsAllTypes() {
         // Verify that all message types implement WampMessage
         WampMessage[] messages = {
-                new WampMessage.Hello("r", Map.of()),
+                new WampMessage.Hello("r", Map.of(), Map.of()),
                 new WampMessage.Welcome(1, Map.of()),
                 new WampMessage.Abort(Map.of(), "reason"),
                 new WampMessage.Goodbye(Map.of(), "reason"),

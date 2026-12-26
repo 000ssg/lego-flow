@@ -155,3 +155,7 @@ See doc/plans/opt_2/WIP.md (Phase 6, O2-14, B-1 Phase-6 rows, B-3 row 6).
 ## 2026-12-18: docs — badge sync
 
 - `README.md` — Tests badge synced to 103.
+
+## 2026-12-25: Docs audit — README doc-link completeness
+
+- `README.md` — the Documentation section linked only Architecture + Requirements; added the missing `doc/COMPLIANCE.md` link (rule: every README links its own doc trio).

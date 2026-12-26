@@ -233,6 +233,55 @@ Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLI
 
 ---
 
+## Stub & Prototype Discipline (http-proxy lesson)
+
+The http-proxy module was declared "implemented" with **hidden fakes**
+where real behavior was required: a canned `simulateUpstreamRequest`
+that returned fabricated bodies instead of forwarding, a health checker
+whose DEFAULT probe was `_ -> true` (an unresolvable "host:8080"
+"verified" as healthy), a cluster probe that echoed the caller's own
+state back at itself, and docs claiming "real TCP forwarding" for a leg
+that never ran. The 80-95 % coverage measured over such code was
+*covering bugs*. Recurring defect shape: **assumed, not verified** —
+the implementation looks complete, reads as complete, and is tested —
+at the stub, not at the behavior. Guardrails, now mandatory:
+
+1. **Explicit marking, never implicit** — anything in prototype/stub
+   phase MUST be marked where it is declared (a `STUB` javadoc block
+   stating what is real, what is not, and where the real path lives),
+   in the module docs, and in any test that pins its output. It is
+   NEVER treated as READY/IMPLEMENTED in READMEs, COMPLIANCE.md rows,
+   or coverage reports. No hidden "simulators": a method whose name or
+   surroundings read as production behavior must not silently be fake.
+2. **Tests must not launder a stub** — a test that asserts a stub's
+   output as if it were the real behavior hides the gap (the
+   http-proxy suite asserted canned response bodies for 20+ months of
+   coverage). Either drive the REAL path (a self-started server /
+   loopback rig — the project's standing test rules) or mark the test
+   as pinning the STUB explicitly (name + comment), like
+   `testWebSocketUpgradeStubAnswers101`.
+3. **Seams are legal, silence is not** — an overridable seam
+   (`performUpstreamRequest`, `setRequestForwarder`, `setHealthCheckFunction`)
+   is fine for decision-logic unit tests WHEN the javadoc says
+   "overriding this seam = decision logic only, not the real path" AND
+   a real-path test exists for the same behavior. A seam with no
+   real-path sibling is a hole, not a design.
+4. **Errors are explicit, never guessed** — a capability the
+   implementation does not have must FAIL LOUDLY with a specific
+   message (an `https://` upstream gets 502 "TLS upstream not
+   supported — use CONNECT for <host>"), not be approximated (the old
+   code guessed TLS from port 443) or silently faked.
+5. **Coverage over stub-launched code is flagged** — when reviewing
+   coverage or "all tests pass" as evidence of quality, ask which lines
+   the stubs launched: percent-over-stub is not percent-over-behavior.
+   The coverage gate (D-40/D-55) measures lines; this discipline is the
+   semantic complement to it.
+
+Lesson record: `web/http-proxy/doc/REQUIREMENTS.md` + the strict-rule
+section history in the top `doc/REQUIREMENTS.md` (2026-12-24).
+
+---
+
 ## Flake-Fix Discipline (upnp lesson)
 
 The upnp E2E flake took five consecutive fixes in two days because each fix
@@ -290,3 +339,4 @@ root cause). General cycling analysis:
 - **CI test workers are heap-capped at 1 g and dump on OOM** (D-53, run 134111499609): each test-worker JVM defaults to a max heap of 1/4 of the agent's RAM — on the 6-worker ubuntu part-c agent the E2E load peak let the workers grow toward that ceiling and the aggregate demand (6 × RAM/4 + the 2 g daemon) outran the agent's RAM: the OS refused NATIVE allocations (`JPLISAgent !errorOutstanding`, `OutOfMemoryError` thrown from the UncaughtExceptionHandler — a native exhaustion, not a heap-space OOM, and the worker died with no per-test output). `build.gradle.kts` (gated on the `CI` env var, like D-36) now caps each CI test worker at 1 g (`-PciTestHeap` overrides; 6 workers + the daemon fit a typical agent) and adds `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=build/`; the ubuntu part job uploads `**/build/*.hprof` as a failure artifact so the next real leak leaves evidence. Local dev keeps the default ceiling (a too-small ceiling would turn a heavy suite into a heap OOM).
 - **The windows job widens the dynamic port range (best-effort)** (D-54, run 134111499609; syntax corrected after the 136474140415 audit): Windows' default dynamic range (49152-65535, ~16 k ports) is the exhaustion floor for the port-0 bind churn the test suites produce under `--parallel` — the dns suite's UDP→TCP bind pair saw a `BindException` even with the retry loop. The job runs `netsh int ipv4 set dynamicportrange protocol=tcp startport=10000 numberofports=55000 store=active` + the udp variant before the tests; a per-protocol refusal logs a warning and never fails the job — the in-test retry-with-backoff (D-31 extended: 5 attempts, growing 100/250/500/1000 ms backoff, `DnsServer.bindBackoff` shared with the service branch) is the backstop. The ORIGINAL D-54 command (`set dynamicport start= num=`) was a syntax error the windows-latest image rejects — the mitigation was INERT since D-54 (every run logged the WARNING and executed on the default range; the 136474140415 windows job log is the evidence: netsh's usage output), and the bind-backoff was the actual protection until the correction; the step's `show dynamicportrange` output must show the widened range to prove the step is live.
 - **Coverage measurement swings with E2E timing; the gate is defended by pin tests, never by lowering floors** (D-55, runs 135283030509 → 135790202944): on byte-identical code the Coverage Gate failed (`:lego-flow-service 80.8 % < floor 81 %`) after the previous run had passed at `81.2 %` — the mechanism is STRUCTURAL: real-socket E2E tests with wall-clock deadlines (`soTimeout`/`latch.await`/read-timeout arms) cross the TIMEOUT branch instead of the SUCCESS branch under CI load, so the covered-line set shifts between runs (service −0.4, stomp −1.3, upnp −0.2 between those two runs; stomp measured 82.0 % in CI vs 85.11 % local on the same code). Floors are ratchets calibrated to the CI measurement (D-52); a zero-headroom floor plus that swing is a gate flip. The fix (owner-agreed): DETERMINISTIC PIN TESTS that exercise BOTH arms of a timing-flipping branch unconditionally (expired-deadline injection, closed/stalled peers, guaranteed-elapse budgets), added to the EXISTING test class — a new class is justified only where the branch has zero coverage — so the covered-line set is stable regardless of which arm the E2E run happens to take, and the module sits above its floor with margin (all 14 modules ≤ 82.2 % lifted above 82 % on 2026-12-19 — ledger `doc/plans/coverage/WIP_COVERAGE.md`, per-module `doc/REQUIREMENTS.md` entries). DIAGNOSIS when the gate flips on byte-identical code: diff the per-module % against the previous run's gate log — a module moving a few % with unchanged code is variance, not a regression: add pin tests for the flipping branches; do NOT lower the floor (ratchet) and do NOT widen budgets (Flake-Fix Discipline: classify before fixing — variance is a measurement-coupling, fixed structurally).
+- **The interop Docker gate is isolated, self-healing, and self-diagnosing** (D-56, runs 139393713886 → 139532935985 → 139875670989): three consecutive FTP interop failures in three different shapes (host-side published-leg refusals ×2, in-container health-gate failure ×1) — the third tripped the Flake-Fix trigger rule (redesign the isolation, do not patch). The anomaly that drove the redesign: with the compose healthcheck's `retries: 15`/`start_period: 10s`, moby's semantics (verified against the daemon source) make it impossible for a FRESH container to read `unhealthy` within 10 s of start, yet the gate read it at t≈10 s — the gate polled a contaminated/stale container state, and the old diagnostics (`docker logs | tail -30` only) recorded nothing to tell which. The coupling: every interop job runs `docker compose` from the same directory → on a shared GH-hosted VM all groups share ONE compose project — one group's `down --remove-orphans` (its Stop step) wipes the OTHER groups' running containers, and a stale container left on a recycled VM (verified locally to abort `compose up` with a name collision) contaminates the next job's `up`/`inspect`. The redesigned gate (`.github/workflows/ci.yml` `interoperability-tests`): job-level `COMPOSE_PROJECT_NAME: lego-<group>` (per-group projects, no cross-group reach); a stale-container pre-clean BY NAME before `up` (names are unique per group, so this never touches another group's services, and it removes what `down` cannot — label-less stale containers); on the 180 s wait timeout a diagnostic dump + ONE bounded environment reset (`down --remove-orphans` + `up` + a full fresh re-wait), dump + fail on the second timeout (a reset, not a longer wait — classify before fixing: the failure is death/contamination, not slow start); and on EVERY failure path `diagnose()` dumps VM memory, project-scoped `docker ps -a`, per-container `State` via `index`-templating (`RestartCount`/`ExitCode`/`OOMKilled` are omitempty — a bare `{{.State.X}}` reference errors on the missing map key and kills the whole format) + the full health JSON (per-check probe output — the evidence the 139875670989 run lacked) + logs, uploaded as the `interop-diag-<group>` artifact.

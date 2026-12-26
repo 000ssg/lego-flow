@@ -1,6 +1,7 @@
 package ssg.legoflow.network.dns.transport;
 
 import ssg.legoflow.network.dns.protocol.DnsCodec;
+import ssg.legoflow.network.dns.protocol.DnsHeader;
 import ssg.legoflow.network.dns.protocol.DnsMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -102,6 +103,17 @@ public final class UdpTransport implements AutoCloseable {
                     LOG.debug("Received UDP response from {} ({} bytes)", datagram.from(), datagram.data().length);
                     return message;
                 } catch (RuntimeException e) {
+                    // A response truncated on the wire (TC=1) is not decodable
+                    // as a whole — its tail is cut mid-record — but the 12-byte
+                    // header is intact. Recover the TC flag so DnsClient falls
+                    // back to TCP (RFC 1035 §4.2.2); dropping it would spin
+                    // this loop until the deadline and surface a timeout.
+                    DnsMessage truncated = truncatedResponse(datagram.data(), queryId);
+                    if (truncated != null) {
+                        LOG.debug("Truncated UDP response (TC=1) from {} ({} bytes) — TCP fallback",
+                                datagram.from(), datagram.data().length);
+                        return truncated;
+                    }
                     LOG.debug("Ignoring undecodable DNS datagram from {} ({} bytes)",
                             datagram.from(), datagram.data().length);
                 }
@@ -174,6 +186,24 @@ public final class UdpTransport implements AutoCloseable {
             recvBuf.get(data);
             return new DatagramResult(data, from);
         }
+    }
+
+    /**
+     * Header-only message when the datagram is a wire-truncated response
+     * (TC=1, matching transaction ID), else {@code null}: the full decode
+     * already failed, and a decodable header with TC set is the RFC 1035
+     * §4.2.2 signal to retry the query over TCP.
+     */
+    private static DnsMessage truncatedResponse(byte[] data, int expectedId) {
+        try {
+            DnsHeader header = DnsCodec.decodeHeader(data);
+            if (header.id() == expectedId && header.tc()) {
+                return DnsMessage.builder().header(header).build();
+            }
+        } catch (RuntimeException e) {
+            // Not even the header decodes — nothing to recover.
+        }
+        return null;
     }
 
     /**

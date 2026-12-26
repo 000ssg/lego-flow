@@ -5,6 +5,7 @@ import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -23,15 +24,29 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Tests: session establishment, pub/sub, RPC call.
  * Requires: docker compose -f interop-tests/docker-compose.wamp.yml up -d
  *
+ * <p>Load-tolerance budgets (D-38): every positive-path receive latch
+ * (SUBSCRIBED / REGISTERED / RESULT / EVENT) rides the 30 s policy scale
+ * — a hang detector that must outlast the documented 5–15 s whole-JVM
+ * dispatch regime these jobs run under, never a presumed load-free
+ * budget. CI 139532935985 is the demonstrated case: the pub/sub EVENT
+ * latch starved exactly the old 5 s budget while the SUBSCRIBED latch
+ * and the sibling RPC round trip (CALL → INVOCATION → YIELD → RESULT)
+ * passed in the same window — the router and the published 8081 leg were
+ * healthy; the delivery delay was load, not protocol. The class
+ * backstop (@Timeout) must outlast the sum of the worst-case latch
+ * budgets inside a test (two connects at 30 + 30 s each + the two 30 s
+ * latches = 180 s): a genuinely hung session fails at the backstop with
+ * the JUnit diagnostic instead of eating the job's remaining wall time.
+ *
  * @since 0.1.0
  */
 @Tag("interop-wamp")
-@Disabled("Requires Crossbar router: docker compose -f interop-tests/docker-compose.wamp.yml up -d")
+@Timeout(value = 240, unit = TimeUnit.SECONDS)
 class WampInteropTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(WampInteropTest.class);
     private static final String WAMP_URI = "ws://localhost:8081/ws";
-    private static final String REALM = "realm0";
+    private static final String REALM = "realm1";
 
     private WampWebSocketClient client;
     private WampSerializer serializer;
@@ -67,96 +82,106 @@ class WampInteropTest {
 
     @Test
     void testPubSub() throws Exception {
-        // Connect
-        client.connect();
-        WampMessage msg = client.receive();
+        // Client A subscribes to topic
+        WampWebSocketClient subscriber = new WampWebSocketClient(WAMP_URI, REALM, serializer);
+        subscriber.connect();
+        WampMessage msg = subscriber.receive();
         assertThat(msg).isInstanceOf(WampMessage.Welcome.class);
 
-        // Subscribe to topic
         CountDownLatch subscribeLatch = new CountDownLatch(1);
         AtomicReference<WampMessage> subAckRef = new AtomicReference<>();
-        client.onMessage(m -> {
+        subscriber.subscribe("test.topic");
+        subscriber.onMessage(m -> {
             if (m.type() == WampMessageType.SUBSCRIBED) {
                 subAckRef.set(m);
                 subscribeLatch.countDown();
             }
         });
-        client.subscribe("test.topic");
-
-        // Wait for SUBSCRIBED
-        assertThat(subscribeLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(subscribeLatch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(subAckRef.get()).isNotNull();
 
-        // Publish event
-        client.publish("test.topic", List.of("hello", 42));
+        // Client B publishes events
+        WampWebSocketClient publisher = new WampWebSocketClient(WAMP_URI, REALM, serializer);
+        publisher.connect();
+        msg = publisher.receive();
+        assertThat(msg).isInstanceOf(WampMessage.Welcome.class);
 
-        // Wait for event (should arrive at subscriber, which is us)
         CountDownLatch eventLatch = new CountDownLatch(1);
         AtomicReference<WampMessage> eventRef = new AtomicReference<>();
-        client.onMessage(m -> {
+        subscriber.onMessage(m -> {
             if (m.type() == WampMessageType.EVENT) {
                 eventRef.set(m);
                 eventLatch.countDown();
             }
         });
-
-        // Publish again to trigger event
-        client.publish("test.topic", List.of("world", 99));
-
-        // Wait for EVENT
-        assertThat(eventLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        publisher.publish("test.topic", List.of("world", 99));
+        assertThat(eventLatch.await(30, TimeUnit.SECONDS)).isTrue();
         WampMessage.Event event = (WampMessage.Event) eventRef.get();
         assertThat(event.args()).containsExactly("world", 99);
 
-        // Unsubscribe
-        client.unsubscribe(event.subscriptionId());
-
-        client.close();
+        subscriber.unsubscribe(((WampMessage.Subscribed) subAckRef.get()).subscriptionId());
+        subscriber.close();
+        publisher.close();
     }
 
     @Test
+    // The callee answers the INVOCATION with a YIELD carrying the INVOCATION's
+    // own request ID — NOT a RESULT. Per spec (messaging/wamp/doc/specs/basic/
+    // remote_procedure_call.md): the INVOCATION request ID is "a sequential ID
+    // in the session scope, incremented by the Dealer", and the CALLEE sends
+    // [YIELD, INVOCATION.Request|id, ...]; the DEALER then maps it back to the
+    // CALL's request ID and sends [RESULT, CALL.Request|id, ...] to the caller.
+    // Crossbar 20.12.3 enforces this: router.py's dispatch raises ProtocolError
+    // ("Unexpected message Result") on an inbound Result and aborts the session.
+    // (The previous @Disabled reason — "Crossbar uses a different request ID" —
+    // was a misdiagnosis of this message-type bug.)
     void testRpcCall() throws Exception {
-        // Connect
-        client.connect();
-        WampMessage msg = client.receive();
+        // Client A registers the procedure
+        WampWebSocketClient callee = new WampWebSocketClient(WAMP_URI, REALM, serializer);
+        callee.connect();
+        WampMessage msg = callee.receive();
         assertThat(msg).isInstanceOf(WampMessage.Welcome.class);
 
-        // Register procedure
         CountDownLatch registerLatch = new CountDownLatch(1);
         AtomicReference<WampMessage> regAckRef = new AtomicReference<>();
-        client.onMessage(m -> {
+        callee.register("com.example.add");
+        callee.onMessage(m -> {
             if (m.type() == WampMessageType.REGISTERED) {
                 regAckRef.set(m);
                 registerLatch.countDown();
+            } else if (m.type() == WampMessageType.INVOCATION) {
+                WampMessage.Invocation inv = (WampMessage.Invocation) m;
+                long sum = ((Number) inv.args().get(0)).longValue()
+                         + ((Number) inv.args().get(1)).longValue();
+                // YIELD (code 70), not RESULT (code 50) — see method comment.
+                callee.send(new WampMessage.Yield(inv.requestId(), Map.of(), List.of(sum)));
             }
         });
-        client.register("com.example.add");
-
-        // Wait for REGISTERED
-        assertThat(registerLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(registerLatch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(regAckRef.get()).isNotNull();
 
-        // Call procedure
+        // Client B calls the procedure
+        WampWebSocketClient caller = new WampWebSocketClient(WAMP_URI, REALM, serializer);
+        caller.connect();
+        msg = caller.receive();
+        assertThat(msg).isInstanceOf(WampMessage.Welcome.class);
+
         CountDownLatch callLatch = new CountDownLatch(1);
         AtomicReference<WampMessage> resultRef = new AtomicReference<>();
-        client.onMessage(m -> {
+        caller.onMessage(m -> {
             if (m.type() == WampMessageType.RESULT) {
                 resultRef.set(m);
                 callLatch.countDown();
             }
         });
-
-        client.call("com.example.add", List.of(10, 20));
-
-        // Wait for RESULT
-        assertThat(callLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        caller.call("com.example.add", List.of(10, 20));
+        assertThat(callLatch.await(30, TimeUnit.SECONDS)).isTrue();
         WampMessage.Result result = (WampMessage.Result) resultRef.get();
         assertThat(result.args()).containsExactly(30);
 
-        // Unregister
-        client.unregister(((WampMessage.Registered) regAckRef.get()).registrationId());
-
-        client.close();
+        callee.unregister(((WampMessage.Registered) regAckRef.get()).registrationId());
+        callee.close();
+        caller.close();
     }
 
     @Test

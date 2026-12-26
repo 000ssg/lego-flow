@@ -44,9 +44,27 @@ class ScopedPduTest {
 
     @Test void testNullPduThrows() {
         byte[] engineId = new byte[]{0x01};
+        // Neither a PDU nor encrypted data — "exactly one required".
         assertThatThrownBy(() -> new ScopedPdu(engineId, "ctx", null))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("null");
+                .hasMessageContaining("exactly one");
+    }
+
+    @Test
+    void testEncryptedScopedPduCarriesCiphertextNotPdu() {
+        byte[] engineId = new byte[]{0x01};
+        byte[] cipher = {(byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF};
+        ScopedPdu scoped = ScopedPdu.encrypted(engineId, "ctx", cipher);
+        assertThat(scoped.isEncrypted()).isTrue();
+        assertThat(scoped.pdu()).isNull();
+        assertThat(scoped.encryptedData()).isEqualTo(cipher);
+        assertThat(scoped.encryptedData()).isNotSameAs(cipher); // defensive copy
+
+        // Mutually exclusive: both set is rejected.
+        SnmpPdu pdu = new SnmpPdu.GetRequest(1, 0, 0,
+                VarBindList.of(VarBind.ofNull("1.3.6.1.2.1.1.1.0")));
+        assertThatThrownBy(() -> new ScopedPdu(engineId, "ctx", pdu, cipher))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test void testDefensiveCopyOfContextEngineId() {

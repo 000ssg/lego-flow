@@ -1,7 +1,7 @@
 # RTSP Compliance Report
 
 ## Specifications Covered
-- RTSP 2.0 — RFC 7826 (Real-Time Streaming Protocol Version 2.0, December 2016)
+- RTSP — RFC 7826 (Real-Time Streaming Protocol, December 2016); version 1.0 is the only defined version
 
 ## Compliance Matrix
 

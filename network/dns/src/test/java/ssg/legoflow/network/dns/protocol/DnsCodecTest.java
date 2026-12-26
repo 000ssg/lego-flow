@@ -188,7 +188,42 @@ class DnsCodecTest {
                 .hasMessageContaining("too short");
     }
 
-    
+    @Test
+    void testDecodeHeaderRecoversTruncatedResponse() {
+        // RFC 1035 §4.2.2: a server whose UDP response does not fit in 512
+        // octets truncates the datagram and sets TC — the tail is cut
+        // MID-RECORD, so the whole message is undecodable, but the 12-byte
+        // header is intact and must carry the TC signal to the client.
+        // bind9 9.18 (the interop reference) produces exactly this shape.
+        String chunk = "a".repeat(255);
+        DnsMessage full = DnsMessage.query("bigtxt.example.", RecordType.TXT);
+        DnsMessage response = DnsMessage.responseFor(full, ResponseCode.NOERROR)
+                .addAnswer(DnsRecord.of("bigtxt.example.", 60,
+                        new TxtRecord(List.of(chunk, chunk, chunk, chunk))))
+                .build();
+        byte[] wire = DnsCodec.encode(response);
+        assertThat(wire).hasSizeGreaterThan(512);
+
+        byte[] truncated = new byte[512];
+        System.arraycopy(wire, 0, truncated, 0, 512);
+        // TC = 0x0200 of the big-endian flags word at offset 2
+        // => 0x02 of byte 2 (the word's high byte).
+        truncated[2] |= 0x02;
+
+        assertThatThrownBy(() -> DnsCodec.decode(truncated))
+                .as("a wire-truncated message is undecodable as a whole")
+                .isInstanceOf(DnsFormatException.class);
+
+        var header = DnsCodec.decodeHeader(truncated);
+        assertThat(header.id()).isEqualTo(full.header().id());
+        assertThat(header.qr()).isTrue();
+        assertThat(header.tc()).as("TC recovered from the intact header").isTrue();
+        assertThat(header.anCount()).isEqualTo(1);
+
+        assertThatThrownBy(() -> DnsCodec.decodeHeader(new byte[11]))
+                .isInstanceOf(DnsFormatException.class);
+    }
+
 
 
     @Test

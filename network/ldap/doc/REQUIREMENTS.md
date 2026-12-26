@@ -6,6 +6,7 @@
 |--------|---------|-------|
 | Initial | LDAP v3 protocol: BER codec, all operations, DN/filter parsing, client, server | 205 |
 | Stream Codec | Stream-oriented ByteBuffer accumulation in LdapCodec | 205 |
+| Flattened filter encoding | Filter AVA/AND/OR/Extensible flattened to the OpenLDAP wire form; 3 wire-form pins | 265 |
 
 ---
 
@@ -164,3 +165,83 @@ delta justifies it; provide layered tests for both transport branches.
 
 - `LdapClient.java` — the class javadoc no longer claims "extended operations" (the client core has no such method); it now names the real operation surface (bind, search incl. paged, compare, add, delete, modify, modify DN) and notes the `ExtendedRequest`/`ExtendedResponse` protocol records exist in the codec without a client-core method.
 - Verification: `:lego-flow-ldap:compileJava` + `compileTestJava` clean (javadoc-only change, no behavior change).
+
+## 2026-12-22: code — flattened filter encoding, the OpenLDAP wire form (interop fix)
+
+### Problem
+`LdapInteropTest` (interop-rest-directory, osixia/openldap) failed its two
+filter tests against the reference server: the equality search answered with
+an unsolicited ExtendedResponse (resultCode 2 protocolError, "decoding attrs
+error", diagnostic OID 1.3.6.1.4.1.1466.20036) + connection drop; the AND
+search returned zero entries with no error. Wire-byte probes (live socket
+capture of lego's TX bytes vs a python-ldap3 capture of the accepted bytes)
+plus the OpenLDAP 2.6.15 source trace established the mechanism.
+
+### Evidence (Protocol Fix Discipline gate)
+- **Filter AVA (tags [3]/[5]/[6]/[8])** — lego encoded the spec-canonical
+  wrapped form `[3] { 30 { 04 attr, 04 value } }`. The reference client is
+  flat: libldap `put_simple_filter` uses
+  `ber_printf(ber, "t{soN}", ...)` (libraries/libldap/filter.c — the `t{`
+  writes the [3] tag itself, the two strings follow bare). OpenLDAP's server
+  decodes exactly that: `servers/slapd/ava.c get_ava` runs
+  `ber_scanf(ber, "{mm}", &type, &value)` (`{` = skip tag header, `m` = full
+  TLV). The wrapped form made the server consume the inner SEQUENCE as the
+  attribute description and the trailing attribute list as the assertion
+  value; the misaligned attribute list then failed (`"decoding attrs
+  error"` + disconnect). Live capture: ldap3's accepted search carried
+  `a3 17 04 0b "objectClass" 04 08 "dcObject"`; lego's failing bytes were
+  `a3 19 30 17 ...`.
+- **AND [0] / OR [1]** — lego wrapped the filter list in a 0x30 SEQUENCE
+  (`a0 len 30 len [filters]`; RFC 4511 defines `and [0] SEQUENCE OF Filter`
+  — IMPLICIT tag replacement, flat). OpenLDAP's `get_filter_list`
+  (servers/slapd/filter.c) skips the [0] header and iterates filter
+  elements; the 0x30 wrapper is an unknown filter tag — `get_filter0`'s
+  `default:` silently skips it as `SLAPD_COMPARE_UNDEFINED` (no error, just
+  no match — the failure mode that hid this deviation from round-trip tests).
+- **ExtensibleMatch [9]** — lego wrapped the [1]/[2]/[3]/[4] components in
+  a 0x30 SEQUENCE. libldap writes them directly inside the [9] tag
+  (`ber_printf "t{...N}"`); OpenLDAP's `get_mra` (servers/slapd/mra.c)
+  reads them directly (`ber_scanf "{t"` then bare elements). Raw-socket
+  probe: the wrapped MRA makes the server drop the connection with NO
+  response; the flat MRA is accepted with a clean SearchResultDone.
+- **CompareRequest [55] and Substrings [4] verified CORRECT as-is** —
+  `do_compare` (servers/slapd/compare.c) runs `"{m"` (DN) then `"{mm}"`:
+  the second `{` skips the AVA's UNIVERSAL 0x30 SEQUENCE header (the
+  CompareValue.ava field keeps its SEQUENCE tag), so the compare AVA keeps
+  its wrapper; `get_ssa` (servers/slapd/filter.c) reads the attribute then
+  `ber_first_element` (liblber decode.c — "skip the sequence header")
+  descends INTO the substrings' 0x30 SEQUENCE OF. No change.
+- The decoder was already dual-accepting (BerDecoder.decodeContextSpecific:
+  N inner elements → SEQUENCE value; a single wrapped 0x30 → that element;
+  LdapFilterCodec.getChildren handles both) — only encoders changed.
+
+### Changes
+- `LdapFilterCodec` — `encodeAVA(int, String, byte[])` now emits the flat
+  form (`Asn1ContextSpecific(tag, true, null, raw)` with raw = concatenated
+  bare TLVs via new helper `encodeElements`); AND/OR/ExtensibleMatch
+  encodings flattened the same way. `getChildren` gained a raw-content
+  fallback (`BerDecoder.decodeAll` on rawBytes) so in-memory round-trips of
+  the flat encoder output decode identically (BerDecoder never yields a
+  constructed element with raw content, so the fallback only matches
+  encoder output).
+- `LdapFilterCodecRoundTripTest` — 3 wire-form pins (D-55: round-trips are
+  not proof — every round-trip passed with the broken wire forms):
+  `equalityWireFormMatchesReferenceCapture` (the live ldap3 capture bytes),
+  `andWireFormIsFlatSequenceOf`, `extensibleWireFormIsFlat` (the libldap
+  layout).
+
+### Verification
+- `:lego-flow-ldap:test` 265/265 green (was 262; +3 pins)
+- interop-rest-directory 8/8 against osixia/openldap 2.6.15 (bind, search,
+  equality, present, AND, OR, extensible, close)
+- **Extensible entry-matching caveat (server-side, not a lego defect)**: in
+  this reference configuration the MRA evaluates to zero entries for EVERY
+  client — verified with the libldap CLI (`ldapsearch
+  '(2.5.13.2:dc:=example)'` → 0) and a byte-captured ldap3 request that is
+  byte-identical to lego's (0). LegO's interop test therefore asserts the
+  wire-level contract (request accepted, clean result, any returned entry
+  matches the assertion) and the exact bytes are pinned at unit level.
+
+## 2026-12-25: Docs audit — ARCHITECTURE.md date removal
+
+- `doc/ARCHITECTURE.md` — removed the date from the pointer to `doc/REQUIREMENTS.md` in the filter-encoding section: current-state docs carry no dates (strict rule); the pointer itself and the case history in this document are unchanged.

@@ -47,6 +47,13 @@ public class SensorManager {
     /**
      * Requests sensor data from a remote node.
      *
+     * <p>STUB — what is REAL: reading a LOCAL registered sensor
+     * (a node JID whose localpart matches a registered sensor id is
+     * served from the in-process registry). What is NOT real: the
+     * REMOTE path — no XEP-0323 {@code <iot:data>} IQ is sent; an
+     * unregistered node gets back a fabricated empty
+     * {@link SensorData} (simulated response), not a failure.
+     *
      * @param node       the target node JID
      * @param fieldNames the specific field names to request (empty means all)
      * @return a future with the sensor data
@@ -63,7 +70,9 @@ public class SensorManager {
             return CompletableFuture.completedFuture(localSensor.readSensorData());
         }
 
-        // For remote sensors, return simulated response
+        // STUB: for remote sensors, return simulated (empty) response —
+        // no IQ is sent.
+        LOG.debug("STUB: no remote XEP-0323 IQ sent — returning simulated empty sensor data for {}", nodeId);
         return CompletableFuture.completedFuture(
                 new SensorData(nodeId, java.time.Instant.now(), List.of()));
     }

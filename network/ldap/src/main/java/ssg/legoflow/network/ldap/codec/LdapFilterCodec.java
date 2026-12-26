@@ -1,7 +1,10 @@
 package ssg.legoflow.network.ldap.codec;
 
 import ssg.legoflow.network.common.asn1.*;
+import ssg.legoflow.network.common.ber.BerDecoder;
+import ssg.legoflow.network.common.ber.BerEncoder;
 import ssg.legoflow.network.ldap.filter.SearchFilter;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,23 +30,30 @@ public final class LdapFilterCodec {
     public static Asn1Type encode(SearchFilter filter) {
         return switch (filter) {
             case SearchFilter.And and -> {
-                Asn1Sequence.Builder builder = Asn1Sequence.builder();
+                // Flat SEQUENCE OF (RFC 4511 IMPLICIT tag replacement): the
+                // filter elements go DIRECTLY inside the [0] tag. A wrapping
+                // SEQUENCE makes OpenLDAP's get_filter_list see an unknown
+                // filter tag, silently skip the whole element
+                // (SLAPD_COMPARE_UNDEFINED — no error, just no match) and
+                // return zero entries.
+                List<Asn1Type> elements = new ArrayList<>();
                 for (SearchFilter f : and.filters()) {
-                    builder.add(encode(f));
+                    elements.add(encode(f));
                 }
-                yield Asn1ContextSpecific.implicitConstructed(0, builder.build());
+                yield new Asn1ContextSpecific(0, true, null, encodeElements(elements));
             }
             case SearchFilter.Or or -> {
-                Asn1Sequence.Builder builder = Asn1Sequence.builder();
+                // Flat, like AND (see the And case).
+                List<Asn1Type> elements = new ArrayList<>();
                 for (SearchFilter f : or.filters()) {
-                    builder.add(encode(f));
+                    elements.add(encode(f));
                 }
-                yield Asn1ContextSpecific.implicitConstructed(1, builder.build());
+                yield new Asn1ContextSpecific(1, true, null, encodeElements(elements));
             }
             case SearchFilter.Not not ->
                     Asn1ContextSpecific.explicit(2, encode(not.filter()));
             case SearchFilter.EqualityMatch eq ->
-                    Asn1ContextSpecific.implicitConstructed(3, encodeAVA(eq.attribute(), eq.value()));
+                    encodeAVA(3, eq.attribute(), eq.value());
             case SearchFilter.Substrings sub -> {
                 Asn1Sequence.Builder inner = Asn1Sequence.builder();
                 inner.add(Asn1OctetString.of(sub.attribute()));
@@ -64,28 +74,32 @@ public final class LdapFilterCodec {
                 yield Asn1ContextSpecific.implicitConstructed(4, inner.build());
             }
             case SearchFilter.GreaterOrEqual ge ->
-                    Asn1ContextSpecific.implicitConstructed(5, encodeAVA(ge.attribute(), ge.value()));
+                    encodeAVA(5, ge.attribute(), ge.value());
             case SearchFilter.LessOrEqual le ->
-                    Asn1ContextSpecific.implicitConstructed(6, encodeAVA(le.attribute(), le.value()));
+                    encodeAVA(6, le.attribute(), le.value());
             case SearchFilter.Present p ->
                     Asn1ContextSpecific.implicit(7, p.attribute().getBytes(StandardCharsets.UTF_8));
             case SearchFilter.ApproxMatch am ->
-                    Asn1ContextSpecific.implicitConstructed(8, encodeAVA(am.attribute(), am.value()));
+                    encodeAVA(8, am.attribute(), am.value());
             case SearchFilter.ExtensibleMatch em -> {
-                Asn1Sequence.Builder inner = Asn1Sequence.builder();
+                // Flat form: the [1]/[2]/[3]/[4] components go DIRECTLY
+                // inside the [9] application tag (libldap ber_printf "t{...}";
+                // OpenLDAP servers/slapd/filter.c get_mra ber_scanf "{m"),
+                // matching the RFC 4511 EXTENSIBLE OPTIONAL field list.
+                List<Asn1Type> elements = new ArrayList<>();
                 if (em.matchingRule() != null) {
-                    inner.add(Asn1ContextSpecific.implicit(1,
+                    elements.add(Asn1ContextSpecific.implicit(1,
                             em.matchingRule().getBytes(StandardCharsets.UTF_8)));
                 }
                 if (em.attribute() != null) {
-                    inner.add(Asn1ContextSpecific.implicit(2,
+                    elements.add(Asn1ContextSpecific.implicit(2,
                             em.attribute().getBytes(StandardCharsets.UTF_8)));
                 }
-                inner.add(Asn1ContextSpecific.implicit(3, em.matchValue()));
+                elements.add(Asn1ContextSpecific.implicit(3, em.matchValue()));
                 if (em.dnAttributes()) {
-                    inner.add(Asn1ContextSpecific.implicit(4, new byte[]{(byte) 0xFF}));
+                    elements.add(Asn1ContextSpecific.implicit(4, new byte[]{(byte) 0xFF}));
                 }
-                yield Asn1ContextSpecific.implicitConstructed(9, inner.build());
+                yield new Asn1ContextSpecific(9, true, null, encodeElements(elements));
             }
         };
     }
@@ -203,11 +217,62 @@ public final class LdapFilterCodec {
         };
     }
 
-    private static Asn1Sequence encodeAVA(String attribute, byte[] value) {
-        return Asn1Sequence.of(
-                Asn1OctetString.of(attribute),
-                new Asn1OctetString(value)
-        );
+    /**
+     * Encodes an AttributeValueAssertion in the flattened wire form used by
+     * the OpenLDAP ecosystem: the two assertion components (attributeDesc,
+     * assertionVal) placed DIRECTLY inside the filter's application tag as
+     * bare TLVs, with no wrapping SEQUENCE.
+     *
+     * <p>RFC 4511 defines AVA as {@code [APPLICATION 3] SEQUENCE {...}},
+     * but the reference client encodes it flat — libldap
+     * {@code put_simple_filter} uses {@code ber_printf(ber, "t{soN}", ...)}
+     * (the {@code {} writes the application tag itself, the strings follow
+     * bare) — and OpenLDAP's server decodes exactly that:
+     * {@code servers/slapd/ava.c get_ava} runs
+     * {@code ber_scanf(ber, "{mm}", &type, &value)} (skip the tag header,
+     * then two bare elements). The spec-canonical wrapping SEQUENCE makes
+     * OpenLDAP consume the inner SEQUENCE as the attribute description and
+     * the trailing attribute list as the assertion value; the misaligned
+     * attribute list then fails to decode and the server answers with an
+     * unsolicited ExtendedResponse (protocolError, "decoding attrs error")
+     * and drops the connection. See
+     * network/ldap/doc/REQUIREMENTS.md for the full evidence chain.
+     *
+     * <p>The decoder side ({@link #decode(Asn1Type)}) accepts BOTH forms.
+     *
+     * @param tagNumber the filter application tag (3, 5, 6 or 8)
+     * @param attribute the attribute description
+     * @param value     the assertion value
+     * @return the flat context-specific encoded assertion
+     */
+    private static Asn1ContextSpecific encodeAVA(int tagNumber, String attribute, byte[] value) {
+        return new Asn1ContextSpecific(tagNumber, true, null,
+                encodeElements(List.of(
+                        Asn1OctetString.of(attribute),
+                        new Asn1OctetString(value))));
+    }
+
+    /**
+     * Concatenates the BER encodings of the given elements into the raw
+     * content of a flattened application-tagged filter — the de facto wire
+     * form the reference client produces and OpenLDAP's server decodes.
+     *
+     * @param elements the elements to encode in order
+     * @return the concatenated TLV bytes
+     */
+    private static byte[] encodeElements(List<Asn1Type> elements) {
+        int size = 0;
+        for (Asn1Type e : elements) {
+            size += BerEncoder.encodedSize(e);
+        }
+        ByteBuffer buffer = ByteBuffer.allocate(size);
+        for (Asn1Type e : elements) {
+            BerEncoder.encodeTo(e, buffer);
+        }
+        buffer.flip();
+        byte[] raw = new byte[buffer.remaining()];
+        buffer.get(raw);
+        return raw;
     }
 
     private static List<Asn1Type> getChildren(Asn1ContextSpecific ctx) {
@@ -216,6 +281,13 @@ public final class LdapFilterCodec {
         }
         if (ctx.value() != null) {
             return List.of(ctx.value());
+        }
+        if (ctx.rawBytes() != null) {
+            // Flattened wire content (the OpenLDAP-compatible form produced
+            // by encodeAVA / the ExtensibleMatch encoding): parse the
+            // concatenated bare TLVs. BerDecoder never yields a constructed
+            // element with raw content, so this only matches encoder output.
+            return BerDecoder.decodeAll(ByteBuffer.wrap(ctx.rawBytes()));
         }
         return List.of();
     }

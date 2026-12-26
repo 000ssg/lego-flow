@@ -1,5 +1,8 @@
 package ssg.legoflow.http.proxy.forward;
 
+import ssg.legoflow.http.client.HttpClient;
+import ssg.legoflow.http.config.ClientConfig;
+import ssg.legoflow.http.config.StandardProfiles;
 import ssg.legoflow.http.core.*;
 import ssg.legoflow.http.proxy.ProxyErrorHandler;
 import ssg.legoflow.http.proxy.ProxyFilter;
@@ -11,15 +14,12 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpClient.Redirect;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+
 /**
  * HTTP forward proxy server.
  *
@@ -39,21 +39,18 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>Request/response filtering</li>
  * </ul>
  *
+ * <p>The plain-HTTP upstream leg is the lego-flow
+ * {@link HttpClient} (socket branch, one request per connection) —
+ * the proxy is a lego client to the origin, so the whole chain
+ * (client → proxy → origin) runs on the same exchange core. TLS
+ * upstreams are NOT forwarded as plain requests — they ride the
+ * CONNECT tunnel, which the server path relays opaquely.</p>
+ *
  * @since 0.1.0
  */
 public class ForwardProxy implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ForwardProxy.class);
-
-    /** Headers that JDK HttpClient manages internally and must not be set explicitly. */
-    private static final Set<String> RESTRICTED_HEADERS = Set.of(
-            "host", "content-length", "connection", "upgrade",
-            "transfer-encoding", "expect");
-
-    /** Hop-by-hop headers that should not be forwarded from upstream responses. */
-    private static final Set<String> RESPONSE_HOP_BY_HOP = Set.of(
-            "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-            "te", "trailer", "transfer-encoding", "upgrade");
 
     private final ForwardProxyConfig config;
     private final ProxyAccessControl accessControl;
@@ -127,12 +124,28 @@ public class ForwardProxy implements AutoCloseable {
             return handleConnect(request, target);
         }
 
+        // The upstream leg is a plain TCP lego HttpClient — an https
+        // absolute-form target would need a TLS upstream this proxy
+        // does not have. Say so explicitly; TLS rides the CONNECT tunnel.
+        if (request.getUri().startsWith("https://")) {
+            return errorHandler.badGateway(
+                    "TLS upstream not supported by this proxy — use CONNECT for " + target.host());
+        }
+
         // Handle plain HTTP proxy
         return handlePlainHttp(request, target);
     }
 
     /**
      * Handles a CONNECT tunnel request.
+     *
+     * <p><b>STUB</b> — the handler path CANNOT relay bytes (a handler
+     * returns a response object), so this only records the tunnel
+     * decision and answers 200. The REAL tunnel — upstream socket +
+     * bidirectional byte relay — lives in the server path
+     * ({@code ForwardProxyServer.handleConnect}). Never treat this
+     * method as a working tunnel; tests that need the relay drive the
+     * server path, not this one.</p>
      *
      * @param request the CONNECT request
      * @param target the target address
@@ -143,8 +156,7 @@ public class ForwardProxy implements AutoCloseable {
         tunnelCount.incrementAndGet();
         LOG.debug("Establishing CONNECT tunnel to {}:{}", target.host(), target.port());
 
-        // Return 200 to indicate tunnel is established
-        // In a real scenario, the socket I/O would be handled externally
+        // STUB decision answer — the relay is ForwardProxyServer.handleConnect
         HttpResponse response = new HttpResponse(HttpStatus.OK, HttpVersion.HTTP_1_1, new HttpHeaders());
         response.getHeaders().set(HttpHeaders.CONNECTION, "keep-alive");
         return response;
@@ -188,8 +200,8 @@ public class ForwardProxy implements AutoCloseable {
         // Apply filters
         HttpRequest filteredRequest = applyRequestFilters(forwardRequest);
 
-        // Forward to upstream via java.net.http.HttpClient (or subclass override)
-        HttpResponse upstreamResponse = simulateUpstreamRequest(filteredRequest, target);
+        // Forward to upstream via the lego HttpClient (or subclass override)
+        HttpResponse upstreamResponse = performUpstreamRequest(filteredRequest, target);
 
         // Add Via header to response
         if (config.isAddViaHeader()) {
@@ -201,127 +213,45 @@ public class ForwardProxy implements AutoCloseable {
     }
 
     /**
-     * Forwards a request to the upstream server using {@link java.net.http.HttpClient}.
+     * Forwards a request to the upstream server using the lego-flow
+     * {@link HttpClient} (socket branch — a real TCP exchange, one
+     * request per connection).
      *
-     * <p>Constructs the upstream URI from the target address, maps the request method
-     * and headers, sends the request body if present, and converts the upstream
-     * response back into the proxy's {@link HttpResponse} format.</p>
+     * <p>The request is already in origin form ({@code target.path()})
+     * with the {@code Host} header set to the target; the shared
+     * {@code HttpExchangeCore.prepareRequest} inside
+     * {@link HttpClient#send} fills the rest (Content-Length,
+     * {@code Connection: close}). Error mapping: a stalled upstream
+     * (the client's read deadline) is 504 Gateway Timeout, a refused
+     * connection is 502 Bad Gateway, any other I/O failure is 502.</p>
      *
-     * <p>Error handling:</p>
-     * <ul>
-     *   <li>{@link ConnectException} / {@link IOException} produces 502 Bad Gateway</li>
-     *   <li>{@link java.net.http.HttpTimeoutException} produces 504 Gateway Timeout</li>
-     *   <li>{@link InterruptedException} produces 502 Bad Gateway</li>
-     * </ul>
-     *
-     * <p>Subclasses may override this method to provide custom upstream communication,
-     * e.g., for testing with mock servers.</p>
+     * <p>Subclasses may override this method to replace the upstream
+     * communication (the unit tests override it to exercise the
+     * DECISION logic only — a test that overrides this seam is NOT
+     * testing the real forward path).</p>
      *
      * @param request the forwarded request with proxy headers already applied
      * @param target the resolved target address (host, port, path)
-     * @return the upstream response mapped to the proxy response format
+     * @return the upstream response
      * @since 0.1.0
      */
-    protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
-        String scheme = (target.port() == 443) ? "https" : "http";
-        String portPart = (scheme.equals("http") && target.port() == 80)
-                || (scheme.equals("https") && target.port() == 443)
-                ? "" : ":" + target.port();
-        String uriStr = scheme + "://" + target.host() + portPart + target.path();
-
+    protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
         try {
-            URI upstreamUri = URI.create(uriStr);
-
-            // Build JDK HttpClient request
-            java.net.http.HttpRequest.Builder builder = java.net.http.HttpRequest.newBuilder()
-                    .uri(upstreamUri)
-                    .timeout(config.getReadTimeout());
-
-            // Map method and body
-            java.net.http.HttpRequest.BodyPublisher bodyPublisher =
-                    java.net.http.HttpRequest.BodyPublishers.noBody();
-            if (request.getBody() != null && request.getBody().hasRemaining()) {
-                byte[] bodyBytes = new byte[request.getBody().remaining()];
-                request.getBody().duplicate().get(bodyBytes);
-                bodyPublisher = java.net.http.HttpRequest.BodyPublishers.ofByteArray(bodyBytes);
-            }
-            builder.method(request.getMethod().name(), bodyPublisher);
-
-            // Map headers (skip restricted headers that JDK HttpClient handles internally)
-            for (String name : request.getHeaders().names()) {
-                if (RESTRICTED_HEADERS.contains(name.toLowerCase())) {
-                    continue;
-                }
-                for (String value : request.getHeaders().getAll(name)) {
-                    builder.header(name, value);
-                }
-            }
-
-            java.net.http.HttpRequest upstreamRequest = builder.build();
-
-            // Send and receive
-            try (var client = HttpClient.newBuilder()
-                    .connectTimeout(config.getConnectionTimeout())
-                    .followRedirects(Redirect.NEVER)
-                    .build()) {
-
-                java.net.http.HttpResponse<byte[]> upstreamResponse = client.send(
-                        upstreamRequest,
-                        java.net.http.HttpResponse.BodyHandlers.ofByteArray());
-
-                // Map response
-                return mapUpstreamResponse(upstreamResponse);
-            }
-        } catch (java.net.http.HttpTimeoutException e) {
-            LOG.warn("Upstream timeout for {}: {}", uriStr, e.getMessage());
+            var clientConfig = new ClientConfig(StandardProfiles.clientMinimal());
+            clientConfig.setConnectTimeout(config.getConnectionTimeout());
+            clientConfig.setReadTimeout(config.getReadTimeout());
+            var client = new HttpClient(clientConfig);
+            return client.send(target.host(), target.port(), request);
+        } catch (SocketTimeoutException e) {
+            LOG.warn("Upstream timeout for {}:{}", target.host(), target.port());
             return errorHandler.gatewayTimeout("Upstream timeout: " + target.host() + ":" + target.port());
         } catch (ConnectException e) {
-            LOG.warn("Cannot connect to upstream {}: {}", uriStr, e.getMessage());
+            LOG.warn("Cannot connect to upstream {}:{}", target.host(), target.port());
             return errorHandler.badGateway("Connection refused: " + target.host() + ":" + target.port());
-        } catch (SocketTimeoutException e) {
-            LOG.warn("Socket timeout for upstream {}: {}", uriStr, e.getMessage());
-            return errorHandler.gatewayTimeout("Socket timeout: " + target.host() + ":" + target.port());
         } catch (IOException e) {
-            LOG.warn("I/O error forwarding to upstream {}: {}", uriStr, e.getMessage());
+            LOG.warn("I/O error forwarding to upstream {}:{}", target.host(), target.port());
             return errorHandler.badGateway("Upstream error: " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            LOG.warn("Interrupted forwarding to upstream {}", uriStr);
-            return errorHandler.badGateway("Request interrupted");
-        } catch (IllegalArgumentException e) {
-            LOG.warn("Invalid upstream URI {}: {}", uriStr, e.getMessage());
-            return errorHandler.badGateway("Invalid upstream URI: " + uriStr);
         }
-    }
-
-    /**
-     * Maps a JDK {@link java.net.http.HttpResponse} to the proxy's {@link HttpResponse}.
-     *
-     * @param upstream the upstream response
-     * @return the mapped proxy response
-     * @since 0.1.0
-     */
-    private HttpResponse mapUpstreamResponse(java.net.http.HttpResponse<byte[]> upstream) {
-        HttpStatus status = HttpStatus.fromCode(upstream.statusCode());
-        HttpHeaders responseHeaders = new HttpHeaders();
-
-        upstream.headers().map().forEach((name, values) -> {
-            // Skip pseudo-headers and hop-by-hop headers from upstream
-            if (name.startsWith(":") || RESPONSE_HOP_BY_HOP.contains(name.toLowerCase())) {
-                return;
-            }
-            for (String value : values) {
-                responseHeaders.add(name, value);
-            }
-        });
-
-        HttpResponse response = new HttpResponse(status, HttpVersion.HTTP_1_1, responseHeaders);
-        byte[] body = upstream.body();
-        if (body != null && body.length > 0) {
-            response.setBody(ByteBuffer.wrap(body));
-            responseHeaders.set(HttpHeaders.CONTENT_LENGTH, String.valueOf(body.length));
-        }
-        return response;
     }
 
     /**
@@ -461,6 +391,16 @@ public class ForwardProxy implements AutoCloseable {
      */
     public void setAuthenticator(ProxyAuthenticator authenticator) {
         this.authenticator = authenticator;
+    }
+
+    /**
+     * Returns the proxy authenticator.
+     *
+     * @return the authenticator, or null if none is configured
+     * @since 0.1.0
+     */
+    public ProxyAuthenticator getAuthenticator() {
+        return authenticator;
     }
 
     /**

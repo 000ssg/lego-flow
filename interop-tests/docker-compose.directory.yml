@@ -1,0 +1,45 @@
+# Reference servers for the `interop-directory` group ONLY
+# (LDAP via OpenLDAP).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.directory.yml up -d
+# Verify:     docker compose -f docker-compose.directory.yml ps
+# Teardown:  docker compose -f docker-compose.directory.yml down
+#
+# NOTE (osixia/openldap 2.x): the 1.x `LDAP_*` env vars (LDAP_DOMAIN,
+# LDAP_ADMIN_PASSWORD, LDAP_CONFIG_ADMIN_PASSWORD) are SILENTLY IGNORED in
+# 2.x — the bootstrap reads `OPENLDAP_BOOTSTRAP_*` vars instead (verified
+# against osixia/openldap:2.6.15: with the 1.x vars set the server comes up
+# with the default suffix dc=example,dc=org and random generated passwords).
+# Docker env vars DO override the image's baked-in .env.bootstrap defaults
+# (verified with a throwaway probe container). The password is provided
+# PRE-HASHED (the bootstrap only accepts *_PASSWORD_HASHED vars and
+# generates a random one when empty): the argon2 hash below verifies against
+# the plain password "admin" used by the interop test.
+# The image's default ACL blocks ANONYMOUS searches, so the healthcheck
+# must probe with an authenticated bind (an anonymous ldapsearch can never
+# succeed), on 127.0.0.1 (localhost may resolve ::1 first).
+# NO persistence volumes: the bootstrap re-runs only on an empty data dir,
+# so a stale volume would keep the FIRST bootstrap's suffix/password and
+# silently ignore later compose env changes. A fresh bootstrap per start
+# is the deterministic behavior the interop test relies on.
+
+services:
+  openldap:
+    image: osixia/openldap:latest
+    container_name: openldap-test
+    ports:
+      - "389:3890"   # OpenLDAP listens on 3890 internally
+    environment:
+      # $$ = escaped literal $ (compose would otherwise interpolate each
+      # $<identifier> segment as an undefined var and delete it)
+      OPENLDAP_BOOTSTRAP_SUFFIX: "dc=example,dc=com"
+      OPENLDAP_BOOTSTRAP_DATA_ROOT_PASSWORD_HASHED: '{ARGON2}$$argon2id$$v=19$$m=7168,t=5,p=1$$Krk6en2+fdfLksZQXPci3A$$uyMp8EAg0pr0UwNkU26muCIN63PqXX5yK3zzaPOZX5U'
+      OPENLDAP_BOOTSTRAP_CONFIG_ROOT_PASSWORD_HASHED: '{ARGON2}$$argon2id$$v=19$$m=7168,t=5,p=1$$Krk6en2+fdfLksZQXPci3A$$uyMp8EAg0pr0UwNkU26muCIN63PqXX5yK3zzaPOZX5U'
+    healthcheck:
+      test: ["CMD-SHELL", "ldapwhoami -x -H ldap://127.0.0.1:3890 -D 'cn=admin,dc=example,dc=com' -w admin >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+

@@ -141,8 +141,8 @@ public final class DemoWampAll {
         var routerTransport = pair[1];
 
         // Client sends HELLO
-        var hello = new WampMessage.Hello("demo.realm", Map.of("roles", Map.of(
-                "caller", Map.of(), "subscriber", Map.of())));
+        var hello = new WampMessage.Hello("demo.realm", Map.of(), Map.of(
+                "caller", Map.of(), "subscriber", Map.of()));
         clientTransport.send(hello);
 
         // Router side: receive HELLO, use Realm to establish session
@@ -211,7 +211,7 @@ public final class DemoWampAll {
         var serializer = new WampSerializer();
 
         // Round-trip a HELLO message
-        var hello = new WampMessage.Hello("test.realm", Map.of("roles", Map.of("caller", Map.of())));
+        var hello = new WampMessage.Hello("test.realm", Map.of(), Map.of());
         var json = serializer.serialize(hello);
         var deserialized = serializer.deserialize(json);
 

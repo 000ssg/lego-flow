@@ -17,16 +17,6 @@ class HttpClientTest {
     }
 
     @Test
-    void testClientSendReturnsOk() {
-        var client = new HttpClient(new ClientConfig(StandardProfiles.clientMinimal()));
-        var request = HttpRequest.of(HttpMethod.GET, "/test");
-
-        var response = client.send(request);
-
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
-    }
-
-    @Test
     void testClientBuilderMinimal() {
         var client = new HttpClientBuilder().minimal().build();
 

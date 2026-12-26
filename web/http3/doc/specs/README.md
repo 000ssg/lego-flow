@@ -1,0 +1,54 @@
+# Pinned Specification Texts (source of truth)
+
+Local copies of the RFCs that the `quic/` and `qpack/` packages
+implement. Code and tests cite these files' section numbers as the
+evidence anchors; when the implementation and a pinned text disagree,
+the pinned text wins and the implementation is fixed (Protocol Fix
+Discipline — "the docs say" is not evidence, the spec text is).
+
+## Originals (source of truth)
+
+| Reference | Canonical URL | Pinned copy |
+|-----------|---------------|-------------|
+| RFC 8439 — ChaCha20, Poly1305 and the AEAD Construction | <https://www.rfc-editor.org/rfc/rfc8439.txt> | [rfc8439.txt](rfc8439.txt) |
+| RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport | <https://www.rfc-editor.org/rfc/rfc9000.txt> | [rfc9000.txt](rfc9000.txt) |
+| RFC 9001 — Using TLS to Secure QUIC | <https://www.rfc-editor.org/rfc/rfc9001.txt> | [rfc9001.txt](rfc9001.txt) |
+
+## Spec facts used in implementation and tests (evidence anchors)
+
+| Fact | Pin | Used by |
+|------|-----|---------|
+| Long header: Header Form 0x80, Fixed Bit 0x40, **Long Packet Type in mask 0x30** (0=Initial, 1=0-RTT, 2=Handshake, 3=Retry), type-specific bits in 0x0f | rfc9000.txt §17.2 (Figure 13) | `QuicPacketCodec` encode/decode; `QuicPacketCodecTest.testDecodeFirstByteTypeRegression` |
+| Initial packet: Token Length + Token between SCID and Length; server MUST set Token Length 0 | rfc9000.txt §17.2.2 (Figure 15) | `QuicPacketCodec`; `testInitialGoldenVectorEncodeAndDecode` |
+| Retry packet: **no Packet Number, no Length field**; Retry Token terminated by the 16-byte (128-bit) Retry Integrity Tag; Unused(4) arbitrary | rfc9000.txt §17.2.5 (Figure 18) | `QuicPacketCodec.encodeRetry/decodeLongHeader`; `testRetryGoldenVector` |
+| Version Negotiation: version field 0, first byte carries only the SHOULD-fixed bit, CIDs up to 2040 bytes, payload = list of 32-bit versions | rfc9000.txt §17.2.1 (Figure 14) | `QuicPacketCodec.encodeVersionNegotiation`; `testVersionNegotiationGoldenVector` |
+| 1-RTT short header: Fixed Bit, Spin, Reserved, Key Phase, PN Length; DCID without a length byte (length known from the peer) | rfc9000.txt §17.3.1 (Figure 19) | `QuicPacketCodec.encodeOneRtt/decodeOneRtt`, `setShortHeaderCidLength` |
+| Connection IDs 0..20 bytes in v1 long headers; endpoints MUST drop a long header with a CID length > 20 | rfc9000.txt §17.2 | `QuicPacketCodec.readCid/putCid` |
+| Length field covers Packet Number + packet payload | rfc9000.txt §17.2 (Packet Number Length / Length discussion) | two-stage encode in `QuicPacketCodec.encodeLong` |
+| Variable-length integers: 1/2/4/8-byte forms, prefix in the top two bits; A.1 sample values 0x25→37, 0x7bbd→15293, 0x9d7f3e7d→494878333, 0xc2197c5eff14e88c→151288809941952652 | rfc9000.txt §16, Appendix A.1 | `QuicPacketCodec.encodeVarInt/decodeVarInt/varintBytes`; `QuicPacketCodecTest` varint goldens |
+| STREAM frame: type 0x08..0x0f with flag bits OFF=0x04, LEN=0x02, FIN=0x01; absent LEN means data extends to end of packet | rfc9000.txt §19.8 (Figure 32) | `QuicFrame.Stream`; `testStreamFrameFlagCombinations`, `testStreamFrameWithoutLenFlagConsumesPacketRemainder` |
+| ACK frame: types 0x02 (no ECN) / 0x03 (ECN); ACK Range Count = number of ranges after the first; ECN = three varints | rfc9000.txt §19.3, §19.3.1, §19.3.2 (Figures 25-27) | `QuicFrame.Ack`; `testAckFrameGoldenVectorWithEcn` |
+| CRYPTO: offset + length + cryptodata; no FIN | rfc9000.txt §19.6 (Figure 30) | `QuicFrame.Crypto`; `testCryptoFrameGoldenVector` |
+| CONNECTION_CLOSE: 0x1c (error + frame type + reason) / 0x1d (error + reason, 0-RTT/1-RTT only) | rfc9000.txt §19.19 (Figure 43) | `QuicFrame.ConnectionClose/App`; golden tests |
+| NEW_CONNECTION_ID: sequence, retire-prior-to, 1-byte CID length (1..20), CID, 128-bit stateless reset token | rfc9000.txt §19.15 (Figure 39) | `QuicFrame.NewConnectionId`; `testNewConnectionIdGoldenVector` |
+| PADDING/PING/HANDSHAKE_DONE: single type byte, no content | rfc9000.txt §19.1, §19.2, §19.20 | `QuicFrame.Padding/Ping/HandshakeDone` |
+| HkdfLabel info form: `uint16(Length) ‖ uint8(label-len) ‖ "tls13 "++label ‖ uint8(context-len)` (the A.1 printed byte strings — NOT the classic RFC 8446 layout, which fails the client_initial_secret golden) | rfc9001.txt A.1 | `QuicKeySchedule.labelInfo`; `QuicKeyScheduleTest` label-info + secret goldens |
+| Initial salt 38762cf7…; initial_secret = HKDF-Extract(salt, DCID); client/server initial secrets + key/iv/hp (16/12/16) | rfc9001.txt §5.2, A.1 | `QuicKeySchedule.initialKeys`; `QuicKeyScheduleTest` |
+| 1-RTT-style derivation: key/iv/hp from a TLS secret (32 B) + "quic ku" key update | rfc9001.txt A.5 | `QuicKeySchedule.deriveAeadKeys/keyUpdate`; `QuicKeyScheduleTest` |
+| Retry constants: derived from the fixed retry secret d9c9943e… with "quic key"/"quic iv" | rfc9001.txt §5.8 | `QuicKeySchedule.retryIntegrityKey/Nonce`; `QuicKeyScheduleTest` |
+| Nonce = IV XOR full packet number left-padded to 12 bytes; sample = 16 bytes of the protected packet at offset pn_offset + 4; long header masks byte 0 low 4 bits, short low 5 | rfc9001.txt §5.3/§5.4/§5.5 | `QuicHeaderProtection`; `QuicHeaderProtectionTest` |
+| Protected-packet goldens: A.2 client Initial (1200 B, 4-byte PN at 18), A.3 server Initial (135 B, 2-byte PN at 18), A.5 short header (21 B, 3-byte PN at 1, pn 654360564 truncated), A.4 Retry tag (AES-128-GCM over ODCID ‖ Retry-minus-tag, empty plaintext) | rfc9001.txt A.2-A.4 | `QuicPacketProtection`; `QuicPacketProtectionTest` (byte-identical) |
+| ChaCha20-Poly1305: LE Poly1305 (p = 2^130 − 5), counter-0 one-time key, counter-1 payload stream, MAC buffer `AAD ‖ pad16 ‖ C ‖ pad16 ‖ le64 ‖ le64` | rfc8439.txt §2.5-§2.8, A.3-A.5 | `QuicPoly1305`, `QuicAead`, `QuicChaCha20`; `QuicPoly1305Test`, `QuicAeadTest` |
+
+## Spec version vs. implementation status
+
+- **Wire format (C1)** — RFC 9000 §16/§17/§19 packet and frame layouts:
+  implemented and pinned with spec-derived golden vectors. Live
+  cross-implementation vectors (Caddy client role, aioquic server role)
+  are added by the interop commit.
+- **Cryptographic protection (C2)** — RFC 9001 §5 key schedule, packet
+  and header protection, Retry integrity tag: implemented
+  (`QuicKeySchedule`, `QuicAead`, `QuicPoly1305`, `QuicHeaderProtection`,
+  `QuicPacketProtection`), pinned by the A.1-A.5 + RFC 8439 golden
+  vectors. The live connection path applies them in C5.
+- **TLS 1.3 over CRYPTO (C3)** — RFC 9001 §4-§6: pending.

@@ -12,6 +12,10 @@ public class Http2Config {
     private int headerTableSize = Http2Settings.DEFAULT_HEADER_TABLE_SIZE;
     private int port = 8443;
     private String host = "0.0.0.0";
+    /** The request's {@code :scheme} pseudo-header. "https" is the RFC
+     *  default for h2; h2c (cleartext, no TLS) clients MUST send
+     *  "http" (RFC 9113 §8.1.2.3). */
+    private String scheme = "https";
 
     public int initialWindowSize() {
         return initialWindowSize;
@@ -88,8 +92,24 @@ public class Http2Config {
         return this;
     }
 
+    public String scheme() {
+        return scheme;
+    }
+
+    public Http2Config scheme(String scheme) {
+        this.scheme = scheme;
+        return this;
+    }
+
     public static Http2Config defaults() {
         return new Http2Config();
+    }
+
+    /** A cleartext (h2c) client config: {@code :scheme} is "http", not
+     *  the "https" default. h2c carries no TLS, so the scheme the client
+     *  advertises must match the cleartext transport (RFC 9113 §8.1.2.3). */
+    public static Http2Config h2c() {
+        return new Http2Config().scheme("http");
     }
 
     public static Http2Config highPerformance() {

@@ -1,5 +1,7 @@
 package ssg.legoflow.messaging.kafka.protocol;
 
+import ssg.legoflow.messaging.kafka.common.IsolationLevel;
+
 import java.util.List;
 
 /**
@@ -22,7 +24,10 @@ import java.util.List;
  * @param maxWaitMs        the maximum time to wait for data in milliseconds (v0+)
  * @param minBytes         the minimum number of bytes to wait for (v0+)
  * @param maxBytes         the maximum number of bytes to return (v3+; absent from v0–v2 bodies)
- * @param isolationLevel   0=read_committed, 1=read_uncommitted (v4+; absent from v0–v3 bodies)
+ * @param isolationLevel   0=read_uncommitted, 1=read_committed (v4+; absent from v0–v3 bodies;
+ *                         see {@link IsolationLevel} — the spec values were once documented
+ *                         inverted here, which silently requested read_uncommitted from a
+ *                         consumer believing it asked for read_committed)
  * @param sessionId        the fetch session ID; 0 means the session is being created or invalidated (v7+; absent from v0–v6 bodies)
  * @param sessionEpoch     the fetch session epoch; -1 when the session is being created (v7+; absent from v0–v6 bodies)
  * @param topics           the topics and partitions to fetch from (v0+)
@@ -42,7 +47,9 @@ public record FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBy
 
     /**
      * Compatibility constructor (pre-v4 call sites): consumer fetch with {@code replicaId = -1}
-     * and {@code isolationLevel = 0} (read_committed, the v4+ spec default).
+     * and {@code isolationLevel = 0} (READ_UNCOMMITTED, the v4+ spec default). Callers that
+     * need the reference client's consumer default (read_committed) must pass the level
+     * explicitly.
      *
      * @param maxWaitMs  the maximum time to wait for data in milliseconds
      * @param minBytes   the minimum number of bytes to wait for
@@ -55,7 +62,7 @@ public record FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBy
 
     /**
      * Compatibility constructor (pre-v4 call sites with an explicit replicaId):
-     * {@code isolationLevel = 0}.
+     * {@code isolationLevel = 0} (READ_UNCOMMITTED, the v4+ spec default).
      *
      * @param replicaId  the broker ID of the follower, or -1 if the request is from a consumer
      * @param maxWaitMs  the maximum time to wait for data in milliseconds
@@ -78,7 +85,7 @@ public record FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBy
      * @param maxWaitMs      the maximum time to wait for data in milliseconds
      * @param minBytes       the minimum number of bytes to wait for
      * @param maxBytes       the maximum number of bytes to return (v3+)
-     * @param isolationLevel 0=read_committed, 1=read_uncommitted (v4+)
+     * @param isolationLevel 0=read_uncommitted, 1=read_committed (v4+; see {@link IsolationLevel})
      * @param topics         the topics and partitions to fetch from
      */
     public FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBytes, int isolationLevel,
@@ -97,7 +104,7 @@ public record FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBy
      * @param maxWaitMs       the maximum time to wait for data in milliseconds
      * @param minBytes        the minimum number of bytes to wait for
      * @param maxBytes        the maximum number of bytes to return (v3+)
-     * @param isolationLevel  0=read_committed, 1=read_uncommitted (v4+)
+     * @param isolationLevel  0=read_uncommitted, 1=read_committed (v4+; see {@link IsolationLevel})
      * @param sessionId       the fetch session ID (v7+; 0 = session creation)
      * @param sessionEpoch    the fetch session epoch (v7+; -1 when creating)
      * @param topics          the topics and partitions to fetch from
@@ -131,7 +138,7 @@ public record FetchRequest(int replicaId, int maxWaitMs, int minBytes, int maxBy
         private int maxWaitMs = 0;
         private int minBytes = 1;
         private int maxBytes = 0; // v3+; absent default
-        private int isolationLevel = 0; // v4+; 0 = read_committed
+        private int isolationLevel = 0; // v4+; 0 = read_uncommitted (spec default)
         private int sessionId = 0; // v7+; 0 = session creation
         private int sessionEpoch = -1; // v7+; -1 when creating
         private List<TopicFetch> topics = List.of();

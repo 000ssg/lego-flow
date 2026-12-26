@@ -311,3 +311,7 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` — the `AmqpEventListener` bullet reworded to the real API: `latchOnFirst(latch, event)` for single-connection tests; ID-specific tests filter by `connectionId` in a custom listener (this listener has no ID-based latch factories, unlike stomp/mqtt). Verified against `AmqpEventListener.java`.
+
+## 2026-12-25: stub sweep — stale "Phase 2" javadoc on AmqpFrameCodec corrected
+
+The `AmqpFrameCodec` interface javadoc still read "Stub interface for Phase 1 context wiring. Phase 2 implements the full ChannelHandler accumulation logic" although `AmqpFrameCodecImpl` (FrameExtractor + FrameAccumulator) IS the implementation — the interface is not a stub, the comment was stale. Reworded to point at the real impl. No code change; `:lego-flow-amqp:test` 446/446 green.

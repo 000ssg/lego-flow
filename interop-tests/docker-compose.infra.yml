@@ -1,0 +1,167 @@
+# Reference servers for the `interop-infra` group ONLY
+# (Syslog via rsyslog, CoAP via Eclipse Californium, RTSP via MediaMTX +
+#  ffmpeg test-pattern publisher, RTP via ffmpeg raw RTP/UDP publisher,
+#  SIP via Asterisk, SNMP via net-snmp, DNS via bind9).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.infra.yml up -d
+# Verify:    docker compose -f docker-compose.infra.yml ps
+# Teardown:  docker compose -f docker-compose.infra.yml down
+#
+# RTSP note: mediamtx has no built-in test source in release builds
+# (verified: no `testsrc` string in the 1.23.0 binary; `source: testsrc` is
+# rejected by 1.22.1/1.23.0). The `ffmpeg` container publishes an endless
+# lavfi test pattern into mediamtx over RTMP; the lego client reads it back
+# over RTSP. Neither container ships a shell, so readiness is POLLed by the
+# interop test (bounded DESCRIBE retry), not healthcheck-ed.
+#
+# SIP note: the andrius/asterisk image ships pjsip.conf as a BLANK SAMPLE
+# (no transports/endpoints — a raw REGISTER gets no answer). The tested
+# config (docker/asterisk/pjsip.conf: UDP transport + one authenticated
+# endpoint) is mounted in its place.
+
+services:
+  rsyslog:
+    build:
+      context: ./docker/syslog
+    container_name: rsyslog-test
+    ports:
+      - "514:514/udp"  # Syslog UDP
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep rsyslogd >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  snmpd:
+    build:
+      context: ./docker/snmpd
+    container_name: snmpd-test
+    ports:
+      - "161:161/udp"  # SNMP agent (v2c + v3)
+    healthcheck:
+      # A v2c read of sysDescr proves the agent answers. NUMERIC OID, not
+      # the name: trixie ships no package with the standard MIB text files
+      # (RFC1213-MIB/...) so `system.sysDescr.0` does not resolve inside
+      # the container (the name-based check sat unhealthy for 6+ hours
+      # while the agent answered numeric OIDs fine — see the Dockerfile
+      # comment).
+      test: ["CMD-SHELL", "snmpget -v2c -c public 127.0.0.1 .1.3.6.1.2.1.1.1.0 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  dns:
+    build:
+      context: ./docker/bind9
+    container_name: dns-test
+    # NON-standard host port: 53 on a macOS host is not bindable without
+    # root and belongs to the host's own resolver stack (the pre-effort
+    # interop test bypassed all of this by querying 8.8.8.8 externally).
+    ports:
+      - "51053:53/udp"  # DNS
+      - "51053:53/tcp"  # DNS (TC -> TCP fallback leg)
+    healthcheck:
+      # A dig of the zone's A record proves the authoritative server
+      # answers from the mounted fixture zone. `+tries=1 +time=2` keep a
+      # wedged server from stalling the healthcheck loop.
+      test: ["CMD-SHELL", "dig +short +tries=1 +time=2 @127.0.0.1 one.interop.example A | grep -q 192.0.2.1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.23.0
+    container_name: mediamtx-test
+    # Default config: the `testsrc` path appears automatically when the
+    # ffmpeg container publishes rtmp://mediamtx:1935/testsrc (default path
+    # source = publisher). No custom config is needed — the release build
+    # has no built-in test source, the pattern comes from ffmpeg.
+    ports:
+      - "8554:8554/tcp"  # RTSP (read side, used by the lego client)
+      - "1935:1935/tcp"  # RTMP (publish side, used by ffmpeg)
+    # No healthcheck: the image ships no shell/tooling. The interop test
+    # polls DESCRIBE with a bounded budget until the published stream is
+    # online.
+
+  ffmpeg:
+    image: jrottenberg/ffmpeg:latest
+    container_name: ffmpeg-publisher
+    # Retry loop: compose's DNS entry for `mediamtx` is not always resolvable
+    # at the instant ffmpeg starts (depends_on guarantees start, not DNS),
+    # and an RTMP publish that drops is re-attempted.
+    # entrypoint overrides the image's `ffmpeg` ENTRYPOINT.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # single line: shell has no implicit continuation, the ffmpeg args
+        # must not be split across lines
+        for i in $$(seq 1 60); do ffmpeg -re -stream_loop -1 -f lavfi -i testsrc=size=320x240:rate=25 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -f flv rtmp://mediamtx:1935/testsrc && exit 0; sleep 2; done; exit 1
+    depends_on:
+      - mediamtx
+
+  asterisk:
+    image: andrius/asterisk:latest
+    container_name: asterisk-test
+    volumes:
+      - ./docker/asterisk/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+    ports:
+      - "5060:5060/udp"  # SIP
+      - "5060:5060/tcp"
+    healthcheck:
+      # pjsip transport up (the mounted config defines transport-udp).
+      # `asterisk -rx` is available in the image.
+      test: ["CMD-SHELL", "asterisk -rx 'pjsip show transports' | grep -q '0.0.0.0:5060' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
+
+  coap:
+    build:
+      context: ./docker/coap
+    container_name: coap-test
+    ports:
+      - "5683:5683/udp"  # CoAP
+    healthcheck:
+      # CoAP is UDP-only — a TCP probe (the old /dev/tcp check) can never
+      # succeed. Send a real CoAP GET (0x61 0x01 0x00 0x01 0x00) and require
+      # a non-empty response (Californium answers 2.05 with its banner).
+      # busybox nc exits only after TWO -w read windows (~2x -w + response,
+      # measured 4.1 s with -w 2), so the timeout must exceed that.
+      # Verified in-container: exit 0 with the server up, exit 1 when not.
+      test: ["CMD-SHELL", "printf '\\x61\\x01\\x00\\x01\\x00' | nc -u -w 2 127.0.0.1 5683 > /tmp/coap_health 2>/dev/null; test -s /tmp/coap_health || exit 1"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 30s
+
+  # RTP (RFC 3550): an ffmpeg raw RTP/UDP publisher streams an endless
+  # lavfi test pattern to the HOST at host.docker.internal:51060. The lego
+  # test binds 0.0.0.0:51060 on the test host — the REVERSE direction of
+  # the other interops (container→host bridge traffic, no published port,
+  # so no dependence on the host's published-UDP forwarding). Verified:
+  # ffmpeg 9.1's unicast RTP muxer sends RTP ONLY (no RTCP, not even BYE
+  # with send_bye — checked on 51061), H.264 → payload type 96 (its SDP
+  # rtpmap: 96 H264/90000), 90 kHz clock, 3600 ticks/frame at 25 fps.
+  # Neither container nor host publishes anything, so readiness is:
+  # healthcheck on the PID-1 command line + the test polling for the first
+  # RTP datagram with a bounded budget.
+  ffmpeg-rtp:
+    image: jrottenberg/ffmpeg:latest
+    container_name: ffmpeg-rtp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # single line: the shell has no implicit continuation
+        for i in $$(seq 1 60); do ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -f lavfi -i testsrc=size=160x120:rate=25 -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -f rtp udp://host.docker.internal:51060 && exit 0; sleep 2; done; exit 1
+    healthcheck:
+      test: ["CMD-SHELL", "tr '\\0' ' ' < /proc/1/cmdline | grep -q 'udp://host.docker.internal:51060' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+      start_period: 15s

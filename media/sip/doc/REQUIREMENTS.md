@@ -92,3 +92,37 @@
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-22: SipDigest (RFC 3261 §22.2.3) + registration client branch/From-tag fixes (Asterisk interop)
+
+### Scope
+- **New `registration/SipDigest`** — HTTP Digest auth per RFC 3261
+  §22.2.3: `parseChallenge` (realm/nonce/qop from a WWW-Authenticate
+  value), `ha1`/`ha2`/`response` (qop-aware: with qop the response
+  hashes `HA1:nonce:nc:cnonce:qop:HA2`, without `HA1:nonce:HA2`),
+  `formatCounter` (8-digit nc), `authorizationHeader` (full header,
+  spec parameter order). Golden vectors are pinned from a LIVE Asterisk
+  24.0.0 (pjsip 2.17) exchange — the exact values the reference accepted
+  with 200 OK (Protocol Fix Discipline: round-trip in the same codebase
+  is not proof).
+- **`SipRegistrationClient`** — two RFC 3261 conformance fixes, both
+  proven against Asterisk:
+  - branch uniqueness (§17.1.2): new 4-arg constructor takes a Via
+    prefix (`<protocol>/<transport> host:port`) and appends a FRESH
+    `z9hG4bK...` branch to every request. Reusing one branch across the
+    CSeq sequence makes pjsip answer 400 `Warning: Retransmission with
+    different CSeq` — that, not the digest, was the blocker found during
+    the interop effort (it surfaced only in a raw response dump).
+  - one From tag per registration sequence (constructor-generated;
+    previously fresh per request) — the registrar correlates
+    refresh/unregistration with it.
+- **Tests**: new `SipDigestTest` (10 — golden vectors, challenge parsing
+  incl. the real Asterisk header line, no-qop form, full header strings);
+  `SipRegistrationClientTest` +3 (Via prefix parses with the magic
+  cookie, branch unique per request, no Via without prefix).
+
+### Verification
+- `./gradlew :lego-flow-sip:test` — all green (new + existing).
+- `interop-tests` SipInteropTest 3/3 against live Asterisk (full
+  401 → 200 → 200 unregister + wrong-password 403) — see
+  interop-tests/doc/REQUIREMENTS.md 2026-12-22 (RTSP+SIP entry).

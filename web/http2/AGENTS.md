@@ -46,8 +46,8 @@ ssg.legoflow.http2/
   hpack/         — HpackEncoder, HpackDecoder, HpackStaticTable, HpackDynamicTable, HpackHuffman
   stream/        — Http2Stream, Http2StreamState, Http2StreamManager, Http2FlowControl
   connection/    — Http2Settings, Http2Connection, Http2ConnectionPreface
-  server/        — Http2Server, Http2ServerHandler, Http2RequestAdapter
-  client/        — Http2Client
+  server/        — Http2Server, Http2ServerHandler, Http2RequestAdapter, Http2ServerService, Http2ServerChannelHandler
+  client/        — Http2Client, Http2ClientService
   feature/       — Http2Feature, Http2UpgradeHandler
   config/        — Http2Config, Http2Profiles
   transport/     — Http2Transport, InMemoryHttp2Transport, PipelineHttp2Transport

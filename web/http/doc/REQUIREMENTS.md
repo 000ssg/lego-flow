@@ -3,7 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 16, 2026
-- **Total Tests**: 542
+- **Total Tests**: 644
 - **Purpose**: Full HTTP/1.1 (RFC 2616) implementation with pluggable feature system
 
 ---
@@ -256,3 +256,114 @@
 
 - `AGENTS.md` — `HttpFeatureSet` is a mutable collection (extended in place via `add()`/`remove()`, which return `this`); the Feature Categories table gained HTTP2/HTTP3 (the enum has 13 values incl. CLUSTER); "SSL as DataFilter" restated to `SslFilter extends AbstractDataFilter<ByteBuffer>`; the Dual API bullet dropped the nonexistent async procedural wrapper (sync-only in this module — async wrappers live in dependent modules).
 - `doc/ARCHITECTURE.md` — the category enumeration now lists STATIC, HTTP2, HTTP3, CLUSTER.
+
+## 2026-12-24: Socket wiring — the real client transport, the socket-bound server host, and the http-auth coupling
+
+**Discovery (the "assumed, not verified" shape)**: `HttpClient.send(HttpRequest)`
+was a stub returning a canned 200 — the lego HTTP client had never touched
+a wire, `HttpClientTest.testClientSendReturnsOk` ASSERTED the fake, and the
+`interop-web` `HttpInteropTest` (tagged for CI) was green solely because of
+the stub. There was also no socket-bound server host in this module (the
+http-proxy `ForwardProxyServer` and the UPnP device host each had built
+their own). The http-auth add-on (AuthMiddleware + BasicAuthScheme) was
+verified only in-memory.
+
+**Implementation** (interops-ext #28):
+- `SocketHttpTransport` (`transport/`) — the wire `HttpTransport` over a
+  real `java.net.Socket`: slice-honoring per-read timeouts (SO_TIMEOUT set
+  to the requested slice per call), quiet-read vs EOF distinguished via
+  `isOpen()` / `hasReachedEof()`, 64 KiB read chunks.
+- `HttpClient` — `send(host, port, request)` now performs a REAL TCP
+  exchange: origin-form serialization, client-set `Host`, `Connection:
+  close`, and `Content-Length` (a request body without a delimitation is
+  truncated at the header end by the server-side reader — caught live by
+  the first POST round-trip test). The response is read with the
+  streaming parser; complete at Content-Length, or at EOF for length-less
+  responses (the client requests a close, so the server must close after
+  the body). The `ClientConfig` read timeout (30 s default, the D-38
+  scale) is the budget for the WHOLE exchange (first byte, body, EOF
+  wait) enforced as an overall deadline; connect timeout 10 s default.
+  `sendAsync` runs the exchange on a virtual thread.
+- `HttpServerHost` (`server/`) — the socket-bound server for ANY
+  `HttpRequestHandler` (router / middleware / lambda): accept loop on
+  virtual threads, `HttpProtocolCodec` parsing, 1 MiB request cap,
+  `Connection: close` per connection, configurable read timeout on every
+  client socket, `HttpServerHost.of(addr, port, router)` adapter.
+  `SimpleHttpContext` — self-contained `HttpContext` (no-op
+  attributes/scopes) for socket exchanges.
+- **Tests** (29 new, 1 stub-assertion removed; 627 total):
+  `SocketHttpTransportTest` (6 — raw loopback peer: round-trip,
+  quiet-vs-EOF, connect failure, close idempotency, 200 KiB send across
+  the chunk boundary), `HttpServerHostTest` (8 — RAW socket client: 200
+  + CL + close semantics, POST body delivery, handler 500, garbage 400,
+  router adapter, 8 concurrent requests, restart), `HttpClientSocketTest`
+  (8 — lego client over the wire: GET/POST/404, Host+Connection header
+  proof (lowercase names are legal per RFC 7230 §3.2), length-less
+  read-to-EOF, stalled-server timeout, connect-refused fast fail,
+  sendAsync).
+- **Interop** (interop-web): `HttpInteropTest` rewritten to the real
+  client → nginx (GET /, /api/data JSON, /echo origin-form, 404,
+  sendAsync); NEW `HttpAuthInteropTest` (7) in BOTH roles — server:
+  lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` driven by
+  curl (401 + `WWW-Authenticate: Basic` challenge, authenticated 200,
+  wrong password 401, excluded `/public` bypass); client: lego
+  `HttpClient` presenting `Authorization: Basic` (via
+  `BasicAuthScheme.encodeCredentials`) to nginx `auth_basic` (401
+  challenge, 200, wrong password 401). Group result: 25/25 in two
+  genuine `--rerun-tasks` runs. The nginx fixture gained a `/protected`
+  endpoint — serving it from a STATIC FILE (`alias`), because a
+  `return`-based location runs in the rewrite phase, which PRECEDES the
+  `auth_basic` preaccess phase and silently skips authentication (caught
+  live: 200 without credentials on the first probe), and the catch-all
+  `location /` narrowed to an exact match so the 404 negative path can
+  fire. Committed fixtures: `docker/htpasswd` (APR1-MD5, generated with
+  `openssl passwd -apr1`), `docker/protected.txt`.
+- **Demo coupling** (user directive: the http-proxy/http-auth add-ons
+  extend the http core — demo the coupling on real sockets):
+  `demos` `multi/AuthenticatedClientServerDemo` — lego client ↔
+  lego-authed server (401 challenge / 200 / wrong 401 / excluded 200)
+  and lego client → lego `ForwardProxyServer` (Basic proxy auth) →
+  same authed origin (407 challenge / proxy-passed origin 401 / full
+  chain 200 with both credentials). All 7 scenarios asserted by
+  `AuthenticatedClientServerDemoTest`; demos module 784/784.
+- **Dependency mirror**: `lego-flow-http-auth-core` +
+  `lego-flow-http-auth-basic-digest` added to `interop-tests/pom.xml`
+  and the root `build.gradle.kts` interop list (same modules, same
+  external references).
+- **Pre-existing demo defect found and fixed**: `DemoRtpAll`'s
+  collision-resolution assertion (`newSsrc != session.localSsrc()`)
+  could never hold after the RtpSession contract change (resolveCollision
+  adopts the new SSRC immediately) — verified pre-existing on pristine
+  HEAD in a throwaway worktree; the demo now asserts the real contract
+  (candidate differs from the old local SSRC AND is adopted).
+- Docs: README (badge 606→627, socket quick-starts, demo table),
+  AGENTS.md (socket-wiring invariants), ARCHITECTURE.md (Socket Wiring
+  section), COMPLIANCE.md (verification-level legend; live evidence on
+  §2.1, §3.3.2, §6.5, RFC 7235 §2.1), USAGE.md (entry points +
+  socket-exchange scenario).
+
+## 2026-12-24: rule audit of the #28 socket tests (CI 139166789010 follow-up) — positive-path budgets raised to the D-38/D-39 scale
+
+- **Why** — the user directive after CI 139166789010: check whether the new tests AGAIN violated the documented test discipline. The #28 socket tests passed locally (a load-free regime), but their positive-path budgets were sized for the load-free micro-suite shape the D-38/SPSC history forbids: these suites run in a CI part worker under the documented 5–15 s dispatch regime (a 3-min whole-machine stall has been observed), and a budget shorter than the regime fails under load INSTEAD OF detecting a hang.
+- **Findings** — `HttpClientSocketTest`: positive exchanges on a 5 s client read budget; the sendAsync latch `get(5 s)`. `HttpServerHostTest`: the raw-socket `exchange` helper was a 5 s one-shot `SO_TIMEOUT` — a quiet timeout THROWS `SocketTimeoutException` (the SPSC lost-wake signature: a starved peer reads as a failed exchange); the concurrent-requests test had an UNBOUNDED `future.get()` (a hang detector with no bound — only the CI watchdog would catch it); the custom-read-timeout test set the SERVER's read bound to 2 s, making the positive exchange depend on a sub-regime budget. `SocketHttpTransportTest`: the round-trip collect loop was unbounded; positive reads were 3 s/2 s one-shots. `HttpInteropTest` (interop): the sendAsync latch was 10 s — SHORTER than the client's own 30 s budget (the latch would mask a legitimate client-side timeout as a test timeout — the D-39 latch-outlasts-peer-budget rule).
+- **Fixes** — positive paths now ride the scale: client read budget 30 s (D-38) in `HttpClientSocketTest`; `HttpServerHostTest.exchange` is a quiet-timeout-tolerant loop (30 s per-read kernel-timer quantum, 90 s overall deadline — the D-39 latch shape); `future.get(90 s)`; the custom-timeout fixture rides 30 s (any value proves the constructor parameter reaches the sockets). `SocketHttpTransportTest`'s positive collects are bounded loops (30 s deadline, 1 s quantum, quiet reads retry, EOF terminates). The 90 s sendAsync latches outlast the 30 s client budget in `HttpClientSocketTest` and `HttpInteropTest`. Negative pins keep their FAST values (timeout-branch pins: the 2 s client budget in `testStalledServerFailsWithTimeout`, the 300 ms / 100 ms slices — kernel-timer-bounded, asserting return values, never elapsed time).
+- **Verification** — `:lego-flow-http:test` 627/627 green (fresh per-class XML; no test-count change — budgets and loop bounds only).
+
+## 2026-12-24: services-branch HTTP — `HttpServerService` + `HttpClientService` (user directive)
+
+- **Why** — user directive: "you mentioned direct sockets, but not services version of http — that is MUST to test also (both unit/integration and interop), so include services-based http server and http client into interops/demos". Investigation found the 4th instance of the "assumed, not verified" defect shape: `PipelineHttpTransport` (18 lines) was a placeholder adapter with ZERO usages — the service-branch HTTP client/server did not exist, while the socket branch (from the #28 effort) was fully wired and interop-verified.
+- **Design** — the D-14 "both branches, one core" decision (the DNS module's precedent): the branch-neutral exchange logic was extracted into `core/HttpExchangeCore` (`prepareRequest`, `readRequest`, `writeResponse`, `readResponse` — retyped on the service module's `ByteTransport` SPI — and `serveExchange`, the per-connection read → parse → dispatch → write loop). The socket branch's `HttpServerHost`/`HttpClient` now DELEGATE to it (behavior preserved — 627/627 green before the service classes existed). Only the byte source/sink differs per branch; the protocol logic is never forked.
+- **`HttpServerService`** (`server/`, + `HttpServerChannelHandler`) — the service-bound server: a non-blocking `ServerSocketChannel` on the channel manager's selector; per-connection `PipelineHttpTransport` created idempotently from BOTH `onConnect` and the first `onRead` (D-16 — the accept path is not ordered with the first read); the exchange runs on a virtual thread per connection (sync-primary: the blocking stream reads park in the ring while the selector feeds it); teardown is the D-12 flush-before-close order (drain → remove → close → close the accepted socket deterministically). Per-connection read/flush budget defaults to 90 s (D-38/D-39 — it must outlast the client's legitimate write-delivery worst case). A connect without a channel manager fails fast BEFORE the socket opens (no socket leak, clear error). `liveConnections()` is the observable a rig waits on before driving a deterministic teardown (a disconnect that lands before the accept closes the listener with the connection in the backlog — the client sees a RST, not the clean FIN the teardown test pins).
+- **`HttpClientService`** (`client/`) — the service client: each `send` is a per-exchange connection (the DNS one-shot TCP fallback shape — a fresh non-blocking channel + `PipelineHttpTransport` registered under its own unique service name, the manager keys channels by name) driving the SAME `HttpExchangeCore.prepareRequest`/`readResponse`. One request per connection mirrors the socket branch's per-`send` fresh socket. Not retryable (a POST may have been delivered). Connect budget 30 s (D-38 — the async connect's dispatch rides the selector loop; a refused port fails fast through the manager's EOF path with the cause); read budget 30 s default (socket-branch parity — the whole-response-read deadline). `PipelineHttpTransport` gained the protocol-sized initial-ring constructor (the placeholder is now the production service-branch transport; 8 KB start for the short-lived exchanges — the DNS one-shot OOM shape, run 136373492986).
+- **Tests** — `HttpServiceBranchE2ETest` (service client ↔ service server on the manager rig: GET round trip, POST body, 404 routing, 400 malformed request, 500 handler failure, the length-less response EOF branch over a raw length-less server, 10 concurrent exchanges, bounded connect failure on a closed port, the idle-exchange teardown — the server disconnect unblocks a parked exchange with a clean FIN; the client rides the 90 s D-39 scale — it must outlast the server's 90 s per-exchange worst case; class backstop 180 s; the 500 ms negative budget stays fast). `HttpServerServiceTest` / `HttpClientServiceTest` (builder wiring, descriptor fields, bounded-failure contracts). Module suite 644/644 (627 + 17).
+- **Interop** — `HttpServiceBranchInteropTest` in the `interop-web` group (both roles against reference stacks): the service client → nginx (origin-form /echo, the exact JSON + Content-Type pass-through, 404, the RFC 7617 Basic-auth round trip against nginx `auth_basic`); the service server ← curl (200 round trip, the POST body round trip — curl's Content-Length body must arrive complete and be echoed exactly, 404). Full group 33/33 in a genuine `--rerun-tasks` run with nginx healthy (5 classes).
+- **Demo** — `demos` `ssg.legoflow.http.demo.ServiceBranchServerClientDemo` (+ test): the manager rig + service server + service client end to end (GET, POST body echo, 404), torn down clients-before-server-manager-last.
+- **Docs** — README (badge 627→644), AGENTS.md (service-branch interfaces + the exchange invariants, now branch-neutral), ARCHITECTURE.md (the Transport Wiring section, both branches + invariants), USAGE.md (both-branches status, the service entry points + scenario), the top `doc/REQUIREMENTS.md`, `interop-tests/doc/ci-groups.md` (interop-web line), `interop-tests/doc/REQUIREMENTS.md`, `interop-tests/doc/plans/WIP.md` (ledger), `demos/README.md` (badge 784→787 + composition row).
+
+## 2026-12-24: http ↔ http-proxy coupling — the shared core's third driver + the compliance proxy rows
+
+- **Why** — user directive: "http compliance refers to proxy as unimplemented while there's http-proxy module to fill the gap. ensure proxy functionality on base http is provided with http-proxy add-on and vice versa — http-proxy uses http when needed. extend tests (unit, integration, interop) and demos for combined http/http-proxy." Plus the strict stub rule (the 5th "assumed, not verified" finding of the effort — see web/http-proxy doc/REQUIREMENTS.md): prototype/stub code must be EXPLICITLY marked, never treated as READY/IMPLEMENTED; tests must not pin a stub's output as real behavior.
+- **Core extension** — `HttpExchangeCore` gained `parseRequestOrBadRequest` (read → parse → 400-write in one step, the seam a host that must special-case a request before dispatching needs). `ForwardProxyServer` (http-proxy) deleted its forked read/parse/write helpers and now drives the SAME `readRequest` → `parseRequestOrBadRequest` → `writeResponse` steps the socket and service hosts run — the D-14 "both branches, one core" invariant extended to the proxy edge (branch forks remain forbidden).
+- **Coupling, both directions** — http-proxy USES http: the lego `HttpClient` is now the forward upstream leg AND the reverse backend leg (the whole client → proxy → origin chain runs on lego components); `ProxyHandler` is the base-http slot for the add-on (any `HttpServerHost`/router runs a proxy). http "uses" http-proxy via the COMPLIANCE matrix: RFC 7230 §5.7 (message forwarding) and RFC 7235 §4.4 (Proxy-Authenticate/407) are NO LONGER "Not Implemented" — they are provided by the http-proxy add-on, with live references (interop-web `HttpProxyInteropTest` + `HttpProxyCombinedInteropTest`, chain integration tests).
+- **Docs** — doc/COMPLIANCE.md (§5.7 + §4.4 rows → provided by the add-on with live refs; Known Limitations re-scoped to the add-on's explicit STUBs and the plain-HTTP upstream edge; test count 606 → 644), README/AGENTS/ARCHITECTURE (the exchange-core drivers list), the root AGENTS.md (new "Stub & Prototype Discipline" section — the rule codified), the top doc/REQUIREMENTS.md.
+- **Verification** — `:lego-flow-http:test` 644/644 (fresh per-class XML); `:lego-flow-http-proxy:test` 256/256 (the add-on's own suite — see its REQUIREMENTS entry); interop-web 42/42 across 6 classes (new `HttpProxyCombinedInteropTest` 9/9 — lego client → lego proxy → nginx, both proxy roles), nginx verified healthy before the run, `--rerun-tasks` genuine rerun, per-class XML reconciled (WIP §8.23).

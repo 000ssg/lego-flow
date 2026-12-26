@@ -4,14 +4,14 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-262-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-267-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
-RTSP 2.0 protocol module for the Lego Flow framework, providing real-time media streaming control with server, client, and interleaved binary transport.
+RTSP protocol module for the Lego Flow framework, providing real-time media streaming control with server, client, and interleaved binary transport.
 
 ## Overview
 
-This module implements RTSP 2.0 (RFC 7826) from scratch, enabling Java applications to build streaming media servers and clients. The architecture layers protocol handling with interleaved RTP-over-TCP support:
+This module implements RTSP (RFC 7826) from scratch, enabling Java applications to build streaming media servers and clients. The architecture layers protocol handling with interleaved RTP-over-TCP support:
 
 ```
 Demo Applications (StreamingServerDemo, ClientPlaybackDemo)
@@ -22,9 +22,9 @@ Demo Applications (StreamingServerDemo, ClientPlaybackDemo)
 
 ## Features
 
-- **RTSP 2.0 (RFC 7826)** — full protocol implementation for media streaming control
+- **RTSP (RFC 7826)** — full protocol implementation for media streaming control
 - **Protocol codec** — dual-mode: static one-shot encode/decode (thread-safe) and stream-oriented ByteBuffer accumulation (per-connection)
-- **Server** — virtual-thread-per-connection with `RtspHandler` callback pattern, session management, media source registry
+- **Server** — `RtspHandler` callback pattern, session management, media source registry; the protocol core (`handleRequest`) and the service branch are real — the SOCKET branch (`start()`'s accept loop) is a STUB that drops accepted connections without servicing them (see `RtspServer` javadoc)
 - **Client** — OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER with automatic CSeq numbering
 - **Session management** — server-side `RtspSession` with unique session IDs, client-side `RtspClientSession` tracking
 - **Stream controller** — media stream lifecycle with state transitions (INIT, READY, PLAYING, PAUSED)

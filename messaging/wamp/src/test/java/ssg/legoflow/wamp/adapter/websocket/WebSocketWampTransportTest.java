@@ -24,7 +24,7 @@ class WebSocketWampTransportTest {
         var sentFrames = new ArrayList<WebSocketFrame>();
         transport.onFrame(sentFrames::add);
 
-        var msg = new WampMessage.Hello("realm1", Map.of());
+        var msg = new WampMessage.Hello("realm1", Map.of(), Map.of());
         transport.send(msg);
 
         assertThat(sentFrames).hasSize(1);
@@ -72,7 +72,7 @@ class WebSocketWampTransportTest {
         transport.close();
 
         assertThat(transport.isOpen()).isFalse();
-        assertThatThrownBy(() -> transport.send(new WampMessage.Hello("realm", Map.of())))
+        assertThatThrownBy(() -> transport.send(new WampMessage.Hello("realm", Map.of(), Map.of())))
                 .isInstanceOf(IllegalStateException.class);
     }
 
@@ -106,7 +106,7 @@ class WebSocketWampTransportTest {
         transportA.onFrame(transportB::injectFrame);
         transportB.onFrame(transportA::injectFrame);
 
-        transportA.send(new WampMessage.Hello("realm1", Map.of()));
+        transportA.send(new WampMessage.Hello("realm1", Map.of(), Map.of()));
         var received = transportB.tryReceive();
         assertThat(received).isInstanceOf(WampMessage.Hello.class);
 
@@ -141,7 +141,7 @@ class WebSocketWampTransportTest {
         a.onFrame(b::injectFrame);
 
         List<WampMessage> messages = List.of(
-                new WampMessage.Hello("realm", Map.of()),
+                new WampMessage.Hello("realm", Map.of(), Map.of()),
                 new WampMessage.Welcome(1L, Map.of()),
                 new WampMessage.Abort(Map.of(), "wamp.error.test"),
                 new WampMessage.Goodbye(Map.of(), "wamp.close.normal"),

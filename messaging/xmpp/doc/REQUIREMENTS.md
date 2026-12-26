@@ -259,3 +259,30 @@ production classes had ZERO existing coverage, which justifies new classes).
 (1863/2189) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 284 → 292.
+
+## 2026-12-22: interops-ext — XmppServiceIntegrationTest.testMultipleClients: unique client names, removed the error-swallowing retry (CI 138096960490, part c)
+
+### Background
+CI run 138096960490 failed `:lego-flow-xmpp:test` on `testMultipleClients` with the misleading signature `StateTransitionException: Invalid state transition: CONNECTING → CONNECTING`. The real error (swallowed by the test's `catch (RuntimeException)` "retry once" block): the `XmppClientService` builder's DEFAULT name is "xmpp-client", all three clients shared it, and the second `connect()`'s channel registration was rejected by the 2026-12-22 SelectableChannelManager collision guard (service/doc/REQUIREMENTS.md — same-name concurrent services cross-wire their event pipelines; the kafka-txn-hang fix). The retry then re-entered `connect()` while the service was already CONNECTING, producing the state-transition error instead of the true cause.
+
+### Changes
+- **`XmppServiceIntegrationTest.testMultipleClients`** — each client gets `.name("xmpp-client-" + i)` (the other branch E2E tests — mysql/redis/pg/imap/smtp/coap/modbus/telnet/snmp — already follow the `e2e-<protocol>-*` unique-name convention); the `catch (RuntimeException)` retry is REMOVED — re-entering `connect()` in CONNECTING state can never succeed, it only masks the real error; a failed connect now fails the test with its true cause. The small inter-connect delays (race avoidance) are kept.
+
+### Verification
+- `:lego-flow-xmpp:test` — XmppServiceIntegrationTest 3/3 (result XML), full `./gradlew test` green (249 tasks).
+
+## 2026-12-25: stub sweep — the SASL exchange is a STUB (marked), the remote IoT paths are STUBs (marked), docs corrected
+
+### Findings (the 2026-12-25 stub/pseudo-implementation sweep)
+`SaslAuthenticator.authenticate*` returned `completedFuture(true)` WITHOUT sending an `<auth>` element or awaiting `<success>`/`<failure>` — `XmppClient.login()` then marked the stream authenticated/bound/active on that simulation; `processChallenge` returned a fabricated "response-step-N" placeholder, not a real SCRAM (RFC 5802/7677) response. `SensorManager.requestSensorData` returned a fabricated empty `SensorData` for unregistered (remote) nodes and `ControlManager.sendControl` returned a simulated `true` — no XEP-0323/0325 IQ sent. The interop (`XmppInteropTest`, 5 tests) exercises connect/message/close only — it never logs in, so the interop pass did not validate authentication.
+
+### Changes
+- **STUB markers** (explicit, never implicit): `SaslAuthenticator` class + the four `authenticate*` methods + `processChallenge` javadoc (what is REAL — the RFC 6120 §7.2 PLAIN encoding + `<auth>` element generation; what is NOT — the exchange); `XmppClient.login()` javadoc (rides on the stub); `SensorManager`/`ControlManager` remote-path javadocs.
+- **Stub-pinning tests renamed** (the http-proxy precedent — a test must not launder a stub): `testPlainAuthentication` → `testPlainAuthenticationStubSimulatesSuccess`, `testScramAuthentication` → `testScramAuthenticationStubSimulatesSuccess`, `testAnonymousAuthentication` → `testAnonymousAuthenticationStubSimulatesSuccess`, `testProcessChallenge` → `testProcessChallengeStubReturnsPlaceholder` (+ pins the placeholder shape), `testRequestSensorDataRemote` → `testRequestSensorDataRemoteStubReturnsSimulatedEmptyData`, `testSendControlRemote` → `testSendControlRemoteStubSimulatesSuccess`. `testGeneratePlainAuth`/`testGenerateAuthXml` pin the REAL parts and are unchanged.
+- **Docs**: README features bullets (core auth + the two IoT extensions) carry the STUB caveat; COMPLIANCE.md §6.1 rows corrected (PLAIN ⚠️ Partial, SCRAM-SHA-1/256 ❌ Not implemented, mechanism row ⚠️ Partial) + the Limitations entry rewritten.
+
+### Follow-up
+Real SASL is a dedicated task (send `<auth>` over the transport seam, await `<success>`, then the bind IQ; SCRAM-SHA-256; server-side responses; replace the stub pins with real-path tests — self-started server or the prosody interop login). 9 demos call `login().join()` and ride on the simulation until then.
+
+### Verification
+- `:lego-flow-xmpp:test` — 292/292 (fresh XML; renamed tests + the new placeholder-shape assertion).

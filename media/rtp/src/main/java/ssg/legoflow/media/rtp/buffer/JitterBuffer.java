@@ -6,12 +6,22 @@ import ssg.legoflow.media.rtp.packet.RtpPacket;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 /**
  * Adaptive jitter buffer for reordering RTP packets (RFC 3550).
  *
  * <p>Buffers incoming RTP packets and reorders them by sequence number.
  * Handles out-of-order packets, duplicates, and late arrivals. The playout
  * delay adapts based on observed network jitter.
+ *
+ * <p>ONE jitter buffer serves ONE synchronization source. The interarrival
+ * jitter estimate (RFC 3550 A.8), the sequence-space duplicate/late
+ * detection, and the playout state are all per-(S)SRC per Sections 3.6 and
+ * 6.4.2 — a second source's packets must never enter another source's
+ * sequence space (a stray datagram on a shared port would otherwise be
+ * misread as a duplicate/late arrival of the intended stream, or worse,
+ * play out as its media). Multi-source receivers keep one buffer per SSRC
+ * (see {@code RtpReceiver.jitterBuffers()}).
  *
  * <p>Thread-safe for concurrent producers (network receiver) and a single
  * consumer (playout thread).
@@ -45,6 +55,14 @@ public final class JitterBuffer {
     private int bufferTail = 0; // tail position in circular buffer
     private int bufferCount = 0; // current number of elements in buffer
 
+    // Interarrival jitter state (RFC 3550 A.8), in RTP timestamp units.
+    // The buffer is per-source, so this state is for a single SSRC.
+    private final long clockRateHz;
+    private final LongSupplier arrivalClock;
+    private long lastArrivalNanos = -1;
+    private long lastRtpTimestamp = -1;
+    private double jitterEstimate; // kept in floating point per A.8
+
     // Statistics
     private final AtomicLong totalReceived = new AtomicLong();
     private final AtomicLong totalPlayed = new AtomicLong();
@@ -67,16 +85,70 @@ public final class JitterBuffer {
      * @param maxDelayMs the maximum playout delay in milliseconds
      */
     public JitterBuffer(int capacity, int minDelayMs, int maxDelayMs) {
+        this(capacity, minDelayMs, maxDelayMs, 0);
+    }
+
+    /**
+     * Creates a jitter buffer that also computes the interarrival jitter
+     * estimate (RFC 3550 A.8).
+     *
+     * @param capacity    the maximum number of packets to buffer
+     * @param minDelayMs  the minimum playout delay in milliseconds
+     * @param maxDelayMs  the maximum playout delay in milliseconds
+     * @param clockRateHz the RTP media clock rate in Hz (e.g. 90000 for
+     *                    audio/video per RFC 3551). A value of 0 disables
+     *                    jitter estimation.
+     */
+    public JitterBuffer(int capacity, int minDelayMs, int maxDelayMs, long clockRateHz) {
+        this(capacity, minDelayMs, maxDelayMs, clockRateHz, System::nanoTime);
+    }
+
+    /**
+     * Creates a jitter buffer with an explicit arrival clock (test seam).
+     *
+     * <p>Timing is pinned with an explicit clock supplier rather than
+     * wall-clock sleeps: the A.8 estimate is a pure function of the
+     * (arrival, RTP-timestamp) pairs, so a deterministic clock makes the
+     * estimate exactly reproducible (root guide: timing branches are pinned
+     * with an explicit clock seam, never sleep stimuli).
+     *
+     * @param capacity     the maximum number of packets to buffer
+     * @param minDelayMs   the minimum playout delay in milliseconds
+     * @param maxDelayMs   the maximum playout delay in milliseconds
+     * @param clockRateHz  the RTP media clock rate in Hz (0 disables
+     *                     jitter estimation)
+     * @param arrivalClock supplies arrival times in nanoseconds
+     */
+    JitterBuffer(int capacity, int minDelayMs, int maxDelayMs, long clockRateHz,
+            LongSupplier arrivalClock) {
         if (capacity <= 0) throw new IllegalArgumentException("Capacity must be positive: " + capacity);
         if (minDelayMs < 0) throw new IllegalArgumentException("Min delay must be >= 0: " + minDelayMs);
         if (maxDelayMs < minDelayMs) throw new IllegalArgumentException("Max delay must be >= min delay");
+        if (clockRateHz < 0) throw new IllegalArgumentException("Clock rate must be >= 0: " + clockRateHz);
         this.capacity = capacity;
         this.minDelayMs = minDelayMs;
         this.maxDelayMs = maxDelayMs;
         this.adaptiveDelayMs = minDelayMs;
+        this.clockRateHz = clockRateHz;
+        this.arrivalClock = arrivalClock;
         // Pre-size arrays
         this.bufferArray = new RtpPacket[capacity];
         this.seqArray = new int[capacity];
+    }
+
+    /**
+     * Creates a buffer configured like another, for per-source fan-out.
+     *
+     * <p>Used by multi-source receivers to give each SSRC its own buffer
+     * with the same capacity/delay/jitter-rate settings. Each instance
+     * gets a fresh arrival clock and independent jitter state.
+     *
+     * @param other the buffer to copy settings from
+     * @return a new buffer with the same configuration
+     */
+    public static JitterBuffer like(JitterBuffer other) {
+        return new JitterBuffer(other.capacity, other.minDelayMs, other.maxDelayMs,
+                other.clockRateHz);
     }
 
     /**
@@ -122,6 +194,28 @@ public final class JitterBuffer {
                 bufferHead = (bufferHead + 1) % capacity;
                 bufferCount--;
                 LOG.trace("Buffer overflow, dropped oldest packet");
+            }
+
+            // Interarrival jitter (RFC 3550 A.8), updated for accepted
+            // packets only (duplicates are retransmissions, not fresh
+            // arrivals). The reference implementation computes
+            // transit = arrival - r->ts in the media clock domain; we
+            // compute the IDENTICAL quantity in the difference domain
+            // (transit_j - transit_{j-1} = dArrival - dTimestamp), which
+            // avoids overflowing tick units for long-running sessions.
+            if (clockRateHz > 0) {
+                long arrivalNanos = arrivalClock.getAsLong();
+                long packetTs = packet.header().timestamp();
+                if (lastArrivalNanos >= 0) {
+                    long deltaArrivalTicks = (arrivalNanos - lastArrivalNanos)
+                            * clockRateHz / 1_000_000_000L;
+                    // RTP timestamps are 32-bit; the difference wraps mod 2^32
+                    long deltaRtpTicks = (int) (packetTs - lastRtpTimestamp);
+                    long d = Math.abs(deltaArrivalTicks - deltaRtpTicks);
+                    jitterEstimate += ((double) d - jitterEstimate) / 16.0;
+                }
+                lastArrivalNanos = arrivalNanos;
+                lastRtpTimestamp = packetTs;
             }
 
             // Insert packet
@@ -236,6 +330,28 @@ public final class JitterBuffer {
     }
 
     /**
+     * Returns the interarrival jitter estimate (RFC 3550 A.8) in RTP
+     * timestamp units — the value the RR jitter field carries (Section
+     * 6.4.2). Zero until the second accepted packet arrives, or forever
+     * if the buffer was created without a clock rate.
+     *
+     * @return the jitter estimate, sampled as an unsigned 32-bit integer
+     */
+    public long jitter() {
+        lock.lock();
+        try {
+            return (long) jitterEstimate;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** @return the configured media clock rate in Hz (0 = no estimation) */
+    public long clockRateHz() {
+        return clockRateHz;
+    }
+
+    /**
      * Returns the current number of packets in the buffer.
      *
      * @return the buffer size
@@ -269,6 +385,9 @@ public final class JitterBuffer {
             bufferTail = 0;
             bufferCount = 0;
             nextExpectedSeq = -1;
+            lastArrivalNanos = -1;
+            lastRtpTimestamp = -1;
+            jitterEstimate = 0.0;
         } finally {
             lock.unlock();
         }

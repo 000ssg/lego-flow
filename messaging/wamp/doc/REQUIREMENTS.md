@@ -238,3 +238,54 @@ E2E timing).
 (1468/1724) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 279 → 281.
+
+## 2026-12-22: interops-ext — spec copies pinned in the module; WAMP RPC request-id semantics verified against the current draft
+
+Triggered by the `WampInteropTest.testRpcCall` investigation (interop-tests,
+branch interops-ext) and a user directive: keep a LOCAL copy of the spec(s)
+used for the implementation in the PROTOCOL module, with the URL(s) of the
+originals, so "what was implemented based on what" — and the diff between
+the current spec and the implementation — can be recomputed later against a
+pinned document.
+
+### What was added
+- `doc/specs/` — pinned copies of the WAMP 2.0 IETF draft sections the module
+  implements: the full basic profile (`rfc/text/basic/*`: introduction,
+  building_blocks, messages, publish_subscribe, remote_procedure_call,
+  sessions, security_model, uri_reference) + `rfc/text/advanced/messages.md`
+  (the extra messages CHALLENGE 4 / AUTHENTICATE 5 / CANCEL 49 / INTERRUPT 69
+  with wire formats) + the `rfc/wamp.md` front matter. `doc/specs/README.md`
+  carries the source URLs, the clone commit, and the spec-facts evidence
+  anchors used in this investigation.
+- Source: <https://github.com/wamp-proto/wamp-proto>, commit
+  `6b39f053a6c05e19928cbe9cbf3f553dbe6615f5` (master, 2026-12-22; docName
+  `draft-oberstet-hybi-crossbar-wamp-04`, date 2025-09-16). wamp-proto.org —
+  the rendered-spec site — is fully down (404 on all paths, 2026-12-22); the
+  GitHub repository is the canonical source.
+
+### Spec facts confirmed for the RPC path (used by the interop fix)
+- INVOCATION `Request`: "a sequential ID in the _session scope_, incremented
+  by the Dealer and used to correlate the *Callee's* response with the
+  request" (`basic/remote_procedure_call.md`) — the DEALER's own id, not the
+  caller's CALL id. A router forwarding with a fresh INVOCATION id is
+  spec-correct.
+- Callee answers with YIELD (70): `[YIELD, INVOCATION.Request|id,
+  Options|dict, YIELD.Arguments|list]`; the dealer maps it back and sends
+  RESULT (50): `[RESULT, CALL.Request|id, Details|dict, YIELD.Arguments|list]`
+  to the original caller.
+- Verified consistent with the module's `WampMessageType` codes and `Dealer`
+  (own `invocationIdCounter`, `pendingInvocations` keyed by it, `handleYield`
+  replying with the CALL request id) — no implementation change needed.
+  The bug was in the interop test (see interop-tests entry below).
+
+### Status note
+The message surface (codes 1–70, formats) matches the pinned draft.
+`doc/COMPLIANCE.md` claims the advanced profile (CRA/ticket/cryptosign,
+progressive results, shared registration, CANCEL/INTERRUPT, meta API); a
+section-by-section diff audit of those advanced sections against
+`doc/specs/` (fetching the remaining `rfc/text/advanced/*` files) is the
+follow-up — the pinned copy is its baseline.
+
+## 2026-12-25: Docs audit — specs/README current-state compliance
+
+- `doc/specs/README.md` — removed the "fetched 2026-12-22" date (the pinned clone-commit hash remains the stable spec identifier) and the "as of 2026-12-22" wording in the wamp-proto.org-down note: current-state docs carry no dates and no "as of" (strict rule). The draft's own header date (2025-09-16) is a fact about the spec and stays.

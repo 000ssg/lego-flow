@@ -4,12 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ssg.legoflow.media.rtsp.protocol.*;
 import ssg.legoflow.media.rtsp.server.RtspServer;
+import java.io.IOException;
 import java.net.URI;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 /**
- * RTSP 2.0 client for controlling media streams.
+ * RTSP client for controlling media streams.
  *
  * <p>Provides high-level methods for the RTSP request/response exchange:
  * OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, GET_PARAMETER.
@@ -35,17 +36,17 @@ public final class RtspClient implements AutoCloseable {
     private final URI serverUri;
     private final AtomicInteger cseqCounter;
     private final RtspServer serverRef;
+    private final RtspConnection connection;
     private volatile RtspClientSession session;
     private volatile boolean closed;
 
-    /**
     /**
      * Creates a standalone RTSP client (no server reference required).
      *
      * @param serverUri the RTSP server URI
      */
     public RtspClient(URI serverUri) {
-        this(serverUri, null);
+        this(serverUri, null, null);
     }
 
     /**
@@ -54,7 +55,7 @@ public final class RtspClient implements AutoCloseable {
      * @param uri the RTSP server URI string
      */
     public RtspClient(String uri) {
-        this(URI.create(uri), null);
+        this(URI.create(uri), null, null);
     }
 
     /**
@@ -67,10 +68,7 @@ public final class RtspClient implements AutoCloseable {
      * @param server    the server to communicate with (for testing)
      */
     public RtspClient(URI serverUri, RtspServer server) {
-        this.serverUri = Objects.requireNonNull(serverUri, "serverUri");
-        this.serverRef = server; // standalone: server may be null
-        this.cseqCounter = new AtomicInteger(0);
-        this.closed = false;
+        this(serverUri, server, null);
     }
 
     /**
@@ -80,7 +78,47 @@ public final class RtspClient implements AutoCloseable {
      * @param server the server reference
      */
     public RtspClient(String uri, RtspServer server) {
-        this(URI.create(uri), server);
+        this(URI.create(uri), server, null);
+    }
+
+    /**
+     * Creates an RTSP client backed by a real TCP connection (socket branch).
+     *
+     * <p>Requests are written to, and responses read from, the given
+     * {@link RtspConnection} — the production path used against real RTSP
+     * servers (e.g. the interop tests).
+     *
+     * @param serverUri  the RTSP server URI
+     * @param connection the established TCP connection
+     */
+    public RtspClient(URI serverUri, RtspConnection connection) {
+        this(serverUri, null, Objects.requireNonNull(connection, "connection"));
+    }
+
+    /**
+     * Creates an RTSP client for the given URI string over a real TCP
+     * connection (socket branch).
+     *
+     * @param uri        the RTSP server URI
+     * @param connection the established TCP connection
+     */
+    public RtspClient(String uri, RtspConnection connection) {
+        this(URI.create(uri), connection);
+    }
+
+    /**
+     * Creates an RTSP client.
+     *
+     * @param serverUri  the RTSP server URI
+     * @param server     the in-memory server (testing), or null
+     * @param connection the TCP connection (socket branch), or null
+     */
+    public RtspClient(URI serverUri, RtspServer server, RtspConnection connection) {
+        this.serverUri = Objects.requireNonNull(serverUri, "serverUri");
+        this.serverRef = server; // standalone: server may be null
+        this.connection = connection; // may be null (in-memory / test-only)
+        this.cseqCounter = new AtomicInteger(0);
+        this.closed = false;
     }
 
     /**
@@ -117,7 +155,25 @@ public final class RtspClient implements AutoCloseable {
      * @return the setup result with session and transport info
      */
     public SetupResult setup(String transport) {
-        var builder = RtspRequest.builder(RtspMethod.SETUP, serverUri)
+        return setup(transport, null);
+    }
+
+    /**
+     * Sends a SETUP request to establish transport for a specific media.
+     *
+     * <p>Per RFC 7826 the SETUP request targets the media's control URL
+     * (the {@code a=control} attribute in the DESCRIBE SDP) — e.g.
+     * {@code rtsp://host/path/trackID=0} for gortsplib-based servers
+     * (MediaMTX). When {@code mediaUri} is null the client's base URI is
+     * used (servers without per-track control URLs).
+     *
+     * @param transport the Transport header value
+     * @param mediaUri  the media control URL, or null for the base URI
+     * @return the setup result with session and transport info
+     */
+    public SetupResult setup(String transport, URI mediaUri) {
+        URI target = mediaUri != null ? mediaUri : serverUri;
+        var builder = RtspRequest.builder(RtspMethod.SETUP, target)
                 .cseq(nextCseq())
                 .transport(transport)
                 .userAgent("LegoFlow-RTSP-Client/2.0");
@@ -237,10 +293,20 @@ public final class RtspClient implements AutoCloseable {
     private RtspResponse send(RtspRequest request) {
         LOG.debug("Sending: {}", request);
         RtspResponse response;
-        if (serverRef != null) {
+        if (connection != null) {
+            // Socket branch: real exchange over TCP against a live server
+            try {
+                connection.send(request);
+                response = connection.receive();
+            } catch (IOException e) {
+                throw new RuntimeException("RTSP exchange failed over " + connection.remoteAddress(), e);
+            }
+        } else if (serverRef != null) {
             response = serverRef.handleRequest(request);
         } else {
-            // Standalone mode: return OK placeholder for methods that don't need server
+            // Standalone mode (no connection, no server): return OK placeholder
+            // for methods that don't need a server. This path is test-only —
+            // production use requires an RtspConnection.
             response = ssg.legoflow.media.rtsp.protocol.RtspResponse.builder(ssg.legoflow.media.rtsp.protocol.RtspStatus.OK)
                     .cseq(request.headers().cseq())
                     .build();
@@ -269,6 +335,9 @@ public final class RtspClient implements AutoCloseable {
                 } catch (Exception e) {
                     LOG.debug("Error during teardown on close", e);
                 }
+            }
+            if (connection != null) {
+                connection.close();
             }
         }
     }

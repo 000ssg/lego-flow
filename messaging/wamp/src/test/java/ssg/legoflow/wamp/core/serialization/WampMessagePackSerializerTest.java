@@ -14,7 +14,7 @@ class WampMessagePackSerializerTest {
 
     @Test
     void testRoundTripHello() {
-        var msg = new WampMessage.Hello("realm1", Map.of("roles", Map.of("caller", Map.of())));
+        var msg = new WampMessage.Hello("realm1", Map.of(), Map.of("caller", Map.of()));
         var result = serializer.deserialize(serializer.serialize(msg));
         assertThat(result).isInstanceOf(WampMessage.Hello.class);
         var hello = (WampMessage.Hello) result;
@@ -138,7 +138,7 @@ class WampMessagePackSerializerTest {
 
     @Test
     void testSerializeProducesBinaryData() {
-        var msg = new WampMessage.Hello("realm1", Map.of());
+        var msg = new WampMessage.Hello("realm1", Map.of(), Map.of());
         var bytes = serializer.serialize(msg);
         assertThat(bytes.length).isGreaterThan(0);
         // First byte should be a MessagePack array header (fixarray with type code + 2 fields = 3)

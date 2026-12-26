@@ -20,10 +20,10 @@
 | §4.7 | Stream restart after STARTTLS/SASL | ✅ Implemented | `XmppStream` per CLAUDE.md; `XmppStreamTest` |
 | §4.9 | Stream error stanzas | ✅ Implemented | `StanzaError`; `XmppStreamTest` |
 | §5 | TLS negotiation (STARTTLS) | ✅ Implemented | `TlsHandler` wraps stream with `SSLEngine` after STARTTLS negotiation; `TlsHandlerTest` |
-| §6.1 | SASL authentication mechanisms | ✅ Implemented | `SaslAuthenticator`; `SaslAuthenticatorTest` |
-| §6.1 | SASL PLAIN mechanism | ✅ Implemented | `SaslMechanism.PLAIN`; `SaslAuthenticatorTest` |
-| §6.1 | SASL SCRAM-SHA-1 mechanism | ✅ Implemented | `SaslMechanism.SCRAM_SHA_1`; `SaslAuthenticatorTest` |
-| §6.1 | SASL SCRAM-SHA-256 mechanism | ✅ Implemented | `SaslMechanism.SCRAM_SHA_256`; `SaslAuthenticatorTest` |
+| §6.1 | SASL authentication mechanisms | ⚠️ Partial — encoding + `<auth>` element generation are real; the exchange (send `<auth>`, await `<success>`/`<failure>`) is a STUB — `SaslAuthenticator` simulates success; `SaslAuthenticatorTest` (the `...Stub...` pins name the stub) |
+| §6.1 | SASL PLAIN mechanism | ⚠️ Partial — RFC 6120 §7.2 encoding is real (`testGeneratePlainAuth`); the exchange is the STUB above |
+| §6.1 | SASL SCRAM-SHA-1 mechanism | ❌ Not implemented — no challenge-response flow; `processChallenge` returns a placeholder (`testProcessChallengeStubReturnsPlaceholder`) |
+| §6.1 | SASL SCRAM-SHA-256 mechanism | ❌ Not implemented — no challenge-response flow; `processChallenge` returns a placeholder |
 | §7 | Resource binding (iq set bind) | ✅ Implemented | Per CLAUDE.md stream lifecycle; `XmppStreamTest` |
 | §8.2.1 | Stanza types: message | ✅ Implemented | `MessageStanza` (sealed permits from `Stanza`); `MessageStanzaTest` |
 | §8.2.2 | Stanza types: presence | ✅ Implemented | `PresenceStanza`; `PresenceStanzaTest` |
@@ -145,7 +145,7 @@
 - **No message archiving (XEP-0313 MAM)** — no message history retrieval
 - **No file transfer** — no XEP-0234 (Jingle File Transfer) or XEP-0363 (HTTP Upload)
 - **No end-to-end encryption** — no OMEMO (XEP-0384) or OTR support
-- **SASL mechanisms are modeled** — PLAIN, SCRAM-SHA-1, SCRAM-SHA-256 logic is implemented but tested in isolation without a real XMPP server
+- **SASL is a STUB** — the PLAIN encoding and the `<auth>` element are real, but `SaslAuthenticator.authenticate*` returns success WITHOUT sending any `<auth>` element or awaiting `<success>`/`<failure>` (SCRAM has no challenge-response flow at all — `processChallenge` returns a placeholder); `XmppClient.login()` marks the stream authenticated on that simulation. Remote IoT paths are stubs too: `SensorManager.requestSensorData` returns a fabricated empty `SensorData` for an unregistered node and `ControlManager.sendControl` returns a simulated `true` (no XEP-0323/0325 IQ is sent). `XmppInteropTest` exercises connect/message/close only — it does not log in, so the interop pass does not validate authentication
 - **IoT extensions are educational implementations** — they follow the XEP structure but have not been tested against real XMPP IoT devices
 
 ## Transport SPI & Service Layer (framework convention)

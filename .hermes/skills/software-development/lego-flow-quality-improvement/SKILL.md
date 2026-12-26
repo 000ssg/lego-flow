@@ -39,8 +39,15 @@ Track progress in `.hermes/plans/quality2/WIP.md` using WIP.md mechanism.
    ```
 
 **Expected Tags**:
-- `interop-rest` — HTTP, FTP, Redis, LDAP, SSH, Telnet, etc.
-- `interop-messaging-core` — AMQP, STOMP, MQTT, XMPP, NATS
+- `interop-web` — HTTP (nginx)
+- `interop-database` — Redis, PostgreSQL, MySQL
+- `interop-email` — SMTP, IMAP
+- `interop-directory` — LDAP
+- `interop-filetransfer` — FTP, Telnet
+- `interop-messaging` — NATS, XMPP
+- `interop-infra` — Syslog, CoAP, RTSP, SIP
+- `interop-local-only` — local-only verifications without a CI group (dns, grpc, rtp, terminal, ssh)
+- `interop-messaging-core` — MQTT, STOMP, AMQP 1.0
 - `mqtt-v5` — MQTT v5 specific features
 - `interop-wamp` — WAMP protocol
 - `interop-kafka` — Kafka protocol

@@ -212,3 +212,61 @@ See WIP.md D-31.
 ## 2026-12-17: Documentation re-scope (root AGENTS.md "Documentation Scoping")
 
 - `AGENTS.md` — volatile per-commit info removed (test count); the count lives in the `README.md` Tests badge, run history in this document.
+
+## 2026-12-23: SNMP v2c/v3 wire conformance + net-snmp interop (interop-infra)
+
+The SNMP module was declared implemented with loopback round-trip tests, but five
+wire-format defects against the specifications (and the net-snmp reference) went
+undetected because round-trips in the same codebase cannot catch a shared wrong
+assumption. All five were proven against spec text + net-snmp 5.9.4 source + live
+captures before fixing (Protocol Fix Discipline evidence gate); each is pinned with
+golden vectors from reference bytes so the non-conformance cannot regress silently.
+
+### Changes
+- `SnmpCodec.encodePdu` — the PDU is a context-tagged SEQUENCE whose content is the
+  DIRECT concatenation of field TLVs (RFC 1901 §3.3); an extra inner SEQUENCE made
+  net-snmp silently drop v2c/v3 PDUs. Golden: a 43 B v2c GET byte-identical to a
+  captured net-snmp client request, and the 150 B agent reply (decode).
+- `SnmpCodec.decodeMessage` — the 3-element v1/v2c message (version, community,
+  data) was rejected by a dead guard (`size < 4` before the `size == 3` branch);
+  every v2c round trip failed at decode.
+- **RFC 3412 §4.3 ScopedPduData CHOICE** — with privacy, the v3 msgData field is the
+  bare ciphertext OCTET STRING (the encryptedPDU arm — the whole ScopedPdu
+  encrypted); the unencrypted arm is the ScopedPdu SEQUENCE. lego encoded the
+  ciphertext inside a ScopedPdu SEQUENCE (net-snmp silently discarded the request)
+  and decoded only the SEQUENCE arm (every net-snmp encrypted response failed
+  `asSequence`; the service manager's `onDatagram` swallowed the exception and the
+  exchange timed out). encodeMessage emits both arms; decodeMessage accepts both.
+  Pinned by the 160 B golden encrypted authPriv RESPONSE (decodes to a valid
+  Response with the derived keys).
+- `UsmEngine` — `AES/CFB` → `AES/CFB128/NoPadding`: RFC 3826's usmAesCfb128Protocol
+  (OID 1.3.6.1.6.3.10.1.2.4) is CFB128; JCA's default `AES/CFB` is CFB8 — same
+  ciphertext length, different bytes; the cross-decrypt is garbage that net-snmp
+  silently discards. Pinned with a NIST-style CFB128 vector.
+- `SnmpPdu.Report` (RFC 3416 tag [8]) + codec encode/decode + `SnmpReportException`
+  (the six usmStats counter reasons) + `SnmpMessageExchange.decodeSecureResponse`
+  report branch — net-snmp answers the RFC 3414 §4 discovery probe (unknown engine
+  ID) and security rejections with REPORT PDUs, not Responses. The varbind value is
+  Counter32 (per net-snmp `snmpv3_make_report`), not Opaque. Golden vectors for the
+  live-captured discovery (usmStatsUnknownEngineIDs) and wrong-digest
+  (usmStatsWrongDigests) reports.
+- `UsmKeyUtils` — golden pin of the RFC 3414 A.2 derivation (cyclic 1,048,576-byte
+  password expansion → SHA-1 master key → SHA-1(master||engineID||master) localized
+  key): values computed with an independent implementation and proven live (the
+  agent verified a request HMAC signed with the derived auth key; the manager
+  verified the agent's response HMAC with the same derivation).
+- v2c absent-OID semantics — RFC 1901 §4.1.2: a GET of an unknown object answers
+  noError with a noSuchObject VALUE (errorStatus 2 is the v1/SET channel); the
+  interop test asserts the v2c shape.
+
+### Verification
+- `:lego-flow-snmp:test` 341/341 (golden vectors: v2c request/response, v3 encrypted
+  response, both report shapes, CFB128 ciphertext, A.2 keys)
+- `SnmpInteropTest` 5/5 live against the net-snmp 5.9.4 agent (v2c 3 + v3 2);
+  agent-side proof via usmStats counter deltas and wire captures
+- `interop-infra` group per the verification protocol: 14 tests, 0 failures,
+  per-class result XML reconciled (WIP.md §8.16)
+
+### Specs
+- Local copies with source URLs: `doc/specs/` (RFC 1901, 1902, 1905, 3412, 3414,
+  3416, 3417, 3826).

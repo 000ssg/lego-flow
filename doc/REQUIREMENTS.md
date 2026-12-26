@@ -7508,3 +7508,432 @@ The run's single failure: part c `:lego-flow-upnp:test`, `MediaServerDeviceSsdpE
 ### REFERENCES
 
 - iot/upnp/doc/REQUIREMENTS.md — the lead entry (background, both blind spots, the changes, the verification incl. the load-run race and its fix).
+
+## 2026-12-22: interops-ext — Kafka transaction interop fixed (inverted isolation semantics + missing client-side aborted-range filter + invalid ListOffsets byte); SelectableChannelManager collision guard; CI healthcheck repairs
+
+### Summary
+The `interops-ext` effort to fix ALL kafka interops (including the previously-disabled transaction tests) and the remaining disabled interop tests reached a milestone: the kafka interop group is now 7/7 against the live Confluent cp-kafka 7.6.1 KRaft broker. Two cross-module protocol defects surfaced and were fixed, both against the "the reference broker is broken" hypothesis that this effort briefly entertained (now RETRACTED — the broker was healthy all along; every raw-Fetch probe had carried wire byte 0 = READ_UNCOMMITTED by the canonical enum, and the broker answered each correctly):
+- **Inverted isolation-level semantics** (messaging/kafka): lego's `FetchRequest` javadoc documented `0=read_committed, 1=read_uncommitted`, the OPPOSITE of the spec (`READ_UNCOMMITTED=0, READ_COMMITTED=1`), so the consumer sent read_uncommitted while believing it asked for read_committed. A new `common.IsolationLevel` pins the correct values (spec text quoted); the consumer now defaults to READ_COMMITTED (the reference client's default) and exposes `setIsolationLevel()`.
+- **Missing client-side aborted-range filter** (messaging/kafka): the reference client's `CompletedFetch` hides aborted batches (window opens when an aborted-list entry's `firstOffset <= batch.lastOffset`, closes at the producer's ABORT marker batch; control record key type 0 = ABORT). `KafkaConsumer.poll()` now mirrors that rule exactly. A third, smaller defect: `ListOffsetsCodec` wrote an invalid default isolation byte -1 (0xFF) at v2+ (the spec defines exactly 0/1); corrected to 0, with the pin tests (which had pinned the bug) updated.
+- **SelectableChannelManager name-collision guard** (service): the transaction tests' silent hang was a service-name collision that cross-wired event pipelines (the consumer's handler appended to the producer's pipeline; the first handler drained the shared response buffer, the consumer parked forever). `registerChannel` now fails fast on a primary-name collision instead of silently cross-wiring.
+- **CI healthcheck repairs** (interop-tests): four compose healthchecks that made the CI jobs die before any test ran (an in-healthcheck `apt-get install`, a TCP probe against a UDP-only CoAP server, `localhost`→`::1` first-resolution on IPv4-only listeners, a `prosodyctl status` with no pidfile) are fixed and verified in-container.
+- **Strengthened abort interop test** (interop-tests): `testTransactionAbort` is now a 3-evidence test (admin `ListOffsets` LEO==2 proving the ABORT marker was appended; read_committed consumer sees empty; read_uncommitted consumer sees the record — proving the hiding is isolation-driven, not absence).
+
+### Verification
+- interop-kafka: 7/7 against live cp-kafka KRaft; `:lego-flow-kafka:test` 1321/1321; `:lego-flow-service:test` green; kafka demo tests green.
+- The four repaired healthcheck containers observed `healthy` via compose.
+
+### REFERENCES
+
+- messaging/kafka/doc/REQUIREMENTS.md — lead entry (all three protocol defects, the retracted hypothesis, the known in-house-broker marker gap).
+- service/doc/REQUIREMENTS.md — the SelectableChannelManager collision guard + the vthread-jstack caveat.
+- interop-tests/doc/REQUIREMENTS.md — the 3-evidence abort test + the four healthcheck repairs.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.2/§8.3/§8.4 (the full trace, incl. the retracted "broken reference broker" hypothesis).
+
+## 2026-12-22: interops-ext — CoAP interop fixed + re-enabled (service-branch client retarget; Docker Desktop macOS UDP forwarding finding)
+
+### Summary
+The disabled `CoapInteropTest` is fixed and re-enabled. Root cause: the test exercised the SOCKET-BRANCH `CoapClient`, whose constructor opens `DatagramChannel.open()` — a dual-stack wildcard socket carrying single-stack loopback traffic, which loses reply datagrams on JDK 25 / Darwin 25.6 (the D-13b defect the coap module had already documented and fixed in the service branch; module default per D-30 is the service branch). The test never received a reply; the old known-issues note ("Californium Configuration API") was a red herring — the reference starts fine with `new Configuration()` on 3.12.0. Secondary: the default host `localhost` can resolve to `::1` first. The test is retargeted to the SERVICE-BRANCH `CoapClientService` (datagram channel family-matched to the resolved target) + `127.0.0.1`. Environmental finding (NOT a lego bug): on this Docker Desktop for macOS, UDP host→container port-forwarding does not deliver datagrams at all (a 0.0.0.0-bound in-container UDP echo receives nothing from the host; TCP host→container works — the kafka interop runs through Docker). Local verification therefore runs the real Californium reference natively on the host; CI (ubuntu) forwards UDP normally and the service-branch client is proven there by `CoapServiceBranchE2ETest`.
+
+### Verification
+- `CoapInteropTest.testGet` PASS against the native Californium 3.12.0 reference (GET `/test` → 2.05 "Lego Flow CoAP Interop").
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — the CoAP fix + the environmental UDP-forwarding finding.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.6 (CoAP root cause + environmental finding), §8.5 table, known-issues item 1.
+
+## 2026-12-22: interops-ext — LDAP interop fixed + re-enabled (flattened filter encoding — OpenLDAP wire form; 8/8)
+
+### Summary
+The disabled `LdapInteropTest` (interop-rest-directory, osixia/openldap) is fixed and re-enabled — 8/8 against the live reference. Two distinct root causes, both thoroughly evidenced:
+- **Reference environment** (interop-tests): osixia/openldap 2.x silently ignores the 1.x `LDAP_*` env vars (the bootstrap reads `OPENLDAP_BOOTSTRAP_*`; passwords must be PRE-HASHED; a stale data volume traps the first bootstrap) — the compose file is rewritten to the verified 2.x contract (pinned suffix + argon2 hash of "admin", escaped `$$`, no persistence volumes, authenticated healthcheck since the image ACL blocks anonymous search).
+- **Protocol defect** (network/ldap): lego's filter encoder emitted the spec-canonical WRAPPED forms, which the OpenLDAP ecosystem (client and server) does not use: AVA filters ([3]/[5]/[6]/[8]) wrapped their assertion components in a SEQUENCE (OpenLDAP misparsed → unsolicited protocolError "decoding attrs error" + disconnect); AND/OR wrapped the filter list in a 0x30 (OpenLDAP's `get_filter0` default silently skips the unknown tag as `SLAPD_COMPARE_UNDEFINED` — zero entries, no error, which is what hid the deviation from round-trip tests); ExtensibleMatch wrapped its components in a 0x30 (the server drops the connection — verified by raw-socket probe). libldap encodes all three flat (`ber_printf "t{soN}"` etc.) and OpenLDAP's `get_ava`/`get_filter_list`/`get_mra` parse exactly that. CompareRequest (universal 0x30 AVA) and Substrings (0x30 SEQUENCE OF) were verified CORRECT against `do_compare`/`get_ssa` and left unchanged. The decoder was already dual-accepting. Golden-byte pins added to `LdapFilterCodecRoundTripTest` (the round-trip-is-not-proof case: every round-trip passed with the broken wire forms).
+- **Server-side caveat, verified not a lego defect**: in this reference configuration the extensible MRA evaluates to zero entries for EVERY client (the libldap CLI and a byte-captured ldap3 request — byte-identical to lego's — both get zero entries, clean SUCCESS). The interop test asserts the wire-level contract (accepted, clean result, any returned entry matches the assertion); the exact bytes are pinned at unit level.
+
+### Verification
+- interop-rest-directory: 8/8 against osixia/openldap 2.6.15 (bind, search, equality, present, AND, OR, extensible, close).
+- `:lego-flow-ldap:test` 265/265 (was 262; +3 wire-form pins).
+
+### REFERENCES
+
+- network/ldap/doc/REQUIREMENTS.md — lead entry (the full evidence chain: libldap source, OpenLDAP `get_ava`/`get_mra`/`get_filter_list`/`do_compare`/`get_ssa`, the live byte captures, the compare/substring verification).
+- interop-tests/doc/REQUIREMENTS.md — the osixia 2.x env contract + the test rewrite + the MRA server-side caveat.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.7 (LDAP), §8.5 table, known-issues item 2.
+
+## 2026-12-22: interops-ext — IMAP interop fixed + re-enabled (Dovecot 2.4 built from the distro package; 12/12 with SMTP); CI group tag audit
+
+### Summary
+The disabled `ImapInteropTest` (interop-rest-email) is fixed and re-enabled — the lego IMAP client core needed NO change; the entire problem was the reference environment.
+- **No usable reference image**: there is no official Dovecot image on Docker Hub (the bare `dovecot` repo is a pull-restricted community organization — the recorded "config compatibility issues with the official image"). The reference is now BUILT from the distro package (`interop-tests/docker/dovecot`: debian:trixie + dovecot-core/imapd = Dovecot 2.4.1), native per platform, with the identity + one seeded INBOX message the test expects; compose service `dovecot` + banner healthcheck; the CI `up -d` step gained `--build`.
+- **Dovecot 2.4 config format** (six changes, each verified live; the disabled-test note named only two): `dovecot_config_version` first + supported version; new `dovecot_storage_version` pin; `mail_location` removed (→ `mail_driver`/`mail_path`); `disable_plaintext_auth` removed (→ `auth_allow_cleartext`, without which LOGIN fails [PRIVACYREQUIRED]); named passdb/userdb blocks + the passwd-file path moved to `passwd_file_path`; the 7-slot users-file layout (empty pass slot — a 6-field line fails "invalid GID 'Test User'").
+- **Test retarget**: service-branch `ImapClientService` (D-29 module default), tag `interop-rest` → `interop-rest-email`, host `127.0.0.1`; 5 tests (connect+login, LIST, SELECT, FETCH non-literal items, graceful close). `SmtpInteropTest` had the same bogus tag (retagged + host).
+- **CI group tag audit** (the "previous fixes fail in the pipeline" investigation): 18 interop tests sat on the non-existent `@Tag("interop-rest")`, so 6 of 11 CI groups ran ZERO tests — and the `failOnNoDiscoveredTests` guard is dead in Gradle 9 (an empty group builds GREEN; verified). 14 classes retagged to their real groups (all 12 re-enabled active tests were green in the local full-suite run); the 7 local-only tests keep the non-group tag by design (documented convention).
+
+### Verification
+- interop-rest-email: 12/12 via the compose path (`up -d --build`, the CI path) — ImapInteropTest 5/5 + SmtpInteropTest 7/7 against Dovecot 2.4.1-4 (built) + mailpit; both containers healthy.
+- Reference flow verified first with python imaplib (LOGIN/LIST/SELECT/SEARCH/FETCH/ENVELOPE/LOGOUT) before the lego run (evidence gate).
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — lead entry (the full evidence chain: the 6 config changes with source references, the 7-slot users-file layout, the tag audit).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.8 (IMAP), §8.9 (tag audit), §8.5 table, known-issues item 3.
+- interop-tests/doc/ci-groups.md — group/service tables + new Tag conventions section.
+
+## 2026-12-22: interops-ext — WAMP RPC interop fixed + re-enabled (4/4 with Crossbar); WAMP spec copies pinned in messaging/wamp
+
+### Summary
+The last disabled WAMP test (`WampInteropTest.testRpcCall`) is fixed and re-enabled. The lego WAMP implementation needed NO change; the disabled reason was a misdiagnosis.
+- **Misdiagnosis**: the recorded reason claimed the spec requires the INVOCATION request ID to match the CALL's, "but Crossbar assigns a new ID". The current spec (wamp-proto, WAMP 2.0 IETF draft, docName `draft-oberstet-hybi-crossbar-wamp-04`, 2025-09-16) says the INVOCATION id IS "a sequential ID in the session scope, incremented by the Dealer" — Crossbar's fresh ID is spec-correct, and the test already echoed it.
+- **Actual bug** (one line in the test): the callee answered the INVOCATION with RESULT (code 50 — a router→caller message) instead of YIELD (70). Crossbar 20.12.3's router dispatch raises `ProtocolError("Unexpected message Result")` on an inbound Result and aborts the session, so the caller's RESULT latch timed out. Fix: `WampMessage.Yield(inv.requestId(), ...)`; @Disabled removed.
+- **Evidence gate** (Protocol Fix Discipline): spec text + Crossbar 20.12.3 source read from the running container (`crossbar/router/dealer.py`/`router.py`) + live capture (4/4 pass, 0 skipped, result XML verified).
+- **Spec copies pinned in the protocol module** (user directive): `messaging/wamp/doc/specs/` — the basic-profile sections + advanced message definitions of the WAMP 2.0 draft, clone commit `6b39f053a6c05e19928cbe9cbf3f553dbe6615f5` of `wamp-proto/wamp-proto` (wamp-proto.org is fully down — the GitHub repo is canonical), with source URLs and spec-facts evidence anchors in `doc/specs/README.md`. The module's message surface matches the pinned draft; a section-by-section diff audit of the advanced-profile claims in `messaging/wamp/doc/COMPLIANCE.md` is the follow-up, using the pinned copy as baseline.
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — lead entry (the misdiagnosis, the three-source evidence chain, the one-line fix, verification).
+- messaging/wamp/doc/REQUIREMENTS.md — the pinned spec copies, the confirmed RPC-path spec facts, the advanced-audit status note.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.10 (WAMP RPC), §8.5 table, known-issues item 5.
+- interop-tests/doc/ci-groups.md — Disabled tests table (WAMP row removed).
+
+## 2026-12-22: interops-ext — RTSP + SIP interops implemented and verified (rest-infra group complete: Syslog, CoAP, RTSP, SIP all active); macOS/Colima UDP operational note
+
+### Summary
+The last two disabled interop tests are implemented and green against live references, completing the interop-rest-infra group.
+- **RTSP (4/4 vs mediamtx 1.23.0)**: new `RtspConnection` TCP socket-branch client transport (the standalone `RtspClient` path is test-only); gortsplib contract verified by raw probes first (media control URL from `a=control`, `client_port` mandatory in Transport, RTSP/1.0 only); the ffmpeg lavfi-testsrc-over-RTMP publisher replaces the nonexistent built-in mediamtx test source; "RTSP 2.0" prose corrected to RTSP/1.0 (RFC 7826) across the module.
+- **SIP (3/3 vs Asterisk 24.0.0)**: new `SipDigest` (RFC 3261 §22.2.3) with golden vectors pinned from the accepted live exchange; `SipRegistrationClient` RFC 3261 conformance fixes — fresh branch per request (§17.1.2; the reused branch caused 400 "Retransmission with different CSeq", the real blocker) and one From tag per registration sequence; mounted pjsip.conf with the three verified Asterisk pitfalls documented; fixed client port so a stale binding from an interrupted run cannot 403 the next (max_contacts=1 + same-Contact replacement).
+- **macOS/Colima operational note** (user-requested, in interop-tests/AGENTS.md): the Colima default ssh port forwarder silently drops published UDP — `colima start --port-forwarder=grpc` fixes it host-wide; this corrects the earlier "Docker Desktop" attribution of the same symptom.
+
+### REFERENCES
+
+- interop-tests/doc/REQUIREMENTS.md — lead entry (the two reference stacks, the raw-probe evidence, the branch-400 root cause, the stable-port pitfall, the Colima note, verification).
+- media/sip/doc/REQUIREMENTS.md — SipDigest + the registration client branch/From-tag fixes + tests.
+- media/rtsp/doc/REQUIREMENTS.md — RtspConnection + the RTSP/1.0 wording fix.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.11 (RTSP), §8.12 (SIP), §8.5 table, known-issues items 6-7.
+- interop-tests/doc/ci-groups.md — rest-infra row updated; the "Disabled tests" section removed (both entries resolved).
+
+## 2026-12-22: interops-ext — CI 138096960490 unit-suite failures fixed (the §8.3 channel-manager guard's blast radius on two "multiple-instances" tests)
+
+### Summary
+CI run 138096960490 (the first run after the 2026-12-22 SelectableChannelManager collision guard — the kafka-txn-hang fix that fails fast instead of silently cross-wiring same-name services' event pipelines) failed two unit jobs, both on tests that create MULTIPLE service instances under ONE shared descriptor name — the guard's exact target:
+- **part a `:demos:test`** — `UdpMulticastDemoTest.testMultipleReceiversInGroup`: `UdpMulticastService` hardcodes the name "udp-multicast", two concurrent instances → collision ISE. Fix: a name constructor + `"udp-multicast-r1"/"r2"` in the test.
+- **part c `:lego-flow-xmpp:test`** — `XmppServiceIntegrationTest.testMultipleClients`: the builder DEFAULT "xmpp-client" × 3 → collision ISE, swallowed by the test's `catch (RuntimeException)` retry, which re-entered `connect()` in CONNECTING state and surfaced the misleading `CONNECTING → CONNECTING`. Fix: `.name("xmpp-client-" + i)` + the swallowing retry removed (a failed connect now fails with its true cause).
+
+Why it never surfaced locally: the last full local `./gradlew test` predated the guard commit. Sweep performed: every service-branch E2E test (mysql/redis/pg/imap/smtp/coap/modbus/telnet/snmp) already follows the unique-name convention; the NATS integration test has no multiple-clients case; FTP's E2E creates at most one service client per test method. Full local `./gradlew test` (249 tasks) green — the guard is deterministic, so a green full run proves no remaining same-name concurrent registrations in the unit surface.
+
+### REFERENCES
+
+- demos/doc/REQUIREMENTS.md — the name constructor + the test's unique names.
+- messaging/xmpp/doc/REQUIREMENTS.md — the unique client names + the removed error-swallowing retry.
+- service/doc/REQUIREMENTS.md — the guard itself (2026-12-22 entry: the kafka-txn-hang root cause).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.13.
+
+## 2026-12-22: interops-ext — CI 138133924006 fixed (three failing interop jobs) + interop group rename: "-rest" dropped
+
+### Summary
+CI run 138133924006 (run-interop labelled) failed three interop jobs; each had a distinct root cause, all proven against reference implementation source before fixing (Protocol Fix Discipline):
+- **MQTT** (`interop-messaging-core`, 2/15): `MqttClientService.doDisconnect` never unregistered its channel — the manager's 1:1 name maps leaked the name across tests of a PER_CLASS shared manager, so the next same-name connect hit the collision guard (pre-guard: silent cross-wire). Fixed in the service layer (unregister on disconnect — every sibling client already did this); the guard itself was refined `put` → `putIfAbsent` (a failed registration no longer displaces the live holder's map entry) + a deterministic pin test.
+- **Kafka** (`interop-kafka`, 1/7): `testTransactionAbort`'s one-shot LEO read raced the reference broker's ASYNC abort-marker send — Kafka 3.6.0 answers EndTxn(ABORT) BEFORE the marker is queued (source-verified); the test now polls to the eventual state on the 30 s scale.
+- **RTSP** (`interop-infra`, 1/9): a fresh stream's first PLAY answers with a URL-ONLY `RTP-Info` entry (gortsplib v5.8.0 source: `rtpInfoEntry` nil until first packet sent; the writer starts after the response; RTP-Info is set only on the PrePlay→Play transition) — deterministic on a fresh CI container, invisible on the long-lived local stream. The test now pins the always-present part and drives the full entry with late-joining readers (the first client must keep playing or `firstSent` resets).
+- **Rename** (user request): `interop-rest-*` groups → `interop-{web,database,email,directory,filetransfer,messaging,infra}` across tags, the CI matrix, compose files (`docker-compose.rest-<x>.yml` → `docker-compose.<x>.yml`), and current-state docs; the local-only marker tag `interop-rest` → `interop-local-only`. History docs keep the old names.
+
+### Verification
+All three groups re-run locally against the live reference stacks with the new names/filters: interop-infra 9/9 × 4 (two cold starts), interop-messaging-core 15/15 × 3, interop-kafka 7/7 × 3, interop-web 5/5, interop-directory 8/8 — result XML verified. `:lego-flow-service:test` 492 green, `:lego-flow-mqtt:test` green.
+
+### REFERENCES
+- service/doc/REQUIREMENTS.md — guard putIfAbsent refinement + pin test.
+- messaging/mqtt/doc/REQUIREMENTS.md — disconnect-time unregister.
+- interop-tests/doc/REQUIREMENTS.md — kafka/RTSP test fixes + the full rename scope.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.14.
+
+## 2026-12-23: interops-ext — CI 138384964604 filetransfer job fixed (vsftpd passive ordering, one-login-per-session, FEAT-gated MLSD) + interop verification protocol
+
+### Summary
+The `interop-filetransfer` CI job failed regularly; investigation (Protocol Fix Discipline — every root cause proven live against the pinned reference before fixing) found four distinct faults, and the reason the group had never been caught before: the §8.9 tag hole excluded it from every CI group and the 2026-12-21 local "all groups pass" line was not a per-group reconciliation (the deterministic faults below could never have passed, so the group was effectively never executed anywhere).
+- **vsftpd passive data-connection ordering deadlock** (implementation fault): vsftpd 3.0.5 — the newest build both ubuntu:22.04 and 24.04 ship (canonical release host vsftpd.beasts.org is dead) — waits for the client's passive data connection BEFORE answering 150 to ANY data command (LIST/NLST/MLSD/RETR/STOR). lego's client sent the transfer command first → deadlock → 30 s timeouts, then 425. `FtpClient.transferData` now opens the passive data connection before the transfer command; active mode keeps 150-first (the server initiates the data connection only after PORT + command — the first unconditional reordering failed exactly the 3 active-mode E2E tests, proving the asymmetry). RFC 959 fixes no order; Python ftplib uses the same order.
+- **530 "Can't change from guest user"** (test fault): vsftpd correctly (RFC 959) rejects USER on an already-authenticated session; the per-test login on the shared PER_CLASS connection failed from the second test on. Now `ensureLoggedIn()` guarded by `FtpClient.isLoggedIn()`.
+- **MLSD against a reference without MLSD** (test design): vsftpd 3.0.5 does not implement RFC 3659 (live `500 Unknown command`; FEAT: EPRT/EPSV/MDTM/PASV/REST STREAM/SIZE/TVFS). Per RFC 3659 §2 the exercise is now capability-gated (`supports("MLSD")` → skip, never fail) and `testFeatReportsAdvertisedExtensions` asserts the adaptation contract. New `FtpClient.supports()` (FEAT-based).
+- **Telnet raw-echo skipped on every run** (test fault): `readNBytes(256)` against busybox telnetd `-l /bin/login` (short login prompt then waits) socket-timeout → TestAbortedException every run; the surface was never verified. Best-effort single read; it now runs and passes.
+
+The interop verification protocol is now the DEFAULT for every group touched (user directive; the WIP.md ledger entry is assumed, never skipped): compose up + healthy → run exactly the group → reconcile per-class result XML (every method accounted for: passed / skipped-with-reason / disabled-with-reason; exit code alone is not proof) → record the run in `interop-tests/doc/plans/WIP.md`.
+
+### Verification
+`interop-filetransfer` — FtpInteropTest 10 (0 fail; 1 skip = MLSD capability-gated, explicit reason), TelnetClientInteropTest 6, TelnetServerInteropTest 23 (raw echo now runs and passes): 39 tests, 0 failures, 1 reasoned skip — result XML verified. `:lego-flow-ftp:test` 550/550 (incl. the active-mode E2E tests pinning the ordering asymmetry). Environment pre-verified per the user directive (forwarder mappings, docker-proxy targets, eth0 counters, VM-local A/B). Open observation (monitor, no fix without a recurrence with evidence): vsftpd `Exited (139)` × 3, no kernel record, not reproduced under 30+ min sustained load.
+
+### REFERENCES
+- network/ftp/doc/REQUIREMENTS.md — the passive-ordering fix + `supports()` (full root-cause record).
+- network/ftp/doc/ARCHITECTURE.md — §8 Passive Data-Connection Ordering.
+- network/ftp/doc/specs/ — RFC 959 + RFC 3659 local copies with source URLs.
+- interop-tests/doc/REQUIREMENTS.md — the four root causes + the verification protocol (full text).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.15.
+
+## 2026-12-23: interops-ext — SNMP interop implemented + verified against net-snmp (interop-infra 14/14)
+
+### Summary
+The SNMP module was declared implemented with loopback round-trip tests, but the v2c/v3 wire formats were non-conformant in five places — invisible to round-trips because both sides of a round trip share the wrong assumption (user lesson: an implementation must be complete and verified against specifications, not assumptions). Every fault was proven against spec text + net-snmp 5.9.4 source + live captures before fixing (Protocol Fix Discipline evidence gate) and pinned with golden vectors from captured reference bytes:
+- **RFC 3412 §4.3 ScopedPduData CHOICE** — with privacy the v3 msgData field is the bare ciphertext OCTET STRING (the whole ScopedPdu encrypted); lego encoded the ciphertext inside a ScopedPdu SEQUENCE (net-snmp silently discarded the request — no response, no report) and decoded only the SEQUENCE arm (every net-snmp encrypted response failed decode and read as a timeout). Both arms now encode and decode.
+- v2c/v3 PDU layout (extra inner SEQUENCE — RFC 1901 §3.3 is direct field TLVs), CFB8→CFB128 (RFC 3826), the REPORT PDU (RFC 3416 tag [8] — discovery + security-rejection carrier, Counter32 varbind values), the dead 3-element v1/v2c message guard, v2c absent-OID semantics (RFC 1901 §4.1.2), and the RFC 3414 A.2 key-derivation golden pin (proven live: the agent verified our request HMAC, we verified its response HMAC).
+- New `SnmpInteropTest` (interop-infra, net-snmp 5.9.4 reference agent built in `interop-tests/docker/snmpd`): v2c on the socket branch + v3 on the service branch (RFC 3414 §4 bootstrap via the REPORT, authPriv round trip, wrong-passphrase rejection surfaced as `SnmpReportException`).
+
+### Verification
+`interop-infra` group per the verification protocol (compose healthy → run the group → per-class XML reconciliation → WIP.md §8.16): 14 tests, 0 failures, server-side traces confirmed per service (rsyslog log, mediamtx RTSP session, asterisk REGISTER flow, net-snmp usmStats deltas). `:lego-flow-snmp:test` 341/341 incl. the golden vectors.
+
+### REFERENCES
+- network/snmp/doc/REQUIREMENTS.md — the five wire-format defects, full root-cause record + verification.
+- network/snmp/doc/specs/README.md — RFC 1901/1902/1905/3412/3414/3416/3417/3826 local copies with source URLs + the frozen verified wire facts.
+- network/snmp/AGENTS.md — PDU count 8 (Report), the ScopedPduData CHOICE + CFB128 + report invariants, golden-vector test practice.
+- interop-tests/doc/REQUIREMENTS.md — the interop coverage surface + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.16.
+
+## 2026-12-23: interops-ext — DNS interop implemented + verified against bind9 (interop-infra 28/28)
+
+### Summary
+The DNS interop tested against an EXTERNAL host (8.8.8.8) and asserted only the rCode — a green run proved the query left the machine, nothing about the records parsed. It is now an in-group test against an authoritative-only **bind9 9.20** (the same ISC nameserver production deployments run; `recursion no`, fixture zone on non-standard port 51053 — deterministic, no outbound DNS). The fixture zone is the ground truth and every test asserts the exact values it placed there: A/AAAA (byte-compared — the display string is platform-format-dependent)/CNAME+chase/MX+glue/TXT/SOA/NS/SRV+glue/PTR (conventional /24 in-addr.arpa zone), NXDOMAIN + NODATA with the zone SOA parsed from the AUTHORITY section (RFC 2308), the TCP-framed round trip, EDNS0 OPT — and the defect this surfaced:
+
+- **The TC→TCP fallback (RFC 1035 §4.2.2) was dead against the wire.** lego's own server answers TC with a clean zero-record response (decodable); bind9 truncates the UDP datagram at 512 bytes MID-RECORD (undecodable as a whole), and the client's decode-and-drop path in BOTH branches (`UdpTransport.send`, `DnsClientService.onDatagram`) discarded it — the query timed out instead of falling back. Fixed with `DnsCodec.decodeHeader` (the intact 12-byte header carries TC; recovered in both branches); pinned by a unit test driven by the RAW bind9 shape and proven live: a 1069-byte answer (4×255 B TXT) that cannot fit in a 512-byte UDP datagram — the pass IS the fallback.
+
+Fixture pitfall caught live: a reverse zone whose origin IS the IP name makes the relative owner `1` dot-join to `1.1.2.0.192.in-addr.arpa` (the PTR was served at the wrong name) — the conventional /24 zone is the correct fixture and exercises real relative-owner semantics.
+
+### Verification
+`interop-infra` group per the verification protocol (compose healthy → run the group → per-class XML reconciliation → WIP.md §8.17): 28 tests, 0 failures (CoAP 1, DNS 14, RTSP 4, SIP 3, SNMP 5, Syslog 1; fresh per-class result XML). `:lego-flow-dns:test` 525/525 (badge 521 → 525) incl. the new truncation-contract pins on both branches.
+
+### REFERENCES
+- network/dns/doc/REQUIREMENTS.md — the TC-recovery root cause, the fixture/test-hygiene pitfalls, verification.
+- network/dns/doc/specs/README.md — RFC 1034/1035/2181/2782/3403/3596/4033-4035/5155/6698/6891/7858/8484 local copies with source URLs + the frozen verified wire facts.
+- network/dns/AGENTS.md — the truncated-datagram recovery invariant (Transport Strategy).
+- interop-tests/doc/REQUIREMENTS.md — the interop coverage surface + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.17.
+
+## 2026-12-24: interops-ext — RTP interop implemented + verified against a live ffmpeg H.264 stream (interop-infra 30/30); module defects D1–D8 fixed
+
+### Summary
+The RTP module's compliance matrix claimed A.8 "✅ Implemented" while A.8 was never computed (the cited `adaptDelay()` is a separate playout-delay mechanism), and the interop was a 1-test in-memory stub — the smnp "assumed, not verified" shape. Fixed per the evidence gate (spec text + ffmpeg 9.1 reference behavior captured live + the reference stream characterized with independent python captures BEFORE the assertions were written — 1146 packets: RTP only, no RTCP at all, PT 96 H264/90000, 3600 ticks/frame, STAP-A/FU-A frame structure, marker-on-final-fragment semantics):
+- **Module (media/rtp, 126 → 127 tests)** — D1 one jitter buffer per SSRC (RFC 3550 §3.6/§6.4.2; stray foreign SSRCs are real on shared ports); D2 real A.8 interarrival jitter (EWMA α=1/16 in media-clock ticks, clock-seam pinned, ACCEPTED-only, published to the participant for the RR); D3 receiver E2E over loopback UDP; D4 real RFC 8.2 collision resolution (participant replaced, CNAME preserved, localSsrc updated); D7 codec fresh-buffer-per-call (the broken pool let concurrent encoders overwrite in-flight bytes); D8 SO_REUSEADDR on the transport (coexist with a host-side relay socket holding a loopback alias of the port).
+- **Interop** — `RtpInteropTest` (interop-infra, 2 tests, was local-only): the new `ffmpeg-rtp` compose service publishes real H.264 RTP in the REVERSE direction (container → `host.docker.internal:51060`; the test binds the host port). Asserted live: contiguous 16-bit circular sequence span, timestamp steps exact multiples of 3600, NAL frame starts + marker semantics per RFC 6184, ≤1% in-transit loss, duplicate/late zero, A.8 jitter in range, per-SSRC accounting; plus foreign-SSRC isolation (200 injected datagrams → own buffer, stream counters untouched). RTCP stays golden-pinned (the reference sends no RTCP) — documented honestly in the new verification-level legend (live vs golden-pinned vs unit) in media/rtp/doc/COMPLIANCE.md.
+- **Environment (operational, documented in interop-tests AGENTS.md + WIP.md §8.18)** — Colima's grpc forwarder holds a `127.0.0.1:51060` relay socket and TEARS DOWN the container→host flow when the last host socket closes (re-binding does not revive it): the container must be RECREATED before each run, and the receiver needs SO_REUSEADDR to bind alongside the relay socket. CI ubuntu unaffected.
+
+### Verification
+`interop-infra` 30/30 green in TWO genuine runs (`--rerun-tasks`; per-class result XML reconciled — a fresh-looking XML does not prove a run: an UP-TO-DATE no-op and a build-cache restore both produced green-looking XML without executing). `:lego-flow-rtp:test` 127/127.
+
+### REFERENCES
+- media/rtp/doc/REQUIREMENTS.md — D1–D8 full record + the A.8 false-claim correction.
+- media/rtp/doc/ARCHITECTURE.md — per-SSRC state, A.8 vs playout-delay separation, SO_REUSEADDR.
+- media/rtp/doc/COMPLIANCE.md — A.8 line fix + the verification-level legend (honest live vs golden-pinned split; RTCP gap named).
+- media/rtp/doc/specs/README.md — RFC 3550/3551/6184 local copies with source URLs + frozen wire facts (incl. ffmpeg 9.1 live observations).
+- interop-tests/doc/REQUIREMENTS.md — the reverse-direction design, the Colima flow-lifecycle finding, reference characterization, results.
+- interop-tests/AGENTS.md — the recreate-before-run operational rule.
+- interop-tests/doc/ci-groups.md — interop-infra row (ffmpeg-rtp service) + tag conventions (rtp out of the local-only list).
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.18.
+
+## 2026-12-24: interops-ext — HTTP forward-proxy interop implemented + verified against curl + live nginx (interop-web 14/14); the proxy's missing server component built
+
+### Summary
+The forward proxy module (web/http-proxy) had no socket-bound server component: every test drove the handler level with `simulateUpstreamRequest()` overridden by a MOCK, so the real forward path (JDK HttpClient → socket → origin) was never exercised anywhere, and the advertised CONNECT relay was wired nowhere (`handleConnect` returned a bare 200; `ConnectTunnel` was an isolated class the COMPLIANCE matrix cited as if it proved CONNECT handling) — the "assumed, not verified" shape again. Fixed and verified live:
+- **`ForwardProxyServer`** (new module component): the socket-bound host (accept loop on virtual threads, the UPnP device HTTP host shape) — `HttpProtocolCodec` parsing (the absolute-form request target is preserved verbatim for the proxy's target parse), plain requests dispatched to `ForwardProxy.handleRequest`, CONNECT served by the server (guard checks → upstream socket → `200 Connection Established` → the `ConnectTunnel` bidirectional relay), the config read timeout on both sockets as the tunnel idle bound, `Connection: close`.
+- **`ConnectTunnel` EOF propagation** (caught by the interop's first live run): an upstream close parked the client-side read for the full 30 s timeout; now an EOF/error in either direction closes the peer relay's streams and tears the tunnel down in both.
+- **10 loopback E2E unit tests** (`ForwardProxyServerTest`) exercise the REAL forward path for the first time (origin-form rewrite, body/header pass-through, 403/407/502 branches, CONNECT relay both directions).
+- **`HttpProxyInteropTest`** (new, interop-web, 9 tests): curl 8.x as the reference client, live nginx 1.27 as origin, the lego proxy on an ephemeral 127.0.0.1 port — forwarding + Via, absolute→origin form rewrite, JSON pass-through, the 407 challenge / authenticated / wrong-password flows (RFC 7235/7617), allow-list 403, unreachable upstream 502, and the CONNECT tunnel driven through a real HTTP exchange to live nginx.
+
+### Verification
+`:lego-flow-http-proxy:test` 247/247 (was 237). `interop-web` 14/14 (HttpProxyInteropTest 9 + HttpNginxInteropTest 4 + HttpInteropTest 1) in TWO genuine runs (`--rerun-tasks`; per-class result XML reconciled). Dependency mirror rule applied (`lego-flow-http-proxy` in interop-tests/pom.xml + the root build.gradle.kts interop list).
+
+### REFERENCES
+- web/http-proxy/doc/REQUIREMENTS.md — the defect record, the server component, the EOF-propagation fix, the testing rule for the real forward path.
+- web/http-proxy/doc/ARCHITECTURE.md — the server-path diagram, relay + idle-bound invariants.
+- web/http-proxy/doc/COMPLIANCE.md — the §4.3.6 CONNECT rows now cite the server path, the loopback E2E and the live interop.
+- interop-tests/doc/REQUIREMENTS.md — the interop design + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.19.
+
+## 2026-12-24: interops-ext — HTTP client socket wiring + Basic-auth interop in both roles (interop-web 25/25); the stub client made real, the http-auth/http-proxy add-ons coupled with the http core in a demo
+
+**The user directive driving this entry**: the http-related functionality (http-proxy, http-auth) is supposed to EXTEND the http core — where the coupling is missing it must be demoed AND interop-tested. The investigation found the coupling was missing at the deepest level: `web/http`'s `HttpClient.send()` was a STUB returning a canned 200 — the lego HTTP client had never touched a wire, `HttpClientTest.testClientSendReturnsOk` ASSERTED the fake, and the tagged `interop-web` `HttpInteropTest` was green solely because of the stub. No socket-bound server host existed in the module either (the proxy and UPnP had each built their own), and the http-auth add-on was verified only in-memory. The "assumed, not verified" shape, once more.
+
+Fixed and verified live:
+- **`SocketHttpTransport`** (web/http, new) — the wire `HttpTransport` over a real socket: slice-honoring per-read `SO_TIMEOUT`, quiet-read vs peer-close distinguished (`isOpen()` / `hasReachedEof()`).
+- **`HttpClient.send(host, port, request)`** (web/http, was a stub) — a real TCP exchange: origin-form serialization, client-set `Host`, `Connection: close`, and `Content-Length` (a body without a delimitation is truncated at the header end by the server-side reader — caught live by the first POST test); the response is complete at Content-Length or, for length-less responses, at EOF (the client requests a close). The `ClientConfig` read timeout (30 s default) bounds the WHOLE exchange. `sendAsync` on a virtual thread.
+- **`HttpServerHost`** (web/http, new) — the socket-bound server for ANY `HttpRequestHandler` (router / auth middleware / lambda): the `ForwardProxyServer` shape (accept loop on virtual threads, `HttpProtocolCodec`, 1 MiB cap, `Connection: close` per connection, configurable read bound). `SimpleHttpContext` for socket exchanges.
+- **`HttpInteropTest` REWRITTEN** — the fake 1-test interop becomes 5 real client→nginx tests (GET /, JSON /api/data, /echo origin-form, 404, sendAsync).
+- **`HttpAuthInteropTest`** (new, 7) — Basic auth (RFC 7617 / RFC 7235 §3) in BOTH roles: server — lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` driven by curl (401 + `WWW-Authenticate: Basic` challenge, `-u` 200, wrong password 401, excluded-path bypass); client — lego `HttpClient` presenting `Authorization: Basic` (via `BasicAuthScheme.encodeCredentials`) to nginx `auth_basic` on the new `/protected` fixture (401 + challenge, 200 + body, wrong password 401).
+- **nginx fixture lessons** (both caught live by pre-run probes): a `return`-based protected location skips `auth_basic` entirely (the `return` rewrite phase precedes the auth preaccess phase — first probe: 200 without credentials); the fix serves a static file (`alias`). The catch-all `location /` made 404 unreachable — narrowed to an exact match. Committed fixtures: `docker/htpasswd` (APR1-MD5), `docker/protected.txt`.
+- **Demo coupling** (demos): `multi/AuthenticatedClientServerDemo` — all 7 scenarios on real loopback sockets (direct client↔authed server; client → `ForwardProxyServer` with Basic proxy auth → the same authed origin: 407 / origin-401 / full-chain 200 with both credential pairs) + `AuthenticatedClientServerDemoTest`.
+- **Pre-existing demo defect found + fixed**: `DemoRtpAll`'s collision-resolution assertion could never hold after the RtpSession contract change (`resolveCollision` adopts the new SSRC immediately) — verified pre-existing on pristine HEAD in a throwaway worktree before touching it.
+
+`:lego-flow-http:test` 627/627 (was 606; 29 new socket-wiring tests, 1 stub-assertion removed). `interop-web` 25/25 (HttpAuthInteropTest 7 + HttpProxyInteropTest 9 + HttpNginxInteropTest 4 + HttpInteropTest 5) in TWO genuine runs (`--rerun-tasks`; per-class result XML reconciled, fresh timestamps — an unforced re-run after the fixture change was caught as a UP-TO-DATE no-op before it could read as a pass). `:demos:test` 784/784 (783 + the new demo test). Dual build systems: Maven full compile + `test-compile -pl interop-tests,demos -am` clean. Dependency mirror rule applied (`lego-flow-http-auth-core` + `lego-flow-http-auth-basic-digest` in interop-tests/pom.xml + the root build.gradle.kts interop list).
+
+### REFERENCES
+- web/http/doc/REQUIREMENTS.md — the discovery, the socket wiring, the tests, the interop, the demo, the fixture lessons, the RTP demo fix.
+- web/http/doc/ARCHITECTURE.md — the Socket Wiring section (transport, host, client, invariants).
+- web/http/doc/COMPLIANCE.md — the verification-level legend; live evidence on §2.1, §3.3.2, §6.5, RFC 7235 §2.1.
+- interop-tests/doc/REQUIREMENTS.md — the interop design + the group run.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.20.
+- demos/README.md — the new composition row.
+
+## 2026-12-24: CI 139166789010 (normal run on pushed be7747c7) fixed — two latent test defects exposed + a rule audit of the new #28 tests
+
+### Summary
+CI run 139166789010 (a normal test run — parts a/b/c + SSH, NOT interop) failed 3 tests. `DemoRtpAllTest` was the pre-existing stale collision assertion already fixed in `0922a4d3` (unpushed at the time of the run — the run was on the merge of `be7747c7` into master; self-resolves on the next push). The other two are latent test defects the run exposed:
+- **network/dns** — `DnssecValidatorEdgeTest`'s ECDSA key helper assumed `BigInteger.toByteArray()` is a fixed 32/33-byte encoding; a random P-256 coordinate encodes as 31 bytes with probability ~1/512 → `arraycopy(sourceIndex = -1)`. `DnssecValidatorCryptoTest` carried the identical latent helper. Fixed with a shared `DnssecTestKeys.fixed32` (right-aligned, all shapes) + deterministic pin tests for all three encoding shapes (`DnssecTestKeysTest` — the pin's first version used 2^247 and caught its own assumption on the first run: 2^247 is a 32-byte encoding, not 31).
+- **media/rtp** — `RtpTransportTest.testBindCoexistsWithLoopbackAlias`'s fixture pre-binds the loopback alias WITHOUT `SO_REUSEADDR`; the Linux kernel requires the flag on BOTH members of a wildcard+specific UDP pair, macOS only on the new socket → passed locally, EADDRINUSE on CI. Demonstrated on kernel 6.8 in a container BEFORE the fix (evidence gate); the fixture now matches the real relay socket, which carries the flag.
+- **web/http rule audit** (the user directive: "check if AGAIN violated rules for tests") — the #28 socket tests' positive-path budgets were load-free-shape (5 s/3 s/2 s one-shots, one unbounded `future.get()`, one 10 s latch shorter than the client's own 30 s budget); all raised to the D-38 30 s / D-39 90 s scale; the negative timeout-branch pins keep their fast values.
+
+### Verification
+`:lego-flow-dns:test` 528/528 · `:lego-flow-rtp:test` 127/127 · `:lego-flow-http:test` 627/627 — all green with fresh per-class result XMLs (mtimes reconciled; the UP-TO-DATE trap). `:interop-tests:compileTestJava` clean (opt-in module); Maven `test-compile -pl network/dns,media/rtp,web/http,interop-tests -am` clean (dual build system). The dns README badge follows the test-count change (525 → 528).
+
+### REFERENCES
+- network/dns/doc/REQUIREMENTS.md — the ECDSA encoding flake, the fix, the pin.
+- media/rtp/doc/REQUIREMENTS.md — the cross-kernel SO_REUSEADDR semantics + the probe evidence.
+- web/http/doc/REQUIREMENTS.md — the audit findings + the budget fixes.
+- interop-tests/doc/plans/WIP.md — Phase 8 §8.21 run record.
+
+## 2026-12-24: services-branch HTTP — `HttpServerService` + `HttpClientService` built, tested, interop-verified, demoed (user directive)
+
+### Summary
+The user directive: the services version of HTTP (server + client) MUST be tested like the direct-socket versions — unit/integration AND interop, included in interops/demos. Investigation found the 4th instance of the "assumed, not verified" defect shape: `PipelineHttpTransport` was an 18-line placeholder with ZERO usages — the service-branch HTTP client/server did not exist. Built on the D-14 "both branches, one core" decision (the DNS precedent): the branch-neutral exchange logic was extracted into `web/http` `HttpExchangeCore` (the socket branch's `HttpServerHost`/`HttpClient` now delegate to it — behavior preserved), and only the byte source/sink differs per branch:
+- **`HttpServerService`** + **`HttpServerChannelHandler`** — the service-bound server: manager-driven accept path, per-connection `PipelineHttpTransport` (idempotent from `onConnect` AND first `onRead` — D-16), the exchange on a virtual thread per connection, the D-12 flush-before-close teardown, the 90 s per-connection read/flush budget (the D-38/D-39 client-outlasts-server rule).
+- **`HttpClientService`** — the service client: a per-exchange connection per `send` (the DNS one-shot TCP fallback shape — a unique service name per exchange, the manager keys channels by name), driving the SAME `HttpExchangeCore.prepareRequest`/`readResponse`; 30 s connect (D-38) / 30 s read defaults; not retryable (a POST may have been delivered).
+- `PipelineHttpTransport` gained the protocol-sized initial-ring constructor — the placeholder is now the production service-branch transport.
+
+### Verification
+`:lego-flow-http:test` 644/644 (627 + 17: `HttpServiceBranchE2ETest` 9 — service client ↔ service server on the manager rig incl. the length-less EOF branch, concurrent exchanges, bounded connect failure, the idle-exchange teardown; `HttpServerServiceTest`/`HttpClientServiceTest` 8). `interop-web` 33/33 in a genuine `--rerun-tasks` run with nginx healthy (per-class XML reconciled, fresh timestamps): the new `HttpServiceBranchInteropTest` 8/8 — service client → nginx (origin-form /echo, JSON + Content-Type pass-through, 404, the RFC 7617 auth round trip) + service server ← curl (200, the POST body round trip — the Content-Length body must arrive complete and be echoed exactly, 404). `:demos:test` the new `ServiceBranchServerClientDemoTest` 3/3 (fresh XML); the demo runs the manager rig + both services end to end. No interop dependency-mirror change was needed (`lego-flow-http` + `lego-flow-service` were already in both mirror files).
+
+### REFERENCES
+- web/http/doc/REQUIREMENTS.md — the discovery, the design, the classes, the tests, the interop, the demo.
+- web/http/doc/ARCHITECTURE.md — the Transport Wiring section (both branches, one core, invariants).
+- web/http/AGENTS.md — the service-branch interfaces + the branch-neutral exchange invariants.
+- interop-tests/doc/ci-groups.md — the interop-web line (both roles, both branches).
+- interop-tests/doc/plans/WIP.md — Phase 8 ledger (the group run record).
+
+## 2026-12-24: http ↔ http-proxy coupling complete — real lego-client legs, the shared core's third driver, explicit STUBs, and the strict stub rule codified
+
+**Summary** — user directive: the http compliance matrix listed proxying as "Not Implemented" while the http-proxy module was declared "implemented" on hidden fakes. Both directions of the coupling are now real and tested: http-proxy USES http (the lego `HttpClient` is the forward upstream AND reverse backend leg; `HttpServerHost` runs the `ProxyHandler` edge), and http USES http-proxy (the add-on's `ProxyHandler` slots into any base-http host; the compliance §5.7/§4.4 rows now point at it with live refs). `ForwardProxyServer` deleted its forked exchange helpers and drives the shared `HttpExchangeCore` (D-14 extended to the proxy edge). The hidden fakes (canned upstream/backend responses, the always-healthy default probe, the flag-echo cluster probe, the port-443 TLS guess) were replaced with real legs/probes or explicit edges; the handler-path CONNECT and the WebSocket upgrade answer are explicitly marked STUBs, and the tests that pinned stub output were rewritten against real I/O (or renamed to say they pin a stub). New tests: two chain-integration classes (http-proxy), `HttpProxyCombinedInteropTest` (interop-web — lego client → lego proxy → nginx, both roles), the demos rewritten as real loopback lego chains. The user's strict rule ("no hidden prototypes/stubs/'simulators' — explicitly marked, never treated as READY/IMPLEMENTED; never hide problems in tests") is codified as the new **"Stub & Prototype Discipline"** section of the root AGENTS.md.
+
+**Verification** — `:lego-flow-http:test` 644/644; `:lego-flow-http-proxy:test` 256/256 (18 → 20 classes); `:demos:test` 777/777 (187 classes — the removed stub-pinning tests outweigh the added real-path ones); interop-web 42/42 across 6 classes (new `HttpProxyCombinedInteropTest` 9/9), nginx verified healthy BEFORE the run, genuine `--rerun-tasks`, per-class XML reconciled, nginx stopped after (WIP §8.23).
+
+### REFERENCES
+- web/http-proxy/doc/REQUIREMENTS.md — the hidden-fake discovery, the real legs/probes, the STUB marks, the converted tests, the chain integration classes.
+- web/http/doc/REQUIREMENTS.md — the shared-core extension (`parseRequestOrBadRequest`), the compliance re-scope, the coupling.
+- web/http/doc/COMPLIANCE.md — §5.7 + §4.4 → provided by the http-proxy add-on (live refs); Known Limitations re-scoped to the add-on's explicit STUBs.
+- AGENTS.md (root) — the new "Stub & Prototype Discipline" section (the strict rule).
+- interop-tests/doc/ci-groups.md — the interop-web line (both client roles for the forward proxy, the reverse edge).
+- interop-tests/doc/plans/WIP.md — §8.23 ledger entry (the verification record).
+- demos/README.md — badge 787 → 777 + the combined-chains composition row.
+
+## 2026-12-24: CI 139393713886 — the filetransfer job's published privileged FTP port moves to a custom range
+
+**Summary** — the `interoperability-tests` interop-filetransfer job failed with `FtpInteropTest > initializationError` (`ConnectException: Connection refused` at the control connect to `localhost:21`) while all 29 telnet tests in the same JVM passed. Verified environment: the in-container healthcheck had passed and the port mapping was published 54 s earlier; the container (and vsftpd) was alive 21 s after the failure. The telnet tests dialed `localhost:2223` in the same JVM, same second, same docker host — and connected: the only differential was the PUBLISHED host port. The in-container healthcheck proves the in-container listener; the published leg (host:21 → container:21) was assumed, not verified — and the GH-hosted runner intermittently refuses the privileged port 21 while unprivileged published ports work. Classification: environmental coupling (Flake-Fix Discipline — fix the coupling). Per the user's proposal (custom port range, not standard FTP ports), with the telnet `2223:23` precedent already in the file: the host mapping moves to `2121:21` (2121 free across all group compose files; the container stays on 21 internally — the conflict is host-level). The passive range stays identity-mapped (the PASV reply advertises those ports with `pasv_address=127.0.0.1` — a remap would break the data leg). Test default `interop.ftp.port` → 2121 (Gradle path) and `interop-tests/pom.xml` (Maven path, both occurrences).
+
+**Verification** — environment checked (no conflicts) → compose up, both healthy → the previously unverified published leg verified FROM THE HOST (`127.0.0.1:2121`, `127.0.0.1:30000`, `127.0.0.1:2223` all accept) → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-filetransfer --rerun-tasks` BUILD SUCCESSFUL (99 executed) → per-class XML reconciled: FtpInteropTest 10 = 9 pass + 1 reasoned skip (MLSD capability gate), TelnetClient 6/6, TelnetServer 23/23 — 39 tests, 38 pass, 1 reasoned skip, the group's baseline → containers stopped.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the failure, the evidence trail, the classification, the change, the results.
+- interop-tests/doc/plans/WIP.md — §8.24 ledger entry.
+- interop-tests/docker-compose.filetransfer.yml — the `2121:21` mapping + the passive identity-mapping constraint.
+- interop-tests/README.md — compose table row (`vsftpd (2121:21), telnetd (2223:23)`).
+
+## 2026-12-24: Modbus interop — new `interop-iot` CI group, lego `ModbusClient` ↔ pymodbus 3.17 (10/10 live)
+
+**Summary** — first live interop for `network/modbus` (in-module tests covered lego-against-lego socket pairs only) and the first IoT-protocol CI group (`interop-iot`, the 11th in `interoperability-tests`). `ModbusInteropTest` (10 tests) drives the lego `ModbusClient` (socket branch) against a pymodbus 3.17 reference device: initial-state reads across all four tables, single/multi write-readback, the FC 23 atomic read-write, and the out-of-range exception frame. The reference contract was verified live from the installed 3.17 source before pinning (the 1-INDEXED `ModbusSequentialDataBlock`; the non-standard exception code 11 for unknown unit id — the no-device case is deliberately not tested). The compose file publishes **5020:502** — the container keeps standard 502 internally, only the host side moves (the §8.24 privileged-port coupling lesson, the filetransfer `2121:21` pattern). Order independence via region ownership (the filetransfer one-login lesson). New artifacts: `docker/modbus-server/` (Dockerfile + a `trace_pdu`-logging device), `docker-compose.iot.yml`, `ModbusInteropTest`; the dependency mirror rule applied (both `interop-tests/pom.xml` and the root `build.gradle.kts`); the ci.yml matrix gained the `interop-iot` entry (the two stale `rest-*` legend comments fixed to the current group names).
+
+**Verification** — environment checked (no 5020 conflict) → compose up, healthy → the published leg verified FROM THE HOST → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-iot --rerun-tasks` BUILD SUCCESSFUL (101 executed) → per-class XML reconciled (fresh mtime): **10 = 10 pass**, all 10 methods accounted for → reference-side cross-check: the container log shows all 19 request exchanges (FC 1, 2, 3, 4, 5, 6, 15, 16, 23) covering all 10 tests, including the out-of-range frame → containers stopped.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the reference verification, the design decisions, the changes, the results.
+- interop-tests/doc/plans/WIP.md — §8.25 ledger entry; the Current State table (11 groups) and Phase 6 updated.
+- interop-tests/docker-compose.iot.yml — the `5020:502` mapping + the healthcheck rationale.
+- interop-tests/doc/ci-groups.md — the `interop-iot` row in the Groups and Service isolation tables.
+- interop-tests/README.md — compose table, quick start, and CI table (11 groups).
+
+## 2026-12-24: GraphQL interop — new `interop-rpc` CI group, lego GraphQL client/handler ↔ graphql-yoga + graphql-ws (14/14 live) + a `rpc/graphql` module defect fixed
+
+**Summary** — first live interop for `rpc/graphql` (in-module E2E ran against a canned JDK `HttpServer` + a scripted in-test RFC 6455 server — round-trip, not cross-implementation) and the first RPC-protocol CI group (`interop-rpc`, the 12th in `interoperability-tests`). `GraphqlInteropTest` (14 tests) runs three legs: lego `GraphQLHttpClient` → graphql-yoga 5.24.6, curl → lego `GraphQLHttpHandler` over the service-branch socket (server role), lego `GraphQLWebSocketClient` → graphql-ws 5.16.2 (subscriptions). The reference is one node:22-slim container with one canonical schema serving both stacks — a FORCED dual stack: **graphql-yoga 5.x carries no websocket transport at all** (verified live across 5.24.6/4.0.5/3.9.2 — the subscription leg rides graphql-ws, the spec authors' reference implementation). The compose file publishes **8400:4000** (the §8.24/§8.25 host-port coupling lesson; the container stays on 4000 internally). A MODULE DEFECT was found on the way and fixed in `rpc/graphql`: `GraphQLHttpClient` used the default JDK `HttpClient` (Version.HTTP_2), whose cleartext h2c UPGRADE probe (`Connection: Upgrade` + `Upgrade: h2c`, captured raw) is routed by node-based GraphQL servers to their websocket `upgrade` handler — the probe destroys the socket and the query never executes (zero bytes to the JDK); the client now pins `HttpClient.Version.HTTP_1_1`. The same no-version pattern exists in `network/dns` `DohTransport` but is over TLS/ALPN (no cleartext probe) — noted for the #36 review sweep. New artifacts: `docker/graphql-server/`, `docker-compose.rpc.yml`, `GraphqlInteropTest`; the dependency mirror rule applied (`lego-flow-graphql` in both `interop-tests/pom.xml` and the root `build.gradle.kts`); the ci.yml matrix gained the `interop-rpc` entry.
+
+**Verification** — the reference verified live before any test ran (every pinned shape — the yoga redaction `"Unexpected error."`, the validation text, the `connection_ack`→`next`×3→`complete` frames, the LIST-payload error frames — observed from the container directly, then asserted) → environment checked (no 8400 conflict) → compose up, healthy (container recreated pristine before the run) → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-rpc --rerun-tasks` BUILD SUCCESSFUL → per-class XML reconciled (fresh mtime): **14 = 14 pass**, 0 skipped, all 14 methods accounted for (yoga/graphql-ws do not log requests — the exact-value assertions ARE the reference-side evidence) → `:lego-flow-graphql:test` genuinely re-ran (fresh XMLs): 334 tests, 0 failures → Maven mirror `test-compile -pl interop-tests -am` clean → containers stopped.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the reference verification, the design decisions, the module-defect record, the changes, the results.
+- rpc/graphql/doc/REQUIREMENTS.md — the h2c-probe defect, the fix, the scope check.
+- interop-tests/doc/plans/WIP.md — §8.26 ledger entry; the Current State table (12 groups) and Phase 6 updated.
+- interop-tests/docker-compose.rpc.yml — the `8400:4000` mapping + the healthcheck rationale.
+- interop-tests/doc/ci-groups.md — the `interop-rpc` row in the Groups and Service isolation tables.
+- interop-tests/README.md — compose table, quick start, and CI table (12 groups).
+
+## 2026-12-25: HTTP/2 h2c — socket wiring in `web/http2` (service branch mirroring #41) + live interop vs caddy:2 (interop-web 47/47); the GOAWAY-9 compression-error mystery closed
+
+**Summary** — `web/http2` had NO socket path (all 230 tests on the in-memory transport; the service branch had no h2 server/client service). This change adds the socket wiring (mirroring the HTTP/1.1 service branch of #41) + live interop against caddy:2. Module changes: (1) `:scheme` was hardcoded "https" → `Http2Config.scheme()` + `Http2Config.h2c()` (h2c MUST send "http", RFC 9113 §8.1.2.3); (2) `Http2FrameCodec.decode(ByteBuffer)` streaming decode (TCP chunks are not frame-aligned); (3) `Http2Server.responseFrames(...)` shared static; (4) `PipelineHttp2Transport(DataChannel, initialRingCapacity)` 8 KB ring start. NEW service branch: `Http2ServerService` + `Http2ServerChannelHandler` (long-lived per-connection vthread frame loop — a quiet read slice on a live multiplexed connection is normal, the 90 s per-slice budget is a hang detector; idempotent session creation from `onConnect`/first-`onRead` (D-16); dispatch on HALF_CLOSED_REMOTE; D-12 GOAWAY-flush-before-close) and `Http2ClientService` (one persistent connection, the 24-byte preface + first SETTINGS in `connect()`, RST_STREAM → IOException). New in-module L3 E2E `Http2ServiceBranchE2ETest` (8 tests, loopback manager rig). Module suite 230 → 238, 0 failures. Interop: caddy joins nginx in `interop-web` (JSON config `protocols: ["h1","h2c"]`, prior-knowledge only, host port 8443); `Http2InteropTest` (5 tests) pins the full h2c exchange, the HPACK new-name round trip BOTH directions (a custom request header decoded by Caddy and echoed back as a response header decoded by lego — the exact wire path of the GOAWAY-9 defect class), a 64 KiB request body (4× the max frame), the byte-exact 61440-byte response body, and persistent-connection reuse. **The GOAWAY-9 (compression error) mystery is CLOSED**: lego's hpack is RFC-compliant (verified live BOTH directions against Caddy) — the earlier failure was a hand-built probe with a wrong incremental new-name type byte (`0x25` = a dynamic-table-size update in that HPACK layout, not a new-name literal; the correct byte is `0x40` — proven by x/net v0.60.0 `encodeTypeByte`, the RFC 7541 C.2.1 vector, and a live Caddy 200).
+
+**Verification** — the reference verified live BEFORE any test ran (all four caddy routes over h1 AND h2c; `/large` byte-exact via `cmp`; the header echo over both) → environment checked (colima up, no 8443/8080 conflict, no running containers) → compose up, BOTH healthy → `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-web` BUILD SUCCESSFUL → per-class XML reconciled (fresh mtimes): Http2InteropTest 5/5 + the six existing web classes (7+5+4+9+9+8) — **47 tests, 0 failures** → containers stopped. `:lego-flow-http2:test` genuinely re-ran (fresh XMLs): 238 tests, 0 failures. Three PRE-RUN interop-test assertion-literal bugs (the fixture's 5-zero prefix, the trailing-newline tail, `"|x".repeat(24)`) — the wire body was byte-exact in every run, the assertions were the defect.
+
+### REFERENCES
+- web/http2/doc/REQUIREMENTS.md — the wire fixes, the service-branch design, the in-module E2E, the result.
+- web/http2/doc/ARCHITECTURE.md — the service-branch section (both branches, one core; the persistent multiplexed connection) + the single-writer thread-safety model.
+- web/http2/doc/COMPLIANCE.md — the new §8.3 prior-knowledge h2c row + the updated test-coverage summary.
+- interop-tests/doc/REQUIREMENTS.md — the reference/evidence-gate record, the module changes, the changes, the results.
+- interop-tests/doc/plans/WIP.md — §8.27 ledger entry; the interop-web Current State row updated.
+- interop-tests/docker-compose.web.yml — the `caddy` service (`8443:8443`); `interop-tests/docker/caddy/{caddy.json,large.txt}` fixtures.
+- interop-tests/doc/ci-groups.md — the `interop-web` row (caddy) in the Groups and Service isolation tables.
+- build.gradle.kts / interop-tests/pom.xml — `interop.caddy.*` system properties (the mirror rule; `lego-flow-http2` already in both dependency lists).
+
+## 2026-12-25: interops-ext — CI 139532935985 fixed: the FTP published-leg connect retry (2nd flake, structural isolation) + the WAMP positive-path latches on the D-38 30 s scale
+
+**Summary** — the master run had two red interop jobs. **FTP** (`interop-filetransfer`): `FtpInteropTest` `initializationError` — `ConnectException: Connection refused` on the PUBLISHED 2121 leg with the container healthy and alive in the same window and the telnet tests passing — the 2nd FTP flake in a short window (139393713886 refused on privileged 21, this one on custom 2121), so per the Flake-Fix trigger rule the isolation was redesigned, not patched: the in-container healthcheck validates the wrong hop — the host-side published leg itself is intermittently non-accepting on GH-hosted runners on privileged AND custom ports alike — and `FtpInteropTest.@BeforeAll` now retries the connect with a bound (5 attempts, growing backoff, `ConnectException` only, a loud `IllegalStateException` on exhaustion; fast-fail preserved at ≈ 3.8 s). **WAMP** (`interop-wamp`): `testPubSub`'s EVENT latch starved the 5 s budget while three siblings passed in the same window including the full RPC round trip (router healthy — load-induced delay, not a protocol defect): all positive-path latches (SUBSCRIBED/EVENT/REGISTERED/RESULT) moved to the D-38 30 s scale with a 240 s class backstop, the `WampWebSocketClient` connect budgets 10 s → 30 s, the HELLO write awaited in `connect()` (loud failure), and `send()`'s discarded send stage surfaced via a non-blocking handler (awaiting would deadlock — the YIELD path sends from the listener thread). Build wiring: the stale-mirror gap closed — `interop.ftp.*`/`interop.telnet.*` system properties added to the Gradle `setupInteropTestsModule` block (they were in the Maven failsafe config only — silently no-ops under Gradle). Verified per protocol: filetransfer 39/39 (FTP 10/10 incl. the negative retry-path run against a closed port — bounded 3.77 s fail-fast with the designed message), WAMP 4/4, fresh per-class XML reconciliation, containers stopped.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the evidence-gated mechanisms (both), the changes, the verification record.
+- interop-tests/doc/plans/WIP.md — §8.28 ledger entry; the filetransfer + wamp Current State rows.
+- build.gradle.kts — the `interop.ftp.*`/`interop.telnet.*` system properties (mirror of the Maven failsafe config).
+
+## 2026-12-25: stub/pseudo-implementation sweep — five findings (XMPP SASL fake, RTSP socket-branch fake, gRPC/HTTP3 simulation, Kafka v4 fabricated id, AMQP stale marker); fakes marked, docs corrected, the Kafka fabrication fixed
+
+**Summary** — repo-wide sweep for stub/pseudo implementations (all main-source `STUB`/`simulate`/`placeholder`/`not implemented` markers, classified per the Stub & Prototype Discipline). **Five findings**: (1) **messaging/xmpp** — `SaslAuthenticator` SIMULATED authentication success (no `<auth>` sent, no `<success>`/`<failure>` awaited; SCRAM `processChallenge` returned a fabricated placeholder) and `XmppClient.login()` marked the stream authenticated on that; the remote IoT paths (`SensorManager`/`ControlManager`) fabricated remote results — the interop never logs in, so the pass did not validate auth. (2) **media/rtsp** — the socket-branch `RtspServer` accepts real TCP connections and closes them without servicing any request (the protocol core + service branch are real; the interop validated the client role only). (3) **rpc/grpc** — "remote mode" `GrpcChannel` does not reach the network (answers UNIMPLEMENTED; pending #32 — disclosure sharpened). (4) **web/http3** — the QUIC layer is a simulated transport and `Http3Server.start()` does not bind (pending #33 — README now discloses it). (5) **messaging/kafka** — the v4 KIP-482 `AddPartitionsToTxn` response hardcoded the literal `"txn"` as the transactional id (record did not carry it) — FIXED: the id is a field, the broker echoes the request's id, the codec round-trips it (null ↔ null compact string), new pins for the echo + a 2-byte-varint size case. All fakes now carry EXPLICIT STUB markers + stub-named pin tests (the http-proxy precedent); README/COMPLIANCE rows corrected to the real state (XMPP §6.1 rows were "✅ Implemented"); follow-up implementation tasks created (XMPP real SASL, RTSP socket-branch wiring). Modules verified: kafka 1323/1323 (badge 1321→1323), xmpp 292/292, rtsp 267/267, amqp 446/446 — fresh XML, 0 failures.
+
+### REFERENCES
+- messaging/xmpp/doc/REQUIREMENTS.md — the SASL/STUB findings, the markers, the renamed pin tests, the follow-up task.
+- media/rtsp/doc/REQUIREMENTS.md — the socket-branch STUB finding + markers + follow-up task.
+- messaging/kafka/doc/REQUIREMENTS.md — the v4 fabricated-id fix + pins + badge.
+- messaging/amqp/doc/REQUIREMENTS.md — the stale Phase-2 javadoc correction.
+- web/http3/README.md + rpc/grpc/README.md — the simulation disclosures.
+- messaging/xmpp/doc/COMPLIANCE.md — the corrected §6.1 rows + limitations.
+
+## 2026-12-25: docs-vs-implementation audit — all modules reviewed against the strict documentation rules; 19 fixes (2 stale badges, 3 date violations, 9 AGENTS.md run-ID/dates, 12 missing README doc-links)
+
+**Summary** — repo-wide documentation audit per the strict scoping rules (user directive: review ALL documents to match the implementation AND the strict rules). **Badges vs. implementation**: full `./gradlew test` (all 58 test-bearing modules green) + per-module XML reconciliation — exactly two stale Tests badges: `network/ftp` 548 → 550 (the two tests `1f4e6cc6` added without a badge update) and `service` 491 → 492 (the `de173236` test, same). **Current-state date violations** (README/ARCHITECTURE/COMPLIANCE must carry no dates/"as of"): `network/ldap/doc/ARCHITECTURE.md` (a dated pointer), `network/ftp/doc/specs/README.md` (fetch date), `messaging/wamp/doc/specs/README.md` (fetch date + "as of" wording — the pinned clone commit remains the stable identifier). **AGENTS.md volatile-info rule** (no CI run IDs / per-run narratives / dates): nine module AGENTS.md files carried run-ID citations inside invariant prose (service ×1, postgresql/redis/mysql/imap/smtp/telnet-gateway ×2 each behind the deterministic-teardown decision, dns ×2 + 1 date, upnp ×4) — the run IDs were stripped, the invariants and budget policies kept verbatim, and the entries now point at each module's doc/REQUIREMENTS.md, where every cited case history was verified to already exist (a move, not a deletion). **README doc-link rule** (every README links its own doc trio): 12 missing links across blocks, service, service/cluster-coordination, rpc/grpc, network/cluster, benchmarks — added (cluster/benchmarks link the docs they have; no COMPLIANCE.md there by design). **Verified clean** (no fix needed): the "branch reference" grep hits are the transport-branch vocabulary (socket vs DP/DF service branch), not git branches; the root development guide is the rule-defining master document (CI history is its purpose); all 60 module READMEs otherwise link their doc trios.
+
+### REFERENCES
+- network/ftp/doc/REQUIREMENTS.md — badge 550 + specs/README date removal.
+- service/doc/REQUIREMENTS.md — badge 492 + Compliance link + AGENTS.md run-ID removal.
+- network/ldap/doc/REQUIREMENTS.md — ARCHITECTURE date removal.
+- messaging/wamp/doc/REQUIREMENTS.md — specs/README date/"as of" removal.
+- blocks, service/cluster-coordination, rpc/grpc, network/cluster, benchmarks — doc/REQUIREMENTS.md — the README Documentation-section fixes.
+- database/postgresql, database/redis, database/mysql, email/imap, email/smtp, network/telnet/telnet-gateway, iot/upnp, network/dns — doc/REQUIREMENTS.md — the AGENTS.md run-ID/date removals (case histories remain in those same documents).
+
+## 2026-12-25: CI pipeline — the interop Docker gate redesigned after the 3rd consecutive FTP failure (139875670989): per-group compose projects, stale-container pre-clean, bounded self-healing reset, self-diagnosing failure dumps (WIP §8.29)
+
+**Summary** — GLOBAL CI change (`.github/workflows/ci.yml`, `interoperability-tests`). The `interop-filetransfer` job of run 139875670989 died in the Docker-start health gate before any test ran: `ftp-test` read `unhealthy` for the full 180 s wait with an empty log. Third consecutive FTP CI failure, three different shapes (host-side published-leg refusals ×2, in-container health failure ×1) → per the Flake-Fix trigger rule the isolation was redesigned, not patched. The evidence gate found a hard anomaly: with the compose healthcheck's `retries: 15`/`start_period: 10s`, moby's semantics (verified against the daemon source) make it impossible for a FRESH container to read `unhealthy` within 10 s of start — the gate polled a contaminated/stale container state, and the old gate's diagnostics (`docker logs | tail -30` only) captured none of the state that would tell which. The coupling: every interop job runs `docker compose` from the same directory, so all groups share ONE compose project on a shared GH-hosted VM — a group's `down --remove-orphans` reaches the OTHER groups' running containers, and a recycled VM's stale containers (verified locally to abort `compose up` on a name collision) poison the next job. The redesign: (1) job-level `COMPOSE_PROJECT_NAME: lego-<group>` — per-group projects, no cross-group reach; (2) stale-container pre-clean by name before `up` (names unique per group); (3) a self-healing gate — on the 180 s wait timeout: diagnostic dump, ONE bounded environment reset (down + up + full re-wait), dump + fail on the second timeout (a reset, not a longer wait — the failure is death/contamination, not slow start); (4) a self-diagnosing gate — every failure path dumps VM memory, project-scoped `docker ps -a`, per-container `State` (index-templated for the omitempty `RestartCount`/`ExitCode`/`OOMKilled` keys) + the full health JSON (per-check probe output) + logs, uploaded as the `interop-diag-<group>` artifact. Verified locally per protocol: baseline group run green (39 tests, fresh XML), the stale-container repro (old gate aborts on the name collision; the shipped gate text pre-cleans and goes healthy), the failure path (double diagnostic dump + bounded reset + exit 1, artifact content inspected), Stop-step cleanup leaves nothing.
+
+### REFERENCES
+- interop-tests/doc/REQUIREMENTS.md — the anomaly evidence, the coupling, the four fix parts, the full verification record.
+- interop-tests/doc/plans/WIP.md — §8.29 ledger entry.
+- .github/workflows/ci.yml — `interoperability-tests` job: the `COMPOSE_PROJECT_NAME` env, the redesigned start step, the diagnostics upload step.
+
+## 2026-12-25: HTTP/3 — the QUIC wire layer made spec-exact against the pinned RFC 9000 (C1 of the socket-wiring effort, #33): sealed frame hierarchy, Retry/Version-Negotiation, golden vectors; 414 tests
+
+**Summary** — module-scoped change (`web/http3`), the first commit (C1) of the HTTP/3 socket-wiring effort (#33, the "maximal implementation" directive: real wire + live interop, not disclosed limitations). The `quic/` wire layer is now exact against the PINNED RFC 9000 text — `web/http3/doc/specs/{rfc9000,rfc9001}.txt` (canonical rfc-editor.org copies) become the evidence anchors, with a spec-fact → section → code/test map in `web/http3/doc/specs/README.md` (Protocol Fix Discipline: "the docs say" is not evidence; round-trip tests are not proof — golden vectors pin the byte formats). The pinned text re-derived the packet layout and REFUTED the earlier audit's "long-header type bits in 0x0C" claim — §17.2 puts the Long Packet Type in mask 0x30 (the existing `typeBits << 4` / `(firstByte >> 4) & 0x03` were correct) — while exposing real gaps: missing ACK_ECN (0x03) and CONNECTION_CLOSE_APP (0x1d) frame types, `fromCode` not mapping the 0x08..0x0f STREAM range, the Retry layout (no Packet Number, no Length field — the token is terminated by the 16-byte Retry Integrity Tag, and v1 has NO token-length varint), the Version-Negotiation encoding (version field 0, CIDs up to 2040 bytes, payload = list of 32-bit versions), and the per-family frame layouts (ACK Range Count = ranges after the first + three ECN varints; STREAM flags OFF/LEN/FIN in the low 3 bits, absent LEN meaning data extends to end of packet; the two-stage Length field covering PN + payload). `QuicFrame` is now a sealed interface of 22 records (content-based equality on the 8 byte-carrying records, byte[] components cloned); `QuicPacket` gained VERSION_NEGOTIATION + supported-versions; `QuicPacketCodec` was rewritten to the pinned layouts (long/short headers, variable CIDs 0..20 B with MUST-drop above 20, `setShortHeaderCidLength` for the lengthless 1-RTT DCID, exact-size two-stage encode) and `QuicConnection.processFrame` moved to record-pattern matching. A real robustness fix surfaced by the new tests: a truncated varint on the wire threw `BufferUnderflowException` — `decodeVarInt` now bounds-checks with a precise `IllegalArgumentException`. `QuicPacketCodecTest` rewritten to 37 tests with spec-derived goldens (A.1 varint values; hand-crafted datagrams per §17/§19 — Initial 26 B, Retry 36 B, VN, 1-RTT 4-byte-DCID, STREAM flag combos incl. the no-LEN packet-remainder form, ACK+ECN, CRYPTO, CONNECTION_CLOSE/App, NEW_CONNECTION_ID; protocol-violation arms: zero fixed bit, CID >20, Length < PN, unknown frame, unsupported version, truncated Retry tag). Live cross-implementation vectors (Caddy client role, aioquic server role) are deferred to the interop commit (C6). Module tests 405 → 414 (README badge updated; fresh-XML reconciliation 414/0/0/0 across 26 classes).
+
+### REFERENCES
+- web/http3/doc/REQUIREMENTS.md — scope, the eight defects fixed (incl. the type-bit re-derivation record), the changes, the verification.
+- web/http3/doc/specs/README.md — the pinned RFC 9000/9001 copies + the evidence-anchor table + the C1..C7 status map.
+- web/http3/doc/COMPLIANCE.md — the §12.4/§17/§17.2/§17.3/§19 rows (wire format, golden-pinned, live verification pending), the updated limitations, coverage 414.
+- web/http3/src/main/java/ssg/legoflow/http3/quic/{QuicFrame,QuicPacket,QuicPacketCodec,QuicConnection}.java + the type enums — the rewritten wire layer; `web/http3/src/test/java/ssg/legoflow/http3/quic/QuicPacketCodecTest.java` — the golden-vector suite.
+- interop-tests/doc/plans/WIP.md — the §8.30 ledger entry (C1 of the HTTP/3 socket-wiring effort).
+
+## 2026-12-26: HTTP/3 — RFC 9001 key schedule + per-packet protection implemented and golden-pinned (C2 of the socket-wiring effort, #33): 6 crypto classes (5 new + the earlier-written QuicChaCha20 with its dedicated pin), 63 vector tests; 477 tests
+
+**Summary** — module-scoped change (`web/http3`), the second commit (C2) of the HTTP/3 socket-wiring effort (#33): the per-packet cryptographic protection that C1's wire layer left as a known limitation. A 57-check golden-vector evidence run (all passing, every value extracted programmatically from the pinned spec texts — zero hand transcription) was ported into the `quic/` crypto stack: five new classes (`QuicKeySchedule` (HKDF-Extract/Expand + HKDF-Expand-Label; initial salt → initial secret → both roles' key/iv/hp; "quic key/iv/hp/ku" derivations; retry constants derived from the fixed §5.8 retry secret), `QuicAead` (AEAD_AES_128_GCM via the JDK Cipher, AEAD_CHACHA20_POLY1305 self-contained over `QuicChaCha20` + `QuicPoly1305` — no external provider), `QuicPoly1305` (little-endian BigInteger mod p = 2^130 − 5), `QuicHeaderProtection` (AES-ECB / ChaCha20 mask derivation, IV-XOR-full-pn nonce, long 4-bit / short 5-bit byte-0 masking, non-mutating PN recovery), and `QuicPacketProtection` (the protect/unprotect composition + `retryIntegrity`)), plus the earlier-written `QuicChaCha20` committed with its dedicated pin. Three spec-layout findings settled by the golden vectors (Protocol Fix Discipline — "the docs say" is not evidence): (1) the HkdfLabel info form in this spec revision is `uint16(Length) ‖ uint8(label-len) ‖ "tls13 "++label ‖ uint8(context-len)` — the classic RFC 8446 layout does NOT reproduce the A.1 printed client_initial_secret, the A.1 byte strings do; (2) the header-protection sample is the 16 bytes of the protected packet at offset pn_offset + 4, and the nonce uses the FULL packet number while the header carries only the truncated form (A.5 transmits 654360564 in 3 bytes); (3) this revision's A.5 short-header vector is a 21-byte packet (4-byte header + 1-byte payload + 16-byte tag). The six new test classes pin 63 checks byte-for-byte (incl. `QuicChaCha20Test`, the dedicated pin for the earlier-written `QuicChaCha20` block, committed in this change): all 11 RFC 8439 A.3 Poly1305 vectors, the A.4 one-time keys, §2.8.2 + A.5 AEAD, every A.1 secret/key value + the five label-info encodings, the A.2/A.3 AES masks and protected headers, the A.5 ChaCha20 mask/nonce, and the FULL protected packets — the 1200-byte client Initial, the 135-byte server Initial, the A.4 Retry tag, and the 21-byte A.5 short-header packet — reproduced byte-identically by `protect()` and recovered by `unprotect()`. The live connection path (QuicConnection/QuicTlsEngine) still does not apply per-packet protection to sent/received packets — that wiring is C3+; the COMPLIANCE limitation was re-scoped accordingly (primitives implemented and pinned; wiring pending). Module tests 414 → 477 (README badge + COMPLIANCE coverage updated; fresh surefire reconciliation 477/0/0/0).
+
+### REFERENCES
+- web/http3/doc/REQUIREMENTS.md — the evidence findings (HkdfLabel form, sample/nonce/truncation rules, A.5 layout), the changes, the verification.
+- web/http3/doc/COMPLIANCE.md — the new RFC 8439 section + RFC 9001 §5.1-§5.8 rows (golden-pinned), the re-scoped limitation, coverage 469.
+- web/http3/doc/ARCHITECTURE.md — the QUIC Packet Protection (RFC 9001 / RFC 8439) design section.
+- web/http3/AGENTS.md — the Quic crypto key-interface note + package structure.
+- web/http3/src/main/java/ssg/legoflow/http3/quic/{QuicPoly1305,QuicAead,QuicKeySchedule,QuicHeaderProtection,QuicPacketProtection}.java — the new crypto classes; `src/test/java/ssg/legoflow/http3/quic/{QuicPoly1305Test,QuicAeadTest,QuicKeyScheduleTest,QuicHeaderProtectionTest,QuicPacketProtectionTest}.java` — the 55 golden-vector pins.
+- interop-tests/doc/plans/WIP.md — the §8.30 ledger entry (C2 of the HTTP/3 socket-wiring effort).

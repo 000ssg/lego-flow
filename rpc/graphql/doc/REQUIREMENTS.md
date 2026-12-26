@@ -243,3 +243,50 @@ Verification: `./gradlew :lego-flow-graphql:test --rerun
 wall-clock deadlines — so the covered-line set is identical on every
 run (the module's CI Δ ok→fail was 0, consistent with no timing surface
 in these paths).
+
+## 2026-12-24: `GraphQLHttpClient` pins HTTP/1.1 — the JDK h2c UPGRADE probe breaks node-based GraphQL servers (interop-rpc)
+
+### Defect
+`GraphQLHttpClient` constructed the JDK client with the default
+`HttpClient.newHttpClient()` (Version.HTTP_2). Over a CLEARTTEXT endpoint,
+a Version.HTTP_2 JDK client opens each connection with an h2c UPGRADE
+probe — `Connection: Upgrade, HTTP2-Settings` + `Upgrade: h2c` on the
+first request (captured raw with a loopback listener). Node-based GraphQL
+servers route that probe to their websocket `upgrade` handling:
+- with a graphql-ws `upgrade` listener present, the listener
+  `socket.destroy()`s the non-websocket upgrade — the request never
+  executes and the JDK client receives zero bytes (`HTTP/1.1 header
+  parser received no bytes`);
+- without a listener, node answers 501 and the JDK uses it as the
+  response to the POST — the query still never executes;
+- with an ignore-style listener, the JDK blocks forever (no connection
+  timeout by default — the raw-capture probe itself had to be killed).
+
+Bisection against graphql-yoga 5.24.6 (the new interop-rpc reference):
+curl with the lego client's exact body + headers succeeds; the JDK client
+without the probe succeeds; with it, the first request fails and every
+subsequent one hangs the exchange.
+
+### Fix
+`GraphQLHttpClient` now builds the JDK client with
+`HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)` —
+GraphQL over HTTP on a cleartext endpoint without h2c prior knowledge is
+HTTP/1.1; the upgrade probe buys nothing on this endpoint and breaks the
+exchange. The javadoc/inline comment records the mechanism so the pin is
+not read as a tuning choice.
+
+### Scope check
+The only other production `HttpClient.newBuilder()` without an explicit
+version is `network/dns` `DohTransport` — it is over TLS with ALPN
+(protocol negotiation, no cleartext upgrade probe), so it is unaffected;
+noted for the post-interop compliance review sweep.
+
+### Verification
+- New interop-rpc group (`interop-tests`): `GraphqlInteropTest` 14/14
+  live — the client role drives `GraphQLHttpClient` → graphql-yoga
+  5.24.6 over a real socket (7 tests), incl. the redacted field-error
+  shape and introspection.
+- `./gradlew :lego-flow-graphql:test` genuinely re-ran (fresh per-class
+  XMLs): 334 tests, 0 failures, 0 errors.
+- Dual build system: `mvn -q -DskipTests test-compile -pl interop-tests
+  -am` clean (the mirror dep + this module change resolve).
