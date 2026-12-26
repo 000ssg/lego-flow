@@ -337,3 +337,81 @@ I/O, TLS, or protection yet — those are the subsequent commits.
 - `./gradlew :lego-flow-http3:test` — 414 tests, 0 failures (fresh XML
   reconciliation across 26 classes).
 - README Tests badge: 405 → 414.
+
+## 2026-12-26: RFC 9001 key schedule and per-packet protection (C2 of the socket-wiring effort)
+
+The C1 wire format left per-packet cryptographic protection unimplemented
+(COMPLIANCE known limitation). C2 ports the proven golden-vector evidence
+run (57 checks against the pinned spec texts, all passing) into the module:
+the RFC 9001 key schedule, both AEADs, header protection, and the full
+protect/unprotect composition — with every derived value pinned by the
+spec's printed vectors, not by round-trip (Protocol Fix Discipline).
+
+### Findings (evidence gate)
+- The pinned `doc/specs/rfc9000.txt`/`rfc9001.txt` are a NEWER QUIC
+  revision than 2021 RFC 9000/9001: long-header type values are
+  0x00 Initial / 0x01 0-RTT / 0x02 Handshake / 0x03 Retry (mask 0x30),
+  the PN length lives in byte 0's low 2 bits, Initial carries a Token
+  Length + Token before the Length varint, and Retry has no PN/Length
+  field (C1's codec was already built to this revision — verified, not
+  assumed).
+- **The HkdfLabel info form is NOT the classic RFC 8446 layout.** The
+  A.1 printed byte strings are `uint16(Length) ‖ uint8(label-len) ‖
+  "tls13 "++label ‖ uint8(context-len)` (e.g. "client in" →
+  `0020 0f 746c73313320636c69656e7420696e 00`). The classic form
+  (uint16 label+ctx length, no prefixes) does NOT reproduce
+  client_initial_secret; the golden values settle it.
+- RFC 8439 Poly1305 is LITTLE-ENDIAN end-to-end (r, s, block values,
+  tag); the AEAD payload stream starts at block counter 1 (counter 0
+  belongs to the one-time key); the MAC buffer is
+  `AAD ‖ pad16(AAD) ‖ C ‖ pad16(C) ‖ le64(len AAD) ‖ le64(len C)`.
+- The header-protection sample is the 16 bytes of the PROTECTED PACKET
+  at offset `pn_offset + 4` (packet coordinates — ciphertext bytes
+  `[pn_offset + 4 − headerLen, ...)`); the long header masks byte 0's
+  low 4 bits, the short header the low 5; the nonce is the 12-byte IV
+  XOR the FULL packet number (left-padded) — the header itself carries
+  only the truncated form (A.5: 654360564 transmitted in 3 bytes).
+- This revision's A.5 short-header vector is a 21-byte packet
+  (4-byte header + 1-byte payload + 16-byte tag).
+
+### Changes
+- `quic/QuicPoly1305` — new: BigInteger mod-p Poly1305 (p = 2^130 − 5,
+  clamped r, LE block values, 0x01 partial-block terminator).
+- `quic/QuicAead` — new: AEAD_AES_128_GCM (JDK Cipher) +
+  AEAD_CHACHA20_POLY1305 (self-contained over `QuicChaCha20` +
+  `QuicPoly1305`, no external provider); constant-time tag check on
+  decrypt; `poly1305Key` (RFC 8439 §2.6.1).
+- `quic/QuicKeySchedule` — new: HKDF-Extract/Expand + HKDF-Expand-Label
+  in the A.1 printed form; initial salt + initial secret/keys for both
+  roles; `deriveAeadKeys` (quic key/iv/hp); `keyUpdate` (quic ku);
+  retry constants derived from the fixed retry secret (§5.8).
+- `quic/QuicHeaderProtection` — new: AES-ECB / ChaCha20 mask derivation
+  (§5.4), IV-XOR-pn nonce (§5.3), byte-0/PN masking (long 4-bit, short
+  5-bit), non-mutating PN recovery.
+- `quic/QuicPacketProtection` — new: protect/unprotect composition
+  (full packet number for the nonce, truncated form in the header,
+  AAD = unprotected header, sample at pn_offset+4) + `retryIntegrity`
+  (empty-plaintext GCM over ODCID ‖ Retry-minus-tag).
+- Tests: six new golden-vector classes — `QuicChaCha20Test` (6: §2.3.2 block + the A.1 keystream/block vectors), `QuicPoly1305Test` (13: all
+  11 RFC 8439 A.3 vectors + the spec-derived empty-message tag = s),
+  `QuicAeadTest` (13: A.4 one-time keys,
+  §2.8.2, A.5, 9001 A.5, tamper-rejection both AEADs),
+  `QuicKeyScheduleTest` (13: A.1 secrets/keys + label-info encodings,
+  A.5 keys + ku, salt, retry), `QuicHeaderProtectionTest` (9: A.2/A.3
+  AES masks, A.5 ChaCha20 mask, nonce, masking both header forms),
+  `QuicPacketProtectionTest` (9: full A.2 1200-byte client Initial,
+  A.3 135-byte server Initial, A.4 retry, A.5 21-byte short-header
+  packet — byte-identical — plus round-trips, tamper and
+  short-packet rejection).
+- `quic/QuicChaCha20` — committed with its dedicated pin (`QuicChaCha20Test`: the §2.3.2 block vector, the A.1 zero-key/nonce counters 0-1 keystream, and the A.1 #3/#4/#5 block vectors — a non-zero key byte, a non-zero key, a non-zero nonce; this revision's A.1 is 5 vectors, not the 4-counter ladder of the 2018 RFC text).
+- `doc/specs/rfc8439.txt` — the pinned RFC 8439 copy (evidence source for the ChaCha20/Poly1305/AEAD goldens).
+- `doc/COMPLIANCE.md` — RFC 8439 + RFC 9001 §5 rows; known limitation
+  re-scoped (primitives implemented; live-packet wiring pending);
+  test summary 414 → 477.
+- `README.md` — Tests badge 414 → 477.
+
+### Verification
+- `mvn -o test -pl web/http3` — 477 tests, 0 failures (fresh surefire
+  reconciliation; the 63 new tests are byte-for-byte golden-vector pins
+  extracted programmatically from the pinned spec texts — zero hand
+  transcription).

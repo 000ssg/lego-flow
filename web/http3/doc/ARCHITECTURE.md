@@ -70,7 +70,16 @@ QUIC defines multiple packet types for different handshake phases:
 - **1-RTT** — application data after handshake, uses Application keys (short header)
 - **Retry** — server-issued token for address validation
 
-`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is not applied (see COMPLIANCE known limitations).
+`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is implemented in the `Quic*` crypto classes below (the primitives are golden-vector-pinned; wiring them into the live connection path is the next step of the socket effort — see COMPLIANCE known limitations).
+
+#### QUIC Packet Protection (RFC 9001 / RFC 8439)
+
+The packet-protection stack, each layer pinned by the spec's printed golden vectors:
+- **`QuicKeySchedule`** — HKDF-Extract/Expand + HKDF-Expand-Label in the RFC 9001 A.1 printed info form (`uint16(Length) ‖ uint8(label-len) ‖ "tls13 "++label ‖ uint8(context-len)` — NOT the classic RFC 8446 layout); initial salt → initial secret → client/server initial key/iv/hp; `deriveAeadKeys` for 1-RTT-style secrets; `keyUpdate` ("quic ku"); retry constants derived from the fixed retry secret (§5.8)
+- **`QuicAead`** — AEAD_AES_128_GCM (JDK Cipher) and AEAD_CHACHA20_POLY1305 (self-contained over `QuicChaCha20` + `QuicPoly1305`; counter-1 payload stream, one-time key at counter 0, the §2.8.1 MAC buffer)
+- **`QuicPoly1305`** — little-endian BigInteger mod-p tag (p = 2^130 − 5, clamped r, 0x01 partial-block terminator)
+- **`QuicHeaderProtection`** — the 5-byte mask (AES-ECB block / ChaCha20 keystream with counter = sample[0..4) LE, nonce = sample[4..16)), the IV-XOR-pn nonce, and the byte-0 (long 4-bit / short 5-bit) + PN-byte masking
+- **`QuicPacketProtection`** — the protect/unprotect composition: nonce from the FULL packet number (the header carries only the truncated form), AAD = the unprotected header (recovered by the involution mask XOR on unprotect), sample at packet offset `pn_offset + 4`; plus `retryIntegrity` (empty-plaintext GCM over ODCID ‖ Retry-minus-tag)
 
 #### QuicConnection
 

@@ -18,7 +18,10 @@ QUIC connection lifecycle: handshake (TLS 1.3 via `QuicTlsEngine` wrapping the J
 Bidirectional or unidirectional QUIC stream. Supports ordered byte delivery within a stream while allowing independent progress across streams (no head-of-line blocking).
 
 ### QuicPacket / QuicPacketCodec
-QUIC packet types (Initial, Handshake, 0-RTT, 1-RTT, Retry). Codec handles long/short header encoding, connection ID parsing, and packet number decoding. Per-packet cryptographic protection is not applied (see COMPLIANCE known limitations).
+QUIC packet types (Initial, Handshake, 0-RTT, 1-RTT, Retry). Codec handles long/short header encoding, connection ID parsing, and packet number decoding. The codec builds to the newer QUIC revision pinned in `doc/specs/` (type values 0x00-0x03 in mask 0x30, PN length in byte 0's low 2 bits, Initial Token field, Retry without PN/Length).
+
+### Quic crypto (RFC 9001 / RFC 8439)
+Per-packet protection primitives, every layer pinned by the spec's printed golden vectors (Protocol Fix Discipline — the A.1/A.2/A.3/A.4/A.5 values, not round-trips): `QuicKeySchedule` (HKDF + Expand-Label in the A.1 printed info form — NOT classic RFC 8446; initial keys, "quic key/iv/hp/ku", retry constants), `QuicAead` (AES-128-GCM via JDK + self-contained ChaCha20-Poly1305), `QuicPoly1305` (LE, BigInteger mod p), `QuicHeaderProtection` (masks, IV-XOR-pn nonce, byte-0/PN masking), `QuicPacketProtection` (protect/unprotect glue — full pn for the nonce, truncated pn in the header, AAD = unprotected header, sample at pn_offset+4; `retryIntegrity`). The live connection path does not apply these to sent/received packets yet (COMPLIANCE known limitations).
 
 ### QuicLossDetection / QuicCongestionController
 Loss detection via ACK ranges, time thresholds, RTT estimation, and probe timeout (PTO) with exponential backoff. Congestion control using a Reno-like algorithm with slow start, congestion avoidance, and recovery phases.
@@ -52,7 +55,7 @@ Converts HTTP/3 headers + data into an `HttpRequest` and routes through `HttpRou
 ```
 ssg.legoflow.http3/
   (root)             — Http3Connection, Http3Frame, Http3FrameCodec, Http3FrameType, Http3Settings, Http3ErrorCode
-  quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicLossDetection, QuicCongestionController, QuicConnectionState
+  quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicLossDetection, QuicCongestionController, QuicConnectionState, QuicChaCha20, QuicPoly1305, QuicAead, QuicKeySchedule, QuicHeaderProtection, QuicPacketProtection
   qpack/             — QpackEncoder, QpackDecoder, QpackStaticTable, QpackDynamicTable, QpackHuffman
   server/            — Http3Server, Http3ServerHandler, Http3RequestAdapter
   client/            — Http3Client

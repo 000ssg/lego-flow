@@ -10,6 +10,7 @@ Discipline — "the docs say" is not evidence, the spec text is).
 
 | Reference | Canonical URL | Pinned copy |
 |-----------|---------------|-------------|
+| RFC 8439 — ChaCha20, Poly1305 and the AEAD Construction | <https://www.rfc-editor.org/rfc/rfc8439.txt> | [rfc8439.txt](rfc8439.txt) |
 | RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport | <https://www.rfc-editor.org/rfc/rfc9000.txt> | [rfc9000.txt](rfc9000.txt) |
 | RFC 9001 — Using TLS to Secure QUIC | <https://www.rfc-editor.org/rfc/rfc9001.txt> | [rfc9001.txt](rfc9001.txt) |
 
@@ -31,7 +32,13 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | CONNECTION_CLOSE: 0x1c (error + frame type + reason) / 0x1d (error + reason, 0-RTT/1-RTT only) | rfc9000.txt §19.19 (Figure 43) | `QuicFrame.ConnectionClose/App`; golden tests |
 | NEW_CONNECTION_ID: sequence, retire-prior-to, 1-byte CID length (1..20), CID, 128-bit stateless reset token | rfc9000.txt §19.15 (Figure 39) | `QuicFrame.NewConnectionId`; `testNewConnectionIdGoldenVector` |
 | PADDING/PING/HANDSHAKE_DONE: single type byte, no content | rfc9000.txt §19.1, §19.2, §19.20 | `QuicFrame.Padding/Ping/HandshakeDone` |
-| Initial key derivation and packet/header protection test vectors (Appendix A) — anchor for the protection commit | rfc9001.txt §5, Appendix A | pending (protection commit) |
+| HkdfLabel info form: `uint16(Length) ‖ uint8(label-len) ‖ "tls13 "++label ‖ uint8(context-len)` (the A.1 printed byte strings — NOT the classic RFC 8446 layout, which fails the client_initial_secret golden) | rfc9001.txt A.1 | `QuicKeySchedule.labelInfo`; `QuicKeyScheduleTest` label-info + secret goldens |
+| Initial salt 38762cf7…; initial_secret = HKDF-Extract(salt, DCID); client/server initial secrets + key/iv/hp (16/12/16) | rfc9001.txt §5.2, A.1 | `QuicKeySchedule.initialKeys`; `QuicKeyScheduleTest` |
+| 1-RTT-style derivation: key/iv/hp from a TLS secret (32 B) + "quic ku" key update | rfc9001.txt A.5 | `QuicKeySchedule.deriveAeadKeys/keyUpdate`; `QuicKeyScheduleTest` |
+| Retry constants: derived from the fixed retry secret d9c9943e… with "quic key"/"quic iv" | rfc9001.txt §5.8 | `QuicKeySchedule.retryIntegrityKey/Nonce`; `QuicKeyScheduleTest` |
+| Nonce = IV XOR full packet number left-padded to 12 bytes; sample = 16 bytes of the protected packet at offset pn_offset + 4; long header masks byte 0 low 4 bits, short low 5 | rfc9001.txt §5.3/§5.4/§5.5 | `QuicHeaderProtection`; `QuicHeaderProtectionTest` |
+| Protected-packet goldens: A.2 client Initial (1200 B, 4-byte PN at 18), A.3 server Initial (135 B, 2-byte PN at 18), A.5 short header (21 B, 3-byte PN at 1, pn 654360564 truncated), A.4 Retry tag (AES-128-GCM over ODCID ‖ Retry-minus-tag, empty plaintext) | rfc9001.txt A.2-A.4 | `QuicPacketProtection`; `QuicPacketProtectionTest` (byte-identical) |
+| ChaCha20-Poly1305: LE Poly1305 (p = 2^130 − 5), counter-0 one-time key, counter-1 payload stream, MAC buffer `AAD ‖ pad16 ‖ C ‖ pad16 ‖ le64 ‖ le64` | rfc8439.txt §2.5-§2.8, A.3-A.5 | `QuicPoly1305`, `QuicAead`, `QuicChaCha20`; `QuicPoly1305Test`, `QuicAeadTest` |
 
 ## Spec version vs. implementation status
 
@@ -40,5 +47,8 @@ Discipline — "the docs say" is not evidence, the spec text is).
   cross-implementation vectors (Caddy client role, aioquic server role)
   are added by the interop commit.
 - **Cryptographic protection (C2)** — RFC 9001 §5 key schedule, packet
-  and header protection, Retry integrity tag: pending.
+  and header protection, Retry integrity tag: implemented
+  (`QuicKeySchedule`, `QuicAead`, `QuicPoly1305`, `QuicHeaderProtection`,
+  `QuicPacketProtection`), pinned by the A.1-A.5 + RFC 8439 golden
+  vectors. The live connection path applies them in C5.
 - **TLS 1.3 over CRYPTO (C3)** — RFC 9001 §4-§6: pending.
