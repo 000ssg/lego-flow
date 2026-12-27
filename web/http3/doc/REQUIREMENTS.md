@@ -703,3 +703,145 @@ wired to the actual send/receive cycle.
   dropped as a "retransmission", the spurious CRYPTO_ERROR close
   codes — each fixed against the pinned spec text, then all 8
   green.
+
+## 2026-12-27: The channel-manager-driven service branch — `Http3ServerService` / `Http3ClientService` + the RFC 9114 session over the live endpoint (C5 of the socket-wiring effort)
+
+C4 left the live endpoint as a branch-agnostic object fed by caller-
+supplied datagrams. C5 runs it through the service branch: the
+channel-manager-driven socket I/O (the CoAP service-branch precedent,
+D-30) — one bound non-blocking `DatagramChannel` per service, wrapped
+in `UdpDataChannel`, registered with the `SelectableChannelManager`,
+datagrams in and out through the `QuicDatagramSink` seam — plus the
+branch-agnostic HTTP/3 session layer (`Http3UdpConnection`) the server
+and client services both run, and the L3 E2E rig that proves the full
+stack live.
+
+### Findings (evidence gate)
+- **The server demux's DCID offset was wrong on first wiring** — the
+  first `demuxCid` read the DCID length at byte 1 (the VERSION field)
+  and the DCID at byte 2. RFC 9000 §17.2 (Figure 13): the long header
+  is byte 0, VERSION (4 bytes), DCID Length, DCID — the DCID length is
+  **byte 5** and the DCID starts at **byte 6** (long headers are
+  self-describing; short headers carry the server's own fixed 8-byte
+  source CID right after byte 0). With the wrong offset the server
+  derived Initial keys from an EMPTY ODCID (`QuicKeySchedule.initialKeys`
+  is ODCID-keyed, RFC 9001 §5.2) and AEAD-failed every client Initial —
+  the handshake never started. The C4 in-process loopback never caught
+  it (it feeds the endpoint a pre-identified datagram; the demux is new
+  C5 code). `QuicUdpEndpoint.INITIAL_CID_LENGTH` made public for the
+  short-header arm.
+- **`StreamBuffer.append` parameter shadowing** — `fin |= this.fin` in
+  `append(byte[] data, boolean fin)` assigned to the PARAMETER, not
+  the field: `isFinished()` was permanently false, so a finished
+  request stream (25 B + FIN, observed in the probe trace) was never
+  dispatched. Fixed to `this.fin |= fin`. (The same shadowing shape
+  bit the C4 CRYPTO offsets once — parameter-vs-field assignments in
+  stream accumulation are a hazard class here.)
+- **Teardown ordering against `SelectableChannelManager.unregisterChannel`** —
+  the manager's `unregisterChannel(service)` DEREGISTERS the selection
+  key AND CLOSES the channel. `doDisconnect` first called
+  `unregisterChannel` and then `connection.close()` — the
+  CONNECTION_CLOSE datagram had no channel to leave through ("datagram
+  send failed"), the peer never closed its side, and the server's
+  connection map stayed populated (the teardown-cleanup E2E timed out).
+  Both services now close their connections FIRST (CONNECTION_CLOSE
+  leaves through the still-open channel), then `unregisterChannel`,
+  then `close()` (a no-op after unregister).
+- **Family-matched client channel (D-13b, the CoAP lesson)** — the
+  client opens its wildcard `DatagramChannel` in the FAMILY of the
+  resolved server address (`Inet6Address` → INET6/`::`, else INET/
+  `0.0.0.0`): a dual-stack wildcard loses single-stack loopback
+  datagrams on JDK 25 / Darwin.
+- **The client dials by NAME** — the fixture certificate's SAN is
+  DNS-only (no iPAddress), so `Http3ClientService.builder("localhost",
+  port, …)` with `QuicTls13Trust.pinned(cert)` passes the RFC 6125
+  host verification; an IP literal would fail it.
+- **Live QPACK (RFC 9204)** — encoder instructions are flushed to the
+  local encoder stream BEFORE the referencing header block (the
+  decoder resolves references only from the static table + prior
+  instructions); the peer's encoder instructions feed
+  `QpackDecoder.processEncoderInstructions`; a Section Acknowledgment
+  goes to the local decoder stream after each decoded section. The
+  Insert Count Increment signal is NOT sent (documented limitation —
+  the decoder operates at insertion-point 0, which is compatible with
+  peers that send the signal; C6 cross-implementation interop will
+  exercise it).
+
+### Changes
+- `ssg.legoflow.http3.Http3UdpConnection` (NEW, ~470 lines) — the
+  branch-agnostic live RFC 9114 session over `QuicUdpEndpoint`:
+  stream-ID allocation per RFC 9000 §2.1 (client bidi 4k+0 / server
+  4k+1, client uni 4k+2 / server 4k+3), `initialize()` opening the
+  control (type 0x00 ‖ SETTINGS, left open per §6.2) + QPACK encoder
+  (0x02) + decoder (0x03) streams, `sendRequest` / `sendResponse`
+  (QPACK header block + DATA frames, FIN on the last), the receive
+  path (bidirectional streams parsed on FIN; unidirectional streams
+  parsed incrementally with incomplete-frame retry), the
+  `RequestCallback` dispatch, response future completion, and
+  `close()` (CONNECTION_CLOSE + pending-future failure).
+- `server/service/Http3ServerService` (NEW) — the service-branch
+  server: `doConnect` opens a non-blocking bound `DatagramChannel`
+  (wildcard, the configured port — 0 = ephemeral), wraps it in
+  `UdpDataChannel`, and registers it with the channel manager; the
+  service branch has NO self-owned acceptor (UDP has no connect to
+  accept — a new QUIC connection IS its first Initial packet).
+  `doDisconnect` closes the connections, unregisters, closes the
+  channel, transitions to STOPPED. Builder: `cert(chain, key)`,
+  `handler(HttpRequestHandler)`, `quicSettings(...)`, the standard
+  name/dependencies/priority.
+- `server/service/Http3ServerChannelHandler` (NEW) — demuxes each
+  inbound datagram by destination CID: long headers self-describe
+  (DCID length byte 5, DCID from byte 6 — §17.2), short headers carry
+  the fixed 8-byte server CID; a client's Initial starts a connection
+  (keyed by the client-chosen DCID in `byOdcid`, plus the server's own
+  SCID in `byScid` for all later packets); unknown CIDs are dropped
+  (stateless reset out of scope, C6). Each connection is a
+  `QuicUdpEndpoint.server(…)` + `Http3UdpConnection` with the
+  `UdpDataChannel::sendTo` sink, the stream listener, the handshake-
+  complete → `initialize()` hook, the request callback bound to the
+  service's `HttpRequestHandler` (via `SimpleHttpContext`), and the
+  close hook removing both map entries.
+- `client/service/Http3ClientService` (NEW) — the service-branch
+  client, one connection per service (the CoAP client shape):
+  family-matched wildcard channel on an ephemeral port,
+  `QuicUdpEndpoint.client(peer, …, udp::sendTo, trust, ["h3"])` +
+  `Http3UdpConnection`, `send(HttpRequest) →
+  CompletableFuture<HttpResponse>` (throws loudly before the
+  handshake completes), the RFC 9114 pseudo-headers (`:method`,
+  `:scheme=https`, `:authority` with the port when not 443, `:path`;
+  the `Host` header is skipped — `:authority` covers it, §4.2.1).
+- `client/service/Http3ClientChannelHandler` (NEW) — feeds every
+  inbound datagram to the connection's `endpoint().onDatagram`.
+- `server/Http3RequestAdapter` — `adaptResponse(headers, body)`
+  (the `:status` → `HttpResponse` half, symmetric to the existing
+  `adaptRequest`).
+- `quic/QuicUdpEndpoint` — `INITIAL_CID_LENGTH` made public (the
+  server demux's short-header arm); the `onDatagram` catch paths
+  cleaned of the C4-era debug probes.
+- `service/Http3ServiceBranchE2ETest` (NEW, 7 tests) — the L3 rig:
+  `DefaultServiceContext` + `SelectableChannelManager` (the standard
+  test-rig shape), server on port 0 + client to "localhost",
+  `@Timeout(90)`, the 30 s E2E scale (D-38) on positive-path waits,
+  clients torn down before the rig. Tests: GET round trip ("pong"),
+  POST body round trip, the 404 path, 3 concurrent requests on one
+  connection, the remote SETTINGS exchange (both roles sent their
+  control stream), the teardown cleanup (client disconnect → the
+  server's connection map empties via the live CONNECTION_CLOSE),
+  and the silent-peer NEGATIVE (a bound UDP socket that answers
+  nothing must NOT complete the handshake within a 5 s window, and
+  `send` fails loudly — no false success).
+
+### Verification
+- `mvn -B test -pl web/http3` — 534 tests, 0 failures (fresh surefire
+  reconciliation; 527 + 7). The E2E rig is 5–6 s per run locally.
+- `./gradlew :lego-flow-http3:test` — green (build-system
+  consistency).
+- First-run failure sequence (the evidence for the Findings): (1)
+  7/7 handshake timeout — the demux byte-1 DCID offset (AEAD failure
+  on every client Initial, observed in the server-side probe); (2)
+  5/7 request timeout after the demux fix — the `StreamBuffer.fin`
+  shadowing (the request stream arrived complete + FIN but was never
+  dispatched); (3) teardown-cleanup timeout — the unregister-before-
+  close ordering (the probe showed "CONNECTION_CLOSE send failed:
+  datagram send failed" on the client side). Each fixed against the
+  pinned spec text / the manager contract; all 7 green.

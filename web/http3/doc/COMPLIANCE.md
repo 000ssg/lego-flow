@@ -32,6 +32,7 @@
 | §8.1 | Request/response exchange over QUIC streams | ✅ Implemented | `Http3RequestAdapter`; `Http3RequestAdapterTest`, `Http3ServerTest` |
 | §8.1.1 | Pseudo-header fields (:method, :scheme, :authority, :path, :status) | ✅ Implemented | `Http3RequestAdapter` handles pseudo-headers; `Http3RequestAdapterTest` |
 | §8.4 | Server push | ✅ Implemented | `ServerPushDemoTest` |
+| §4/§6.2/§7.2/§8 (live) | The live session over the channel-manager-driven service branch | ✅ Implemented | `Http3UdpConnection` + `Http3ServerService` / `Http3ClientService`: the control stream (type ‖ SETTINGS, left open) + QPACK streams, request/response HEADERS+DATA on FIN'd bidirectional streams, incremental unidirectional parsing, 7-test L3 E2E over real kernel loopback UDP (`Http3ServiceBranchE2ETest`) |
 | §9 | Alt-Svc for HTTP/3 discovery | ✅ Implemented | `Http3UpgradeHandler`; `Http3UpgradeHandlerTest` |
 
 ### RFC 9000 — QUIC Transport
@@ -121,20 +122,24 @@
 | §4.4 | Decoder stream | ✅ Implemented | `QpackDecoder` decoder instructions; `QpackDecoderTest` |
 | §4.5 | Header block encoding/decoding | ✅ Implemented | `QpackEncoder/QpackDecoder`; `QpackEncoderTest`, `QpackDecoderTest` |
 | §5 | Huffman encoding | ✅ Implemented | `QpackHuffman`; `QpackHuffmanTest` |
+| §4 (live) | Encoder instructions + Section Acknowledgment over the live endpoint | ✅ Implemented | `Http3UdpConnection`: encoder instructions flushed to the local encoder stream BEFORE the referencing header block, the peer's instructions fed to `QpackDecoder.processEncoderInstructions`, a Section Acknowledgment after each decoded section — live in `Http3ServiceBranchE2ETest` (the Insert Count Increment signal is not sent — Known Limitations) |
 
 ## Known Limitations
-- The live UDP endpoint (`QuicUdpEndpoint`) composes every golden-pinned primitive (C1 codec, C2 packet protection, C3 self-contained TLS 1.3) into the live send/receive path — the full handshake, stream data, and RFC 9002 loss recovery / congestion gating run over real kernel loopback UDP and an in-process cross-wired pair (`QuicUdpEndpointTest`). The legacy `QuicConnection` prototype (the simulated `completeSimulatedHandshake` path) remains for the `Http3Server`/`Http3Client` API surface; the channel-manager-driven service branch (socket I/O owned by the service layer, demux by DCID) and the live cross-implementation interop (Caddy client role, aioquic server role) are the next steps of the socket effort
+- The live UDP endpoint (`QuicUdpEndpoint`) composes every golden-pinned primitive (C1 codec, C2 packet protection, C3 self-contained TLS 1.3) into the live send/receive path — the full handshake, stream data, and RFC 9002 loss recovery / congestion gating run over real kernel loopback UDP and an in-process cross-wired pair (`QuicUdpEndpointTest`) — and the channel-manager-driven service branch runs it through the service layer (`Http3ServerService` / `Http3ClientService`, demux by DCID, the 7-test L3 E2E in `Http3ServiceBranchE2ETest`). The legacy `QuicConnection` prototype (the simulated `completeSimulatedHandshake` path) remains for the `Http3Server`/`Http3Client` API surface; the live cross-implementation interop (Caddy client role, aioquic server role) is the next step of the socket effort
 - The in-process cross-wired pair runs over a simulated datagram queue (cross-wired `LinkedBlockingQueue` sinks); the loopback E2E test runs true kernel-level UDP (`DatagramChannel`)
 - No real QUIC version negotiation between endpoints (the codec encodes/decodes Version Negotiation packets; the server endpoint does not generate them yet)
-- No QUIC stateless reset support
+- No QUIC stateless reset support (unknown destination CIDs are dropped — the server demux's only answer to a stale/migrated connection is silence)
+- The QPACK Insert Count Increment signal is not sent by the live session (the decoder operates at insertion point 0, compatible with peers that do send it; exercised by C6 cross-implementation interop)
+- The server does not segment stream frames to the peer's advertised max (datagrams are sent whole; loopback has a large path MTU) and does not send server push (`PUSH_PROMISE`) — the codec + legacy `QuicConnection` support both at the frame level
 - Connection migration is modeled at the API level but does not handle real network interface changes
 - 0-RTT replay protection is simplified
 - The live endpoint emits multi-range ACKs (contiguous runs merged in `QuicUdpEndpoint.buildAckRanges`); the legacy `QuicConnection` path still emits the simplified single-range form
 
 ## Test Coverage Summary
-- Total module tests: 519
-- Test breakdown: quic=301, qpack=92, http3=59, server=15, client=16, feature=16, config=10, transport=9
-- Key unit test classes: `QuicConnectionTest`, `QuicStreamTest`, `QuicStreamManagerTest`, `QuicFlowControlTest`, `QuicPacketCodecTest`, `QuicSettingsTest`, `QuicPoly1305Test`, `QuicAeadTest`, `QuicKeyScheduleTest`, `QuicHeaderProtectionTest`, `QuicPacketProtectionTest`, `QuicTlsHandshakeTest`, `QuicTls13MessagesTest`, `QuicTls13EcdheTest`, `QuicTls13ScheduleTest`, `QuicTls13CryptoStreamTest`, `QpackEncoderTest`, `QpackDecoderTest`, `QpackHuffmanTest`, `QpackStaticTableTest`, `QpackDynamicTableTest`, `Http3FrameCodecTest`, `Http3SettingsTest`, `Http3ConnectionTest`, `Http3ClientTest`, `Http3RequestAdapterTest`, `Http3ServerTest`
+- Total module tests: 534
+- Test breakdown: quic=310, qpack=92, http3=59, server=15, client=16, service=7, feature=16, config=10, transport=9
+- Key unit test classes: `QuicConnectionTest`, `QuicStreamTest`, `QuicStreamManagerTest`, `QuicFlowControlTest`, `QuicPacketCodecTest`, `QuicSettingsTest`, `QuicPoly1305Test`, `QuicAeadTest`, `QuicKeyScheduleTest`, `QuicHeaderProtectionTest`, `QuicPacketProtectionTest`, `QuicTlsHandshakeTest`, `QuicTls13MessagesTest`, `QuicTls13EcdheTest`, `QuicTls13ScheduleTest`, `QuicTls13CryptoStreamTest`, `QuicUdpEndpointTest`, `QpackEncoderTest`, `QpackDecoderTest`, `QpackHuffmanTest`, `QpackStaticTableTest`, `QpackDynamicTableTest`, `Http3FrameCodecTest`, `Http3SettingsTest`, `Http3ConnectionTest`, `Http3ClientTest`, `Http3RequestAdapterTest`, `Http3ServerTest`
+- Key E2E test classes: `QuicUdpEndpointTest` (live loopback + in-process cross-wired), `Http3ServiceBranchE2ETest` (the service branch over the manager-driven datapath)
 - Key demo test classes: `SimpleHttp3DemoTest`, `MultiplexingDemoTest`, `ServerPushDemoTest`, `ZeroRttDemoTest`, `ConnectionMigrationDemoTest`
-- Sections fully covered: HTTP/3 framing (§7), QUIC stream states (§3), QUIC flow control (§4), QPACK static/dynamic table and Huffman (RFC 9204), QUIC packet types (§7/§17)
-- Key areas needing improvement: wiring per-packet protection into the live connection path (the primitives are implemented), QUIC version negotiation, stateless reset, ECN, CUBIC congestion control
+- Sections fully covered: HTTP/3 framing (§7), QUIC stream states (§3), QUIC flow control (§4), QPACK static/dynamic table and Huffman (RFC 9204), QUIC packet types (§7/§17), the live endpoint path (RFC 9001 §5.2/§5.3/§5.5, RFC 9002) and the live service-branch session (RFC 9114 §4/§6.2/§8)
+- Key areas needing improvement: the QPACK Insert Count Increment, QUIC version negotiation, stateless reset, ECN, CUBIC congestion control, MTU-based stream-frame segmentation

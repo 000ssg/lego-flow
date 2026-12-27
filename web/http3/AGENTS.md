@@ -54,11 +54,13 @@ Converts HTTP/3 headers + data into an `HttpRequest` and routes through `HttpRou
 
 ```
 ssg.legoflow.http3/
-  (root)             — Http3Connection, Http3Frame, Http3FrameCodec, Http3FrameType, Http3Settings, Http3ErrorCode
+  (root)             — Http3Connection, Http3UdpConnection (the branch-agnostic live RFC 9114 session), Http3Frame, Http3FrameCodec, Http3FrameType, Http3Settings, Http3ErrorCode
   quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicTlsHandshake, QuicTls13Messages, QuicTls13Cipher, QuicTls13Ecdhe, QuicTls13Transcript, QuicTls13Signature, QuicTls13Trust, QuicTls13CryptoStream, QuicTransportParameters, QuicTlsException, QuicLossDetection, QuicCongestionController, QuicConnectionState, QuicChaCha20, QuicPoly1305, QuicAead, QuicKeySchedule, QuicHeaderProtection, QuicPacketProtection, QuicUdpEndpoint
   qpack/             — QpackEncoder, QpackDecoder, QpackStaticTable, QpackDynamicTable, QpackHuffman
   server/            — Http3Server, Http3ServerHandler, Http3RequestAdapter
+  server/service/    — Http3ServerService, Http3ServerChannelHandler (service branch: demux by DCID)
   client/            — Http3Client
+  client/service/    — Http3ClientService, Http3ClientChannelHandler (service branch: one connection per service)
   feature/           — Http3Feature, Http3UpgradeHandler (Alt-Svc)
   config/            — Http3Config, Http3Profiles
   transport/         — Http3Transport, InMemoryHttp3Transport, QuicDatagramSink

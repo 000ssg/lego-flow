@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-527-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-534-brightgreen.svg)]()
 
 Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC 9000) with QPACK header compression (RFC 9204). Provides stream multiplexing without head-of-line blocking, 0-RTT connection establishment, connection migration, and server push. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 
@@ -12,7 +12,9 @@ Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC
 
 ```mermaid
 graph TD
-  A["Http3Server / Http3Client<br/>(entry points, connection accept)"] --> B["Http3Connection<br/>(stream dispatch, settings, GOAWAY)"]
+  S["Http3ServerService / Http3ClientService<br/>(service branch: UdpDataChannel on the<br/>SelectableChannelManager, demux by DCID)"] --> X["Http3UdpConnection<br/>(live RFC 9114 session + QPACK)"]
+  A["Http3Server / Http3Client<br/>(prototype entry points, simulated transport)"] --> B["Http3Connection<br/>(stream dispatch, settings, GOAWAY)"]
+  X --> Q["QuicUdpEndpoint<br/>(live QUIC: RFC 9001 protection,<br/>self-contained TLS 1.3 over CRYPTO,<br/>RFC 9002 loss recovery / congestion)"]
   B --> C["QuicStreamManager<br/>(stream lifecycle, request/response)"]
   B --> D["Http3Feature / Http3UpgradeHandler<br/>(HttpFeatureCategory.HTTP3, Alt-Svc)"]
   C --> E["Http3RequestAdapter<br/>(pseudo-header → HttpRequest → HttpRouter →<br/>response → HEADERS + DATA frames)"]
@@ -23,16 +25,21 @@ graph TD
 
 ## Features
 
-> **Transport status** — the QUIC layer runs on a **simulated transport**
-> (in-process channels — no real UDP I/O, no real QUIC packet protection,
-> no version negotiation between endpoints; connection migration is
-> modeled at the API level), and `Http3Server.start()` does **not** bind
-> a socket. The QPACK codec, HTTP/3 framing, request adapter, and
-> client/server protocol logic are real and tested over the in-memory
-> transport. Socket wiring (real QUIC over UDP) is pending — see
-> [doc/COMPLIANCE.md](doc/COMPLIANCE.md) (Limitations).
+> **Transport status** — the live path is real: `QuicUdpEndpoint` runs
+> the RFC 9001 key schedule + packet/header protection and the
+> self-contained RFC 8446 TLS 1.3 handshake over CRYPTO on a real
+> kernel-UDP datagram path (RFC 9002 loss recovery and congestion
+> gating wired to the send/receive cycle), and the channel-manager-
+> driven service branch (`Http3ServerService` / `Http3ClientService`)
+> provides the service-layer socket I/O (demux by DCID, live RFC 9114
+> session + QPACK). The legacy `Http3Server` / `Http3Client` prototype
+> path still runs on a simulated transport (in-process channels;
+> `Http3Server.start()` does not bind a socket). Live cross-
+> implementation interop (Caddy, aioquic) is pending — see
+> [doc/COMPLIANCE.md](doc/COMPLIANCE.md) (Known Limitations).
 
-- **QUIC transport** (RFC 9000) — UDP-based, connection IDs, TLS 1.3 integration, loss detection, congestion control *(simulated transport — see the status note above)*
+- **QUIC transport** (RFC 9000) — UDP-based, connection IDs, TLS 1.3 integration, loss detection, congestion control; the live endpoint (`QuicUdpEndpoint`) runs real kernel-UDP datagrams with golden-pinned RFC 9001 packet protection and RFC 9002 recovery *(see the status note above)*
+- **Service branch** — `Http3ServerService` / `Http3ClientService` run the live endpoint through the channel-manager-driven service layer (`UdpDataChannel` on the `SelectableChannelManager`, demux by destination CID), with the branch-agnostic RFC 9114 session (`Http3UdpConnection`) — verified live in the 7-test L3 E2E
 - **QPACK header compression** (RFC 9204) — static table (99 entries), dynamic table with encoder/decoder streams, no head-of-line blocking
 - **Stream multiplexing** — concurrent streams over a single QUIC connection, no head-of-line blocking at transport level
 - **0-RTT connection establishment** — resumed connections send application data with the first flight
@@ -41,7 +48,7 @@ graph TD
 - **Alt-Svc discovery** — advertise HTTP/3 availability to HTTP/1.1 and HTTP/2 clients (`Http3UpgradeHandler`)
 - **HttpRouter bridge** — `Http3RequestAdapter` maps HTTP/3 streams to `HttpRequest`/`HttpResponse`; no handler changes needed
 - **Http3Feature** — plugs into the `http` module's feature system (`HttpFeatureCategory.HTTP3`)
-- **TLS 1.3 handshake** — SSLEngine-based with `HandshakePhase` tracking (INITIAL/HANDSHAKE/ESTABLISHED/CLOSED), ALPN/cipher/protocol negotiation *(completes in simulated mode when no real TLS peer data is available — see the status note above)*
+- **TLS 1.3 handshake** (RFC 8446) — self-contained message-level handshake over CRYPTO (`QuicTlsHandshake` + `QuicTls13*`: x25519, transcript, key schedule, CertificateVerify), golden-pinned against RFC 8448 §3; the SSLEngine-based `QuicTlsEngine` remains as the superseded prototype
 - **QPACK dynamic table instructions** — encoder instructions (Insert With Name/Literal, Duplicate, Set Capacity), decoder instructions (Section Ack, Stream Cancel, Insert Count Increment)
 - **HTTP/3 client requests** — QPACK-encoded HEADERS frames, DATA frames for body, proper response parsing (`Http3Client.send` / `sendAsync`)
 

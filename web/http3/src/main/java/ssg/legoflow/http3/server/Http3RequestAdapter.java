@@ -116,4 +116,35 @@ public class Http3RequestAdapter {
         }
         return null;
     }
+
+    /**
+     * Adapts decoded HTTP/3 response headers and body back into a standard
+     * {@link HttpResponse} — the inverse of {@link #adaptResponseHeaders} /
+     * {@link #adaptResponseBody} for the client role.
+     *
+     * @param headerEntries the decoded response headers (pseudo-headers included)
+     * @param body          the response body bytes, or empty
+     * @return the adapted HTTP response
+     * @throws IllegalStateException if the {@code :status} pseudo-header is missing
+     * @since 0.1.0
+     */
+    public HttpResponse adaptResponse(List<Map.Entry<String, String>> headerEntries, byte[] body) {
+        int status = 0;
+        var headers = new HttpHeaders();
+        for (var entry : headerEntries) {
+            if (":status".equals(entry.getKey())) {
+                status = Integer.parseInt(entry.getValue());
+            } else {
+                headers.add(entry.getKey(), entry.getValue());
+            }
+        }
+        if (status == 0) {
+            throw new IllegalStateException("Response header block has no :status pseudo-header");
+        }
+        var response = new HttpResponse(HttpStatus.fromCode(status), HttpVersion.HTTP_3, headers);
+        if (body != null && body.length > 0) {
+            response.setBody(ByteBuffer.wrap(body));
+        }
+        return response;
+    }
 }

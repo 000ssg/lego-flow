@@ -87,8 +87,8 @@ public final class QuicUdpEndpoint implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(QuicUdpEndpoint.class);
     private static final SecureRandom RANDOM = new SecureRandom();
-    /** The RFC 9000 §7.2 client initial DCID floor and the §18.2 server SCID floor. */
-    static final int INITIAL_CID_LENGTH = 8;
+    /** The fixed connection ID length used by both roles (RFC 9000 §18.2). */
+    public static final int INITIAL_CID_LENGTH = 8;
 
     /** A delivered stream segment. */
     public record StreamData(long streamId, long offset, byte[] data, boolean fin) {

@@ -138,6 +138,60 @@ graph LR
     B -->|stream data, fin| H[stream listener]
 ```
 
+#### The Service Branch (C5)
+
+The channel-manager-driven socket I/O (the CoAP service-branch
+precedent, D-30) runs the live endpoint through the service layer:
+
+- **`Http3ServerService`** — one bound non-blocking `DatagramChannel`
+  (wildcard, the configured port) wrapped in `UdpDataChannel`,
+  registered with the `SelectableChannelManager`; the service branch
+  has NO self-owned acceptor — a new QUIC connection IS its first
+  Initial packet. `Http3ServerChannelHandler` demultiplexes each
+  inbound datagram by destination CID: long headers are
+  self-describing (RFC 9000 §17.2: the DCID length is byte 5, the
+  DCID starts at byte 6 — the offset the first wiring got wrong,
+  which derived Initial keys from an empty ODCID and AEAD-failed
+  every client Initial), short headers carry the server's fixed
+  8-byte source CID. A client's Initial starts a connection (the
+  `byOdcid` map, first contact) plus the server's own SCID in
+  `byScid` for all later packets; unknown CIDs are dropped
+  (stateless reset out of scope). Each connection is a
+  `QuicUdpEndpoint.server(…, UdpDataChannel::sendTo, …)` + a
+  `Http3UdpConnection` with the request callback bound to the
+  service's `HttpRequestHandler`.
+- **`Http3ClientService`** — one QUIC connection per service (the
+  CoAP client shape): family-matched wildcard channel on an ephemeral
+  port (D-13b: a dual-stack wildcard loses single-stack loopback
+  datagrams on JDK 25 / Darwin), `QuicUdpEndpoint.client(…,
+  udp::sendTo, trust, ["h3"])` + `Http3UdpConnection`,
+  `send(HttpRequest) → CompletableFuture<HttpResponse>` (fails loudly
+  before the handshake completes).
+- **`Http3UdpConnection`** — the branch-agnostic live RFC 9114
+  session both services run: stream-ID allocation per RFC 9000 §2.1
+  (client bidi 4k+0 / server 4k+1, client uni 4k+2 / server 4k+3),
+  `initialize()` opening the control (type ‖ SETTINGS, left open) +
+  QPACK encoder/decoder streams, QPACK header blocks with the
+  instruction-flush-before-referencing order + Section
+  Acknowledgments, bidirectional streams parsed on FIN,
+  unidirectional streams parsed incrementally, the request dispatch
+  callback, and `close()` (CONNECTION_CLOSE + pending-future
+  failure).
+- **Teardown invariant** — `SelectableChannelManager.unregisterChannel`
+  closes the channel, so both services close their connections FIRST
+  (the CONNECTION_CLOSE must leave through the still-open channel),
+  then unregister, then close.
+
+```mermaid
+graph LR
+    M[SelectableChannelManager] -->|selector| U[UdpDataChannel<br/>bound non-blocking UDP]
+    U -->|onDatagram| H[Http3ServerChannelHandler<br/>demux by DCID]
+    H -->|byOdcid / byScid| E1[QuicUdpEndpoint ×N<br/>one per connection]
+    H -->|sendTo sink| U
+    E1 --> S[Http3UdpConnection<br/>RFC 9114 + QPACK]
+    S --> R[HttpRequestHandler]
+```
+
 #### QuicConnection
 
 Owns the lifecycle of a single QUIC connection:
@@ -162,7 +216,7 @@ Individual QUIC stream (bidirectional or unidirectional). Provides ordered, reli
 
 #### QuicTlsHandshake
 
-The self-contained TLS 1.3 handshake of the QUIC profile (RFC 9001 §8, no PSK in the initial flight): a five-flight client/server state machine (ClientHello → ServerHello → EE‖Certificate‖CertificateVerify‖Finished → Finished → NewSessionTicket) over the CRYPTO byte stream. The `QuicTls13*` classes are its primitives: `QuicTls13Messages` (the RFC 8446 §6/§7.4 wire codec), `QuicTls13Cipher` (the three QUIC-permitted suites), `QuicTls13Ecdhe` (the self-contained RFC 7748 §5 x25519 ladder — public key = `X25519(k, u=9)`, no base-point encoding), `QuicTls13Transcript` (the RFC 8446 §4.4.1 running hash), `QuicTls13Signature` (CertificateVerify: ECDSA + RSA-PSS), `QuicTls13Trust` (pinned/system validation), `QuicTls13CryptoStream` (RFC 9000 §12 CRYPTO reassembly), and the cipher-suite-hash-parameterized key schedule in `QuicKeySchedule` (RFC 8446 §7.1, incl. the two-step master secret). It exports per-phase send/receive keying material for the packet protection; the live datagram path wiring is the next step of the socket effort. The SSLEngine-based `QuicTlsEngine` remains as the superseded prototype path (record-level TLS; retained with its tests).
+The self-contained TLS 1.3 handshake of the QUIC profile (RFC 9001 §8, no PSK in the initial flight): a five-flight client/server state machine (ClientHello → ServerHello → EE‖Certificate‖CertificateVerify‖Finished → Finished → NewSessionTicket) over the CRYPTO byte stream. The `QuicTls13*` classes are its primitives: `QuicTls13Messages` (the RFC 8446 §6/§7.4 wire codec), `QuicTls13Cipher` (the three QUIC-permitted suites), `QuicTls13Ecdhe` (the self-contained RFC 7748 §5 x25519 ladder — public key = `X25519(k, u=9)`, no base-point encoding), `QuicTls13Transcript` (the RFC 8446 §4.4.1 running hash), `QuicTls13Signature` (CertificateVerify: ECDSA + RSA-PSS), `QuicTls13Trust` (pinned/system validation), `QuicTls13CryptoStream` (RFC 9000 §12 CRYPTO reassembly), and the cipher-suite-hash-parameterized key schedule in `QuicKeySchedule` (RFC 8446 §7.1, incl. the two-step master secret). It exports per-phase send/receive keying material for the packet protection, driven live by `QuicUdpEndpoint` (the CRYPTO flight wiring above). The SSLEngine-based `QuicTlsEngine` remains as the superseded prototype path (record-level TLS; retained with its tests).
 
 #### QuicLossDetection
 
