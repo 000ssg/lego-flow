@@ -99,15 +99,17 @@
 | §5.3 | Nonce derivation (IV XOR packet number) | ✅ Implemented | `QuicHeaderProtection.nonce` (full packet number, left-padded); A.5 vector in `QuicHeaderProtectionTest` |
 | §5.4 | Header protection masks (AES-ECB / ChaCha20) | ✅ Implemented | `QuicHeaderProtection.mask`; A.2/A.3/A.5 masks in `QuicHeaderProtectionTest` |
 | §5.5 | Packet protection (protect/unprotect, sample at pn_offset+4) | ✅ Implemented | `QuicPacketProtection.protect/unprotect`; full A.2 (1200-byte client Initial), A.3 (135-byte server Initial) and A.5 (21-byte short-header) protected packets byte-identical in `QuicPacketProtectionTest` |
+| §5.3/§5.5 (live) | Full-PN reconstruction (largest-received window) + the minimum sample length on the live path | ✅ Implemented | `QuicUdpEndpoint`: the protected pnLen is recovered by the bounded 4→1 candidate search (pnLen is PROTECTED in both header forms — RFC 9000 §17.2), byte-0 self-consistency + the AEAD tag as final verifier, a wrong candidate discards (never closes); packets are padded with PADDING frames until the sample fits (small frames: PING, HANDSHAKE_DONE, ACK); out-of-window reconstruction discards; `QuicUdpEndpointTest` (2-/4-byte pn fields, wrong-nonce discard, out-of-window discard) |
+| §5.2 (live) | Sender-keyed Initial keys per direction | ✅ Implemented | `QuicUdpEndpoint.sendProtectKeys/receiveProtectKeys` (the sender's initial secret derives the flight's keys, the receiver derives the SAME key from the same ODCID); full live handshake in `QuicUdpEndpointTest` |
 | §5.8 | Retry integrity (AES-128-GCM over ODCID ‖ Retry-minus-tag) | ✅ Implemented | `QuicPacketProtection.retryIntegrity`; A.4 tag in `QuicPacketProtectionTest` |
 
 ### RFC 9002 — QUIC Loss Detection and Congestion Control
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §5 | Loss detection | ✅ Implemented | `QuicLossDetection` with packet threshold (K=3), time threshold (9/8), RTT estimation (smoothed/variance/min/latest), per-packet-number-space tracking; `QuicLossDetectionTest` |
-| §6 | Probe Timeout (PTO) | ✅ Implemented | `QuicLossDetection.computePto()` with exponential backoff, `onPtoExpired()`; `QuicLossDetectionTest` |
-| §7 | Congestion control | ✅ Implemented | `QuicCongestionController` with Reno AIMD: slow start, congestion avoidance, recovery phase, persistent congestion, minimum window; `QuicCongestionControllerTest` |
+| §5 | Loss detection | ✅ Implemented | `QuicLossDetection` with packet threshold (K=3), time threshold (9/8), RTT estimation (smoothed/variance/min/latest), per-packet-number-space tracking; `QuicLossDetectionTest`; wired to the live send/receive cycle in `QuicUdpEndpoint` (ACK processing credits the window, lost packets are retransmitted with their frames) — the dropped post-ServerHello flight recovers through the live retransmission path in `QuicUdpEndpointTest` |
+| §6 | Probe Timeout (PTO) | ✅ Implemented | `QuicLossDetection.computePto()` with exponential backoff, `onPtoExpired()`; `QuicLossDetectionTest`; driven live by the `QuicUdpEndpoint` recovery virtual thread (explicit clock seam) — the 1022 ms PTO value and the 2× backoff pinned in `QuicUdpEndpointTest` |
+| §7 | Congestion control | ✅ Implemented | `QuicCongestionController` with Reno AIMD: slow start, congestion avoidance, recovery phase, persistent congestion, minimum window; `QuicCongestionControllerTest`; the 10×1200 B initial window gates 1-RTT stream data in `QuicUdpEndpoint` (queued data drains on ACK credit — 20 KB round trip pinned in `QuicUdpEndpointTest`; handshake data exempt per §7.2) |
 
 ### RFC 9204 — QPACK
 
@@ -121,13 +123,13 @@
 | §5 | Huffman encoding | ✅ Implemented | `QpackHuffman`; `QpackHuffmanTest` |
 
 ## Known Limitations
-- The TLS 1.3 handshake is implemented and golden-pinned at the message level (`QuicTlsHandshake` + the `QuicTls13*` classes; the SSLEngine-based `QuicTlsEngine` is the superseded prototype), and the packet-protection primitives are golden-pinned (`QuicKeySchedule`, `QuicAead`, `QuicHeaderProtection`, `QuicPacketProtection`) — but the live connection path (QuicConnection) does not yet feed real datagrams into the CRYPTO stream / apply per-packet protection to packets sent/received; that wiring (UDP transport, loss recovery, socket I/O) is the next step of the socket effort
-- QUIC transport runs over simulated UDP channels in tests, not true kernel-level UDP
+- The live UDP endpoint (`QuicUdpEndpoint`) composes every golden-pinned primitive (C1 codec, C2 packet protection, C3 self-contained TLS 1.3) into the live send/receive path — the full handshake, stream data, and RFC 9002 loss recovery / congestion gating run over real kernel loopback UDP and an in-process cross-wired pair (`QuicUdpEndpointTest`). The legacy `QuicConnection` prototype (the simulated `completeSimulatedHandshake` path) remains for the `Http3Server`/`Http3Client` API surface; the channel-manager-driven service branch (socket I/O owned by the service layer, demux by DCID) and the live cross-implementation interop (Caddy client role, aioquic server role) are the next steps of the socket effort
+- The in-process cross-wired pair runs over a simulated datagram queue (cross-wired `LinkedBlockingQueue` sinks); the loopback E2E test runs true kernel-level UDP (`DatagramChannel`)
 - No real QUIC version negotiation between endpoints (the codec encodes/decodes Version Negotiation packets; the server endpoint does not generate them yet)
 - No QUIC stateless reset support
 - Connection migration is modeled at the API level but does not handle real network interface changes
 - 0-RTT replay protection is simplified
-- QUIC ACK frames support multiple ranges and ECN counts in the codec; loss-recovery ACK generation still emits the simplified single-range form
+- The live endpoint emits multi-range ACKs (contiguous runs merged in `QuicUdpEndpoint.buildAckRanges`); the legacy `QuicConnection` path still emits the simplified single-range form
 
 ## Test Coverage Summary
 - Total module tests: 519

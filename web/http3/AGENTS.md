@@ -55,13 +55,13 @@ Converts HTTP/3 headers + data into an `HttpRequest` and routes through `HttpRou
 ```
 ssg.legoflow.http3/
   (root)             — Http3Connection, Http3Frame, Http3FrameCodec, Http3FrameType, Http3Settings, Http3ErrorCode
-  quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicTlsHandshake, QuicTls13Messages, QuicTls13Cipher, QuicTls13Ecdhe, QuicTls13Transcript, QuicTls13Signature, QuicTls13Trust, QuicTls13CryptoStream, QuicTransportParameters, QuicTlsException, QuicLossDetection, QuicCongestionController, QuicConnectionState, QuicChaCha20, QuicPoly1305, QuicAead, QuicKeySchedule, QuicHeaderProtection, QuicPacketProtection
+  quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicTlsHandshake, QuicTls13Messages, QuicTls13Cipher, QuicTls13Ecdhe, QuicTls13Transcript, QuicTls13Signature, QuicTls13Trust, QuicTls13CryptoStream, QuicTransportParameters, QuicTlsException, QuicLossDetection, QuicCongestionController, QuicConnectionState, QuicChaCha20, QuicPoly1305, QuicAead, QuicKeySchedule, QuicHeaderProtection, QuicPacketProtection, QuicUdpEndpoint
   qpack/             — QpackEncoder, QpackDecoder, QpackStaticTable, QpackDynamicTable, QpackHuffman
   server/            — Http3Server, Http3ServerHandler, Http3RequestAdapter
   client/            — Http3Client
   feature/           — Http3Feature, Http3UpgradeHandler (Alt-Svc)
   config/            — Http3Config, Http3Profiles
-  transport/         — Http3Transport, InMemoryHttp3Transport
+  transport/         — Http3Transport, InMemoryHttp3Transport, QuicDatagramSink
 ```
 
 Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionMigrationDemo, ServerPushDemo, `DemoHttp3All`) live in the top-level `demos` module (`ssg.legoflow.http3.demo`), not in this module.

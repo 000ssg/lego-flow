@@ -5,6 +5,7 @@ import ssg.legoflow.blocks.Context;
 import java.nio.ByteBuffer;
 import ssg.legoflow.service.util.BufferPool;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -135,10 +136,54 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
      */
     public ByteBuffer encodePacket(QuicPacket packet) {
         return switch (packet.type()) {
-            case INITIAL, ZERO_RTT, HANDSHAKE -> encodeLong(packet);
+            case INITIAL, ZERO_RTT, HANDSHAKE -> ByteBuffer.wrap(encodeLong(packet).packet());
             case RETRY -> encodeRetry(packet);
             case VERSION_NEGOTIATION -> encodeVersionNegotiation(packet);
+            case ONE_RTT -> ByteBuffer.wrap(encodeOneRtt(packet).packet());
+        };
+    }
+
+    /**
+     * An encoded packet with the header geometry the packet-protection
+     * layer needs (RFC 9001 §5): the unprotected packet split into the
+     * header (the AAD) and the payload, and the packet-number field's
+     * offset and length within the header (the sample is taken from the
+     * ciphertext at {@code pnOffset + 4}).
+     *
+     * @param packet       the full unprotected packet: header ‖ payload
+     * @param headerLength the header length in bytes
+     * @param pnOffset     the packet-number byte offset within the header
+     * @param pnLength     the packet-number length in bytes (1-4)
+     */
+    public record EncodedPacket(byte[] packet, int headerLength, int pnOffset, int pnLength) {
+        /** The header region (the protection AAD). */
+        public byte[] header() {
+            return Arrays.copyOfRange(packet, 0, headerLength);
+        }
+
+        /** The payload region (the frames, after the packet number). */
+        public byte[] payload() {
+            return Arrays.copyOfRange(packet, headerLength, packet.length);
+        }
+    }
+
+    /**
+     * Encodes a protectable packet (Initial, Handshake, 0-RTT or 1-RTT)
+     * and reports its protection geometry. Retry and Version
+     * Negotiation packets carry no packet number and are not protectable
+     * in this sense — they throw.
+     *
+     * @param packet the packet to encode
+     * @return the encoded packet plus its header geometry
+     * @throws IllegalArgumentException if the type is not protectable
+     * @since 0.3.0
+     */
+    public EncodedPacket encodePacketMeta(QuicPacket packet) {
+        return switch (packet.type()) {
+            case INITIAL, ZERO_RTT, HANDSHAKE -> encodeLong(packet);
             case ONE_RTT -> encodeOneRtt(packet);
+            case RETRY, VERSION_NEGOTIATION -> throw new IllegalArgumentException(
+                    "Type " + packet.type() + " carries no packet number and is not protectable");
         };
     }
 
@@ -171,9 +216,13 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
     /**
      * Encodes an Initial, 0-RTT, or Handshake packet (RFC 9000 §17.2.2 – §17.2.4).
      * The frame region is measured first so the Length field is written at
-     * its true size (Length = Packet Number + frames).
+     * its true size (Length = Packet Number + frames). The
+     * {@link EncodedPacket}'s {@code headerLength} covers the full
+     * unprotected header, INCLUDING the packet number (the header-
+     * protection AAD); the packet number is its last {@code pnLength}
+     * bytes.
      */
-    private ByteBuffer encodeLong(QuicPacket packet) {
+    private EncodedPacket encodeLong(QuicPacket packet) {
         int typeBits = switch (packet.type()) {
             case INITIAL -> 0x00;
             case ZERO_RTT -> 0x01;
@@ -201,9 +250,16 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
             buf.put(packet.token());
         }
         encodeVarInt(buf, payloadLength);
+        int headerExPn = buf.position(); // after the Length field
         buf.put(payload);
         buf.flip();
-        return buf;
+        byte[] bytes = new byte[buf.remaining()];
+        buf.get(bytes);
+        // headerLength covers the full unprotected header, including the
+        // packet number (the header-protection AAD); pnOffset is the start
+        // of its last pnLength bytes.
+        int headerLength = headerExPn + pnLength;
+        return new EncodedPacket(bytes, headerLength, headerLength - pnLength, pnLength);
     }
 
     /**
@@ -252,7 +308,7 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
      * Encodes a 1-RTT short header packet (RFC 9000 §17.3.1). Spin,
      * reserved and key-phase bits are zero before protection.
      */
-    private ByteBuffer encodeOneRtt(QuicPacket packet) {
+    private EncodedPacket encodeOneRtt(QuicPacket packet) {
         int pnLength = packetNumberLength(packet.packetNumber());
         var payload = BufferPool.getBuffer(4 + framesWireSize(packet.frames()));
         encodePacketNumber(payload, packet.packetNumber(), pnLength);
@@ -262,9 +318,16 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
         var buf = BufferPool.getBuffer(1 + packet.destinationCid().length + payload.remaining());
         buf.put((byte) (FIXED_BIT | (pnLength - 1)));
         buf.put(packet.destinationCid());
+        int headerExPn = buf.position(); // byte 0 + the DCID (no length byte)
         buf.put(payload);
         buf.flip();
-        return buf;
+        byte[] bytes = new byte[buf.remaining()];
+        buf.get(bytes);
+        // headerLength covers the full short header, including the packet
+        // number (the header-protection AAD); pnOffset is the start of its
+        // last pnLength bytes.
+        int headerLength = headerExPn + pnLength;
+        return new EncodedPacket(bytes, headerLength, headerLength - pnLength, pnLength);
     }
 
     private static void putCid(ByteBuffer buf, byte[] cid, int max) {

@@ -70,7 +70,7 @@ QUIC defines multiple packet types for different handshake phases:
 - **1-RTT** — application data after handshake, uses Application keys (short header)
 - **Retry** — server-issued token for address validation
 
-`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is implemented in the `Quic*` crypto classes below (the primitives are golden-vector-pinned; wiring them into the live connection path is the next step of the socket effort — see COMPLIANCE known limitations).
+`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is implemented in the `Quic*` crypto classes below (golden-vector-pinned) and applied by the live `QuicUdpEndpoint` (below).
 
 #### QUIC Packet Protection (RFC 9001 / RFC 8439)
 
@@ -80,6 +80,63 @@ The packet-protection stack, each layer pinned by the spec's printed golden vect
 - **`QuicPoly1305`** — little-endian BigInteger mod-p tag (p = 2^130 − 5, clamped r, 0x01 partial-block terminator)
 - **`QuicHeaderProtection`** — the 5-byte mask (AES-ECB block / ChaCha20 keystream with counter = sample[0..4) LE, nonce = sample[4..16)), the IV-XOR-pn nonce, and the byte-0 (long 4-bit / short 5-bit) + PN-byte masking
 - **`QuicPacketProtection`** — the protect/unprotect composition: nonce from the FULL packet number (the header carries only the truncated form), AAD = the unprotected header (recovered by the involution mask XOR on unprotect), sample at packet offset `pn_offset + 4`; plus `retryIntegrity` (empty-plaintext GCM over ODCID ‖ Retry-minus-tag)
+
+#### QuicUdpEndpoint
+
+The live UDP endpoint of a single QUIC connection — the branch-agnostic
+composition of every golden-pinned primitive into the live send/receive
+path:
+
+- **The sink seam** — the endpoint owns no channel. Outbound packets
+  leave through `transport/QuicDatagramSink` (`send(ByteBuffer,
+  SocketAddress)` — the `CoapDatagramSink` shape, iot/coaw WIP D-30);
+  inbound datagrams are fed through `onDatagram(ByteBuffer,
+  SocketAddress)`. The loopback/test branch passes a sink over its own
+  `DatagramChannel`; the service branch (C5) passes the
+  channel-manager-driven `UdpDataChannel::sendTo`. One protocol core,
+  no fork per branch.
+- **The protected send path** — assemble → protect (full pn for the
+  nonce, truncated pn in the header, AAD = the unprotected header
+  including the pn) → sink. Small frames are padded with PADDING
+  frames up to the RFC 9001 §5.5 minimum sample length (the 16-byte
+  sample at pn_offset + 4 must fit — payload + 16 ≥ 20 − pnLen).
+- **The receive path** — the Protected pnLen is recovered by the
+  bounded 4→1 candidate search (rfc9000 §17.2: the pnLen bits are
+  protected in both header forms): each candidate unmasks byte 0
+  (self-consistency: the unmasked low two bits read back the
+  candidate with zero reserved bits) and the AEAD tag is the final
+  verifier — a wrong candidate discards, it never closes the
+  connection. The full packet number is reconstructed per RFC 9001
+  §5.3 (largest-received window; out-of-window discards).
+- **The TLS flight wiring** — the CRYPTO stream is one stream per
+  endpoint: the server pulls `serverHelloFlight()` (Initial keys) +
+  `serverPostFlight()` (Handshake keys) after the first `accept()`
+  and sends the post flight at CRYPTO offset len(ServerHello); the
+  client's Finished continues its ClientHello; the server's
+  NewSessionTicket continues after the post flight. The endpoint
+  tracks its own stream end (`myCryptoOffset`).
+- **RFC 9002 live** — ACKs credit the congestion window (10×1200 B
+  initial) and drain queued 1-RTT stream data; lost packets
+  retransmit with their frames; a recovery virtual thread parks on
+  the PTO deadline and fires the probe in the oldest space
+  (exponential backoff). The clock is an injected `LongSupplier` —
+  `tick(nowNs)` is the deterministic pin-test seam (no sleep
+  stimuli).
+- **Close semantics** — local failure sends CONNECTION_CLOSE at the
+  highest key level (CRYPTO_ERROR = 0x0100 + alert, RFC 9001 §4.8);
+  a peer close stops silently (no response).
+
+```mermaid
+graph LR
+    A[Datagram sink<br/>loopback / service branch] -->|QuicDatagramSink.send| B[QuicUdpEndpoint]
+    C[onDatagram] --> B
+    B -->|encodePacketMeta| D[QuicPacketCodec<br/>EncodedPacket meta]
+    B -->|protect: full pn nonce, AAD incl. pn| E[QuicPacketProtection<br/>+ QuicHeaderProtection]
+    B -->|cryptographic feed| F[QuicTlsHandshake<br/>self-contained TLS 1.3]
+    B -->|ACK credit / loss / PTO| G[QuicLossDetection +<br/>QuicCongestionController]
+    G -->|retransmit / probe| B
+    B -->|stream data, fin| H[stream listener]
+```
 
 #### QuicConnection
 

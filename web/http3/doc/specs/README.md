@@ -46,6 +46,10 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | Transcript = Hash over the message concatenation (running digest, never re-hashed per message); the §7.1 key schedule with the two-step master secret; the finished-key BaseKey = the signer's handshake traffic secret | rfc8446.txt §4.4.1, §7.1, §7.3 | `QuicTls13Transcript`, `QuicKeySchedule`; `QuicTls13ScheduleTest` (every §3 trace value at its transcript state) |
 | x25519: the §5 scalar multiplication (clamped scalar, a24 = 121665, cswap ladder); public key = `X25519(k, u=9)` — the base point enters as its u-coordinate 9 only, no base-point encoding | RFC 7748 §5-§6 (rfc7748.txt); rfc8448.txt §3 trace key pair | `QuicTls13Ecdhe`; `QuicTls13EcdheTest` (the trace private keys derive the trace public keys; the trace DHE both ways) |
 | The §3 trace Certificate: the spec's Section 3 print (line 388) carries a one-byte shift in the certificate body (invalid ASN.1); the later prints are valid — the golden pins the valid print (self-signature verified) | rfc8448.txt §3 | `QuicTls13Golden.CERTIFICATE_WIRE` (provenance recorded in the constant's javadoc); `QuicTls13MessagesTest` |
+| Protected pnLen: byte 0's low two bits are protected in BOTH header forms — the receiver runs the bounded 4→1 candidate search (unmasked byte-0 self-consistency + the AEAD tag as the final verifier); a wrong candidate discards, never closes | rfc9000.txt §17.2 | `QuicUdpEndpoint.unpack`; `QuicUdpEndpointTest` |
+| Minimum sample length: the protected packet must reach pn_offset + 20 (the 16-byte sample includes the 16-byte AEAD tag) — small frames pad with PADDING (1 wire byte each) | rfc9001.txt §5.5 | `QuicUdpEndpoint.emit`; `QuicUdpEndpointTest` |
+| Full packet number reconstruction: the candidate whose low 8·pnLen bits match the wire pn, within ±2^(8·pnLen−1) of the largest received — out-of-window discards | rfc9001.txt §5.3 | `QuicUdpEndpoint.reconstructPacketNumber`; `QuicUdpEndpointTest` |
+| PTO = srtt + max(4·var, 1) + maxAckDelay (1022 ms at the RFC 9002 defaults 333/166/25), exponential backoff per PTO | RFC 9002 §6.2 (the `QuicLossDetection` class + `QuicLossDetectionTest`; the live driver pinned in `QuicUdpEndpointTest`) | `QuicUdpEndpoint` recovery loop (explicit `LongSupplier` clock seam) |
 
 ## Spec version vs. implementation status
 
@@ -57,10 +61,23 @@ Discipline — "the docs say" is not evidence, the spec text is).
   and header protection, Retry integrity tag: implemented
   (`QuicKeySchedule`, `QuicAead`, `QuicPoly1305`, `QuicHeaderProtection`,
   `QuicPacketProtection`), pinned by the A.1-A.5 + RFC 8439 golden
-  vectors. The live connection path applies them in C5.
+  vectors. Applied by the live `QuicUdpEndpoint` (C4).
 - **TLS 1.3 over CRYPTO (C3)** — RFC 8446 §4-§8 (the QUIC profile of
   RFC 9001 §8) + RFC 7748 x25519: implemented as the self-contained
   `QuicTlsHandshake` + `QuicTls13*` primitives, pinned by the RFC 8448
   Section 3 trace (all key-schedule values, the trace key pair, and
-  the seven wire messages byte-exact against `rfc8448.txt`). The live
-  datagram path applies it in C5.
+  the seven wire messages byte-exact against `rfc8448.txt`). Applied by
+  the live `QuicUdpEndpoint` (C4).
+- **Live endpoint (C4)** — RFC 9000 §17.2 (the protected pnLen) +
+  RFC 9001 §5.3/§5.5 (full-PN reconstruction, the minimum sample
+  length) + RFC 9002 (loss detection / PTO / congestion on the live
+  cycle): implemented in `QuicUdpEndpoint` over the `QuicDatagramSink`
+  seam — the protected pnLen recovered by the bounded 4→1 candidate
+  search (byte-0 self-consistency + the AEAD tag as final verifier),
+  PADDING up to the sample minimum, the CRYPTO stream continuation
+  offsets, and the RFC 9002 recovery loop (explicit clock seam).
+  Pinned by `QuicUdpEndpointTest` (8 tests: real-kernel-UDP loopback
+  handshake + stream round trip, the dropped post-ServerHello flight
+  recovering through the live retransmission path, the 20 KB
+  congestion-gated round trip, the pnLen search + out-of-window
+  discard, the 1022 ms PTO with 2× backoff, the stream reassembly).

@@ -556,3 +556,150 @@ own handshake capture, reproduced byte-for-byte).
   the certificate provenance finding above is recorded in the
   `QuicTls13Golden` javadoc); the golden certificate's self-signature
   verifies against its own public key.
+
+## 2026-12-27: Live UDP endpoint with real loss recovery (C4 of the socket-wiring effort)
+
+C3 left the TLS handshake as a message-level state machine that no
+live packet path fed. C4 builds the live endpoint: the
+branch-agnostic composition of every golden-pinned primitive (C1
+codec, C2 packet protection, C3 self-contained TLS 1.3) over a real
+datagram path — with the RFC 9002 loss detection / congestion control
+wired to the actual send/receive cycle.
+
+### Findings (evidence gate)
+- **The Protected Packet Number Length is PROTECTED in BOTH header
+  forms** (pinned rfc9000.txt §17.2: "Packet Number Length … These
+  bits are protected") — the receiver cannot read it from the
+  protected packet, so `QuicUdpEndpoint.unpack` runs a bounded
+  4→1 candidate search: each candidate unmasks byte 0 (self-
+  consistency: the unmasked low two bits must read back the candidate
+  with zero reserved bits — long 0x0C, short 0x18 + key-phase 0x04)
+  and the AEAD tag of `QuicPacketProtection.unprotect` is the final
+  verifier. A wrong candidate's tag failure is the search working —
+  it must discard the candidate, never close the connection (the
+  first implementation let the `QuicAead` tag-mismatch
+  `QuicTlsException` escape the search and closed the connection on
+  what is a discard).
+- **RFC 9001 §5.5 minimum sample length on the SEND side**: a
+  protected packet must reach `pn_offset + 20` (the 16-byte sample
+  includes the 16-byte AEAD tag), i.e. payload + 16 ≥ 20 − pnLen.
+  Small frames violate it — PING (1 B), HANDSHAKE_DONE (1 B), a 5-B
+  ACK — and the first-run E2E died exactly there: the server's
+  1-byte HANDSHAKE_DONE failed `protect` with "packet too short for
+  header protection" and the endpoint closed with a spurious
+  CRYPTO_ERROR. `emit` now pads with PADDING frames (1 wire byte
+  each, type 0x00) until the sample fits.
+- **The CRYPTO stream is ONE stream per endpoint — continuation
+  offsets, not offset 0**: the server's post-ServerHello flight
+  (EE‖Certificate‖CertificateVerify‖Finished) continues the stream
+  the ServerHello started, at offset len(ServerHello); the client's
+  Finished continues the ClientHello, at offset len(ClientHello); a
+  post-handshake NewSessionTicket continues after the post flight.
+  The first implementation sent each flight at CRYPTO offset 0 — the
+  client's `QuicTls13CryptoStream.feed` treated the post flight as a
+  retransmission of the stream prefix and misframed ("Unexpected
+  handshake message type 0x50"), and the client's Finished was
+  dropped as a "fully retransmitted" segment. The endpoint tracks
+  its own stream end (`myCryptoOffset`) and emits every CRYPTO frame
+  as a continuation.
+- **A retransmitted ClientHello is the client's PTO probe** — while
+  the post-ServerHello flight is still unacked, the server
+  retransmits it on any further CRYPTO frame (bounded: the client
+  ACKs the flight and the retransmissions stop). This is what makes
+  a dropped Handshake flight recover live.
+- **The `EncodedPacket` AAD convention** (C1 codec): `headerLength`
+  covers the FULL unprotected header INCLUDING the packet number
+  (the header-protection AAD is the full header), and `pnOffset` is
+  the start of its last pnLen bytes. The first wiring measured the
+  header after the Length field (PN excluded), shifting the AAD, the
+  sample, and the PN by pnLen — every protected packet failed the
+  peer's tag check.
+- The RFC 9001 §5.3 full-PN reconstruction window (candidate in the
+  largest-received ±2^(8·pnLen−1) window, else discard) and the
+  RFC 9002 PTO value at the defaults (srtt 333 ms + max(4·var, 1)
+  + maxAckDelay 25 ms = 1022 ms; the backoff doubles per PTO) are
+  pinned at their computed values, not re-derived.
+
+### Changes
+- `transport/QuicDatagramSink` — new: the branch-agnostic datagram
+  sink seam (`send(ByteBuffer, SocketAddress)`) — the
+  `CoapDatagramSink` shape (iot/coap WIP D-30): the loopback/test
+  branch passes a sink over its own `DatagramChannel`, the service
+  branch (C5) passes `UdpDataChannel::sendTo`; the endpoint never
+  owns a channel (the protocol core is never forked per branch).
+- `quic/QuicUdpEndpoint` — new: the live UDP endpoint of a single
+  QUIC connection. Client/server factories (random 8-byte CIDs per
+  RFC 9000 §7.2/§18.2; the client's SNI is the dial name);
+  `start()` sends the ClientHello flight + starts the recovery
+  virtual thread; `onDatagram(ByteBuffer, SocketAddress)` feeds the
+  receive path (discards, never throws, at the dispatcher); the
+  protected send path with §5.5 padding; the pnLen candidate search
+  + §5.3 reconstruction receive path; the TLS flight wiring with
+  continuation CRYPTO offsets (the server pulls
+  `serverHelloFlight()` / `serverPostFlight()` after the first
+  `accept()`; the client's Finished / the server's NewSessionTicket
+  ride 1-RTT); per-space packet-number tracking; ACK processing
+  (congestion credit, loss detection, retransmission of the lost
+  frames); multi-range ACK generation (contiguous runs merged);
+  ordered stream reassembly (gap parking, duplicate drop, FIN
+  propagation); the RFC 9002 recovery loop (time-threshold loss
+  detection + PTO probe in the oldest space, exponential backoff,
+  explicit `LongSupplier` clock seam — `tick(nowNs)` package-
+  private, no sleep stimuli); CONNECTION_CLOSE at the highest key
+  level on local failure (CRYPTO_ERROR = 0x0100 + alert, RFC 9001
+  §4.8), silent stop on peer close; stream/handshake-close
+  listeners; test seams (`injectAckForTest`,
+  `injectStreamFrameForTest`, `pendingDataSize`, `sentPacketCount`,
+  `sendInitialFlight`).
+- `quic/QuicPacketCodec` — the `EncodedPacket` record (packet,
+  headerLength, pnOffset, pnLength) + `encodePacketMeta`;
+  `encodeLong` / `encodeOneRtt` now measure the full header
+  including the PN (the AAD convention, Findings above).
+- Tests (8 new, `QuicUdpEndpointTest`): `fullHandshakeAndStreamDataOverLoopbackUdp`
+  (real kernel UDP: `DatagramChannel` loops with receive
+  vthreads; the server endpoint demuxed from the first Initial's
+  DCID; "hello quic" → "pong: hello quic" round trip; ALPN/cipher
+  symmetry; in-flight drain),
+  `droppedServerPostFlightRecoversThroughRetransmission` (the
+  server's first Handshake datagram dropped; the client's PTO'd
+  ClientHello triggers the server's post-flight retransmission —
+  the handshake completes), `fullHandshakeInProcessCrossWired`
+  (cross-wired in-process pair: negotiation symmetry + stream
+  echo), `congestionWindowGatesStreamDataAndDrainsOnAck` (20 KB
+  behind the 10×1200 B initial window — the excess queues, drains
+  on the server's ACK credit, all 20 KB delivered),
+  `pnLengthSearchRecoversTwoAndFourBytePacketNumbers` (the bounded
+  search over a codec-encoded 2-byte field and a hand-built
+  4-byte field; the wrong-full-PN nonce fails every candidate and
+  is discarded — no ACK, no crash, no state change),
+  `outOfWindowPacketNumberIsDiscarded` (a 4-byte pn 2^31+7 above
+  the largest-received window is discarded),
+  `probeTimeoutRetransmitsWithExponentialBackoff` (explicit clock,
+  no timer thread: the 1022 ms PTO retransmits the unacked flight,
+  the backoff doubles — ptoCount 1 → 2),
+  `streamReassemblyHandlesOutOfOrderDuplicateAndFin` (out-of-order
+  parks, gap fill delivers both, duplicate delivers nothing, the
+  fin marker).
+- `doc/COMPLIANCE.md` — the RFC 9001 live-path rows (§5.3/§5.5 live
+  + §5.2 live), the RFC 9002 rows wired to the live path, the
+  re-scoped limitations (the live endpoint is live; the service
+  branch + cross-implementation interop are the next steps),
+  coverage 519 → 527.
+- `README.md` — Tests badge 519 → 527. `AGENTS.md` — the
+  `quic/QuicUdpEndpoint` + `transport/QuicDatagramSink` package
+  entries. `doc/ARCHITECTURE.md` — the QuicUdpEndpoint design
+  section.
+
+### Verification
+- `mvn -o test -pl web/http3` — 527 tests, 0 failures (fresh
+  surefire reconciliation, 38 classes; 519 + 8).
+- `./gradlew :lego-flow-http3:test` — green (build-system
+  consistency).
+- The first-run failure sequence (the evidence for the Findings
+  above) ran 8 tests / 7 failures: the §5.5 protect throw closing
+  the server on HANDSHAKE_DONE, the pnLen-search tag failure
+  closing the endpoint on a discard, the CRYPTO offset-0 misframe
+  ("Unexpected handshake message type 0x50"), the client Finished
+  dropped as a "retransmission", the spurious CRYPTO_ERROR close
+  codes — each fixed against the pinned spec text, then all 8
+  green.
