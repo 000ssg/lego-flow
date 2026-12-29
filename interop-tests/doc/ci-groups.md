@@ -30,7 +30,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
 | `interop-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
 | `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |
-| `interop-filetransfer` | `interoperability-tests` (active) | vsftpd, telnetd | FTP, Telnet |
+| `interop-filetransfer` | `interoperability-tests` (active; the gate also verifies the published leg FROM THE HOST — `expectHostPorts` 2121 + 30000-30009, D-57) | vsftpd, telnetd | FTP, Telnet |
 | `interop-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
 | `interop-iot` | `interoperability-tests` (active) | modbus (pymodbus, built) | Modbus TCP |
 | `interop-rpc` | `interoperability-tests` (active) | graphql (graphql-yoga + graphql-ws, built) | GraphQL over HTTP (lego client → yoga, curl → lego handler) + subscriptions (lego `GraphQLWebSocketClient` → graphql-ws) |

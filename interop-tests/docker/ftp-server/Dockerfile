@@ -16,6 +16,15 @@ RUN mkdir -p /srv/ftp/pub /run/vsftpd/empty && chmod a+w /srv/ftp/pub
 RUN printf '%s\n' \
   '# Basic settings' \
   'listen=YES' \
+  # Explicit all-interfaces bind. Without listen_address vsftpd also
+  # binds 0.0.0.0, but the in-container healthcheck probes 127.0.0.1:21
+  # (loopback) and would PASS even for a loopback-only listener, while
+  # the published leg (host 2121 -> container eth0:21) is refused — the
+  # shape of the 4th/5th FTP CI failures (140001071652, 140286872360):
+  # in-container probe healthy, FTP unreachable from outside the
+  # container. Pin 0.0.0.0 where it matters so the config cannot drift
+  # to a 127.0.0.1 bind the healthcheck cannot see.
+  'listen_address=0.0.0.0' \
   'anonymous_enable=YES' \
   'local_enable=YES' \
   'write_enable=YES' \

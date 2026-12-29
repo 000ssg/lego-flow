@@ -11,6 +11,15 @@ services:
     build:
       context: ./docker/ftp-server
     container_name: ftp-test
+    # Self-heal the reference daemon's in-container death: CI runs
+    # 140001071652/140286872360 show vsftpd dying ~30-50 s after the
+    # health gate passed (the Stop step then tore the container down in
+    # <1 ms — an already-exited container — while telnet took its full
+    # 10 s), leaving the published leg dead for the whole test window.
+    # `unless-stopped` restarts the container in seconds, and never
+    # revives one `compose down`/`stop` explicitly stopped, so it cannot
+    # fight the Stop step.
+    restart: unless-stopped
     ports:
       # Host port 2121, NOT 21: the GH-hosted ubuntu runner intermittently
       # REFUSES the published privileged control port while other published
@@ -40,6 +49,9 @@ services:
     build:
       context: ./docker/telnetd
     container_name: telnet-test
+    # Same in-container-death exposure as ftp (one death kills the whole
+    # group's published leg) — same self-heal policy.
+    restart: unless-stopped
     ports:
       - "2223:23"    # Telnet (mapped to 2223 to avoid conflict)
     healthcheck:
