@@ -184,4 +184,13 @@ class RenderingControlComplianceTest {
         assertThat(scpd).contains("<allowedValue>LS</allowedValue>");
         assertThat(scpd).contains("<allowedValue>RS</allowedValue>");
     }
+
+    @Test
+    void testScpdRoundTripParseOfGeneratedXml() {
+        // Generation/parsing contract: the served XML is the model's
+        // serialization, and the CP-side parser must reconstruct EXACTLY
+        // that model — a drift in either half of the path breaks this.
+        var parsed = ssg.legoflow.upnp.device.ScpdDocument.parseXml(rc.generateScpd());
+        assertThat(parsed).isEqualTo(RenderingControl.SCPD);
+    }
 }

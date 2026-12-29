@@ -148,4 +148,62 @@ class ConnectionManagerComplianceTest {
         assertThat(scpd).contains("<name>GetCurrentConnectionIDs</name>");
         assertThat(scpd).contains("<name>GetCurrentConnectionInfo</name>");
     }
+
+    // --- SCPD generation/parsing (model is the single source of truth) ---
+
+    @Test
+    void testScpdRoundTripParseOfGeneratedXml() {
+        // Generation/parsing contract: the served XML is the model's
+        // serialization, and the CP-side parser must reconstruct EXACTLY
+        // that model — a drift in either half of the path breaks this.
+        var parsed = ssg.legoflow.upnp.device.ScpdDocument.parseXml(cm.generateScpd());
+        assertThat(parsed).isEqualTo(ConnectionManagerService.SCPD);
+    }
+
+    @Test
+    void testScpdGetProtocolInfoArgumentsMatchSpec() {
+        // Spec pin: "Arguments for GetProtocolInfo" (ConnectionManager
+        // v1.0.1 §2.4.1.1, Table 4, pinned in doc/specs) — the OUT
+        // arguments are NAMED "Source"/"Sink" (the related state
+        // variables are SourceProtocolInfo/SinkProtocolInfo). The live
+        // reference control point (upnpclient) keys its result dict by
+        // these names through the SCPD-validated path.
+        var action = ConnectionManagerService.SCPD.findAction("GetProtocolInfo");
+        assertThat(action).isPresent();
+        assertThat(action.get().arguments())
+                .extracting(
+                        ssg.legoflow.upnp.device.ArgumentDescription::name,
+                        ssg.legoflow.upnp.device.ArgumentDescription::direction,
+                        ssg.legoflow.upnp.device.ArgumentDescription::relatedStateVariable)
+                .containsExactly(
+                        tuple("Source", "out", "SourceProtocolInfo"),
+                        tuple("Sink", "out", "SinkProtocolInfo"));
+    }
+
+    @Test
+    void testScpdActionSetMatchesSpecActionTable() {
+        // Spec pin: the action table (ConnectionManager v1.0.1 §2.4,
+        // Table 3) defines exactly these five actions (GetProtocolInfo
+        // and GetCurrentConnectionIDs required, the rest optional).
+        assertThat(ConnectionManagerService.SCPD.actions())
+                .extracting(ssg.legoflow.upnp.device.ActionDescription::name)
+                .containsExactlyInAnyOrder(
+                        "GetProtocolInfo", "PrepareForConnection", "ConnectionComplete",
+                        "GetCurrentConnectionIDs", "GetCurrentConnectionInfo");
+    }
+
+    @Test
+    void testGetProtocolInfoHandlerResponseKeysMatchScpdOutputArguments() {
+        // The handler's response map keys MUST be the SCPD's OUT argument
+        // names — a CP reading the response by the SCPD argument name
+        // must find every key.
+        var device = new MediaServerDevice("Scpd Key Test");
+        var result = device.handleAction(
+                ConnectionManagerService.SERVICE_ID, "GetProtocolInfo", java.util.Map.of());
+        var expected = ConnectionManagerService.SCPD.findAction("GetProtocolInfo").orElseThrow()
+                .outputArguments().stream()
+                .map(ssg.legoflow.upnp.device.ArgumentDescription::name)
+                .toList();
+        assertThat(result.keySet()).containsExactlyInAnyOrderElementsOf(expected);
+    }
 }

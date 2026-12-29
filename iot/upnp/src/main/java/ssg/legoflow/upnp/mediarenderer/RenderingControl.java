@@ -1,5 +1,10 @@
 package ssg.legoflow.upnp.mediarenderer;
 
+import ssg.legoflow.upnp.device.ActionDescription;
+import ssg.legoflow.upnp.device.ArgumentDescription;
+import ssg.legoflow.upnp.device.ScpdDocument;
+import ssg.legoflow.upnp.device.StateVariableDescription;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -254,113 +259,66 @@ public class RenderingControl {
     }
 
     /**
-     * Generates the SCPD XML for this service.
+     * The SCPD model — the single source of truth for the service's SCPD
+     * wire document: the generated XML is its serialization
+     * ({@link ScpdDocument#toXml()}) and the CP side parses the served
+     * document back into this same model ({@link ScpdDocument#parseXml(String)}).
+     *
+     * @since 0.1.0
+     */
+    public static final ScpdDocument SCPD = new ScpdDocument(List.of(
+            new ActionDescription("GetVolume", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Channel", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Channel"),
+                    new ArgumentDescription("CurrentVolume", ArgumentDescription.DIRECTION_OUT, "Volume"))),
+            new ActionDescription("SetVolume", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Channel", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Channel"),
+                    new ArgumentDescription("DesiredVolume", ArgumentDescription.DIRECTION_IN, "Volume"))),
+            new ActionDescription("GetMute", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Channel", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Channel"),
+                    new ArgumentDescription("CurrentMute", ArgumentDescription.DIRECTION_OUT, "Mute"))),
+            new ActionDescription("SetMute", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Channel", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Channel"),
+                    new ArgumentDescription("DesiredMute", ArgumentDescription.DIRECTION_IN, "Mute"))),
+            new ActionDescription("GetBrightness", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("CurrentBrightness", ArgumentDescription.DIRECTION_OUT, "Brightness"))),
+            new ActionDescription("SetBrightness", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("DesiredBrightness", ArgumentDescription.DIRECTION_IN, "Brightness"))),
+            new ActionDescription("GetContrast", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("CurrentContrast", ArgumentDescription.DIRECTION_OUT, "Contrast"))),
+            new ActionDescription("SetContrast", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("DesiredContrast", ArgumentDescription.DIRECTION_IN, "Contrast"))),
+            new ActionDescription("GetColor", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("CurrentColor", ArgumentDescription.DIRECTION_OUT, "ColorTemperature"))),
+            new ActionDescription("SetColor", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("DesiredColor", ArgumentDescription.DIRECTION_IN, "ColorTemperature")))),
+            List.of(
+                    StateVariableDescription.of("A_ARG_TYPE_InstanceID", "ui4", false),
+                    new StateVariableDescription("A_ARG_TYPE_Channel", "string", false, null,
+                            List.of("Master", "LF", "RF", "CF", "LFE", "LS", "RS"), null, null, null),
+                    new StateVariableDescription("Volume", "ui2", true, null, List.of(), "0", "100", "1"),
+                    StateVariableDescription.of("Mute", "boolean", true),
+                    new StateVariableDescription("Brightness", "ui2", true, null, List.of(), "0", "100", "1"),
+                    new StateVariableDescription("Contrast", "ui2", true, null, List.of(), "0", "100", "1"),
+                    new StateVariableDescription("ColorTemperature", "ui2", true, null, List.of(), "0", "100", "1")));
+
+    /**
+     * Generates the SCPD XML for this service from {@link #SCPD}.
      *
      * @return the SCPD XML string
      * @since 0.1.0
      */
     public String generateScpd() {
-        return """
-                <?xml version="1.0"?>
-                <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-                  <specVersion><major>1</major><minor>0</minor></specVersion>
-                  <actionList>
-                    <action>
-                      <name>GetVolume</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                        <argument><name>CurrentVolume</name><direction>out</direction><relatedStateVariable>Volume</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>SetVolume</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                        <argument><name>DesiredVolume</name><direction>in</direction><relatedStateVariable>Volume</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetMute</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                        <argument><name>CurrentMute</name><direction>out</direction><relatedStateVariable>Mute</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>SetMute</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Channel</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Channel</relatedStateVariable></argument>
-                        <argument><name>DesiredMute</name><direction>in</direction><relatedStateVariable>Mute</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetBrightness</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>CurrentBrightness</name><direction>out</direction><relatedStateVariable>Brightness</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>SetBrightness</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>DesiredBrightness</name><direction>in</direction><relatedStateVariable>Brightness</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetContrast</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>CurrentContrast</name><direction>out</direction><relatedStateVariable>Contrast</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>SetContrast</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>DesiredContrast</name><direction>in</direction><relatedStateVariable>Contrast</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetColor</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>CurrentColor</name><direction>out</direction><relatedStateVariable>ColorTemperature</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>SetColor</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>DesiredColor</name><direction>in</direction><relatedStateVariable>ColorTemperature</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                  </actionList>
-                  <serviceStateTable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Channel</name><dataType>string</dataType>
-                      <allowedValueList><allowedValue>Master</allowedValue><allowedValue>LF</allowedValue><allowedValue>RF</allowedValue><allowedValue>CF</allowedValue><allowedValue>LFE</allowedValue><allowedValue>LS</allowedValue><allowedValue>RS</allowedValue></allowedValueList>
-                    </stateVariable>
-                    <stateVariable sendEvents="yes"><name>Volume</name><dataType>ui2</dataType>
-                      <allowedValueRange><minimum>0</minimum><maximum>100</maximum><step>1</step></allowedValueRange>
-                    </stateVariable>
-                    <stateVariable sendEvents="yes"><name>Mute</name><dataType>boolean</dataType></stateVariable>
-                    <stateVariable sendEvents="yes"><name>Brightness</name><dataType>ui2</dataType>
-                      <allowedValueRange><minimum>0</minimum><maximum>100</maximum><step>1</step></allowedValueRange>
-                    </stateVariable>
-                    <stateVariable sendEvents="yes"><name>Contrast</name><dataType>ui2</dataType>
-                      <allowedValueRange><minimum>0</minimum><maximum>100</maximum><step>1</step></allowedValueRange>
-                    </stateVariable>
-                    <stateVariable sendEvents="yes"><name>ColorTemperature</name><dataType>ui2</dataType>
-                      <allowedValueRange><minimum>0</minimum><maximum>100</maximum><step>1</step></allowedValueRange>
-                    </stateVariable>
-                  </serviceStateTable>
-                </scpd>
-                """;
+        return SCPD.toXml();
     }
 
     private void fireEvent(PlaybackEvent event) {

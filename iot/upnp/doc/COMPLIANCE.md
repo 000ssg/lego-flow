@@ -43,7 +43,7 @@
 | §2.1 | UDN (Unique Device Name) | ✅ Implemented | `DeviceDescription`; `DeviceDescriptionTest` |
 | §2.1 | Friendly name, manufacturer, model | ✅ Implemented | `DeviceDescription`; `DeviceDescriptionTest` |
 | §2.1 | Device icons | ✅ Implemented | `DeviceIcon`; `DeviceDescriptionTest` |
-| §2.3 | Service description (SCPD) | ✅ Implemented | `ScpdDocument` with actions and state variables; `ScpdDocumentTest` |
+| §2.3 | Service description (SCPD) — generated from each service's spec-pinned `ScpdDocument` model (`generateScpd()` = the model's `toXml()`; the round trip `parseXml(generateScpd()) == model` is the generation/parsing contract) | ✅ Implemented | `ScpdDocument` with actions and state variables; `ScpdDocumentTest`, the per-service `*ComplianceTest` round-trip pins |
 | §2.3 | Action descriptions | ✅ Implemented | `ActionDescription`, `ArgumentDescription`; `ScpdDocumentTest` |
 | §2.3 | State variable descriptions | ✅ Implemented | `StateVariableDescription`; `ScpdDocumentTest` |
 | §2 | XML namespace: urn:schemas-upnp-org:device-1-0 | ✅ Implemented | Used in `DeviceDescription` XML generation |
@@ -90,8 +90,8 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §2.7.4 | Browse action | ✅ Implemented | `ContentDirectory.browse`; `ContentDirectoryTest` |
-| §2.7.4 | BrowseDirectChildren / BrowseMetadata flags | ✅ Implemented | `ContentDirectory`; `ContentDirectoryTest` |
+| §2.7.4 | Browse action (argument table: names, directions, related state variables) | ✅ Implemented | `ContentDirectory.browse`; `ContentDirectoryTest`, `ContentDirectoryComplianceTest` (spec-pinned Browse argument triples + the handler's response keys == the SCPD OUT argument names) |
+| §2.7.4 | BrowseDirectChildren / BrowseMetadata flags (A_ARG_TYPE_BrowseFlag allowed values exactly {BrowseMetadata, BrowseDirectChildren}) | ✅ Implemented | `ContentDirectory`; `ContentDirectoryTest`, `ContentDirectoryComplianceTest` |
 | §2.7.4 | DIDL-Lite XML response format | ✅ Implemented | `DidlLiteParser`; `DidlLiteParserTest` |
 | §2.7.4 | Container hierarchy (parentID, childCount) | ✅ Implemented | `ContentContainer`; `ContentDirectoryTest` |
 | §2.7.4 | Item with resource elements | ✅ Implemented | `ContentItem` with res; `ContentDirectoryTest` |
@@ -136,7 +136,7 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §2.4 | GetProtocolInfo action | ✅ Implemented | `ConnectionManagerService`; used in media server |
+| §2.4 | GetProtocolInfo action (OUT argument names `Source`/`Sink` per the v1.0.1 Table 4 — the related state variables carry the long names) | ✅ Implemented | `ConnectionManagerService`; `ConnectionManagerComplianceTest` (spec-pinned argument triples + handler response-key cross-check) |
 | §2.4 | PrepareForConnection action | ✅ Implemented | `ConnectionManagerService.prepareForConnection` creates tracked connections; `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest` |
 | §2.4 | ConnectionComplete action | ✅ Implemented | `ConnectionManagerService.connectionComplete` removes connections; `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest` |
 | §2.4 | GetCurrentConnectionIDs | ✅ Implemented | `ConnectionManagerService.getCurrentConnectionIDs` returns comma-separated list; `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest` |
@@ -172,7 +172,6 @@
 - **DIDL-Lite generation uses simplified XML** — manually constructed rather than using a proper XML builder, which could produce invalid XML for edge-case metadata values
 
 ## Test Coverage Summary
-- Total module tests: 523 (47 files)
 - Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`, `UpnpDeviceHttpServerTest`, `GenaEventServerTest`, `MediaServerDeviceSsdpE2ETest`, `MediaRendererProxyGenaTest`
 - Key demo test classes (in the top-level `demos` module, `ssg.legoflow.upnp.demo`): `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
 - All compliance matrix items: ✅ Implemented

@@ -154,6 +154,66 @@ class ContentDirectoryTest {
         assertThat(contentDirectory.getSystemUpdateId()).isGreaterThan(afterAddUpdateId);
     }
 
+    @Test
+    void testAddContentOfContainerTypeIsBrowsableAndLinksChildren() {
+        // Pin: a container-typed ContentItem added through addContent (the
+        // ContentItem API — not the ContentContainer addContainer path)
+        // MUST be indexed in the container map. Browse resolves a
+        // container through that map, so before the index pin a container
+        // added this way was silently un-browsable (browse returned 0
+        // children) and items whose parentId was the container never
+        // linked to it — the reference control point's live run was the
+        // first to surface it, but the gap was unit-testable here.
+        var video = new ContentItem("2", "0", "Video", ContentItemType.CONTAINER);
+        contentDirectory.addContent(video);
+
+        var clip = new ContentItem("20", "2", "Clip", ContentItemType.VIDEO_ITEM);
+        contentDirectory.addContent(clip);
+
+        // The container is a child of the root...
+        List<ContentItem> rootChildren = parser.parse(contentDirectory.browse("0",
+                ContentDirectory.BrowseFlag.BROWSE_DIRECT_CHILDREN, "*", 0, 0, "").didlXml());
+        assertThat(rootChildren).extracting(ContentItem::getId).contains("2");
+        assertThat(rootChildren).extracting(ContentItem::getType)
+                .anyMatch(type -> type == ContentItemType.CONTAINER);
+
+        // ...and its children link to it — the exact shape the reference
+        // CP pins (root browse -> container browse -> the two items).
+        BrowseResult children = contentDirectory.browse("2",
+                ContentDirectory.BrowseFlag.BROWSE_DIRECT_CHILDREN, "*", 0, 0, "");
+        assertThat(children.numberReturned()).isEqualTo(1);
+        assertThat(children.totalMatches()).isEqualTo(1);
+        List<ContentItem> items = parser.parse(children.didlXml());
+        assertThat(items).extracting(ContentItem::getId).containsExactly("20");
+        assertThat(items).extracting(ContentItem::getTitle).containsExactly("Clip");
+    }
+
+    @Test
+    void testRemoveContentUnindexesContainer() {
+        // Pin (both add arms): removing a container un-indexes it, so it
+        // is no longer browsable — a removed container left in the
+        // container map would keep answering Browse with its stale tree.
+        var pictures = new ContentItem("3", "0", "Pictures", ContentItemType.CONTAINER);
+        contentDirectory.addContent(pictures);
+        var photo = new ContentItem("30", "3", "Photo", ContentItemType.IMAGE_ITEM);
+        contentDirectory.addContent(photo);
+        var movies = new ContentContainer("4", "0", "Movies", true);
+        contentDirectory.addContainer(movies);
+
+        assertThat(contentDirectory.browse("3",
+                ContentDirectory.BrowseFlag.BROWSE_DIRECT_CHILDREN, "*", 0, 0, "")
+                .numberReturned()).isEqualTo(1);
+
+        assertThat(contentDirectory.removeContent("3")).isTrue();
+        assertThat(contentDirectory.getContainer("3")).isNull();
+        assertThat(contentDirectory.browse("3",
+                ContentDirectory.BrowseFlag.BROWSE_DIRECT_CHILDREN, "*", 0, 0, "")
+                .numberReturned()).isEqualTo(0);
+
+        assertThat(contentDirectory.removeContent("4")).isTrue();
+        assertThat(contentDirectory.getContainer("4")).isNull();
+    }
+
     private void buildTestLibrary() {
         var music = new ContentContainer("1", "0", "Music", true);
         contentDirectory.addContainer(music);

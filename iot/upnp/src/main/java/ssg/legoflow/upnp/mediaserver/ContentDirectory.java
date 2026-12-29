@@ -1,5 +1,10 @@
 package ssg.legoflow.upnp.mediaserver;
 
+import ssg.legoflow.upnp.device.ActionDescription;
+import ssg.legoflow.upnp.device.ArgumentDescription;
+import ssg.legoflow.upnp.device.ScpdDocument;
+import ssg.legoflow.upnp.device.StateVariableDescription;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -238,11 +243,22 @@ public class ContentDirectory {
     /**
      * Adds a content item to the directory.
      *
+     * <p>A {@link ContentItemType#CONTAINER}-typed item is additionally
+     * registered in the container index: {@code Browse} resolves a
+     * container through that index, so without it a container added this
+     * way is silently un-browsable and items whose {@code parentId} is
+     * the container never link to it.
+     *
      * @param item the item to add
      * @since 0.1.0
      */
     public void addContent(ContentItem item) {
         Objects.requireNonNull(item, "item must not be null");
+        if (item.getType() == ContentItemType.CONTAINER) {
+            var container = new ContentContainer(
+                    item.getId(), item.getParentId(), item.getTitle(), true);
+            containers.put(container.getId(), container);
+        }
         allItems.put(item.getId(), item);
 
         // Add to parent container and track container update
@@ -270,6 +286,9 @@ public class ContentDirectory {
                 parent.removeChild(itemId);
                 containerUpdateIds.merge(removed.getParentId(), 1L, Long::sum);
             }
+            // Un-index a container item (addContent/addContainer indexed
+            // it) so a removed container is no longer browsable.
+            containers.remove(itemId);
             systemUpdateId.incrementAndGet();
             return true;
         }
@@ -345,85 +364,74 @@ public class ContentDirectory {
     }
 
     /**
-     * Generates the SCPD (Service Control Protocol Description) XML for this service.
+     * The SCPD model — the single source of truth for the service's SCPD
+     * wire document: the generated XML is its serialization
+     * ({@link ScpdDocument#toXml()}) and the CP side parses the served
+     * document back into this same model ({@link ScpdDocument#parseXml(String)}).
+     *
+     * <p>The argument and state-variable names are the SPEC's names
+     * (UPnP-av-ContentDirectory v2-2006 / v4-2015, pinned in doc/specs):
+     * the BrowseFlag allowed values are exactly {@code BrowseMetadata}
+     * and {@code BrowseDirectChildren} (§2.3.12 / the state-variable
+     * table), and the reference control point validates its action
+     * arguments against this document (the interop reverse cell).
+     *
+     * @since 0.1.0
+     */
+    public static final ScpdDocument SCPD = new ScpdDocument(List.of(
+            new ActionDescription("Browse", List.of(
+                    new ArgumentDescription("ObjectID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ObjectID"),
+                    new ArgumentDescription("BrowseFlag", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_BrowseFlag"),
+                    new ArgumentDescription("Filter", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Filter"),
+                    new ArgumentDescription("StartingIndex", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Index"),
+                    new ArgumentDescription("RequestedCount", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Count"),
+                    new ArgumentDescription("SortCriteria", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_SortCriteria"),
+                    new ArgumentDescription("Result", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Result"),
+                    new ArgumentDescription("NumberReturned", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Count"),
+                    new ArgumentDescription("TotalMatches", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Count"),
+                    new ArgumentDescription("UpdateID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_UpdateID"))),
+            new ActionDescription("Search", List.of(
+                    new ArgumentDescription("ContainerID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ObjectID"),
+                    new ArgumentDescription("SearchCriteria", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_SearchCriteria"),
+                    new ArgumentDescription("Filter", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Filter"),
+                    new ArgumentDescription("StartingIndex", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Index"),
+                    new ArgumentDescription("RequestedCount", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Count"),
+                    new ArgumentDescription("SortCriteria", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_SortCriteria"),
+                    new ArgumentDescription("Result", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Result"),
+                    new ArgumentDescription("NumberReturned", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Count"),
+                    new ArgumentDescription("TotalMatches", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Count"),
+                    new ArgumentDescription("UpdateID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_UpdateID"))),
+            new ActionDescription("GetSearchCapabilities", List.of(
+                    new ArgumentDescription("SearchCaps", ArgumentDescription.DIRECTION_OUT, "SearchCapabilities"))),
+            new ActionDescription("GetSortCapabilities", List.of(
+                    new ArgumentDescription("SortCaps", ArgumentDescription.DIRECTION_OUT, "SortCapabilities"))),
+            new ActionDescription("GetSystemUpdateID", List.of(
+                    new ArgumentDescription("Id", ArgumentDescription.DIRECTION_OUT, "SystemUpdateID")))),
+            List.of(
+                    StateVariableDescription.of("A_ARG_TYPE_ObjectID", "string", false),
+                    StateVariableDescription.of("A_ARG_TYPE_Result", "string", false),
+                    new StateVariableDescription("A_ARG_TYPE_BrowseFlag", "string", false, null,
+                            List.of("BrowseMetadata", "BrowseDirectChildren"), null, null, null),
+                    StateVariableDescription.of("A_ARG_TYPE_Filter", "string", false),
+                    StateVariableDescription.of("A_ARG_TYPE_SortCriteria", "string", false),
+                    StateVariableDescription.of("A_ARG_TYPE_SearchCriteria", "string", false),
+                    StateVariableDescription.of("A_ARG_TYPE_Index", "ui4", false),
+                    StateVariableDescription.of("A_ARG_TYPE_Count", "ui4", false),
+                    StateVariableDescription.of("A_ARG_TYPE_UpdateID", "ui4", false),
+                    StateVariableDescription.of("SystemUpdateID", "ui4", true),
+                    StateVariableDescription.of("ContainerUpdateIDs", "string", true),
+                    StateVariableDescription.of("SearchCapabilities", "string", false),
+                    StateVariableDescription.of("SortCapabilities", "string", false)));
+
+    /**
+     * Generates the SCPD (Service Control Protocol Description) XML for
+     * this service from {@link #SCPD}.
      *
      * @return the SCPD XML string
      * @since 0.1.0
      */
     public String generateScpd() {
-        return """
-                <?xml version="1.0"?>
-                <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-                  <specVersion><major>1</major><minor>0</minor></specVersion>
-                  <actionList>
-                    <action>
-                      <name>Browse</name>
-                      <argumentList>
-                        <argument><name>ObjectID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ObjectID</relatedStateVariable></argument>
-                        <argument><name>BrowseFlag</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_BrowseFlag</relatedStateVariable></argument>
-                        <argument><name>Filter</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Filter</relatedStateVariable></argument>
-                        <argument><name>StartingIndex</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Index</relatedStateVariable></argument>
-                        <argument><name>RequestedCount</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-                        <argument><name>SortCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SortCriteria</relatedStateVariable></argument>
-                        <argument><name>Result</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
-                        <argument><name>NumberReturned</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-                        <argument><name>TotalMatches</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-                        <argument><name>UpdateID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Search</name>
-                      <argumentList>
-                        <argument><name>ContainerID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ObjectID</relatedStateVariable></argument>
-                        <argument><name>SearchCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SearchCriteria</relatedStateVariable></argument>
-                        <argument><name>Filter</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Filter</relatedStateVariable></argument>
-                        <argument><name>StartingIndex</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Index</relatedStateVariable></argument>
-                        <argument><name>RequestedCount</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-                        <argument><name>SortCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SortCriteria</relatedStateVariable></argument>
-                        <argument><name>Result</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
-                        <argument><name>NumberReturned</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-                        <argument><name>TotalMatches</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
-                        <argument><name>UpdateID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetSearchCapabilities</name>
-                      <argumentList>
-                        <argument><name>SearchCaps</name><direction>out</direction><relatedStateVariable>SearchCapabilities</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetSortCapabilities</name>
-                      <argumentList>
-                        <argument><name>SortCaps</name><direction>out</direction><relatedStateVariable>SortCapabilities</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetSystemUpdateID</name>
-                      <argumentList>
-                        <argument><name>Id</name><direction>out</direction><relatedStateVariable>SystemUpdateID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                  </actionList>
-                  <serviceStateTable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Result</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType>
-                      <allowedValueList><allowedValue>BrowseMetadata</allowedValue><allowedValue>BrowseDirectChildren</allowedValue></allowedValueList>
-                    </stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Filter</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SortCriteria</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SearchCriteria</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Index</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Count</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_UpdateID</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="yes"><name>SystemUpdateID</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="yes"><name>ContainerUpdateIDs</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>SearchCapabilities</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>SortCapabilities</name><dataType>string</dataType></stateVariable>
-                  </serviceStateTable>
-                </scpd>
-                """;
+        return SCPD.toXml();
     }
 
     // --- Private helpers ---
