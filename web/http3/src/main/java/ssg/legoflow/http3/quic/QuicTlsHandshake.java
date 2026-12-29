@@ -84,7 +84,18 @@ public final class QuicTlsHandshake {
     private boolean clientFinishedVerified;
 
     private TrafficKeys sendHandshake, recvHandshake, sendOneRtt, recvOneRtt;
-    private byte[] pendingOutput;
+    private Output pendingOutput;
+
+    /**
+     * Bytes this endpoint produced during one {@code accept} call,
+     * tagged with the encryption level they ride: the client's Finished
+     * rides the HANDSHAKE flow in a Handshake packet (RFC 9001 §8.2),
+     * the server's NewSessionTicket the 1-RTT flow. The CRYPTO offset
+     * is per flow — the first bytes this endpoint sends at that level
+     * start at offset 0 (RFC 9001 §4).
+     */
+    public record Output(SecurityPhase phase, byte[] data) {
+    }
     private int[] offeredSuites;          // client
     private int[] prefer;                  // server: the selection preference order
     private X509Certificate leafCert;      // client: the server's end-entity cert
@@ -220,7 +231,15 @@ public final class QuicTlsHandshake {
     private void deriveHandshakeKeys(byte[] sharedSecret) {
         byte[] hAfterHellos = transcript.hash();
         byte[] early = QuicKeySchedule.earlySecret(suite);
-        byte[] derived = QuicKeySchedule.derivedSecret(early, hAfterHellos, suite);
+        // RFC 8446 7.1: the "derived" expansion after the early secret
+        // takes the EMPTY transcript (h(0)) as context — NOT the
+        // post-ServerHello transcript (that context is for the
+        // "c/s hs traffic" expansions below). Pinned against the spec
+        // diagram, the aioquic reference (hash_empty_value), and the
+        // live interop capture: with hAfterHellos here, every
+        // handshake-level key diverged from the peer's and the
+        // peer's Handshake packets failed AEAD.
+        byte[] derived = QuicKeySchedule.derivedSecret(early, transcriptH0, suite);
         byte[] handshakeSecret = QuicKeySchedule.handshakeSecret(derived, sharedSecret, suite);
         // Both roles keep BOTH traffic secrets: each is the BaseKey of
         // the corresponding side's Finished (RFC 8446 §4.4.2), so the
@@ -349,26 +368,28 @@ public final class QuicTlsHandshake {
     // ------------------------------------------------------------------
 
     /**
-     * Feeds the peer's CRYPTO-stream bytes (at the CRYPTO frame
-     * offset) and returns the bytes this endpoint produced in
-     * response (may be empty). The caller protects them with the
-     * keys of the phase each message rides (the ServerHello flight
-     * rides INITIAL, everything else here rides HANDSHAKE or ONE_RTT).
+     * Feeds the peer's CRYPTO-frame bytes into the flow of the given
+     * encryption level (RFC 9001 §4: per-level flows, per-level
+     * offsets — the server's post-ServerHello flight arrives in the
+     * HANDSHAKE flow at offset 0) and returns the bytes this endpoint
+     * produced in response (null when it produced none), tagged with
+     * the level they ride.
      *
-     * @param offset the stream offset of the first byte
+     * @param phase  the encryption level of the CRYPTO frame
+     * @param offset the flow offset of the first byte
      * @param data   the CRYPTO frame bytes
-     * @return the bytes to send (may be empty)
+     * @return the bytes to send, tagged with their level (or null)
      */
-    public byte[] accept(long offset, byte[] data) {
+    public Output accept(SecurityPhase phase, long offset, byte[] data) {
         if (data != null && data.length > 0) {
-            crypto.feed(offset, data);
+            crypto.feed(phase.ordinal(), offset, data);
             for (byte[] wire : crypto.nextMessages()) {
                 handle(wire);
             }
         }
-        byte[] out = pendingOutput;
+        Output out = pendingOutput;
         pendingOutput = null;
-        return out == null ? new byte[0] : out;
+        return out;
     }
 
     /** Dispatches one complete handshake message. */
@@ -509,7 +530,7 @@ public final class QuicTlsHandshake {
             byte[] myFinished = QuicTls13Messages.finished(QuicKeySchedule.verifyData(
                     QuicKeySchedule.finishedKey(clientHsTraffic, suite), transcript.hash(), suite));
             transcript.updateMessage(myFinished);
-            appendOutput(myFinished);
+            appendOutput(SecurityPhase.HANDSHAKE, myFinished);
         }
         phase = Phase.ESTABLISHED;
     }
@@ -591,11 +612,13 @@ public final class QuicTlsHandshake {
         // ServerHello (rides the INITIAL keys)
         byte[] shRandom = new byte[32];
         random.nextBytes(shRandom);
+        // ALPN is NOT here: RFC 8446 allows it in EncryptedExtensions only
+        // (emitted below with the transport parameters), never in the
+        // ServerHello — strict clients reject the ServerHello if it appears.
         serverHelloWire = QuicTls13Messages.serverHello(
                 shRandom, new byte[0], suite.id,
                 new QuicTls13Messages.KeyShareEntry(QuicTls13Ecdhe.GROUP_X25519,
-                        QuicTls13Ecdhe.publicKey(ecdhe)),
-                alpn);
+                        QuicTls13Ecdhe.publicKey(ecdhe)));
         transcript.updateMessage(serverHelloWire);
         deriveHandshakeKeys(QuicTls13Ecdhe.sharedSecret(ecdhe, x25519));
 
@@ -647,7 +670,7 @@ public final class QuicTlsHandshake {
             clientFinishedVerified = true;
             onPeerFinished(wire);
             if (ticketEnabled && !ticketSent) {
-                appendOutput(buildTicket());
+                appendOutput(SecurityPhase.ONE_RTT, buildTicket());
                 ticketSent = true;
             }
         }
@@ -680,14 +703,20 @@ public final class QuicTlsHandshake {
         return new String(proto, java.nio.charset.StandardCharsets.US_ASCII);
     }
 
-    private void appendOutput(byte[] bytes) {
+    private void appendOutput(SecurityPhase phase, byte[] bytes) {
         if (pendingOutput == null) {
-            pendingOutput = bytes;
+            pendingOutput = new Output(phase, bytes);
         } else {
-            byte[] out = new byte[pendingOutput.length + bytes.length];
-            System.arraycopy(pendingOutput, 0, out, 0, pendingOutput.length);
-            System.arraycopy(bytes, 0, out, pendingOutput.length, bytes.length);
-            pendingOutput = out;
+            // One handshake produces output at a single level; a level
+            // mismatch here is a state-machine bug, not a wire condition.
+            if (pendingOutput.phase() != phase) {
+                throw new IllegalStateException("handshake output at two levels: "
+                        + pendingOutput.phase() + " and " + phase);
+            }
+            byte[] out = new byte[pendingOutput.data().length + bytes.length];
+            System.arraycopy(pendingOutput.data(), 0, out, 0, pendingOutput.data().length);
+            System.arraycopy(bytes, 0, out, pendingOutput.data().length, bytes.length);
+            pendingOutput = new Output(phase, out);
         }
     }
 

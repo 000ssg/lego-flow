@@ -90,6 +90,17 @@ public final class QuicUdpEndpoint implements AutoCloseable {
     /** The fixed connection ID length used by both roles (RFC 9000 §18.2). */
     public static final int INITIAL_CID_LENGTH = 8;
 
+    /**
+     * The smallest allowed maximum datagram size (RFC 9000 §14.1). A
+     * client MUST expand the payload of ALL UDP datagrams carrying
+     * Initial packets to at least this size (PADDING frames or
+     * coalescing); a server MUST do the same for ack-eliciting Initials,
+     * and a server MUST DISCARD Initials in smaller datagrams.
+     * Spec-conformant stacks enforce the discard — aioquic's serve()
+     * demux will not even create the connection for a sub-1200 Initial.
+     */
+    public static final int MIN_INITIAL_DATAGRAM_SIZE = 1200;
+
     /** A delivered stream segment. */
     public record StreamData(long streamId, long offset, byte[] data, boolean fin) {
     }
@@ -131,7 +142,13 @@ public final class QuicUdpEndpoint implements AutoCloseable {
     /** The end of THIS endpoint's own CRYPTO stream: the offset at which the next
      * CRYPTO frame this endpoint sends continues (the client's Finished follows
      * its ClientHello; the server's NewSessionTicket follows the post flight). */
-    private long myCryptoOffset;
+    /**
+     * Per-flow CRYPTO send offsets (RFC 9001 §4: per-level flows). The
+     * INITIAL flow carries exactly one flight per role (ClientHello /
+     * ServerHello) and no continuation, so it needs no offset.
+     */
+    private long myHandshakeOffset;
+    private long myOneRttOffset;
     private final AtomicBoolean open = new AtomicBoolean(true);
 
     private final long[] nextPacketNumber = new long[QuicLossDetection.PacketNumberSpace.values().length];
@@ -186,12 +203,26 @@ public final class QuicUdpEndpoint implements AutoCloseable {
      */
     static QuicUdpEndpoint client(SocketAddress peer, QuicSettings settings,
             QuicDatagramSink sink, QuicTls13Trust trust, List<String> alpn, LongSupplier clock) {
+        return client(peer, settings, sink, trust, alpn, clock, INITIAL_CID_LENGTH);
+    }
+
+    /**
+     * Client factory with a non-default local CID length — the seam
+     * for the asymmetric-CID interop pin. RFC 9000 §18.2 permits
+     * CIDs of 0-20 bytes and real peers choose their own length:
+     * quic-go (the C6b caddy reference) uses a 4-byte source CID
+     * against this endpoint's 8-byte default — the asymmetry that
+     * broke the inbound short-header measurement.
+     */
+    static QuicUdpEndpoint client(SocketAddress peer, QuicSettings settings,
+            QuicDatagramSink sink, QuicTls13Trust trust, List<String> alpn, LongSupplier clock,
+            int localCidLength) {
         Objects.requireNonNull(peer, "peer must not be null");
         String host = peer instanceof InetSocketAddress isa ? isa.getHostString() : null;
-        byte[] scid = randomCid();
+        byte[] scid = randomCid(localCidLength);
         var tls = QuicTlsHandshake.client(host, alpn, settings, scid, trust);
         return new QuicUdpEndpoint(QuicTlsHandshake.Role.CLIENT, tls, settings, sink,
-                randomCid(), scid, peer, clock);
+                randomCid(), scid, peer, clock); // ODCID: "MUST be at least 8 bytes" (§7.2)
     }
 
     /**
@@ -224,7 +255,11 @@ public final class QuicUdpEndpoint implements AutoCloseable {
     }
 
     private static byte[] randomCid() {
-        byte[] cid = new byte[INITIAL_CID_LENGTH];
+        return randomCid(INITIAL_CID_LENGTH);
+    }
+
+    private static byte[] randomCid(int length) {
+        byte[] cid = new byte[length];
         RANDOM.nextBytes(cid);
         return cid;
     }
@@ -238,6 +273,11 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         this.sink = Objects.requireNonNull(sink, "sink must not be null");
         this.originalDcid = originalDcid;
         this.localScid = localScid;
+        // The inbound short-header DCID is always THIS endpoint's own
+        // SCID (RFC 9000 §17.3.1, recipient-chosen) — see
+        // #shortHeaderLength — so the codec's short-header DCID read
+        // uses the local length in BOTH roles.
+        codec.setShortHeaderCidLength(localScid.length);
         this.peerAddress = peer;
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.lossDetection = new QuicLossDetection(clock);
@@ -271,9 +311,7 @@ public final class QuicUdpEndpoint implements AutoCloseable {
                 if (!open.get()) {
                     throw new IllegalStateException("endpoint is closed");
                 }
-                var flight = tls.clientHelloFlight();
-                myCryptoOffset = flight.length;
-                emit(QuicPacketType.INITIAL, List.of(new QuicFrame.Crypto(0, flight)));
+                emit(QuicPacketType.INITIAL, List.of(new QuicFrame.Crypto(0, tls.clientHelloFlight())));
             }
         }
     }
@@ -323,7 +361,7 @@ public final class QuicUdpEndpoint implements AutoCloseable {
             emit(level, List.of(new QuicFrame.ConnectionClose(
                     errorCode, 0, reason.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
         } catch (Exception e) {
-            LOG.debug("CONNECTION_CLOSE send failed: {}", e.getMessage());
+            LOG.debug("CONNECTION_CLOSE emit failed", e);
         }
         stopWith(errorCode);
     }
@@ -446,14 +484,34 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         var packet = new QuicPacket(type, destinationCid(), localScid, QuicPacket.EMPTY,
                 QuicPacket.EMPTY, List.of(), pn, frameList);
         var meta = codec.encodePacketMeta(packet);
-        // RFC 9001 §5.5: header protection samples the 16 ciphertext
-        // bytes starting at pn_offset + 4 — the protected packet
-        // (header ‖ ciphertext ‖ tag) must reach pnOffset + 20, i.e.
-        // payload + 16 ≥ 20 − pnLen (the header length is fixed for
-        // a given pn). Small frames (PING, HANDSHAKE_DONE, ACK) are
-        // padded with PADDING frames (1 wire byte each) until it does.
-        while (meta.payload().length + QuicAead.TAG_LENGTH < 20 - meta.pnLength()) {
-            frameList.add(new QuicFrame.Padding());
+        // Two floors on the protected packet size (header ‖ ciphertext ‖ tag):
+        // 1. RFC 9001 §5.5 — header protection samples the 16 ciphertext
+        //    bytes at pnOffset + 4, so the packet must reach pnOffset + 20.
+        // 2. RFC 9000 §14.1 — a client MUST expand the payload of ALL UDP
+        //    datagrams carrying Initial packets to >= 1200 bytes, and a
+        //    server MUST do the same for ack-eliciting Initials (a CRYPTO
+        //    flight is always ack-eliciting). Spec-conformant stacks DROP
+        //    a sub-1200 Initial datagram without creating the connection
+        //    (aioquic's serve() demux never even builds the QuicConnection)
+        //    — the C6a interop failure: lego's 255-byte ClientHello Initial
+        //    was silently dropped and the handshake stalled on the first
+        //    flight.
+        boolean expandInitial = type == QuicPacketType.INITIAL
+                && (role == QuicTlsHandshake.Role.CLIENT
+                        || frames.stream().anyMatch(QuicUdpEndpoint::isAckEliciting));
+        int minProtected = Math.max(meta.pnOffset() + 20,
+                expandInitial ? MIN_INITIAL_DATAGRAM_SIZE : 0);
+        // Both floors are met with in-packet PADDING frames (RFC 9000
+        // §19.1: a single 0x00 type byte each — the padding is INSIDE the
+        // packet, covered by the Length field, and encrypted like the rest
+        // of the payload; a zero tail AFTER the packet would be outside
+        // the Length-delimited packet). Small frames (PING,
+        // HANDSHAKE_DONE, ACK) hit the sample floor; Initial flights hit
+        // the 1200 floor.
+        while (meta.packet().length + QuicAead.TAG_LENGTH < minProtected) {
+            for (int i = 0; i < minProtected - meta.packet().length - QuicAead.TAG_LENGTH; i++) {
+                frameList.add(new QuicFrame.Padding());
+            }
             packet = new QuicPacket(type, destinationCid(), localScid, QuicPacket.EMPTY,
                     QuicPacket.EMPTY, List.of(), pn, frameList);
             meta = codec.encodePacketMeta(packet);
@@ -552,11 +610,11 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         int b0 = packet[0] & 0xFF;
         try {
             if ((b0 & 0x80) == 0) {
-                onShortPacket(packet, sender);
+                onShortPacket(packet, 0, sender);
             } else if ((b0 & 0x40) == 0) {
                 return; // zero Fixed Bit: discard (RFC 9000 §17.2)
             } else {
-                onLongPacket(packet, b0, sender);
+                onLongPacket(packet, sender);
             }
         } catch (QuicTlsException e) {
             // RFC 9001 §4.8: the CRYPTO_ERROR code is 0x0100 + the alert code.
@@ -567,60 +625,105 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         }
     }
 
-    private void onLongPacket(byte[] packet, int b0, SocketAddress sender) {
-        int typeBits = (b0 >> 4) & 0x03;
-        int version = ((packet[1] & 0xFF) << 24) | ((packet[2] & 0xFF) << 16)
-                | ((packet[3] & 0xFF) << 8) | (packet[4] & 0xFF);
-        if (version == 0) {
-            // Version Negotiation: no other version is offered — fail loudly.
-            fail(QuicErrorCode.PROTOCOL_VIOLATION, "received a Version Negotiation packet");
-            return;
-        }
-        if (version != QuicPacketCodec.QUIC_VERSION_1) {
-            return; // unsupported version: discard (RFC 9000 §6.1)
-        }
-        if (typeBits == 3) {
-            // Retry: not implemented (address validation is C6 scope).
-            fail(QuicErrorCode.INVALID_TOKEN, "received a Retry packet (not supported)");
-            return;
-        }
-        var type = switch (typeBits) {
-            case 0 -> QuicPacketType.INITIAL;
-            case 1 -> QuicPacketType.ZERO_RTT;
-            default -> QuicPacketType.HANDSHAKE;
-        };
-
-        var hdr = parseLongHeader(packet, typeBits);
-        synchronized (this) {
-            if (!open.get()) {
+    /**
+     * Feeds the long-header packets of one inbound datagram. A datagram
+     * may COALESCE multiple QUIC packets in order of increasing
+     * encryption level (Initial, 0-RTT, Handshake — and a short-header
+     * packet only as the LAST one): RFC 9000 §12.2 — "Receivers MUST be
+     * able to process coalesced packets ... The receiver of coalesced
+     * QUIC packets MUST individually process each QUIC packet ... if
+     * decryption fails ... the receiver MAY either discard or buffer
+     * the packet for later processing and MUST attempt to process the
+     * remaining packets." The Length field delimits each packet's
+     * protected region, so each packet is SLICED out before
+     * unprotection — the AEAD tag never spans into a coalesced sibling
+     * (aioquic's server coalesces its Initial + Handshake flights into
+     * one datagram; the C6a interop stall: lego unprotecting the whole
+     * 1200-byte datagram as one packet failed every tag and silently
+     * dropped the entire server flight).
+     */
+    private void onLongPacket(byte[] packet, SocketAddress sender) {
+        int off = 0;
+        while (off < packet.length) {
+            int b = packet[off] & 0xFF;
+            if ((b & 0x40) == 0) {
+                return; // zero Fixed Bit: discard the datagram (RFC 9000 §17.2)
+            }
+            if ((b & 0x80) == 0) {
+                // Short header: no Length field, so it cannot be followed
+                // by another packet (§12.2) — the remainder of the
+                // datagram is this single 1-RTT packet.
+                onShortPacket(packet, off, sender);
                 return;
             }
-            if (role == QuicTlsHandshake.Role.SERVER && peerAddress == null) {
-                peerAddress = sender;
+            int typeBits = (b >> 4) & 0x03;
+            int version = ((packet[off + 1] & 0xFF) << 24) | ((packet[off + 2] & 0xFF) << 16)
+                    | ((packet[off + 3] & 0xFF) << 8) | (packet[off + 4] & 0xFF);
+            if (version == 0) {
+                // Version Negotiation: no other version is offered — fail loudly.
+                fail(QuicErrorCode.PROTOCOL_VIOLATION, "received a Version Negotiation packet");
+                return;
             }
-            learnPeerCid(hdr.scid());
-            if (type == QuicPacketType.ZERO_RTT) {
-                return; // 0-RTT not implemented: discard
+            if (version != QuicPacketCodec.QUIC_VERSION_1) {
+                return; // unsupported version: discard (RFC 9000 §6.1)
             }
-            ProtectKeys keys;
+            if (typeBits == 3) {
+                // Retry: not implemented (address validation is C6 scope).
+                fail(QuicErrorCode.INVALID_TOKEN, "received a Retry packet (not supported)");
+                return;
+            }
+            var type = switch (typeBits) {
+                case 0 -> QuicPacketType.INITIAL;
+                case 1 -> QuicPacketType.ZERO_RTT;
+                default -> QuicPacketType.HANDSHAKE;
+            };
+            LongHeader hdr;
             try {
-                keys = receiveProtectKeys(type);
-            } catch (NullPointerException e) {
-                return; // keys not yet derived: discard (RFC 9001 §5.1)
-            }
-            var space = spaceOf(type);
-            var unpacked = unpack(packet, hdr.headerLength(), true, keys, space);
-            if (unpacked == null) {
-                return; // no pnLen candidate passed the AEAD check
-            }
-            QuicPacket decoded;
-            try {
-                decoded = codec.decodePacket(ByteBuffer.wrap(unpacked.full()));
+                hdr = parseLongHeader(packet, typeBits, off);
             } catch (IllegalArgumentException e) {
-                LOG.debug("Frame decode failed (discarded): {}", e.getMessage());
+                LOG.debug("Long header parse failed (datagram discarded): {}", e.getMessage());
                 return;
             }
-            dispatch(decoded, unpacked.fullPacketNumber(), space);
+            synchronized (this) {
+                if (!open.get()) {
+                    return;
+                }
+                if (role == QuicTlsHandshake.Role.SERVER && peerAddress == null) {
+                    peerAddress = sender;
+                }
+                learnPeerCid(hdr.scid());
+                if (type != QuicPacketType.ZERO_RTT) {
+                    // 0-RTT not implemented: skip the packet (and go on
+                    // with any coalesced siblings, §12.2).
+                    ProtectKeys keys;
+                    try {
+                        keys = receiveProtectKeys(type);
+                    } catch (NullPointerException e) {
+                        keys = null; // keys not yet derived: skip (RFC 9001 §5.1)
+                    }
+                    if (keys != null) {
+                        // One QUIC packet per slice: the Length field
+                        // delimits this packet's protected region.
+                        byte[] slice = Arrays.copyOfRange(packet, off, hdr.packetEnd());
+                        var space = spaceOf(type);
+                        var unpacked = unpack(slice, hdr.headerLength() - off, true, keys, space);
+                        if (unpacked != null) {
+                            QuicPacket decoded = null;
+                            try {
+                                decoded = codec.decodePacket(ByteBuffer.wrap(unpacked.full()));
+                            } catch (IllegalArgumentException e) {
+                                LOG.debug("Failed to decode long-header packet at offset {}", off, e);
+                            }
+                            if (decoded != null) {
+                                dispatch(decoded, unpacked.fullPacketNumber(), space);
+                            }
+                        }
+                    } else {
+                        LOG.debug("Long-header packet {} at offset {} has no receive keys yet", type, off);
+                    }
+                }
+            }
+            off = hdr.packetEnd();
         }
     }
 
@@ -631,14 +734,19 @@ public final class QuicUdpEndpoint implements AutoCloseable {
      * bytes are — so the header length is computable from the
      * protected packet.
      *
-     * @return the CIDs and the header length (offset after the Length field)
+     * @return the CIDs, the header length (offset after the Length
+     *         field, i.e. the packet-number start) and the packet's
+     *         absolute end in the datagram — the Length field counts
+     *         the protected region (PN ‖ ciphertext ‖ tag), so a
+     *         coalesced sibling starts at {@code packetEnd}
+     *         (RFC 9000 §12.2)
      */
-    private record LongHeader(byte[] dcid, byte[] scid, int headerLength) {
+    private record LongHeader(byte[] dcid, byte[] scid, int headerLength, int packetEnd) {
     }
 
-    private static LongHeader parseLongHeader(byte[] packet, int typeBits) {
+    private static LongHeader parseLongHeader(byte[] packet, int typeBits, int off) {
         var b = ByteBuffer.wrap(packet);
-        b.position(5); // after byte 0 + version
+        b.position(off + 5); // after byte 0 + version
         int dcidLen = b.get() & 0xFF;
         if (dcidLen > 20) {
             throw new IllegalArgumentException("DCID length " + dcidLen + " > 20 (RFC 9000 §17.2)");
@@ -659,19 +767,25 @@ public final class QuicUdpEndpoint implements AutoCloseable {
             }
             b.position(b.position() + (int) tokenLen);
         }
-        QuicPacketCodec.decodeVarInt(b); // Length field
-        return new LongHeader(dcid, scid, b.position());
+        long length = QuicPacketCodec.decodeVarInt(b); // Length: protected-region size
+        int headerLength = b.position();
+        // A malformed Length may overrun the datagram; clamp — the
+        // unprotection's AEAD tag check is the real validator.
+        int packetEnd = headerLength + (int) Math.min(length, packet.length - headerLength);
+        return new LongHeader(dcid, scid, headerLength, packetEnd);
     }
 
     /**
      * Feeds one inbound short-header (1-RTT) datagram. The header
-     * length is byte 0 + the peer's SCID length (no length byte in the
-     * short header, RFC 9000 §17.3.1) — known only after the first
-     * long packet, so a short packet before that cannot be unpacked
-     * and is discarded.
+     * length is byte 0 + THIS endpoint's own source-CID length (the
+     * short header carries no length byte; its DCID is the
+     * recipient's own CID — RFC 9000 §17.3.1 — see
+     * {@link #shortHeaderLength}) — known only after the first long
+     * packet, so a short packet before that cannot be unpacked and is
+     * discarded.
      */
-    private void onShortPacket(byte[] packet, SocketAddress sender) {
-        if ((packet[0] & 0x40) == 0) {
+    private void onShortPacket(byte[] packet, int off, SocketAddress sender) {
+        if ((packet[off] & 0x40) == 0) {
             return; // zero Fixed Bit
         }
         var peer = peerScid;
@@ -692,7 +806,11 @@ public final class QuicUdpEndpoint implements AutoCloseable {
                 return; // 1-RTT keys not yet derived: discard
             }
             var space = QuicLossDetection.PacketNumberSpace.APPLICATION_DATA;
-            var unpacked = unpack(packet, 1 + peer.length, false, keys, space);
+            // A short-header packet has no Length field and can only be
+            // the LAST packet of a datagram (RFC 9000 §12.2) — the
+            // remainder of the datagram is this one packet, start to end.
+            byte[] slice = off == 0 ? packet : Arrays.copyOfRange(packet, off, packet.length);
+            var unpacked = unpack(slice, shortHeaderLength(localScid.length), false, keys, space);
             if (unpacked == null) {
                 return;
             }
@@ -713,7 +831,10 @@ public final class QuicUdpEndpoint implements AutoCloseable {
      * packet. The AEAD tag is the final verifier: a wrong candidate
      * nonce fails the tag and the candidate is dropped.
      *
-     * @param packet     the full protected datagram
+     * @param packet     ONE protected QUIC packet — a coalesced datagram
+     *                   is sliced per packet (RFC 9000 §12.2) before the
+     *                   call, so the protected region runs from the
+     *                   header to the END of this array
      * @param headerLen  the header length EXCLUDING the packet number — the
      *                   PN field starts at this offset (after the Length
      *                   field for long headers, after the DCID for short),
@@ -740,7 +861,7 @@ public final class QuicUdpEndpoint implements AutoCloseable {
                 int maskBits = longHeader ? 0x0F : 0x1F;
                 byte b0 = (byte) ((packet[0] & 0xFF) ^ (mask[0] & maskBits));
                 if (((b0 & 0x03) + 1) != pnLen) {
-                    continue;
+                    continue; // pnLen self-consistency not met
                 }
                 if (longHeader ? (b0 & 0x0C) != 0 : ((b0 & 0x18) != 0 || (b0 & 0x04) != 0)) {
                     continue; // reserved bits (long) / reserved + key phase (short)
@@ -758,7 +879,7 @@ public final class QuicUdpEndpoint implements AutoCloseable {
                 var decrypted = QuicPacketProtection.unprotect(keys.aead(), keys.keys(), packet,
                         headerLen + pnLen, pnOffset, pnLen, longHeader, fullPn);
                 if (decrypted.wirePacketNumber() != wirePn) {
-                    continue;
+                    continue; // the AEAD-verified pn did not survive reconstruction
                 }
                 byte[] full = new byte[packet.length];
                 System.arraycopy(unprotectedHeader, 0, full, 0, unprotectedHeader.length);
@@ -770,7 +891,6 @@ public final class QuicUdpEndpoint implements AutoCloseable {
                 // AEAD tag check (QuicAead.decrypt throws on a tag
                 // mismatch) — that is the bounded search working, not a
                 // protocol error: try the next candidate.
-                LOG.debug("pnLen candidate {} failed (trying shorter): {}", pnLen, e.getMessage());
             }
         }
         return null;
@@ -800,11 +920,35 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         return candidate;
     }
 
+    /**
+     * The unprotected short-header prefix length (byte 0 + DCID) of an
+     * inbound 1-RTT packet. RFC 9000 §17.3.1: the short-header
+     * Destination Connection ID is "a connection ID that is chosen by
+     * the intended recipient of the packet" — for a packet THIS
+     * endpoint receives, that is THIS endpoint's own source CID
+     * ({@code localScid}) — in BOTH roles: a client's short packet
+     * carries the server's own SCID (the CID the client was told to
+     * address it with), and a server's short packet carries the
+     * client's own SCID. The OUTBOUND DCID is the peer's CID
+     * ({@link #destinationCid()}); the INBOUND one is its own — and
+     * measuring an inbound header with the peer's CID length (the
+     * outbound rule) is exactly the C6b break: quic-go (caddy)
+     * clients use a 4-byte source CID against this endpoint's 8, so
+     * pnOffset was 5 instead of 9, the header-protection sample
+     * shifted, the pnLen self-consistency failed for every candidate,
+     * and every inbound caddy 1-RTT packet was silently discarded
+     * (live-capture evidence: the service demux, which reads the
+     * fixed 8-byte server CID, routed those same packets — the DCID
+     * was the server's own 8-byte SCID).
+     */
+    static int shortHeaderLength(int localScidLen) {
+        return 1 + localScidLen;
+    }
+
     /** Learns the peer's source CID (first long packet) for reply addressing + short headers. */
     private void learnPeerCid(byte[] scid) {
         if (peerScid == null && scid.length > 0) {
             peerScid = scid.clone();
-            codec.setShortHeaderCidLength(scid.length);
         }
     }
 
@@ -815,7 +959,11 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         boolean ackEliciting = false;
         for (var frame : packet.frames()) {
             switch (frame) {
-                case QuicFrame.Crypto c -> onCryptoFrame(c);
+                case QuicFrame.Crypto c -> onCryptoFrame(c, switch (space) {
+                    case INITIAL -> QuicTlsHandshake.SecurityPhase.INITIAL;
+                    case HANDSHAKE -> QuicTlsHandshake.SecurityPhase.HANDSHAKE;
+                    case APPLICATION_DATA -> QuicTlsHandshake.SecurityPhase.ONE_RTT;
+                });
                 case QuicFrame.Ack a -> onAckFrame(a, space);
                 case QuicFrame.Stream s -> onStreamFrame(s);
                 case QuicFrame.ConnectionClose c -> {
@@ -841,34 +989,47 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         }
     }
 
-    /** CRYPTO feed: the handshake advances, and its output is emitted. */
-    private void onCryptoFrame(QuicFrame.Crypto c) {
-        byte[] output = tls.accept(c.offset(), c.data());
+    /**
+     * CRYPTO feed: the handshake advances, and its output is emitted.
+     * CRYPTO frames ride per-encryption-level flows with per-level
+     * offsets (RFC 9001 §4) — this endpoint's first CRYPTO bytes at a
+     * level start at offset 0 of that flow: the server's post-ServerHello
+     * flight rides the HANDSHAKE flow at offset 0 (NOT after the
+     * ServerHello in one global stream — aioquic's server emits exactly
+     * the per-level form, CRYPTO offset 0 in the coalesced Handshake
+     * packet), and the client's Finished rides the HANDSHAKE flow in a
+     * Handshake packet (RFC 9001 §8.2).
+     */
+    private void onCryptoFrame(QuicFrame.Crypto c, QuicTlsHandshake.SecurityPhase phase) {
+        var output = tls.accept(phase, c.offset(), c.data());
         if (role == QuicTlsHandshake.Role.SERVER) {
             if (!serverFlightSent && tls.cipherSuite() != null) {
-                // The ClientHello was consumed: ServerHello (Initial keys)
-                // + the post-ServerHello flight (Handshake keys). The CRYPTO
-                // frames are ONE stream — the post flight continues right
-                // after the ServerHello, at offset len(ServerHello).
+                // The ClientHello was consumed: ServerHello (Initial keys,
+                // INITIAL flow) + the post-ServerHello flight (Handshake
+                // keys, HANDSHAKE flow at offset 0).
                 serverFlightSent = true;
-                int shLen = tls.serverHelloFlight().length;
                 emit(QuicPacketType.INITIAL, List.of(new QuicFrame.Crypto(0, tls.serverHelloFlight())));
-                emit(QuicPacketType.HANDSHAKE, List.of(new QuicFrame.Crypto(shLen, tls.serverPostFlight())));
-                myCryptoOffset = shLen + tls.serverPostFlight().length;
+                emit(QuicPacketType.HANDSHAKE, List.of(new QuicFrame.Crypto(0, tls.serverPostFlight())));
+                myHandshakeOffset = tls.serverPostFlight().length;
             } else if (sentBySpace[QuicLossDetection.PacketNumberSpace.HANDSHAKE.ordinal()].size() > 0) {
                 // A CRYPTO frame (a retransmitted ClientHello — the client's
                 // PTO probe) while the post-ServerHello flight is still
-                // unacked: the client may not have received it — retransmit.
+                // unacked: the client may not have received it — retransmit
+                // the same flow range (offset 0).
                 emit(QuicPacketType.HANDSHAKE,
-                        List.of(new QuicFrame.Crypto(myCryptoOffset - tls.serverPostFlight().length,
-                                tls.serverPostFlight())));
+                        List.of(new QuicFrame.Crypto(0, tls.serverPostFlight())));
             }
         }
-        if (output.length > 0) {
-            // The client's Finished / the server's NewSessionTicket — a
-            // continuation of THIS endpoint's CRYPTO stream, 1-RTT keys.
-            emit(QuicPacketType.ONE_RTT, List.of(new QuicFrame.Crypto(myCryptoOffset, output)));
-            myCryptoOffset += output.length;
+        if (output != null && output.data().length > 0) {
+            // The client's Finished (HANDSHAKE flow, Handshake packet) or
+            // the server's NewSessionTicket (1-RTT flow, 1-RTT packet).
+            if (output.phase() == QuicTlsHandshake.SecurityPhase.ONE_RTT) {
+                emit(QuicPacketType.ONE_RTT, List.of(new QuicFrame.Crypto(myOneRttOffset, output.data())));
+                myOneRttOffset += output.data().length;
+            } else {
+                emit(QuicPacketType.HANDSHAKE, List.of(new QuicFrame.Crypto(myHandshakeOffset, output.data())));
+                myHandshakeOffset += output.data().length;
+            }
         }
         if (tls.phase() == QuicTlsHandshake.Phase.ESTABLISHED) {
             completeHandshake();
@@ -911,15 +1072,21 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         wakeTimer();
     }
 
-    /** Expands the ACK range encoding to [lo, hi] pairs (first range has no gap). */
-    private static List<long[]> expandAckRanges(QuicFrame.Ack ack) {
+    /**
+     * Expands the ACK range encoding to [lo, hi] pairs (first range has no
+     * gap). RFC 9000 §19.3.1: "largest = previous_smallest - gap - 2" — the
+     * encoded gap is one LOWER than the number of unacknowledged packets
+     * between the ranges (a gap of 0 means exactly one unacknowledged
+     * packet). Package-private so the golden vectors are pinned by test.
+     */
+    static List<long[]> expandAckRanges(QuicFrame.Ack ack) {
         var out = new ArrayList<long[]>();
         long pn = ack.largestAck();
         long lo = pn - ack.ackRanges().get(0).length();
         out.add(new long[]{lo, pn});
         for (int i = 1; i < ack.ackRanges().size(); i++) {
             var r = ack.ackRanges().get(i);
-            long hi = lo - 1 - r.gap();
+            long hi = lo - r.gap() - 2;
             lo = hi - r.length();
             out.add(new long[]{lo, hi});
         }
@@ -941,7 +1108,17 @@ public final class QuicUdpEndpoint implements AutoCloseable {
         emit(typeOf(space), List.of(new QuicFrame.Ack(pn, 0, buildAckRanges(received), null)));
     }
 
-    private static List<QuicFrame.AckRange> buildAckRanges(NavigableSet<Long> received) {
+    /**
+     * Builds the (gap, length) pairs of an ACK frame from the set of
+     * received packet numbers (descending order). Length is the range size
+     * minus one ("smallest = largest - ack_range", RFC 9000 §19.3.1); the
+     * gap for a range below the previous one is
+     * {@code previous_smallest - largest - 2} (the inverse of
+     * "largest = previous_smallest - gap - 2") — a gap of 0 means exactly
+     * one unacknowledged packet between the ranges. Package-private so the
+     * golden vectors are pinned by test.
+     */
+    static List<QuicFrame.AckRange> buildAckRanges(NavigableSet<Long> received) {
         var ranges = new ArrayList<QuicFrame.AckRange>();
         long hi = -1, lo = -1, prevLo = -1;
         for (long pn : received.descendingSet()) {
@@ -955,13 +1132,13 @@ public final class QuicUdpEndpoint implements AutoCloseable {
                 continue;
             }
             ranges.add(prevLo < 0 ? new QuicFrame.AckRange(0, hi - lo)
-                    : new QuicFrame.AckRange(prevLo - 1 - hi, hi - lo));
+                    : new QuicFrame.AckRange(prevLo - hi - 2, hi - lo));
             prevLo = lo;
             hi = lo = pn;
         }
         if (hi >= 0) {
             ranges.add(prevLo < 0 ? new QuicFrame.AckRange(0, hi - lo)
-                    : new QuicFrame.AckRange(prevLo - 1 - hi, hi - lo));
+                    : new QuicFrame.AckRange(prevLo - hi - 2, hi - lo));
         }
         return ranges;
     }

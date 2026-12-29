@@ -79,11 +79,13 @@ class QuicTls13MessagesTest {
     void serverHelloRoundTrips() {
         byte[] wire = QuicTls13Messages.serverHello(
                 new byte[32], new byte[0], QuicTls13Cipher.AES_128_GCM_SHA256.id,
-                new QuicTls13Messages.KeyShareEntry(QuicTls13Messages.GROUP_X25519, new byte[32]),
-                "h3");
+                new QuicTls13Messages.KeyShareEntry(QuicTls13Messages.GROUP_X25519, new byte[32]));
         QuicTls13Messages.ServerHello sh = QuicTls13Messages.parseServerHello(wire);
         assertThat(sh.cipherSuite()).isEqualTo(QuicTls13Cipher.AES_128_GCM_SHA256.id);
-        assertThat(sh.alpnProtocol()).isEqualTo("h3");
+        // ALPN must NOT appear in the ServerHello — the RFC 8446 constraint
+        // table allows it in ClientHello and EncryptedExtensions only, and a
+        // strict client rejects a ServerHello that carries it (C6b).
+        assertThat(sh.alpnProtocol()).isNull();
         assertThat(sh.keyShare().key()).hasSize(32);
     }
 

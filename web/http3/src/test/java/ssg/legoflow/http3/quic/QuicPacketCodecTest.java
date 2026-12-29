@@ -2,6 +2,8 @@ package ssg.legoflow.http3.quic;
 
 import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import static org.assertj.core.api.Assertions.*;
@@ -139,9 +141,10 @@ class QuicPacketCodecTest {
         // Regression: a reference Handshake packet's first byte 0xE3 must
         // decode as HANDSHAKE, 0xD3 as ZERO_RTT, 0xC3 as INITIAL —
         // the type bits sit in mask 0x30, the PN length in mask 0x03.
-        // 4-byte PN (low bits 11), Length 4 covering the PN only.
+        // 4-byte PN (low bits 11); Length 20 = the 4-byte PN + the
+        // 16-byte AEAD tag of an empty frame region (§12.2).
         var versionDcidScid = bytes("00000001 04 cafebabe 04 01020304".replace(" ", ""));
-        var lengthAndPn = bytes("04 01020304".replace(" ", ""));
+        var lengthAndPn = bytes("14 01020304".replace(" ", ""));
         var initial = merge(new byte[]{(byte) 0xC3},
                 merge(versionDcidScid, merge(bytes("00"), lengthAndPn))); // + token len 0
         var zeroRtt = merge(new byte[]{(byte) 0xD3}, merge(versionDcidScid, lengthAndPn));
@@ -167,14 +170,16 @@ class QuicPacketCodecTest {
     @Test
     void testInitialGoldenVectorEncodeAndDecode() {
         // C0 = long|fixed|type 00|1-byte PN
-        // Length = PN(1) + CRYPTO frame(5) = 6
+        // Length = PN(1) + CRYPTO frame(5) + AEAD tag(16) = 22
+        // (§12.2: the protected payload includes the tag) → 2-byte
+        // varint 0x4016, the reference encoding form.
         var golden = bytes(
                 "c0" +
                         "00000001" +                    // version 1
                         "04 cafebabe" +                 // DCID len 4, CA FE BA BE
                         "04 01020304" +                 // SCID len 4
                         "03 aabbcc" +                   // token len 3, AA BB CC
-                        "06" +                          // Length 6
+                        "4016" +                        // Length 22 (2-byte varint)
                         "01" +                          // packet number 1
                         "06 00 02 dead");               // CRYPTO: offset 0, len 2, DE AD
 
@@ -204,11 +209,59 @@ class QuicPacketCodecTest {
 
         var encoded = ENCODER.encodePacket(packet);
         // header: 1 + 4 + 5 + 5 + 1 (token len) = 16 → Length varint at offset 16
-        // payload = PN(1) + frame(1 + 1 + 2 + 100) = 105 → 2-byte varint 0x4069
-        assertThat(encodesTo(encoded, 16, 18)).isEqualTo("4069");
+        // Length = PN(1) + frame(1 + 1 + 2 + 100) + tag(16) = 121 → 0x4079
+        assertThat(encodesTo(encoded, 16, 18)).isEqualTo("4079");
         var decoded = CODEC.decodePacket(encoded);
         assertThat(decoded.frames()).hasSize(1);
         assertThat(((QuicFrame.Crypto) decoded.frames().getFirst()).data()).hasSize(100);
+    }
+
+    // ── Length field: byte-for-byte against the spec's own example (RFC 9001 A.2) ──
+
+    @Test
+    void testClientInitialHeaderMatchesRfc9001A2() {
+        // The RFC 9001 Appendix A.2 client Initial (1200 bytes): 22-byte
+        // header with a 4-byte PN at offset 18 and Length 0x449e = 1182
+        // = PN(4) + 1162-byte plaintext (245-byte CRYPTO + 917 PADDING)
+        // + the 16-byte AEAD tag — the spec's own statement of the
+        // Length = PN + protected payload rule (§12.2 of RFC 9000).
+        var a2Crypto = bytes(
+                "060040f1010000ed0303ebf8fa56f12939b9584a3896472ec40bb863cfd3e868"
+                + "04fe3a47f06a2b69484c00000413011302010000c000000010000e00000b6578"
+                + "616d706c652e636f6dff01000100000a00080006001d00170018001000070005"
+                + "04616c706e000500050100000000003300260024001d00209370b2c9caa47fba"
+                + "baf4559fedba753de171fa71f50f1ce15d43e994ec74d748002b000302030400"
+                + "0d0010000e0403050306030203080408050806002d00020101001c0002400100"
+                + "3900320408ffffffffffffffff05048000ffff07048000ffff08011001048000"
+                + "75300901100f088394c8f03e51570806048000ffff");
+        var frames = new ArrayList<QuicFrame>();
+        frames.add(new QuicFrame.Crypto(0, Arrays.copyOfRange(
+                a2Crypto, 4, a2Crypto.length))); // strip type+offset+len prefix
+        for (int i = 0; i < 917; i++) {
+            frames.add(new QuicFrame.Padding());
+        }
+        var packet = new QuicPacket(QuicPacketType.INITIAL,
+                bytes("8394c8f03e515708"), QuicPacket.EMPTY, QuicPacket.EMPTY,
+                QuicPacket.EMPTY, List.of(), 2, frames);
+
+        var encoded = ENCODER.encodePacket(packet);
+        // The spec's A.2 header is
+        //   c3 | 00000001 | 08 8394c8f03e515708 | 00 | 00 | 449e | 00000002
+        // with a 4-byte PN field (c3) and Length 1182 = 4 + 1162 + 16. The
+        // codec sizes the PN field to the minimum (pn 2 → 1 byte, c0),
+        // which RFC 9000 §17.2 leaves to the sender — so the pinned
+        // header is the same geometry with the 1-byte PN and the
+        // correspondingly shorter Length 1179 = 1 + 1162 + 16 = 0x449b:
+        //   c0 (type 00, 1-byte PN) | version | DCID len 8 + CID | SCID len 0
+        //   | token len 0 | Length 0x449b | PN 02
+        var view = encoded.duplicate();
+        var header = new byte[19]; // header(18: byte0..Length) + the 1-byte PN
+        view.get(header);
+        assertThat(HexFormat.of().formatHex(header))
+                .isEqualTo("c000000001088394c8f03e5157080000449b02");
+        // The full unprotected packet is header(18) + PN(1) + 1162 frames;
+        // protection appends the 16-byte tag the Length already counts.
+        assertThat(encoded.remaining()).isEqualTo(18 + 1 + 1162);
     }
 
     private static String encodesTo(ByteBuffer buf, int from, int to) {

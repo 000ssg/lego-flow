@@ -67,43 +67,58 @@ class QuicTlsHandshakeTest {
 
         // flight 1: ClientHello rides the client-direction INITIAL keys —
         // RFC 9001 §5.2: the SENDER's initial secret ("client in") derives
-        // the keys of that flight, so the server decrypts with the same key
+        // the keys of that flight, so the server decrypts with the same key.
+        // INITIAL flow, offset 0.
         byte[] ch = corruptor.apply(1, c.clientHelloFlight());
         byte[] chIn = unprotect(cInit, protect(cInit, ch));
         assertThat(chIn).isEqualTo(ch); // protect/unprotect round trip
-        assertThat(s.accept(0, chIn)).isEmpty();
+        assertThat(s.accept(QuicTlsHandshake.SecurityPhase.INITIAL, 0, chIn)).isNull();
 
-        // flight 2: the ServerHello rides the server-direction INITIAL keys
+        // flight 2: the ServerHello rides the server-direction INITIAL keys.
+        // INITIAL flow, offset 0.
         byte[] sh = corruptor.apply(2, s.serverHelloFlight());
-        assertThat(c.accept(0, unprotect(sInit, protect(sInit, sh)))).isEmpty();
+        assertThat(c.accept(QuicTlsHandshake.SecurityPhase.INITIAL, 0,
+                unprotect(sInit, protect(sInit, sh)))).isNull();
 
         // handshake-phase key agreement (both directions)
         assertKeyAgreement(c, s, QuicTlsHandshake.SecurityPhase.HANDSHAKE);
 
-        // flight 3: EE‖Certificate‖CertificateVerify‖Finished on HANDSHAKE keys
+        // flight 3: EE‖Certificate‖CertificateVerify‖Finished on HANDSHAKE
+        // keys — HANDSHAKE flow, offset 0 (RFC 9001 §4: a NEW encryption
+        // level starts its OWN flow; the post-ServerHello flight does NOT
+        // continue the INITIAL flow after the ServerHello)
         byte[] post = corruptor.apply(3, s.serverPostFlight());
-        byte[] clientFinished = c.accept(sh.length,
+        QuicTlsHandshake.Output finishedOut = c.accept(
+                QuicTlsHandshake.SecurityPhase.HANDSHAKE, 0,
                 unprotect(c.receiveKeys(QuicTlsHandshake.SecurityPhase.HANDSHAKE),
                         protect(s.sendKeys(QuicTlsHandshake.SecurityPhase.HANDSHAKE), post)));
+        assertThat(finishedOut).isNotNull();
+        assertThat(finishedOut.phase()).isEqualTo(QuicTlsHandshake.SecurityPhase.HANDSHAKE);
         // the client's Finished: type + uint24 length + verify_data
         // (the negotiated hash length — 32 for SHA-256 suites, 48 for AES-256)
+        byte[] clientFinished = finishedOut.data();
         assertThat(clientFinished).hasSize(4 + c.cipherSuite().hashLen);
 
-        // flight 4: the client's Finished on HANDSHAKE keys
+        // flight 4: the client's Finished on HANDSHAKE keys — HANDSHAKE
+        // flow, offset 0 (the client's first HANDSHAKE-flow CRYPTO data)
         byte[] cfIn = corruptor.apply(4, clientFinished);
-        long serverFinishedOffset = ch.length;
-        byte[] ticket = s.accept(serverFinishedOffset,
+        QuicTlsHandshake.Output ticketOut = s.accept(
+                QuicTlsHandshake.SecurityPhase.HANDSHAKE, 0,
                 unprotect(s.receiveKeys(QuicTlsHandshake.SecurityPhase.HANDSHAKE),
                         protect(c.sendKeys(QuicTlsHandshake.SecurityPhase.HANDSHAKE), cfIn)));
 
-        // flight 5: the NewSessionTicket on ONE_RTT keys
-        byte[] tkIn = corruptor.apply(5, ticket);
-        long clientTicketOffset = sh.length + post.length;
-        assertThat(c.accept(clientTicketOffset,
-                unprotect(c.receiveKeys(QuicTlsHandshake.SecurityPhase.ONE_RTT),
-                        protect(s.sendKeys(QuicTlsHandshake.SecurityPhase.ONE_RTT), tkIn)))).isEmpty();
+        // flight 5: the NewSessionTicket on ONE_RTT keys — ONE_RTT flow,
+        // offset 0 (sent only when the server was configured for a ticket)
+        if (ticketOut != null) {
+            assertThat(ticketOut.phase()).isEqualTo(QuicTlsHandshake.SecurityPhase.ONE_RTT);
+            byte[] tkIn = corruptor.apply(5, ticketOut.data());
+            assertThat(c.accept(QuicTlsHandshake.SecurityPhase.ONE_RTT, 0,
+                    unprotect(c.receiveKeys(QuicTlsHandshake.SecurityPhase.ONE_RTT),
+                            protect(s.sendKeys(QuicTlsHandshake.SecurityPhase.ONE_RTT), tkIn)))).isNull();
+        }
 
-        return new Handshake(c, s, clientFinished, ticket);
+        return new Handshake(c, s, clientFinished,
+                ticketOut == null ? new byte[0] : ticketOut.data());
     }
 
     private static void assertKeyAgreement(QuicTlsHandshake c, QuicTlsHandshake s,
@@ -320,11 +335,14 @@ class QuicTlsHandshakeTest {
         byte[] dcid = new byte[]{1, 2, 3, 4, 5, 6, 7, 8};
         QuicTlsHandshake.TrafficKeys cInit = initialKeys(dcid, true);
         QuicTlsHandshake.TrafficKeys sInit = initialKeys(dcid, false);
-        s.accept(0, unprotect(cInit, protect(cInit, c.clientHelloFlight())));
+        s.accept(QuicTlsHandshake.SecurityPhase.INITIAL, 0,
+                unprotect(cInit, protect(cInit, c.clientHelloFlight())));
         byte[] sh = s.serverHelloFlight();
         byte[] shIn = unprotect(sInit, protect(sInit, sh));
-        c.accept(0, shIn);
-        assertThatThrownBy(() -> c.accept(sh.length, shIn))
+        c.accept(QuicTlsHandshake.SecurityPhase.INITIAL, 0, shIn);
+        // a second ServerHello at the next INITIAL-flow offset (a
+        // same-offset retransmit is a no-op for the flow)
+        assertThatThrownBy(() -> c.accept(QuicTlsHandshake.SecurityPhase.INITIAL, sh.length, shIn))
                 .isInstanceOf(QuicTlsException.class)
                 .satisfies(e -> assertThat(((QuicTlsException) e).alert()).isEqualTo(80));
     }

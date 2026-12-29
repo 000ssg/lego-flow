@@ -314,4 +314,28 @@ class QpackEncoderTest {
         assertThat(decoded.get(0).getKey()).isEqualTo(":method");
         assertThat(decoded.get(0).getValue()).isEqualTo("GET");
     }
+
+    /**
+     * Golden pin: a full static-table match at a HIGH index (>= 55, the
+     * region that drifted in the draft-era table) must encode as the exact
+     * Indexed Field Line bytes — x-frame-options: deny is static index 97;
+     * varint 97 with 6-bit prefix = saturated prefix 0xC0|63 = 0xFF plus
+     * continuation 97-63 = 0x22, so the whole section is 00 00 FF 22
+     * (RIC 0, Delta Base 0).
+     */
+    @Test
+    void testEncodeStaticHighIndexExactBytes() {
+        var encoder = new QpackEncoder();
+        var encoded = encoder.encodeHeaderList("x-frame-options", "deny");
+        assertThat(encoded.array()).isEqualTo(new byte[]{0x00, 0x00, (byte) 0xFF, 0x22});
+    }
+
+    @Test
+    void testEncodeStatus100HighIndexExactBytes() {
+        // :status 100 is static index 63 (RFC 9204). 63 == maxPrefix(6-bit), so the
+        // value needs the saturated prefix byte 0xC0|63 = 0xFF plus continuation 0x00.
+        var encoder = new QpackEncoder();
+        var encoded = encoder.encodeHeaderList(":status", "100");
+        assertThat(encoded.array()).isEqualTo(new byte[]{0x00, 0x00, (byte) 0xFF, 0x00});
+    }
 }

@@ -18,10 +18,10 @@ QUIC connection lifecycle: handshake (self-contained TLS 1.3 of the QUIC profile
 Bidirectional or unidirectional QUIC stream. Supports ordered byte delivery within a stream while allowing independent progress across streams (no head-of-line blocking).
 
 ### QuicPacket / QuicPacketCodec
-QUIC packet types (Initial, Handshake, 0-RTT, 1-RTT, Retry). Codec handles long/short header encoding, connection ID parsing, and packet number decoding. The codec builds to the newer QUIC revision pinned in `doc/specs/` (type values 0x00-0x03 in mask 0x30, PN length in byte 0's low 2 bits, Initial Token field, Retry without PN/Length).
+QUIC packet types (Initial, Handshake, 0-RTT, 1-RTT, Retry). Codec handles long/short header encoding, connection ID parsing, and packet number decoding. The codec builds to the final RFC 9000 (version 0x00000001) pinned in `doc/specs/` (Long Packet Type in mask 0x30, PN length in byte 0's low 2 bits, Initial Token field, Retry without PN/Length; the spec-version verification record — no drift between the live path, the pinned text, and the aioquic reference — is in `doc/specs/README.md`).
 
 ### Quic crypto (RFC 9001 / RFC 8439)
-Per-packet protection primitives, every layer pinned by the spec's printed golden vectors (Protocol Fix Discipline — the A.1/A.2/A.3/A.4/A.5 values, not round-trips): `QuicKeySchedule` (HKDF + Expand-Label in the A.1 printed info form — NOT classic RFC 8446; initial keys, "quic key/iv/hp/ku", retry constants), `QuicAead` (AES-128-GCM via JDK + self-contained ChaCha20-Poly1305), `QuicPoly1305` (LE, BigInteger mod p), `QuicHeaderProtection` (masks, IV-XOR-pn nonce, byte-0/PN masking), `QuicPacketProtection` (protect/unprotect glue — full pn for the nonce, truncated pn in the header, AAD = unprotected header, sample at pn_offset+4; `retryIntegrity`). The live connection path does not apply these to sent/received packets yet (COMPLIANCE known limitations).
+Per-packet protection primitives, every layer pinned by the spec's printed golden vectors (Protocol Fix Discipline — the A.1/A.2/A.3/A.4/A.5 values, not round-trips): `QuicKeySchedule` (HKDF + Expand-Label in the A.1 printed info form — NOT classic RFC 8446; initial keys, "quic key/iv/hp/ku", retry constants), `QuicAead` (AES-128-GCM via JDK + self-contained ChaCha20-Poly1305), `QuicPoly1305` (LE, BigInteger mod p), `QuicHeaderProtection` (masks, IV-XOR-pn nonce, byte-0/PN masking), `QuicPacketProtection` (protect/unprotect glue — full pn for the nonce, truncated pn in the header, AAD = unprotected header, sample at pn_offset+4; `retryIntegrity`). The live `QuicUdpEndpoint` path applies these to every sent/received packet (C4+).
 
 ### QuicLossDetection / QuicCongestionController
 Loss detection via ACK ranges, time thresholds, RTT estimation, and probe timeout (PTO) with exponential backoff. Congestion control using a Reno-like algorithm with slow start, congestion avoidance, and recovery phases.
@@ -76,6 +76,7 @@ Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionM
 - **Separate module from http** — QUIC uses UDP (fundamentally different from TCP byte streams), requiring its own connection lifecycle, loss detection, and congestion control; this justifies a separate module rather than extending http inline
 - **HttpRouter bridge** — same pattern as http2: `Http3RequestAdapter` reconstructs `HttpRequest` from pseudo-headers, routes through the unchanged `HttpRouter`, and serializes the response
 - **0-RTT** — enabled via `Http3Config.enable0Rtt(true)` / `Http3Client.setZeroRttEnabled`; early data is sent with the first packet flight
+- **Transport parameters are sent in BOTH roles, complete** — `QuicTransportParameters.encode` must write every limit a peer needs to talk to us in client AND server mode: an ABSENT `initial_max_streams_uni` (RFC 9000 §18.2) means the peer cannot open ANY uni stream — and the peer's HTTP/3 control stream is one, which go-quic opens before it accepts request streams, so the omission is a silent deadlock, not an error (C6b; details in `doc/COMPLIANCE.md` §18 row + `doc/REQUIREMENTS.md`)
 
 ## Dependencies
 

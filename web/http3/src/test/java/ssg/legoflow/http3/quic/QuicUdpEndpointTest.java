@@ -389,8 +389,14 @@ class QuicUdpEndpointTest {
         final java.util.concurrent.LinkedBlockingDeque<ByteBuffer> serverOut = new java.util.concurrent.LinkedBlockingDeque<>();
 
         InProcessPair(QuicTls13Trust trust) {
+            this(trust, QuicUdpEndpoint.INITIAL_CID_LENGTH);
+        }
+
+        /** The client's local CID length (default 8; 4 = the quic-go shape). */
+        InProcessPair(QuicTls13Trust trust, int clientCidLength) {
             this.client = QuicUdpEndpoint.client(SERVER_ADDR, settings(),
-                    (data, to) -> clientOut.add(data.duplicate()), trust, List.of("h3"));
+                    (data, to) -> clientOut.add(data.duplicate()), trust, List.of("h3"),
+                    System::nanoTime, clientCidLength);
         }
 
         /**
@@ -587,7 +593,10 @@ class QuicUdpEndpointTest {
         System.arraycopy(scid, 0, h, o, scid.length);
         o += scid.length;
         h[o++] = 0; // Token Length = 0
-        h[o++] = (byte) (pnLen + payloadLen); // Length = pn + the (padded) payload
+        // Length = pn + the (padded) payload + the 16-byte AEAD tag
+        // (RFC 9000 §12.2: the protected payload includes the tag); a
+        // 1-byte varint — any encoding is valid on the wire.
+        h[o++] = (byte) (pnLen + payloadLen + QuicAead.TAG_LENGTH);
         for (int i = pnLen - 1; i >= 0; i--) {
             h[o++] = (byte) (pn >> (8 * i));
         }
@@ -702,6 +711,111 @@ class QuicUdpEndpointTest {
             assertThat(delivered.get(delivered.size() - 1).fin()).isTrue();
         } finally {
             client.close();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // ACK ranges: the RFC 9000 §19.3.1 (gap, length) convention, pinned
+    // against the formula, not a round trip (a round trip passes even when
+    // the encoder and decoder share the same off-by-one — the defect that
+    // made aioquic close the connection with FRAME_ENCODING_ERROR: "ACK
+    // range contains a negative packet number").
+    // ------------------------------------------------------------------
+
+    @Test
+    void ackRangeGapFollowsRfcFormula() {
+        // Received {9, 5, 0}: three single-packet ranges. Between 9 and 5
+        // sit 3 unacknowledged packets (8,7,6) → encoded gap = 3-1 = 2;
+        // between 5 and 0 sit 4 unacknowledged (4,3,2,1) → gap = 4-1 = 3.
+        // "gap = previous_smallest - largest - 2": 9-5-2=2, 5-0-2=3.
+        var ranges = QuicUdpEndpoint.buildAckRanges(new java.util.TreeSet<>(List.of(9L, 5L, 0L)));
+        assertThat(ranges).containsExactly(
+                new QuicFrame.AckRange(0, 0), // [9,9]
+                new QuicFrame.AckRange(2, 0), // [5,5]
+                new QuicFrame.AckRange(3, 0)); // [0,0]
+    }
+
+    @Test
+    void ackRangeMultiPacketRangeLength() {
+        // Received {5,4,2,0}: runs [5,4], [2,2], [0,0]. First range length
+        // = 5-4 = 1 (size-1). Gaps: 4-2-2 = 0, 2-0-2 = 0.
+        var ranges = QuicUdpEndpoint.buildAckRanges(new java.util.TreeSet<>(List.of(5L, 4L, 2L, 0L)));
+        assertThat(ranges).containsExactly(
+                new QuicFrame.AckRange(0, 1), // [5,4]
+                new QuicFrame.AckRange(0, 0), // [2,2]
+                new QuicFrame.AckRange(0, 0)); // [0,0]
+    }
+
+    @Test
+    void expandAckRangesRoundTripsTheRfcConvention() {
+        // The same {9,5,0} frame decoded per "largest = previous_smallest
+        // - gap - 2" must yield exactly the received runs.
+        var ack = new QuicFrame.Ack(9, 0, List.of(
+                new QuicFrame.AckRange(0, 0),
+                new QuicFrame.AckRange(2, 0),
+                new QuicFrame.AckRange(3, 0)), null);
+        var expanded = QuicUdpEndpoint.expandAckRanges(ack);
+        assertThat(expanded).hasSize(3);
+        assertThat(expanded.get(0)).containsExactly(9L, 9L);
+        assertThat(expanded.get(1)).containsExactly(5L, 5L);
+        assertThat(expanded.get(2)).containsExactly(0L, 0L);
+    }
+
+    // ------------------------------------------------------------------
+    // C6b: the asymmetric-CID short-header measurement — the caddy/
+    // go-quic interop stall (4-byte client SCID vs the 8-byte server)
+    // ------------------------------------------------------------------
+
+    @Test
+    void shortHeaderLengthIsTheRecipientOwnCidLength() {
+        // RFC 9000 §17.3.1: the inbound short-header DCID is "a
+        // connection ID that is chosen by the intended recipient" —
+        // always THIS endpoint's own SCID, in both roles. The pre-C6b
+        // code measured the PEER's CID length (the OUTBOUND rule): with
+        // a quic-go client's 4-byte SCID against the 8-byte server,
+        // pnOffset was 5 instead of 9, every caddy 1-RTT packet failed
+        // the pnLen self-consistency and was silently discarded, while
+        // the 8/8 pairs every earlier test used were correct by
+        // construction and could not expose it.
+        assertThat(QuicUdpEndpoint.shortHeaderLength(8)).isEqualTo(9);
+        assertThat(QuicUdpEndpoint.shortHeaderLength(4)).isEqualTo(5);
+    }
+
+    @Test
+    void asymmetricCidLengthsCompleteHandshakeAnd1RttBothWays() throws Exception {
+        // The C6b regression pin, in-process: a quic-go-shaped client
+        // (4-byte source CID — RFC 9000 §18.2 permits 0-20) against the
+        // 8-byte server. The inbound short-header DCID is the
+        // RECIPIENT's own CID in both roles, so the 4/8 asymmetry
+        // shifts the header-protection sample on BOTH endpoints'
+        // receive paths — the server-side break was live (caddy over
+        // the Colima relay), the client-side twin is pinned here.
+        var pair = new InProcessPair(QuicTls13Trust.pinned(cert()), 4);
+        try {
+            pair.wire();
+            pair.pumpHandshake();
+            assertThat(pair.client.negotiatedAlpn()).isEqualTo("h3");
+            assertThat(pair.server.negotiatedAlpn()).isEqualTo("h3");
+
+            var response = new StringBuilder();
+            var done = new CountDownLatch(1);
+            pair.client.setStreamListener(d -> {
+                response.append(new String(d.data(), StandardCharsets.UTF_8));
+                if (d.fin()) {
+                    done.countDown();
+                }
+            });
+            pair.server.setStreamListener(d -> {
+                if (d.fin()) {
+                    pair.server.sendStreamData(0, "ok".getBytes(StandardCharsets.UTF_8), true);
+                }
+            });
+            pair.client.sendStreamData(0, "req".getBytes(StandardCharsets.UTF_8), true);
+            pair.pumpUntil(() -> done.getCount() == 0);
+            assertThat(response.toString()).isEqualTo("ok");
+        } finally {
+            pair.client.close();
+            pair.server.close();
         }
     }
 }

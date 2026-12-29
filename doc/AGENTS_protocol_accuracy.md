@@ -175,3 +175,57 @@ Modules whose listener lacks the ID-specific factories (AMQP): filter by the con
 ## 12. Rule
 
 **All interop test assertions must be verified against the actual RFC or specification document, not guessed from implementation. When in doubt, capture and compare the reference server's actual protocol bytes.**
+
+## 13. Golden Pins for Wire Formats (the http3 lesson)
+
+Every wire layout (varint, frame, header, key schedule, header block)
+needs at least one test whose expected value comes from an **independent
+source of truth** — the spec text, captured reference bytes, or the
+reference implementation's parser. A same-codebase encode→decode
+round trip passes when BOTH halves share the same wrong convention, so it
+proves self-consistency, not spec conformance (the http3 ACK range
+off-by-one survived a 550-test suite because encoder and decoder
+computed the same wrong gap).
+
+**The three failure shapes** (all in the http3 C6a effort — see
+`interop-tests/doc/CYCLING_PREVENTION.md`, "A second instance"):
+
+1. **Round-trip self-consistency** — encode and decode share the bug.
+   Fix: pin the spec's formula directly on the encoder's output.
+2. **Test's source of truth = implementation's** — the test transcribes
+   the same (possibly draft-era) document the code was written from, so
+   both are wrong together. Fix: the test cites the pinned spec section
+   and the expected value is transcribed from THAT section.
+3. **Missing independent parser in the evidence chain** — the only oracle
+   is the live interop rig, which runs last. Fix: where the reference
+   implementation ships a parser, one test feeds our bytes to it (or
+   asserts the spec's error on our deliberately-wrong bytes).
+
+**Pattern** (from `web/http3`'s `QuicUdpEndpointTest`):
+
+```java
+// BAD: round trip — shares the bug with the decoder
+var ranges = QuicUdpEndpoint.buildAckRanges(acked);
+assertThat(QuicUdpEndpoint.expandAckRanges(encode(ranges)))
+        .containsExactly(acked);  // passes even when the gap formula is wrong
+
+// GOOD: golden pin — the spec's formula applied directly, cited in the name
+// RFC 9000 §19.3.1: "largest = previous_smallest - gap - 2"
+var ranges = QuicUdpEndpoint.buildAckRanges(new TreeSet<>(List.of(9L, 5L, 0L)));
+assertThat(ranges).containsExactly(
+        new QuicFrame.AckRange(0, 0),  // first range: no gap field
+        new QuicFrame.AckRange(2, 0),  // gap 9-5-2=2, length 0 (single pn)
+        new QuicFrame.AckRange(3, 0)); // gap 5-0-2=3, length 0
+```
+
+**Version match before interop**: the pinned spec in `doc/specs/` must
+name the exact revision (final RFC or draft number), the module docs must
+state which revision the LIVE path follows, and where they differ the
+deltas are listed. "Both sides agree" is not "both sides are the pinned
+spec." The http3 check found no drift — both stacks negotiate the final
+RFC 9000 (0x00000001), the same revision pinned in `doc/specs/`, and its
+error table (`FRAME_ENCODING_ERROR` 0x07) matches both stacks; the
+reference's extra RFC 9369 (QUIC v2, 0x6B3343CF) support is a different
+negotiated version, out of scope. (The check also refuted an earlier
+unverified "draft" claim — recall the revision, then open the pinned
+text.)

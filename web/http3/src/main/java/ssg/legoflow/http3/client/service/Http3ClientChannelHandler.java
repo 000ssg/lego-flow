@@ -35,7 +35,10 @@ public final class Http3ClientChannelHandler implements DatagramHandler {
         try {
             service.endpoint().onDatagram(packet.data(), packet.sender());
         } catch (RuntimeException e) {
-            LOG.warn("Datagram processing failed: {}", e.getMessage());
+            // The endpoint keeps the channel's dispatch loop alive after a
+            // bad datagram (it closes the connection itself); surface it,
+            // don't swallow it.
+            LOG.warn("onDatagram failed", e);
         }
     }
 

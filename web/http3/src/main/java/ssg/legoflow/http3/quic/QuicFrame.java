@@ -30,7 +30,13 @@ public sealed interface QuicFrame {
      */
     QuicFrameType type();
 
-    /** ACK range: {@code gap} unacknowledged packets precede {@code length} acknowledged ones. */
+    /**
+     * ACK range pair (RFC 9000 §19.3.1). {@code gap} is the encoded gap
+     * value — the number of unacknowledged packets between this range and
+     * the preceding one is {@code gap + 1} (the encoded value is one
+     * lower); {@code length} is the range size minus one, so the range
+     * covers {@code length + 1} acknowledged packets.
+     */
     record AckRange(long gap, long length) {
     }
 

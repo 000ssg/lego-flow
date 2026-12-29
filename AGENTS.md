@@ -101,6 +101,7 @@ All requirements, design decisions, and their evolution MUST be tracked in the r
 - Use `CountDownLatch` for synchronization, not `Thread.sleep`
 - Verify callbacks with latches, not timeouts
 - Use `patch`/`write_file` for edits, never chat-blocks for code
+- **Wire-format tests pin the spec, not the implementation** — every encode/decode layout needs at least one golden vector whose expected value comes from the spec text, captured reference bytes, or the reference implementation's parser; a same-codebase round trip is never the proof (the off-by-one ACK gap passed a 550-test suite — see "Wire Format Golden-Pin Discipline (http3 lesson)" below)
 - Timing branches (thresholds, backoffs, staleness windows) are pinned with an EXPLICIT clock seam (package-private `LongSupplier`/timestamp injection), never with `Thread.sleep` stimuli: a sleep is only a LOWER bound on elapsed time — under CI load the macOS/Windows overshoot (50 ms+) inflates whatever the sleep "samples" (e.g. an RTT) and can push a threshold past a fixed aging budget, flipping the branch on one platform only (CI 136301938294: QUIC 9/8 time threshold on macOS). Same discipline for guard states held while an operation is in flight (pending claims, in-flight markers): bound them in time like the negative cache — a stalled operation's cleanup arrives late or never, and an unbounded marker parks the key behind a dead claim (upnp `pendingFetches`, the in-flight sibling of the failed-device backoff)
 - **Wait budgets ride the load regime, not the suite label** — a test's wait budgets must outlast the regime its worker actually runs in, never a presumed "load-free micro-suite": a vthread-handoff micro-suite in a full-graph part-c worker runs under the documented 5–15 s dispatch regime (a 3-min whole-machine stall has been observed), and a budget shorter than the regime fails under load instead of detecting a hang (CI 136373492986: `SpscHandoffTest`'s 5 s budget read a mid-stall producer as a lost wake — exactly one 1024-byte chunk short, the handoff code never at fault — the SAME signature has a second, non-budget shape: a close landing in the reader's between-call gap after the writer's final onRead, where the ambiguous receive -1 read that close as clean EOF and silently discarded the buffered tail; CI 136648972422, one day after the budget fix — the transport now drains a closed ring before -1 and endpoints distinguish via `isOpen()`, doc/AGENTS_test_patterns.md §19). The D-38 30 s scale applies per regime; the D-39 90 s shape where one side must outlast the peer's own budget; and wake/interrupt latency pins assert against the BUDGET with regime headroom — a lost wake burns the full budget and reads indistinguishably from a slow one (doc/AGENTS_test_patterns.md §17)
 
@@ -230,6 +231,60 @@ Guardrails, now mandatory for protocol work:
    captured reference bytes.
 
 Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md)
+
+---
+
+## Wire Format Golden-Pin Discipline (http3 lesson)
+
+The http3 interop effort (2026-12-26) found three spec deviations in the
+live QUIC/QPACK path — an off-by-one in the ACK range gap formula
+(RFC 9000 §19.3.1), an unconditional QPACK Section Acknowledgment
+(RFC 9204 §4.4.1), draft-era static-table entries 52–98 — and a fourth
+version question that verification resolved as NO drift (both stacks on
+the final RFC 9000, matching the pinned spec; an earlier unverified
+"draft-vs-final" claim was refuted against the pinned text — the same
+assume-don't-verify failure mode, on the analysis side) — and the
+550-test unit suite caught **none** of the deviations until the live
+aioquic interop. The implementation was ASSUMED, not verified (the SSH
+lesson's root cause, now seen at AUTHORING time, not just fix time); the
+suite missed it because the tests were written from the same mental model
+as the code. Guardrails, now mandatory for protocol wire-format code:
+
+1. **Every wire layout has a golden pin, not just a round trip** — for
+   every encoded/decoded layout (varint, frame, header, key schedule,
+   header block) at least one test asserts the EXACT values from the spec:
+   (a) the spec text's own examples/appendix vectors, (b) bytes captured
+   from the reference implementation, or (c) the spec's formula applied
+   directly (the http3 ACK tests pin `buildAckRanges` output against
+   `largest = previous_smallest − gap − 2`, RFC 9000 §19.3.1 — a
+   same-codebase round trip would never have caught the off-by-one,
+   because encoder and decoder shared it).
+2. **The test's source of truth is independent of the implementation's** —
+   a test that derives its expected values from the implementation under
+   test, or from the same (possibly wrong) document the implementation was
+   written from (the QPACK table test re-asserted the draft-era table the
+   code had transcribed), is not a test of the spec. The test cites the
+   spec section in its name/comment, and the expected value is transcribed
+   from THAT section.
+3. **Version match before interop** — before any interop run: (a) the
+   pinned spec in `doc/specs/` names the exact revision (final RFC or
+   draft number); (b) the module docs state which revision the LIVE path
+   follows; (c) where they differ, the deltas are listed. "Both sides
+   agree" is not "both sides are the pinned spec." The http3 check found
+   no drift (both stacks negotiate the final RFC 9000 0x00000001, the
+   same revision pinned in `doc/specs/`; the reference's extra RFC 9369
+   v2 support is a different negotiated version, out of scope) — and it
+   refuted an earlier unverified "draft" claim, which is exactly what
+   this gate is for.
+4. **An independent parser is in the evidence chain** — where the
+   reference implementation ships a parser (aioquic), the proof for a
+   layout is the reference parser accepting our bytes (or rejecting our
+   deliberately-wrong ones with the spec's error) — the live rig's
+   `FRAME_ENCODING_ERROR` close on the off-by-one ACK was the oracle the
+   unit suite lacked. Round-trips and self-consistency checks may exist
+   alongside; they are never the proof.
+
+Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md) (http3 case study)
 
 ---
 

@@ -53,3 +53,7 @@ costs/
 *-guessed-vs-actual-estimates*
 buildSrc/.gradle/
 buildSrc/build/
+
+# local interop diagnostic artifacts (aioquic qlog dumps, python bytecode)
+interop-tests/qlog/
+**/__pycache__/

@@ -109,8 +109,8 @@ public class QpackDecoder {
                 int postBaseIndex = decodeInteger(buf, 4);
                 var entry = dynamicTable.getEntryPostBase(postBaseIndex, base);
                 headers.add(new AbstractMap.SimpleEntry<>(entry.name(), entry.value()));
-            } else if ((b & 0xE0) == 0x40) {
-                // Literal with name reference: 01NTxxxx
+            } else if ((b & 0xC0) == 0x40) {
+                // Literal with name reference: 01NTxxxx = 0x40-0x7F (N is bit 0x20)
                 boolean isStatic = (b & 0x10) != 0;
                 int index = decodeInteger(buf, 4);
                 String name;
@@ -122,9 +122,18 @@ public class QpackDecoder {
                 String value = decodeString(buf);
                 headers.add(new AbstractMap.SimpleEntry<>(name, value));
             } else if ((b & 0xE0) == 0x20) {
-                // Literal with literal name: 001Nxxxx
-                buf.get(); // consume the prefix byte
-                String name = decodeString(buf);
+                // Literal with literal name: 001Nxxxx (RFC 9204 §4.5.6) — the H bit
+                // (0x08) and the name length varint (3-bit prefix) are in this prefix
+                // byte, the name bytes follow directly, then the value as an
+                // 8-bit prefix string literal.
+                boolean nameHuffman = (b & 0x08) != 0;
+                buf.get(); // consume the peeks'd prefix byte (its varint continues here)
+                int nameLen = decodeIntegerFirstByte(b, buf, 3);
+                byte[] nameData = new byte[nameLen];
+                buf.get(nameData);
+                String name = nameHuffman
+                        ? QpackHuffman.decode(nameData)
+                        : new String(nameData, StandardCharsets.UTF_8);
                 String value = decodeString(buf);
                 headers.add(new AbstractMap.SimpleEntry<>(name, value));
             } else if ((b & 0xF8) == 0x00) {
@@ -171,10 +180,17 @@ public class QpackDecoder {
                 int relativeIndex = decodeInteger(buf, 6);
                 String value = decodeString(buf);
                 dynamicTable.insertWithDynamicNameReference(relativeIndex, value);
-            } else if ((b & 0xE0) == 0x40) {
-                // Insert With Literal Name: 01xxxxxx
-                buf.get(); // consume prefix byte
-                String name = decodeString(buf);
+            } else if ((b & 0xC0) == 0x40) {
+                // Insert With Literal Name: 01 H NameLen(5+) = 0x40-0x7F (RFC 9204 §4.3.3) —
+                // the H bit (0x20) and the name length varint (5-bit prefix) are in this byte.
+                boolean nameHuffman = (b & 0x20) != 0;
+                buf.get(); // consume the peeked prefix byte (its varint continues here)
+                int nameLen = decodeIntegerFirstByte(b, buf, 5);
+                byte[] nameData = new byte[nameLen];
+                buf.get(nameData);
+                String name = nameHuffman
+                        ? QpackHuffman.decode(nameData)
+                        : new String(nameData, StandardCharsets.UTF_8);
                 String value = decodeString(buf);
                 dynamicTable.insert(name, value);
             } else if ((b & 0xE0) == 0x00) {
@@ -259,6 +275,26 @@ public class QpackDecoder {
     }
 
     /**
+     * Returns the Required Insert Count DECLARED by a header block prefix
+     * (the raw 8-bit prefix varint, RFC 9204 §4.1.1) without decoding the
+     * field lines.
+     *
+     * <p>Per RFC 9204 §4.4.1 the decoder emits a Section Acknowledgment
+     * only for a field section whose declared Required Insert Count is not
+     * zero — acknowledging an all-static section is a connection error of
+     * type QPACK_DECODER_STREAM_ERROR on strict peers (verified against
+     * pylsqpack: an unexpected Section Acknowledgment fails the decoder
+     * stream).</p>
+     *
+     * @param data the encoded header block
+     * @return the declared Required Insert Count (0 for all-static blocks)
+     * @since 0.1.0
+     */
+    public int declaredRequiredInsertCount(ByteBuffer data) {
+        return decodeInteger(data.duplicate(), 8);
+    }
+
+    /**
      * Decodes an integer from the buffer using QPACK/HPACK integer encoding.
      *
      * @param buf        the source buffer
@@ -267,15 +303,28 @@ public class QpackDecoder {
      * @since 0.1.0
      */
     public static int decodeInteger(ByteBuffer buf, int prefixBits) {
+        return decodeIntegerFirstByte(buf.get() & 0xFF, buf, prefixBits);
+    }
+
+    /**
+     * Decodes an integer whose first (prefix) byte has already been read.
+     *
+     * @param firstByte  the already-consumed first byte
+     * @param buf        the source buffer (positioned after the first byte)
+     * @param prefixBits the number of prefix bits (1-8)
+     * @return the decoded integer value
+     * @since 0.1.0
+     */
+    public static int decodeIntegerFirstByte(int firstByte, ByteBuffer buf, int prefixBits) {
         int maxPrefix = (1 << prefixBits) - 1;
-        int b = buf.get() & 0xFF;
-        int value = b & maxPrefix;
+        int value = firstByte & maxPrefix;
 
         if (value < maxPrefix) {
             return value;
         }
 
         int shift = 0;
+        int b;
         do {
             b = buf.get() & 0xFF;
             value += (b & 0x7F) << shift;

@@ -15,6 +15,9 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | RFC 9001 — Using TLS to Secure QUIC | <https://www.rfc-editor.org/rfc/rfc9001.txt> | [rfc9001.txt](rfc9001.txt) |
 | RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3 | <https://www.rfc-editor.org/rfc/rfc8446.txt> | [rfc8446.txt](rfc8446.txt) |
 | RFC 8448 — Example Handshake Traces for TLS 1.3 | <https://www.rfc-editor.org/rfc/rfc8448.txt> | [rfc8448.txt](rfc8448.txt) |
+| RFC 9114 — HTTP/3 | <https://www.rfc-editor.org/rfc/rfc9114.txt> | [rfc9114.txt](rfc9114.txt) |
+| RFC 9204 — QPACK: Field Compression for HTTP/3 | <https://www.rfc-editor.org/rfc/rfc9204.txt> | [rfc9204.txt](rfc9204.txt) |
+| RFC 7541 — HPACK: HTTP/2 Header Compression | <https://www.rfc-editor.org/rfc/rfc7541.txt> | [rfc7541.txt](rfc7541.txt) |
 | RFC 7748 — X25519 Function for Diffie-Hellman | <https://www.rfc-editor.org/rfc/rfc7748.txt> | fetched per-need (the §5 ladder is implemented in `QuicTls13Ecdhe` and pinned by the RFC 8448 trace values) |
 
 ## Spec facts used in implementation and tests (evidence anchors)
@@ -31,6 +34,10 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | Variable-length integers: 1/2/4/8-byte forms, prefix in the top two bits; A.1 sample values 0x25→37, 0x7bbd→15293, 0x9d7f3e7d→494878333, 0xc2197c5eff14e88c→151288809941952652 | rfc9000.txt §16, Appendix A.1 | `QuicPacketCodec.encodeVarInt/decodeVarInt/varintBytes`; `QuicPacketCodecTest` varint goldens |
 | STREAM frame: type 0x08..0x0f with flag bits OFF=0x04, LEN=0x02, FIN=0x01; absent LEN means data extends to end of packet | rfc9000.txt §19.8 (Figure 32) | `QuicFrame.Stream`; `testStreamFrameFlagCombinations`, `testStreamFrameWithoutLenFlagConsumesPacketRemainder` |
 | ACK frame: types 0x02 (no ECN) / 0x03 (ECN); ACK Range Count = number of ranges after the first; ECN = three varints | rfc9000.txt §19.3, §19.3.1, §19.3.2 (Figures 25-27) | `QuicFrame.Ack`; `testAckFrameGoldenVectorWithEcn` |
+| ACK Range Gap convention: the encoded gap is ONE LOWER than the number of unacknowledged packets in the gap — `largest = previous_smallest − gap − 2`; a negative computed packet number MUST raise `FRAME_ENCODING_ERROR` | rfc9000.txt §19.3.1 (lines 6016-6026) | `QuicUdpEndpoint.buildAckRanges`/`expandAckRanges`; `QuicUdpEndpointTest.ackRangeGapFollowsRfcFormula` + siblings (golden-pinned against the formula — a round trip would not catch an off-by-one, the C6a defect) |
+| `initial_max_streams_uni` (0x09): "If this parameter is absent or zero, the peer cannot open unidirectional streams until a MAX_STREAMS frame is sent" — for HTTP/3 the peer's control stream (RFC 9114 §4.1) is a uni stream, so omitting it in the client role deadlocks the peer's session setup (go-quic opens it before the request-stream accept loop) | rfc9000.txt §18.2 (lines 5733-5740); rfc9114.txt §4.1 | `QuicTransportParameters.encode` (0x09 in BOTH roles); `QuicTransportParametersTest.clientParametersIncludeInitialMaxStreamsUni` + `absentInitialMaxStreamsUniDecodesToZeroPerSpec` (the C6b silent-stall defect) |
+| HTTP/3 setting identifiers: QPACK_MAX_TABLE_CAPACITY 0x01, QPACK_BLOCKED_STREAMS 0x07 (RFC 9204), MAX_FIELD_SECTION_SIZE 0x06 (RFC 9114) | rfc9204.txt §2.1/§5 (lines 1187-1191, 1480-1482); rfc9114.txt §7.2.4.1 + Table 3 | `Http3Settings` (verified CORRECT against the pinned specs during the C6b diagnosis — the suspected HTTP/2-id mix-up was a misremembering, ruled out before a byte changed) |
+| TLS 1.3 extension constraint table: `application_layer_protocol_negotiation` permitted in ClientHello and EncryptedExtensions ONLY — a ServerHello carrying it MUST be rejected | rfc8446.txt §4.2 (constraint table) | `QuicTls13Messages`/`QuicTlsHandshake` (the selected protocol rides EncryptedExtensions — the C6b defect: the strict reference closed `illegal_parameter` "prohibited extension 0x0010") |
 | CRYPTO: offset + length + cryptodata; no FIN | rfc9000.txt §19.6 (Figure 30) | `QuicFrame.Crypto`; `testCryptoFrameGoldenVector` |
 | CONNECTION_CLOSE: 0x1c (error + frame type + reason) / 0x1d (error + reason, 0-RTT/1-RTT only) | rfc9000.txt §19.19 (Figure 43) | `QuicFrame.ConnectionClose/App`; golden tests |
 | NEW_CONNECTION_ID: sequence, retire-prior-to, 1-byte CID length (1..20), CID, 128-bit stateless reset token | rfc9000.txt §19.15 (Figure 39) | `QuicFrame.NewConnectionId`; `testNewConnectionIdGoldenVector` |
@@ -81,3 +88,56 @@ Discipline — "the docs say" is not evidence, the spec text is).
   recovering through the live retransmission path, the 20 KB
   congestion-gated round trip, the pnLen search + out-of-window
   discard, the 1022 ms PTO with 2× backoff, the stream reassembly).
+- **Live RFC 9114 session + service branch (C5)** — the branch-agnostic
+  `Http3UdpConnection` (control ‖ SETTINGS, the QPACK instruction
+  streams, bidirectional-on-FIN / unidirectional-incremental parsing) +
+  the manager-driven `Http3ServerService`/`Http3ClientService`, pinned by
+  the 7-test loopback L3 E2E (`Http3ServiceBranchE2ETest`).
+- **Live cross-implementation interop (C6a)** — the lego client role
+  against the aioquic 1.10 h3 server, pinned by
+  `interop-tests/.../Http3AioquicInteropTest` (full h3 exchange, QPACK
+  new-name round trip both directions, the static-index-97 region, POST
+  body, sequential requests on one connection). Three spec deviations
+  found live and fixed against these pinned texts (the QPACK static
+  table → the exact RFC 9204 Table 4, the Section Acknowledgment
+  conditional → RFC 9204 §4.4.1, the ACK range gap → the formula above).
+- **Live cross-implementation interop (C6b)** — lego in BOTH roles
+  against the Caddy 2.11.9 h3 edge (quic-go v0.63.0, pinned from its
+  `go.mod`): caddy as h3 client → lego server (through the reverse_proxy
+  chain) and lego client → caddy server, pinned by
+  `interop-tests/.../Http3CaddyInteropTest`. Five spec deviations found
+  live and fixed against these pinned texts (the ServerHello ALPN
+  placement → RFC 8446 §4.2, the fabricated server-only parameter check
+  → RFC 9000 §18.2 + RFC 9368, the per-encryption-level CRYPTO flows →
+  RFC 9001 §4, the inbound CID-length measurement → RFC 9000 §17.2/§17.3,
+  the client's omitted `initial_max_streams_uni` → the §18.2 wording
+  above — the silent stall).
+
+## Spec version verification (C6a)
+
+Verified against the pinned texts and the reference implementation's
+source before the C6a interop (the version-match gate, root AGENTS.md
+"Wire Format Golden-Pin Discipline" guardrail 3):
+
+- **Negotiated revision** — both stacks negotiate 0x00000001, which both
+  identify as the FINAL RFC 9000 (aioquic 1.10 `QuicProtocolVersion.VERSION_1
+  = 0x00000001`, commented to rfc9000 §17.2; this `rfc9000.txt` is the
+  final May 2021 publication). **No drift**: the live path follows the
+  same revision pinned here.
+- **Wire facts match the pinned final RFC across all three** (pinned
+  spec text, lego, aioquic 1.10 source): the transport error-code table
+  (`FRAME_ENCODING_ERROR` = 0x07 — the code the live server closed with
+  on the off-by-one ACK — and `STREAM_LIMIT_ERROR` 0x04, matching lego's
+  `QuicErrorCode` and aioquic's `QuicErrorCode` exactly), the short-header
+  bit layout (§17.3.1: 0x40 fixed, 0x20 spin, 0x18 reserved, 0x04 key
+  phase, 0x03 pnLen; protected mask 0x1F), the ACK range convention
+  (§19.3.1), the key schedule + header protection (RFC 9001 §5), and
+  QPACK at the final RFC 9204 (both stacks).
+- **Out of scope, not a deviation** — aioquic 1.10 ALSO implements RFC
+  9369 (QUIC v2, 0x6B3343CF: two-bit key phase, v2 long-type bits, v2
+  RETRY AEAD constants). A different negotiated version, never used in
+  the interop runs, not implemented by lego (COMPLIANCE known
+  limitation). The HP-key-on-key-update difference (pinned RFC 9001 §6.1:
+  "The header protection key is not updated" vs aioquic's
+  `next_key_phase` re-deriving key/iv/hp) is latent in lego — the live
+  path performs no key updates at all (COMPLIANCE known limitation).

@@ -9,8 +9,9 @@ import javax.crypto.spec.SecretKeySpec;
  * from a 16-byte ciphertext sample, and the byte-0 / packet-number
  * masking.
  *
- * <p>The mask (RFC 9001 §5.4): for AEAD_AES_128_GCM it is the first 5
- * bytes of {@code AES-ECB(hp, sample)}; for AEAD_CHACHA20_POLY1305 it
+ * <p>The mask (RFC 9001 §5.4): for AEAD_AES_128_GCM and
+ * AEAD_AES_256_GCM it is the first 5 bytes of {@code AES-ECB(hp, sample)}
+ * (128/256-bit per the suite); for AEAD_CHACHA20_POLY1305 it
  * is the first 5 bytes of the ChaCha20 keystream with block counter
  * {@code sample[0..4)} read as little-endian and nonce
  * {@code sample[4..16)}.
@@ -50,7 +51,9 @@ public final class QuicHeaderProtection {
             throw new IllegalArgumentException("header-protection sample must be 16 bytes");
         }
         return switch (aead) {
-            case AEAD_AES_128_GCM -> {
+            case AEAD_AES_128_GCM, AEAD_AES_256_GCM -> {
+                // AES in ECB mode with the header-protection key —
+                // 128-bit or 256-bit per the negotiated suite.
                 byte[] block = aesEcb(hpKey, sample);
                 yield java.util.Arrays.copyOf(block, MASK_LENGTH);
             }

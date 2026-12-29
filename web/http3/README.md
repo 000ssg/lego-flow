@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-534-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-558-brightgreen.svg)]()
 
 Full HTTP/3 implementation compliant with RFC 9114, built on QUIC transport (RFC 9000) with QPACK header compression (RFC 9204). Provides stream multiplexing without head-of-line blocking, 0-RTT connection establishment, connection migration, and server push. Integrates with the existing `http` module — existing `HttpRouter` handlers work without modification.
 
@@ -35,8 +35,11 @@ graph TD
 > session + QPACK). The legacy `Http3Server` / `Http3Client` prototype
 > path still runs on a simulated transport (in-process channels;
 > `Http3Server.start()` does not bind a socket). Live cross-
-> implementation interop (Caddy, aioquic) is pending — see
-> [doc/COMPLIANCE.md](doc/COMPLIANCE.md) (Known Limitations).
+> implementation interop, both references and both roles verified in
+> `interop-tests`: the lego CLIENT role against the aioquic h3 server
+> (`Http3AioquicInteropTest`) and lego in BOTH roles against the Caddy
+> 2.11.9 h3 edge on quic-go v0.63.0 (`Http3CaddyInteropTest`) — see
+> [doc/COMPLIANCE.md](doc/COMPLIANCE.md).
 
 - **QUIC transport** (RFC 9000) — UDP-based, connection IDs, TLS 1.3 integration, loss detection, congestion control; the live endpoint (`QuicUdpEndpoint`) runs real kernel-UDP datagrams with golden-pinned RFC 9001 packet protection and RFC 9002 recovery *(see the status note above)*
 - **Service branch** — `Http3ServerService` / `Http3ClientService` run the live endpoint through the channel-manager-driven service layer (`UdpDataChannel` on the `SelectableChannelManager`, demux by destination CID), with the branch-agnostic RFC 9114 session (`Http3UdpConnection`) — verified live in the 7-test L3 E2E

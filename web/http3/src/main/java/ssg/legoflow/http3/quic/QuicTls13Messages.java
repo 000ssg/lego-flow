@@ -145,7 +145,13 @@ public final class QuicTls13Messages {
             return protocols;
         }
 
-        /** The offered TLS versions (supported_versions), or an empty list. */
+        /**
+         * The offered TLS versions (supported_versions), or an empty list
+         * if absent/malformed. The version list is a 1-byte-LENGTH vector of
+         * 2-byte versions, the length counting BYTES (RFC 8446/9846 §4.2.1,
+         * ProtocolVersion versions&lt;2..254&gt;; the RFC 8448 published trace
+         * writes the single 1.3 version as "02 03 04").
+         */
         public List<Integer> supportedVersions() {
             List<Integer> versions = new ArrayList<>();
             byte[] data = extensions.get(EXT_SUPPORTED_VERSIONS);
@@ -153,8 +159,9 @@ public final class QuicTls13Messages {
                 return versions;
             }
             ByteBuffer buf = ByteBuffer.wrap(data);
-            buf.get(); // version list length
-            while (buf.hasRemaining()) {
+            int listLength = buf.get() & 0xFF; // byte count, not version count
+            int limit = Math.min(listLength, buf.remaining());
+            for (int end = 2; end <= limit; end += 2) {
                 versions.add(buf.getShort() & 0xFFFF);
             }
             return versions;
@@ -259,8 +266,13 @@ public final class QuicTls13Messages {
             }
             writeU16(exts, EXT_ALPN, toVector(list.toByteArray()));
         }
-        // supported_versions: TLS 1.3 only.
-        writeU16(exts, EXT_SUPPORTED_VERSIONS, new byte[]{1, (byte) 0x03, 0x04});
+        // supported_versions: TLS 1.3 only. The version list is a 1-byte-
+        // length vector of 2-byte versions, the length counting BYTES
+        // (RFC 8446/9846 §4.2.1, ProtocolVersion versions<2..254> — the
+        // RFC 8448 published trace writes the single 1.3 version as
+        // "00 2b 00 03 02 03 04"; Go's crypto/tls and aioquic encode and
+        // parse the same form). One version = 2 bytes → length 2, not 1.
+        writeU16(exts, EXT_SUPPORTED_VERSIONS, new byte[]{2, 0x03, 0x04});
         if (keyShares.isEmpty()) {
             throw new QuicTlsException("ClientHello requires at least one key share");
         }
@@ -410,10 +422,17 @@ public final class QuicTls13Messages {
      * @param keyShare the server's key share entry — the extension data is a full
      *                 {@code KeyShareEntry} (group ‖ key_length ‖ key, RFC 8446 B.3.1);
      *                 null → no key_share extension
-     * @param alpn the selected ALPN protocol (null → no ALPN extension)
+     * <p>ALPN is deliberately NOT included: the RFC 8446 extension
+     * constraint table allows application_layer_protocol_negotiation
+     * in ClientHello and EncryptedExtensions only — a ServerHello
+     * carrying it MUST be rejected by a strict client (the C6b interop
+     * stall was aioquic closing lego's ServerHello with
+     * illegal_parameter "prohibited extension 0x0010"). The selected
+     * protocol rides EncryptedExtensions (see {@code encryptedExtensions}).</p>
+     *
      * @return the complete wire message
      */
-    public static byte[] serverHello(byte[] random, byte[] sessionIdEcho, int cipherSuite, KeyShareEntry keyShare, String alpn) {
+    public static byte[] serverHello(byte[] random, byte[] sessionIdEcho, int cipherSuite, KeyShareEntry keyShare) {
         ByteArrayOutputStream exts = new ByteArrayOutputStream();
         writeU16(exts, EXT_SUPPORTED_VERSIONS, new byte[]{(byte) 0x03, 0x04});
         if (keyShare != null) {
@@ -422,16 +441,6 @@ public final class QuicTls13Messages {
             writeU16(share, keyShare.key().length);
             share.writeBytes(keyShare.key());
             writeU16(exts, EXT_KEY_SHARE, share.toByteArray());
-        }
-        // In TLS 1.3 the ALPN in the ServerHello is ignored by clients
-        // (RFC 7301 — the EncryptedExtensions one is authoritative);
-        // we include it for middlebox familiarity.
-        if (alpn != null && !alpn.isEmpty()) {
-            byte[] proto = alpn.getBytes(StandardCharsets.US_ASCII);
-            ByteArrayOutputStream list = new ByteArrayOutputStream();
-            list.write(proto.length);
-            list.writeBytes(proto);
-            writeU16(exts, EXT_ALPN, toVector(list.toByteArray()));
         }
         byte[] extBytes = exts.toByteArray();
         ByteArrayOutputStream body = new ByteArrayOutputStream();

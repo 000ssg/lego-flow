@@ -356,7 +356,7 @@ public final class Http3UdpConnection implements AutoCloseable {
                 return;
             }
             var headers = decoder.decode(frame.payload().duplicate());
-            sendSectionAcknowledgment(streamId);
+            ackSectionIfDynamic(streamId, frame.payload());
             // The body follows the HEADERS frame as DATA frame(s).
             var bodyOut = new java.io.ByteArrayOutputStream();
             while (b.hasRemaining()) {
@@ -374,7 +374,7 @@ public final class Http3UdpConnection implements AutoCloseable {
                 return;
             }
             var headers = decoder.decode(frame.payload().duplicate());
-            sendSectionAcknowledgment(streamId);
+            ackSectionIfDynamic(streamId, frame.payload());
             var bodyOut = new java.io.ByteArrayOutputStream();
             while (b.hasRemaining()) {
                 var f = frameCodec.decodeFrame(b);
@@ -395,6 +395,20 @@ public final class Http3UdpConnection implements AutoCloseable {
             } else {
                 endpoint.sendStreamData(streamId, new byte[0], true);
             }
+        }
+    }
+
+    /**
+     * Sends the Section Acknowledgment for a decoded header block — and only
+     * when the block declared a non-zero Required Insert Count (RFC 9204
+     * §4.4.1: "the decoder emits a Section Acknowledgment" after processing
+     * a section whose declared Required Insert Count is not zero). A Section
+     * Acknowledgment for an all-static section is a QPACK_DECODER_STREAM_ERROR
+     * on strict peers (aioquic/pylsqpack closes the connection with 0x202).
+     */
+    private void ackSectionIfDynamic(long streamId, java.nio.ByteBuffer section) {
+        if (decoder.declaredRequiredInsertCount(section) != 0) {
+            sendSectionAcknowledgment(streamId);
         }
     }
 

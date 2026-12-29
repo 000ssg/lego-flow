@@ -987,6 +987,7 @@ jobs:
   #      interop-kafka:            Kafka               — kafka (KRaft)
   #      interop-wamp:             WAMP                — crossbar
   #      interop-web:              HTTP                — nginx
+  #      interop-http3:            HTTP/3 (QUIC)       — aioquic (built), caddy 2.11 (h3 edge)
   #      interop-database:         Redis, PG, MySQL    — redis, postgres, mysql
   #      interop-email:            SMTP, IMAP          — mailpit, dovecot (built)
   #      interop-directory:        LDAP                — openldap
@@ -1054,6 +1055,10 @@ jobs:
           - group: interop-web
             file: docker-compose.web.yml
             containers: "nginx-test"
+            failIfNoTests: "true"
+          - group: interop-http3
+            file: docker-compose.http3.yml
+            containers: "aioquic-test caddy-h3-test"
             failIfNoTests: "true"
           - group: interop-database
             file: docker-compose.database.yml

@@ -15,8 +15,13 @@ import java.util.List;
  * (0x80), Fixed Bit (0x40), the Long Packet Type in mask 0x30
  * (0=Initial, 1=0-RTT, 2=Handshake, 3=Retry), and the type-specific bits
  * (Packet Number Length, mask 0x03). Initial, 0-RTT and Handshake packets
- * carry a Length field (variable-length integer, one less rule per §16)
- * covering the Packet Number and the frame region, then the frames.
+ * carry a Length field (variable-length integer per §16, conservatively
+ * encoded in 2 or 4 bytes with the most-significant bits set — the form
+ * of the RFC 9001 A.2/A.3 example packets) covering the Packet Number and
+ * the protected Payload — the frame region PLUS the 16-byte AEAD tag
+ * (RFC 9000 §12.2: "the length includes both the Packet Number and
+ * Payload fields, both of which are confidentiality protected"), then the
+ * frames.
  * The Retry packet carries no Length and no Packet Number; its Retry Token
  * extends to the 16-byte Retry Integrity Tag at the end of the datagram
  * (§17.2.5). The Version Negotiation packet (version field 0, §17.2.1)
@@ -216,10 +221,11 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
     /**
      * Encodes an Initial, 0-RTT, or Handshake packet (RFC 9000 §17.2.2 – §17.2.4).
      * The frame region is measured first so the Length field is written at
-     * its true size (Length = Packet Number + frames). The
-     * {@link EncodedPacket}'s {@code headerLength} covers the full
-     * unprotected header, INCLUDING the packet number (the header-
-     * protection AAD); the packet number is its last {@code pnLength}
+     * its true size: Length = Packet Number + protected Payload = the frame
+     * region plus the 16-byte AEAD tag the protection layer appends
+     * (RFC 9000 §12.2). The {@link EncodedPacket}'s {@code headerLength}
+     * covers the full unprotected header, INCLUDING the packet number (the
+     * header-protection AAD); the packet number is its last {@code pnLength}
      * bytes.
      */
     private EncodedPacket encodeLong(QuicPacket packet) {
@@ -235,11 +241,14 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
         encodeFrames(payload, packet.frames());
         payload.flip();
         int payloadLength = payload.remaining();
+        // Length covers the Packet Number plus the PROTECTED payload: the
+        // frame region plus the AEAD tag (RFC 9000 §12.2).
+        int lengthValue = payloadLength + QuicAead.TAG_LENGTH;
 
         int tokenBytes = packet.type() == QuicPacketType.INITIAL
                 ? varintBytes(packet.token().length) + packet.token().length : 0;
         var buf = BufferPool.getBuffer(1 + 4 + 1 + packet.destinationCid().length
-                + 1 + packet.sourceCid().length + tokenBytes + varintBytes(payloadLength) + payloadLength);
+                + 1 + packet.sourceCid().length + tokenBytes + lengthFieldBytes(lengthValue) + payloadLength);
         // reserved bits (mask 0x0c) are zero before protection
         buf.put((byte) (LONG_HEADER_FLAG | FIXED_BIT | (typeBits << 4) | (pnLength - 1)));
         buf.putInt(QUIC_VERSION_1);
@@ -249,7 +258,7 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
             encodeVarInt(buf, packet.token().length);
             buf.put(packet.token());
         }
-        encodeVarInt(buf, payloadLength);
+        encodeLengthField(buf, lengthValue);
         int headerExPn = buf.position(); // after the Length field
         buf.put(payload);
         buf.flip();
@@ -260,6 +269,36 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
         // of its last pnLength bytes.
         int headerLength = headerExPn + pnLength;
         return new EncodedPacket(bytes, headerLength, headerLength - pnLength, pnLength);
+    }
+
+    /**
+     * Encodes the long header's Length field (RFC 9000 §17.2). The spec
+     * defines it as a plain variable-length integer (§16); every reference
+     * encoding of it in the spec's own example packets (RFC 9001 A.2:
+     * 0x449e, A.3: 0x4075) and in the reference stacks (aioquic's
+     * {@code push_uint16(length | 0x4000)}) uses a 2-byte encoding with the
+     * most-significant bits set — 4 bytes (offset 0x80000000) for values
+     * above 14 bits — which still IS a §16 variable-length integer and
+     * survives truncation by version-unaware middleboxes better than a
+     * 1-byte form (the reason v2/RFC 9369 mandates it outright).
+     *
+     * @throws IllegalArgumentException for a value that would not fit a
+     *         single QUIC packet
+     */
+    private static void encodeLengthField(ByteBuffer buf, long value) {
+        if (value < 16384) {
+            buf.putShort((short) (0x4000 | value));
+        } else if (value < 1 << 30) {
+            buf.putInt((int) (0x80000000L | value));
+        } else {
+            throw new IllegalArgumentException(
+                    "Length " + value + " exceeds 2^30 — no single QUIC packet is that large");
+        }
+    }
+
+    /** The wire size of the Length field for the given value. */
+    private static int lengthFieldBytes(long value) {
+        return value < 16384 ? 2 : 4;
     }
 
     /**
@@ -404,18 +443,23 @@ public class QuicPacketCodec extends AbstractDataFilter<ByteBuffer> {
     /**
      * Reads the Length field, the Packet Number, and the frame region of
      * an Initial, 0-RTT, or Handshake packet. Length covers the Packet
-     * Number plus the frames, so it must be at least the PN length.
+     * Number plus the PROTECTED payload — the frame region plus the
+     * 16-byte AEAD tag (RFC 9000 §12.2) — so after unprotection the frame
+     * region is {@code length - pnLength - 16} bytes; the field must be at
+     * least that much (an AEAD ciphertext is never shorter than its tag).
      */
     private static QuicPacket readLongPayload(ByteBuffer buf, QuicPacketType type,
                                               byte[] dcid, byte[] scid, byte[] token,
                                               int pnLength) {
         long length = decodeVarInt(buf);
-        if (length < pnLength) {
+        long frameRegion = length - pnLength - QuicAead.TAG_LENGTH;
+        if (frameRegion < 0) {
             throw new IllegalArgumentException(
-                    "Length field " + length + " shorter than the " + pnLength + "-byte packet number (RFC 9000 §17.2)");
+                    "Length field " + length + " shorter than the " + pnLength
+                            + "-byte packet number plus the 16-byte AEAD tag (RFC 9000 §17.2)");
         }
         long packetNumber = decodePacketNumber(buf, pnLength);
-        var frames = decodeFrames(bounded(buf, (int) (length - pnLength)));
+        var frames = decodeFrames(bounded(buf, (int) frameRegion));
         return new QuicPacket(type, dcid, scid, token, QuicPacket.EMPTY, List.of(), packetNumber, frames);
     }
 

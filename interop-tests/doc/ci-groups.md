@@ -26,6 +26,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | Kafka |
 | `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
 | `interop-web` | `interoperability-tests` (active) | nginx, caddy | HTTP (lego `HttpClient` on a real socket; curl-driven nginx checks), HTTP forward proxy BOTH client roles (lego `ForwardProxyServer` driven by curl — `HttpProxyInteropTest`; driven by the lego client — `HttpProxyCombinedInteropTest`, the combined http ↔ http-proxy chain incl. the 407 round trip and the reverse `ProxyHandler` edge), HTTP Basic auth both roles (lego `HttpServerHost` + `AuthMiddleware` driven by curl; lego client → nginx `auth_basic`), HTTP service branch both roles (lego `HttpClientService` → nginx; lego `HttpServerService` ← curl), HTTP/2 h2c (lego `Http2ClientService` → caddy:2 prior-knowledge h2c — `Http2InteropTest`: the full exchange, the HPACK new-name round trip both directions, multi-DATA-frame bodies both directions, persistent-connection reuse) |
+| `interop-http3` | `interoperability-tests` (active) | aioquic 1.10.0 (built), caddy 2.11 (h3 edge) | HTTP/3 over QUIC — BOTH roles (lego `Http3ClientService` → aioquic server — `Http3AioquicInteropTest`: the full h3 exchange, the QPACK new-name round trip both directions, the body round trip, the persistent connection; caddy as h3 CLIENT → lego `Http3ServerService` origin — `Http3CaddyInteropTest`: the DCID demux, the SETTINGS exchange, the QPACK + body round trip through the proxy chain) |
 | `interop-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
 | `interop-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
 | `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |
@@ -112,6 +113,7 @@ host without port conflicts.
 | interop-kafka | docker-compose.kafka.yml | kafka-test |
 | interop-wamp | docker-compose.wamp.yml | wamp-router-test |
 | interop-web | docker-compose.web.yml | nginx-test, caddy-test |
+| interop-http3 | docker-compose.http3.yml | aioquic-test, caddy-h3-test |
 | interop-database | docker-compose.database.yml | redis-test, postgres-test, mysql-test |
 | interop-email | docker-compose.email.yml | mailpit-test, dovecot-test (built from `docker/dovecot`) |
 | interop-directory | docker-compose.directory.yml | openldap-test |

@@ -331,11 +331,13 @@ class QpackDecoderTest {
     void testHeaderBlockLiteralPlainString() {
         var decoder = new QpackDecoder(4096);
 
-        // Literal with literal name (0x20): name "ab", value "cd", both
-        // plain (Huffman bit 0)
+        // Literal with literal name (RFC 9204 §4.5.6): 001Nxxxx — the name length
+        // varint (3-bit prefix) is embedded in the first byte: 0x22 = N=0, H=0,
+        // length 2; the name bytes follow directly, then the value as an
+        // 8-bit prefix string literal.
         var headers = decoder.decode(ByteBuffer.wrap(bytes(
                 0x00, 0x00,
-                0x20, 0x02, 'a', 'b', 0x02, 'c', 'd')));
+                0x22, 'a', 'b', 0x02, 'c', 'd')));
 
         assertThat(headers).hasSize(1);
         assertThat(headers.getFirst()).satisfies(

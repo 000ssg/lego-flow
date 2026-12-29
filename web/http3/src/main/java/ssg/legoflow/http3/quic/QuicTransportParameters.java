@@ -45,7 +45,11 @@ public final class QuicTransportParameters {
     public static final int ACTIVE_CONNECTION_ID_LIMIT = 0x0e;
     public static final int INITIAL_SOURCE_CONNECTION_ID = 0x0f;
     public static final int RETRY_SOURCE_CONNECTION_ID = 0x10;
-    public static final int STATELESS_RESET_TOKEN_CLIENT = 0x11;
+    // 0x11 and above are post-RFC 9000 extension parameters — 0x11 is
+    // version_information (RFC 9368), which real clients advertise
+    // unconditionally. An endpoint MUST ignore parameters it does not
+    // support (RFC 9000 §7.4.2): they are NOT server-only and must never
+    // be rejected (the C6b interop stall was rejecting them).
 
     private QuicTransportParameters() {
     }
@@ -89,10 +93,16 @@ public final class QuicTransportParameters {
         writeInt(out, INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, settings.initialMaxStreamDataBidiRemote(), varints);
         writeInt(out, INITIAL_MAX_STREAM_DATA_UNI, settings.initialMaxStreamDataUni(), varints);
         writeInt(out, INITIAL_MAX_STREAMS_BIDI, settings.initialMaxStreamsBidi(), varints);
-        if (server) {
-            // RFC 9000 §7.2: the server MUST include initial_max_streams_uni.
-            writeInt(out, INITIAL_MAX_STREAMS_UNI, settings.initialMaxStreamsUni(), varints);
-        }
+        // RFC 9000 §18.2: an ABSENT initial_max_streams_uni means the peer
+        // cannot open ANY unidirectional stream until a MAX_STREAMS frame
+        // arrives ("If this parameter is absent or zero, the peer cannot
+        // open unidirectional streams"). For HTTP/3 that fatal: the peer's
+        // control stream (RFC 9114 §4.1) is a uni stream, and go-quic opens
+        // it BEFORE accepting request streams — a client that omits the
+        // parameter makes the peer's request handling block forever (the
+        // C6b silent stall: caddy ACKed every packet and dispatched none).
+        // Write it in BOTH roles; an explicit 0 means "none".
+        writeInt(out, INITIAL_MAX_STREAMS_UNI, settings.initialMaxStreamsUni(), varints);
         writeInt(out, ACK_DELAY_EXPONENT, settings.ackDelayExponent(), varints);
         writeInt(out, MAX_ACK_DELAY, settings.maxAckDelay(), varints);
         if (settings.disableActiveMigration()) {
@@ -184,18 +194,32 @@ public final class QuicTransportParameters {
             Map<Integer, byte[]> raw) {
 
         /**
-         * Checks the client-side MUST-NOT list (RFC 9000 §18.2): a
-         * client MUST NOT send server-only parameters.
+         * Checks the client-side MUST-NOT list (RFC 9000 §18.2):
+         * "A client MUST NOT include any server-only transport parameter:
+         * original_destination_connection_id, preferred_address,
+         * retry_source_connection_id, or stateless_reset_token. A server
+         * MUST treat receipt of any of these transport parameters as a
+         * connection error of type TRANSPORT_PARAMETER_ERROR."
          *
-         * @param decoded the decoded parameters
-         * @throws QuicTlsException (TRANSPORT_PARAMETER_ERROR class) if a client sent a server-only parameter
+         * <p>Extension parameters newer than RFC 9000 are deliberately
+         * NOT in this list — 0x11 version_information (RFC 9368) is
+         * advertised unconditionally by real clients and MUST be ignored,
+         * not rejected (RFC 9000 §7.4.2). The C6b interop stall was this
+         * check keyed on 0x11 under a fabricated parameter name
+         * (STATELESS_RESET_TOKEN_CLIENT — no such parameter exists),
+         * closing every real client at the first flight.</p>
+         *
+         * @param decoded the decoded client parameters
+         * @throws QuicTlsException carrying TRANSPORT_PARAMETER_ERROR (0x08) if a client sent a server-only parameter
          */
         public static void checkNotServerOnly(Decoded decoded) {
             if (decoded.originalDcid() != null
                     || decoded.retryScid() != null
-                    || decoded.raw().containsKey(PREFERRED_ADDRESS)
-                    || decoded.raw().containsKey(STATELESS_RESET_TOKEN_CLIENT)) {
-                throw new QuicTlsException("Client sent server-only transport parameter (TRANSPORT_PARAMETER_ERROR)");
+                    || decoded.statelessResetToken() != null
+                    || decoded.raw().containsKey(PREFERRED_ADDRESS)) {
+                throw QuicTlsException.quicCode(
+                        QuicErrorCode.TRANSPORT_PARAMETER_ERROR.code(),
+                        "Client sent server-only transport parameter (RFC 9000 §18.2)");
             }
         }
 

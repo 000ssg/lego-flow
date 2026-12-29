@@ -52,3 +52,29 @@ If a fix would be described with "the docs say", "the agent reported", or
 "it should be", it is not ready. If it is described with "line N of
 `packet.c` at `V_8_9_P1` shows X; the capture shows Y; the golden vector
 asserts Z" — it is ready to freeze.
+
+## A second instance: the http3 wire suite (2026-12-26)
+
+The http3 interop effort (C6a: lego client ↔ aioquic h3 server) is the
+same root cause seen at **authoring** time instead of fix time. Four spec
+deviations shipped in the live QUIC/QPACK path, and the 550-test unit
+suite caught none of them until the live interop:
+
+| # | Deviation | Spec | Why the unit suite missed it |
+|---|-----------|------|------------------------------|
+| 1 | ACK range gap off-by-one: code computed `gap = prevSmallest − curLargest − 1`; the spec requires `gap = prevSmallest − curLargest − 2` ("the number of packets in the gap is one higher than the encoded value") | RFC 9000 §19.3.1 | **Round-trip self-consistency** — `buildAckRanges` (encode) and `expandAckRanges` (decode) shared the same formula, so every round-trip passed. aioquic's `pull_ack_frame` rejected the range ("negative packet number" → `FRAME_ENCODING_ERROR`) — the only oracle that saw it |
+| 2 | Section Acknowledgment sent after EVERY decoded header block; the spec requires it only when the declared Required Insert Count is non-zero | RFC 9204 §4.4.1 | **The spec's conditional was not modeled** — the decoder API made the ack unconditional to write, and no test asserted the *absence* of an ack for an all-static section. Strict peers (aioquic/pysquic) close with `QPACK_DECODER_STREAM_ERROR` (0x202) |
+| 3 | QPACK static-table entries 52–98 were draft-era, not the exact final table | RFC 9204 Table 4 | **The test's source of truth was the implementation's** — the unit test re-asserted the table the code had transcribed from the same old draft |
+| 4 | (A version question that verification resolved as **no drift**) — an earlier analysis claimed the live path followed "the newer QUIC draft" with error-code renumbering vs the pinned final RFC. The pinned spec refuted it: the pinned `rfc9000.txt` IS the final RFC 9000 (May 2021), both stacks negotiate 0x00000001 = that same revision, and its error table (`FRAME_ENCODING_ERROR` 0x07 — the live close code) matches lego's enum and aioquic 1.10 exactly. The real delta is out of scope: aioquic ALSO implements RFC 9369 (QUIC v2, 0x6B3343CF — two-bit key phase, v2 long-type bits), a different negotiated version, never used in the runs and not implemented by lego | RFC 9000 / RFC 9369 | **The analysis itself was assumed, not verified** — "the final uses 0x04" was recalled, not checked against the pinned table (CYCLING_PREVENTION guardrail 7 applies to this agent's own earlier findings too). The version-match check caught it before it was written into the docs |
+
+The guardrails above (evidence gate, golden vectors, round-trips-not-proof)
+were written for FIX work; the http3 case shows they apply to AUTHORING
+and to the unit suite itself. The standing rules are now in the root
+`AGENTS.md` ("Wire Format Golden-Pin Discipline (http3 lesson)"): every
+wire layout has a golden pin whose expected value is independent of the
+implementation's source of truth; the spec revision the live path follows
+is stated and version-matched before any interop run (the http3 check
+found no drift — both stacks on the final RFC 9000 — and refuted the
+earlier unverified "draft" claim); and where the reference implementation
+ships a parser, that parser is in the evidence chain — not just the live
+rig.

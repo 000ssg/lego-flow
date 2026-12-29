@@ -15,10 +15,10 @@ import java.util.Arrays;
  *
  * <p>The signed data is the 64-byte signature context (0x20 repeated),
  * the fixed label ({@code "TLS 1.3, server CertificateVerify"} for the
- * server's message), and the running transcript hash after the
- * signed-for message. ECDSA schemes hash the signed data with the
- * scheme's hash before signing; RSA-PSS signs the signed data
- * directly with a salt length equal to the hash length.</p>
+ * server's message), a single 0 separator byte, and the running
+ * transcript hash after the signed-for message. ECDSA schemes hash the
+ * signed data with the scheme's hash before signing; RSA-PSS signs the
+ * signed data directly with a salt length equal to the hash length.</p>
  *
  * <p>The schemes offered in the client's
  * {@code signature_algorithms} extension are checked against the
@@ -47,8 +47,10 @@ public final class QuicTls13Signature {
     }
 
     /**
-     * Builds the signed data for one role:
-     * {@code 0x20×64 ‖ label ‖ transcriptHash}.
+     * Builds the signed data for one role (RFC 8446 §4.4.3):
+     * {@code 0x20×64 ‖ label ‖ 0x00 ‖ transcriptHash} — the single 0
+     * byte between the context string and the content is a
+     * spec-mandated separator, not padding.
      *
      * @param client        true for the client's CertificateVerify
      * @param transcriptHash the running transcript hash after the signed-for message
@@ -56,10 +58,11 @@ public final class QuicTls13Signature {
      */
     public static byte[] sigData(boolean client, byte[] transcriptHash) {
         byte[] label = client ? CLIENT_LABEL : SERVER_LABEL;
-        byte[] out = new byte[64 + label.length + transcriptHash.length];
+        byte[] out = new byte[64 + label.length + 1 + transcriptHash.length];
         System.arraycopy(SIGNATURE_CONTEXT, 0, out, 0, 64);
         System.arraycopy(label, 0, out, 64, label.length);
-        System.arraycopy(transcriptHash, 0, out, 64 + label.length, transcriptHash.length);
+        out[64 + label.length] = 0; // separator byte
+        System.arraycopy(transcriptHash, 0, out, 65 + label.length, transcriptHash.length);
         return out;
     }
 
