@@ -3,7 +3,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-380-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-389-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
 Pure JDK implementation of the gRPC protocol over HTTP/2 with runtime protobuf encoding.
@@ -16,9 +16,9 @@ ssg.legoflow.rpc.grpc/
   protobuf/      -- Protobuf wire format (varint, zigzag, all wire types, nested/repeated/packed/map/oneof)
   transport/     -- gRPC framing over HTTP/2 (length-prefixed messages, status codes, headers, compression, timeouts)
   metadata/      -- Typed key-value metadata for headers and trailers
-  common/        -- Shared types (MethodDescriptor, MethodType, StatusException)
-  server/        -- gRPC server with service registry, interceptors, and call handlers
-  client/        -- gRPC client with channel, dynamic stub, interceptors, and call options
+  common/        -- Shared types (MethodDescriptor, MethodType, StatusException, GrpcCallRequest/GrpcCallResult)
+  server/        -- gRPC server with service registry, interceptors, and call handlers + the service branch (GrpcServerService, real h2c TCP listener)
+  client/        -- gRPC client with channel, dynamic stub, interceptors, and call options + the service branch (GrpcClientService, real h2c TCP)
   cluster/       -- Client-side load balancing (round-robin, least-request, consistent-hash), subchannels, health checking
 ```
 
@@ -78,6 +78,32 @@ var response = stub.unaryCall("Add", new ProtoMessage().setDouble(1, 3.0).setDou
 double result = response.getDouble(1); // 7.0
 ```
 
+### Service branch (real h2c TCP)
+
+The service branch speaks gRPC over a REAL cleartext HTTP/2 connection on
+the manager-driven datapath (the HTTP/2 module's frame/HPACK layer underneath;
+the gRPC message-level core on top). All four call types, the trailers-only
+error shape, and custom metadata round trips — verified in module L3 E2E
+(loopback TCP) and against the real grpcio stack in both roles
+(`interop-tests`, the `interop-grpc` group).
+
+```java
+// Server
+var grpc = new GrpcServer();
+grpc.registry().registerService(service);
+grpc.registry().registerUnaryHandler(path, (req, md) -> response);
+var server = GrpcServerService.builder("127.0.0.1", 0, grpc)
+        .name("grpc-server").build();
+server.connect(ctx);
+
+// Client (persistent multiplexed connection; one stream per call)
+var client = GrpcClientService.builder("127.0.0.1", server.port())
+        .name("grpc-client").build();
+client.connect(ctx);
+GrpcCallResult result = client.send(GrpcCallRequest.unary(method, request, metadata));
+ProtoMessage response = result.message();   // or result.messages() for streaming
+```
+
 ### Runtime descriptors
 
 ```java
@@ -106,7 +132,8 @@ ProtoMessage decoded = ProtobufCodec.decode(encoded, descriptor);
 - No health checking protocol (grpc.health.v1)
 - No reflection service (grpc.reflection.v1)
 - No channelz
-- Remote (non-loopback) client calls do **not** reach the network: `GrpcChannel` with an `authority` simulates the HTTP/2 exchange in-process and answers every call against a real endpoint with an UNIMPLEMENTED trailer — real TCP I/O is pending (loopback channels dispatch to an in-process `GrpcServer`)
+- Sequential calls per `GrpcClientService` instance (one active stream per call; the connection itself is persistent and multiplexed)
+- `GrpcChannel` in authority-based (non-loopback) mode is a frame-level in-memory SIMULATION, not production I/O — it answers calls with an UNAVAILABLE trailer unless a paired in-memory server is fed it. The REAL socket client is `GrpcClientService` (service branch); the loopback `GrpcChannel` dispatches to an in-process `GrpcServer`
 
 ---
 

@@ -995,6 +995,7 @@ jobs:
   #      interop-messaging:        NATS, XMPP          — nats, prosody
   #      interop-iot:              Modbus TCP          — pymodbus (built)
   #      interop-rpc:              GraphQL             — graphql-yoga + graphql-ws (built)
+  #      interop-grpc:             gRPC                — grpcio (built, BOTH roles)
   #      interop-infra:            Syslog, CoAP, RTSP, SIP, RTP, SNMP, DNS
   #                                    — rsyslog, californium, mediamtx+ffmpeg,
   #                                      asterisk, net-snmp (built), bind9 (built)
@@ -1039,6 +1040,7 @@ jobs:
           #   messaging         -> nats + prosody
           #   iot               -> pymodbus (built)
           #   rpc               -> graphql-yoga + graphql-ws (built)
+          #   grpc              -> grpcio (built — server + one-shot reverse client)
           #   infra             -> rsyslog + californium (coap) + ...
           - group: interop-messaging-core
             file: docker-compose.core.yml
@@ -1097,6 +1099,25 @@ jobs:
             file: docker-compose.rpc.yml
             containers: "graphql-test"
             failIfNoTests: "true"
+          - group: interop-grpc
+            file: docker-compose.grpc.yml
+            # grpcio-test: the reference SERVER (healthcheck = a real gRPC
+            # round trip) — the health wait list. grpcio-client-test: the
+            # one-shot REVERSE-cell client — it has no healthcheck (it
+            # exits 0/1 after its run), so it is NOT in the wait list, but
+            # it IS in the diagnostic + pre-clean list (diagContainers) so
+            # a reverse-cell failure arrives with its state (ExitCode) +
+            # logs, and a stale exited container cannot contaminate the
+            # next run's up.
+            containers: "grpcio-test"
+            diagContainers: "grpcio-test grpcio-client-test"
+            # The forward cell connects FROM THE HOST to the published
+            # grpcio server leg (D-57: the gate verifies the published leg
+            # from the host, not just the in-container health). 51071 —
+            # the reverse leg — is NOT a gate port: the lego origin binds
+            # it in-process in the test JVM (wildcard) AFTER the gate.
+            expectHostPorts: "51070"
+            failIfNoTests: "true"
           - group: interop-infra
             file: docker-compose.infra.yml
             # mediamtx-test / ffmpeg-publisher have NO healthcheck (the
@@ -1136,7 +1157,12 @@ jobs:
         run: |
           COMPOSE_FILE=${{ matrix.file }}
           DIAG="$GITHUB_WORKSPACE/interop-diag-${{ matrix.group }}-${{ github.run_attempt }}.log"
-          DIAG_CONTAINERS="${{ matrix.containers }}"
+          # diagContainers: optional per-group WIDENED list for the
+          # diagnostic dump + the stale pre-clean below (groups whose
+          # compose project includes containers that are NOT in the
+          # health wait list — e.g. the grpc one-shot reverse-cell
+          # client). Default: the wait list.
+          DIAG_CONTAINERS="${{ matrix.diagContainers || matrix.containers }}"
           EXPECT_HOST_PORTS="${{ matrix.expectHostPorts }}"
           echo "Starting per-group services from ${COMPOSE_FILE} (project: ${COMPOSE_PROJECT_NAME})..."
           # Shared diagnostic dump — one source of truth, written before
@@ -1272,7 +1298,7 @@ jobs:
           # die on a port collision, with no recovery. Container names are
           # unique per group, so removal by name can never touch another
           # group's services.
-          for c in ${{ matrix.containers }}; do
+          for c in $DIAG_CONTAINERS; do
             docker rm -f "$c" >/dev/null 2>&1 || true
           done
           # --build: the email compose builds dovecot from the distro
@@ -1334,7 +1360,7 @@ jobs:
           # Start step wrote.
           DIAG="$GITHUB_WORKSPACE/interop-diag-${{ matrix.group }}-${{ github.run_attempt }}.log"
           COMPOSE_FILE="${{ matrix.file }}"
-          DIAG_CONTAINERS="${{ matrix.containers }}"
+          DIAG_CONTAINERS="${{ matrix.diagContainers || matrix.containers }}"
           EXPECT_HOST_PORTS="${{ matrix.expectHostPorts }}"
           source "$GITHUB_WORKSPACE/.interop-diagnose.sh" 2>/dev/null || exit 0
           diag

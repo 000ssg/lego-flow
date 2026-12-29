@@ -34,6 +34,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
 | `interop-iot` | `interoperability-tests` (active) | modbus (pymodbus, built) | Modbus TCP |
 | `interop-rpc` | `interoperability-tests` (active) | graphql (graphql-yoga + graphql-ws, built) | GraphQL over HTTP (lego client → yoga, curl → lego handler) + subscriptions (lego `GraphQLWebSocketClient` → graphql-ws) |
+| `interop-grpc` | `interoperability-tests` (active; `expectHostPorts` 51070 — the gate verifies the published grpcio server leg from the host, D-57) | grpcio 1.62.1 (built, BOTH roles) | gRPC over h2c — BOTH roles (lego `GrpcClientService` → grpcio server: all four call types, the trailers-only error, the metadata echo, UNIMPLEMENTED — `GrpcGrpcioClientInteropTest`; grpcio one-shot client → lego `GrpcServerService` origin: the full contract + the client/result-file/server-record cross-check — `GrpcGrpcioServerInteropTest`) |
 | `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, ffmpeg-rtp, asterisk, net-snmp, bind9 | Syslog, CoAP, RTSP, RTP, SIP, SNMP, DNS |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
@@ -121,6 +122,7 @@ host without port conflicts.
 | interop-messaging | docker-compose.messaging.yml | nats-test, prosody-test |
 | interop-iot | docker-compose.iot.yml | modbus-test |
 | interop-rpc | docker-compose.rpc.yml | graphql-test |
+| interop-grpc | docker-compose.grpc.yml | grpcio-test (reference server, healthchecked), grpcio-client-test (one-shot reverse-cell client — NO healthcheck; exits 0/1 after its run, the host-side test polls its result file on `interop-tests/results/`) |
 | interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, ffmpeg-rtp, asterisk-test, snmpd-test, dns-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
@@ -132,9 +134,12 @@ with nginx (8080).
 - **Group tags are exact** — `-Pinterop.group=<g>` maps to JUnit
   `includeTags("<g>")`. A test tagged `interop-local-only`
   (or any other non-group tag) runs ONLY in unfiltered local full-suite runs.
-- **Local-only tests** with no CI group (grpc, terminal×2,
-  ssh×2 — the assumption-gated local-only verifications) deliberately
-  carry `@Tag("interop-local-only")` as their "not in any CI group" marker.
+- **Local-only tests** with no CI group (terminal×2, ssh×2 — the
+  assumption-gated local-only verifications — plus the legacy
+  in-memory gRPC local-only class `GrpcInteropTest`; the gRPC
+  protocol itself has the `interop-grpc` CI group with real
+  grpcio in both roles) deliberately carry
+  `@Tag("interop-local-only")` as their "not in any CI group" marker.
 - **`failOnNoDiscoveredTests` is DEAD in Gradle 9** — a typo'd or
   empty group builds GREEN with zero result XMLs (verified
   2026-12-22: `-Pinterop.group=interop-database` before the tag
