@@ -996,6 +996,7 @@ jobs:
   #      interop-iot:              Modbus TCP          — pymodbus (built)
   #      interop-rpc:              GraphQL             — graphql-yoga + graphql-ws (built)
   #      interop-grpc:             gRPC                — grpcio (built, BOTH roles)
+  #      interop-upnp:             UPnP (SSDP/IGD)     — miniupnpd + upnpclient (BOTH roles, host-net netns)
   #      interop-infra:            Syslog, CoAP, RTSP, SIP, RTP, SNMP, DNS
   #                                    — rsyslog, californium, mediamtx+ffmpeg,
   #                                      asterisk, net-snmp (built), bind9 (built)
@@ -1041,6 +1042,7 @@ jobs:
           #   iot               -> pymodbus (built)
           #   rpc               -> graphql-yoga + graphql-ws (built)
           #   grpc              -> grpcio (built — server + one-shot reverse client)
+          #   upnp              -> miniupnpd + upnpclient (host-net — shared netns)
           #   infra             -> rsyslog + californium (coap) + ...
           - group: interop-messaging-core
             file: docker-compose.core.yml
@@ -1117,6 +1119,33 @@ jobs:
             # the reverse leg — is NOT a gate port: the lego origin binds
             # it in-process in the test JVM (wildcard) AFTER the gate.
             expectHostPorts: "51070"
+            failIfNoTests: "true"
+          - group: interop-upnp
+            file: docker-compose.upnp.yml
+            # upnpd-test: the reference IGD (miniupnpd) — the healthcheck
+            # is a real GET /rootDesc.xml from the netns LAN IP (a
+            # host-net container IS the netns, so the in-container probe
+            # reaches the listener the test uses) — the health wait list.
+            # upnpclient-test: the one-shot REVERSE-cell client — it has
+            # no healthcheck (it exits 0/1 after its run), so it is NOT
+            # in the wait list, but it IS in the diagnostic + pre-clean
+            # list (diagContainers) so a reverse-cell failure arrives
+            # with its state (ExitCode) + logs, and a stale exited
+            # container cannot contaminate the next run's up — the same
+            # shape as the grpc one-shot reverse client.
+            containers: "upnpd-test"
+            diagContainers: "upnpd-test upnpclient-test"
+            # miniupnpd's httpd listens on ALL interfaces of the netns
+            # (verified live: ss shows *:5000), so the gate's 127.0.0.1
+            # TCP probe accepts — it verifies the listener liveness the
+            # test's SSDP + HTTP legs ride on. The "is not from a LAN"
+            # refusal is at the HTTP REQUEST level (peer check); the
+            # forward-cell lego CP connects from the netns LAN IP, a
+            # legitimate peer. There are no other published ports:
+            # discovery is L2 multicast inside the shared netns, and the
+            # reverse-cell lego device binds netns loopback:8200 in the
+            # test JVM AFTER the gate (the grpc reverse-leg pattern).
+            expectHostPorts: "5000"
             failIfNoTests: "true"
           - group: interop-infra
             file: docker-compose.infra.yml

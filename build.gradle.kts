@@ -321,6 +321,7 @@ fun Project.setupInteropTestsModule() {
         "testImplementation"(project(":lego-flow-ftp"))
         "testImplementation"(project(":lego-flow-ldap"))
         "testImplementation"(project(":lego-flow-modbus"))
+        "testImplementation"(project(":lego-flow-upnp"))
         // P2 media + RPC modules
         "testImplementation"(project(":lego-flow-coap"))
         "testImplementation"(project(":lego-flow-rtsp"))

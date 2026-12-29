@@ -35,6 +35,7 @@ JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 | `interop-iot` | `interoperability-tests` (active) | modbus (pymodbus, built) | Modbus TCP |
 | `interop-rpc` | `interoperability-tests` (active) | graphql (graphql-yoga + graphql-ws, built) | GraphQL over HTTP (lego client → yoga, curl → lego handler) + subscriptions (lego `GraphQLWebSocketClient` → graphql-ws) |
 | `interop-grpc` | `interoperability-tests` (active; `expectHostPorts` 51070 — the gate verifies the published grpcio server leg from the host, D-57) | grpcio 1.62.1 (built, BOTH roles) | gRPC over h2c — BOTH roles (lego `GrpcClientService` → grpcio server: all four call types, the trailers-only error, the metadata echo, UNIMPLEMENTED — `GrpcGrpcioClientInteropTest`; grpcio one-shot client → lego `GrpcServerService` origin: the full contract + the client/result-file/server-record cross-check — `GrpcGrpcioServerInteropTest`) |
+| `interop-upnp` | `interoperability-tests` (active; host-net netns — both services + the test JVM share ONE network namespace, the first group whose discovery leg is L2 multicast; `expectHostPorts` 5000 — the gate's 127.0.0.1 TCP probe rides the all-interfaces miniupnpd httpd listener) | miniupnpd 2.3.1 (Debian package) + upnpclient 2.0.3 (built, BOTH roles) | UPnP (SSDP + IGD + ContentDirectory) — BOTH roles (lego `ControlPoint` → miniupnpd IGD: the SSDP M-SEARCH legs incl. the ssdp:all USN set + the 200 OK ST-echo shape, the description fetch + SCPD validation, the `GetProtocolInfo`-style SOAP round trip — `UpnpUpnpdClientInteropTest`; upnpclient one-shot client → lego `MediaServerDevice`: discovery, the SCPD-validated `Browse` (the spec `BrowseDirectChildren` flag) over the container tree, the content-item fetch byte-exact, `GetProtocolInfo` — `UpnpMediaServerInteropTest`, verdict file on `interop-tests/results/`) |
 | `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, ffmpeg-rtp, asterisk, net-snmp, bind9 | Syslog, CoAP, RTSP, RTP, SIP, SNMP, DNS |
 | `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
@@ -123,6 +124,7 @@ host without port conflicts.
 | interop-iot | docker-compose.iot.yml | modbus-test |
 | interop-rpc | docker-compose.rpc.yml | graphql-test |
 | interop-grpc | docker-compose.grpc.yml | grpcio-test (reference server, healthchecked), grpcio-client-test (one-shot reverse-cell client — NO healthcheck; exits 0/1 after its run, the host-side test polls its result file on `interop-tests/results/`) |
+| interop-upnp | docker-compose.upnp.yml | upnpd-test (reference IGD, healthchecked — a GET /rootDesc.xml from the netns LAN IP), upnpclient-test (one-shot reverse-cell client — NO healthcheck; exits 0/1 after its run, the host-side test polls its verdict file on `interop-tests/results/`; both services `network_mode: host`) |
 | interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, ffmpeg-rtp, asterisk-test, snmpd-test, dns-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 

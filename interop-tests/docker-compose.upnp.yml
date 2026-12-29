@@ -1,0 +1,63 @@
+# Reference services for the `interop-upnp` group ONLY.
+#
+# UPnP is the first interop group whose discovery leg is L2 MULTICAST
+# (SSDP 239.255.255.250:1900) — every prior group crossed only published
+# TCP/UDP ports. Therefore both services run with `network_mode: host`:
+# the references and the lego side (in-process in the test JVM) must
+# share ONE network namespace for discovery to work. On CI ubuntu a
+# host-net container IS the runner's netns (the test JVM's own); locally
+# both are in the Colima VM's netns. There are NO published ports: the
+# IGD httpd leg is the netns's own LAN IP:5000 (miniupnpd REFUSES
+# 127.0.0.1 peers — "is not from a LAN"), and the lego media server is
+# on the netns loopback:8200 (the reference CP is co-located in the
+# netns).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.upnp.yml up -d --build
+# Verify:    docker compose -f docker-compose.upnp.yml ps
+# Teardown:  docker compose -f docker-compose.upnp.yml down
+
+services:
+  upnpd:
+    # UPnP IGD reference SERVER (miniupnpd — the maintained IGD lineage,
+    # Debian package; the original upnpd is dead at 1.1.1/2013).
+    # Advertises InternetGatewayDevice:1 over SSDP (NOTIFY + M-SEARCH
+    # 200 OK), serves the description XML + SCPDs + SOAP control + GENA
+    # eventing on :5000. `upnpc` (package miniupnpc) is the in-container
+    # reference CP — the live-verification oracle.
+    # READ-ONLY contract for the interop: the tests never request a port
+    # mapping (AddPortMapping) — on a shared runner that mutates the
+    # host's NAT rules.
+    build: ./docker/upnpd
+    image: lego-interop-upnpd:1
+    container_name: upnpd-test
+    network_mode: host
+    restart: unless-stopped
+
+  upnpclient:
+    # UPnP reference CONTROL POINT (python upnpclient, pinned 2.0.3) —
+    # the REVERSE cell: the one-shot client discovers the lego
+    # MediaServerDevice (in-process in the test JVM, co-located in this
+    # netns) over SSDP, browses the ContentDirectory through the
+    # library's SCPD-validated SOAP path, fetches a content item over
+    # HTTP, and writes its verdict to the shared results volume — the
+    # host-side test polls THAT FILE (no docker CLI in the JVM).
+    # One-shot: restart "no"; the 180 s discovery deadline starts at
+    # `compose up` — BEFORE the gate finishes and the test JVM starts —
+    # and must outlast gate + JVM startup + class init (the
+    # client-outlasts-peer-budget rule); the host-side test's 240 s
+    # poll in turn outlasts this deadline (a no-device failure arrives
+    # as the client's FAIL verdict, not a test timeout). The marker +
+    # verdict file also carries the client's hostname — the netns
+    # identity gate (this JVM must be in the client's netns, else SKIP).
+    build: ./docker/upnpclient
+    image: lego-interop-upnpclient:2.0.3
+    container_name: upnpclient-test
+    network_mode: host
+    command: ["python", "/app/client.py",
+              "--friendly", "LegoFlow-Interop-MediaServer",
+              "--results", "/results/upnp-client-result.txt",
+              "--deadline", "180"]
+    volumes:
+      - ./results:/results
+    restart: "no"
