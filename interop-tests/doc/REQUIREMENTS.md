@@ -797,3 +797,36 @@ Task #30 (next after gRPC #32 in the 141835367755 completeness audit): the upnp 
 - Pinned spec (new, in `iot/upnp/doc/specs/`): `UPnP-av-ConnectionManager-v1-Service.pdf` (v1.0.1, 70 pp) — the `Source`/`Sink` naming evidence.
 - Local environment finding (recorded, not fixed — it is Colima, not the rig): while the `upnpd` host-net container runs, Colima's `limactl` forwarder holds UDP `*:1900` on the Mac, and the upnp module's L3 E2E suites (which bind :1900) SKIP on the measure-or-skip gate until the container is torn down (the forwarder releases the socket ~20 s after `compose down`). CI ubuntu has no limactl and the interop group runs in a separate job from the module suites, so there is no collision there.
 - Teardown clean — both containers removed, no containers left running.
+
+## 2026-12-30: interops-ext — CI 141947879704 fixed: `WampInteropTest.testRpcCall`'s REGISTERED latch starved its full 30 s on a HEALTHY router — the listener-attachment race in the test helper, fixed structurally (WIP §8.41)
+
+### Scope
+
+The single failure of run 141947879704 (the pushed gRPC-era state — the UPnP commits were still unpushed, so the run has no `interop-upnp` job): the `interop-wamp` job, `WampInteropTest > testRpcCall()` — `AssertionFailedError: Expecting value to be true but was false` at `WampInteropTest.java:160` (`registerLatch.await(30, TimeUnit.SECONDS)`), "4 tests completed, 1 failed", BUILD FAILED 1m 17 s.
+
+### Evidence-gated classification (Flake-Fix Discipline: classify before fixing)
+
+The failure is a **test-side dispatch-layer loss**, not load and not protocol — three independent pieces of evidence:
+
+1. **The router was healthy** — the job's diagnostic dump: `wamp-router-test Up About a minute (healthy)`, `state=running restarts=<no value> exit=0 oom=false`; VM 4 cores / 16 GB free. The D-56/D-57 gate machinery works: the service was alive and healthy through the whole test window.
+2. **The regime was normal** — `testPubSub` (the OTHER full request/ack round trip: SUBSCRIBED ack + publish → EVENT delivery) **passed in 0.4 s immediately AFTER** testRpcCall's 30 s starve. A whole-machine stall would have slowed both; the load was not the coupling.
+3. **The mechanism, read from the code** — `WampWebSocketClient` dispatches every received message to a SINGLE handler slot (`AtomicReference<Consumer<WampMessage>>`, `onMessage` REPLACES the slot in place), and `connect()` leaves its WELCOME handler in the slot. `testRpcCall` sent `callee.register("com.example.add")` (the REGISTER request) and ONLY THEN attached the latch handler — a timely REGISTERED arriving in the gap was dispatched to the stale WELCOME handler (a no-op for non-WELCOME types) and never reached the latch; the latch then starved its full 30 s budget for an ack that had already been delivered and dropped. The built-in control: `connect()` sets its WELCOME handler BEFORE sending HELLO, and that ack arrives on every run — the same dispatch path works when the listener precedes the trigger.
+
+Class: listener attached after the trigger (a past event never re-fires for a listener attached afterwards) → **structural fix = the reorder**, NOT a budget change (the 30 s budget was correct; the message simply never reached the latch).
+
+### Changes (`WampInteropTest.java` only — no production code involved)
+
+- `testRpcCall` — the whole `callee.onMessage(...)` block (REGISTERED + INVOCATION handler) moved ABOVE `callee.register("com.example.add")` — the exact ordering that starved on CI. The INVOCATION branch is safe with the early attachment: an INVOCATION can only arrive after the caller's CALL, which happens after the register latch.
+- `testPubSub` — the SUBSCRIBED `subscriber.onMessage(...)` block moved above `subscriber.subscribe("test.topic")` — the SAME latent race in the sibling test (the EVENT handler was already correctly ordered before `publisher.publish` — the asymmetry is exactly what made testRpcCall flake while testPubSub passed).
+- Class javadoc — the standing invariant (the #50-style convention of citing the demonstrated CI run): every request/ack pair attaches its listener BEFORE sending the request, with the mechanism and the CI 141947879704 case recorded.
+- Broader audit: `MqttMosquittoInteropTest` audited and SAFE (its `onMessage` is registered before the subscribe/publish triggers — no shared helper, each client's listener set before its first request) — the race is limited to the WAMP helper's single-slot dispatch plus the two send-then-attach sites in this class.
+
+### Verification (local, Colima)
+
+- `docker compose -f docker-compose.wamp.yml up -d` → crossbar healthy in ~3 s.
+- `./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-wamp --rerun-tasks --no-daemon` → BUILD SUCCESSFUL; FRESH XML: `WampInteropTest` **4/4, 0 failures, 0 errors, 0 skips** — testSessionEstablishment 0.234 s, testMultiRealm 0.028 s, **testRpcCall 0.066 s** (the formerly-starved path now resolves its latch in well under a second), testPubSub 0.062 s.
+- `docker compose down --remove-orphans` — clean, no containers left.
+
+### CI note
+
+The fix rides the next push (the UPnP commits' push is pending; run 141947879704 predates them — its first `interop-upnp` run comes with the same push). The next wamp interop run confirms the reorder under the CI load regime; the class javadoc records the demonstrated case, so the listener-before-request ordering is a documented invariant, not a local convention.

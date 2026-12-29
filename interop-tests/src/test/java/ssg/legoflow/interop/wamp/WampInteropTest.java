@@ -38,6 +38,22 @@ import static org.assertj.core.api.Assertions.assertThat;
  * latches = 180 s): a genuinely hung session fails at the backstop with
  * the JUnit diagnostic instead of eating the job's remaining wall time.
  *
+ * <p>Listener attachment order (CI 141947879704): every request/ack pair
+ * attaches its listener BEFORE sending the request. WampWebSocketClient
+ * dispatches each received message to a SINGLE handler slot (set by
+ * onMessage, replaced in place), and connect() leaves its WELCOME handler
+ * in the slot — so an ack arriving in the gap between the request write
+ * and the onMessage call is dispatched to the stale handler (a no-op for
+ * non-WELCOME types) and the latch starves its full budget for nothing.
+ * CI 141947879704 is the demonstrated case: testRpcCall's REGISTERED was
+ * lost exactly this way — the latch starved its full 30 s while the
+ * router proved healthy by answering testPubSub's full round trip in
+ * 0.4 s immediately after (the regime was not a stall). connect() is the
+ * built-in control: it sets its WELCOME handler BEFORE sending HELLO, and
+ * that ack always arrives. The old send-then-attach order in both
+ * request/ack pairs is the demonstrated coupling — fixed structurally by
+ * the reorder, not by a budget change (Flake-Fix Discipline).
+ *
  * @since 0.1.0
  */
 @Tag("interop-wamp")
@@ -90,13 +106,17 @@ class WampInteropTest {
 
         CountDownLatch subscribeLatch = new CountDownLatch(1);
         AtomicReference<WampMessage> subAckRef = new AtomicReference<>();
-        subscriber.subscribe("test.topic");
+        // Listener attached BEFORE the request — the stale-handler dispatch
+        // race (class javadoc, CI 141947879704): an ack arriving in the gap
+        // between the request write and the onMessage call is dispatched to
+        // connect()'s WELCOME handler and never reaches this latch.
         subscriber.onMessage(m -> {
             if (m.type() == WampMessageType.SUBSCRIBED) {
                 subAckRef.set(m);
                 subscribeLatch.countDown();
             }
         });
+        subscriber.subscribe("test.topic");
         assertThat(subscribeLatch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(subAckRef.get()).isNotNull();
 
@@ -144,7 +164,11 @@ class WampInteropTest {
 
         CountDownLatch registerLatch = new CountDownLatch(1);
         AtomicReference<WampMessage> regAckRef = new AtomicReference<>();
-        callee.register("com.example.add");
+        // Listener attached BEFORE the request — the stale-handler dispatch
+        // race (class javadoc, CI 141947879704): this is the exact ordering
+        // that starved the REGISTERED latch on CI; the INVOCATION branch is
+        // safe with the early attachment too (an INVOCATION can only arrive
+        // after the caller's CALL, which happens after this latch).
         callee.onMessage(m -> {
             if (m.type() == WampMessageType.REGISTERED) {
                 regAckRef.set(m);
@@ -157,6 +181,7 @@ class WampInteropTest {
                 callee.send(new WampMessage.Yield(inv.requestId(), Map.of(), List.of(sum)));
             }
         });
+        callee.register("com.example.add");
         assertThat(registerLatch.await(30, TimeUnit.SECONDS)).isTrue();
         assertThat(regAckRef.get()).isNotNull();
 
