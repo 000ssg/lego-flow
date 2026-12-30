@@ -8181,3 +8181,24 @@ ErrorResponse with no execution. Raw-wire pins in the new
   the changes, verification: 347 tests, 0 failures).
 - database/postgresql/doc/COMPLIANCE.md — the Describe rows now cite
   `DescribeProtocolTest`.
+
+## 2026-12-30: Root doc/COMPLIANCE.md rewritten — the stale enforce_dpdf-era report replaced with the current service-branch coverage (task #49)
+
+**Summary** — the top-level doc/COMPLIANCE.md was a one-shot "compliance
+report" frozen at the enforce_dpdf era: 23 audited modules (the project
+now has ~55 protocol leaves), an internally contradictory "100% ACHIEVED"
+headline over its own 82% server-side figure, a dated Change History /
+"New Implementations Created" narrative (history — belongs in this
+document, not a current-state doc), a DNS row citing the LEGACY
+echo `channel.DnsChannelHandler` (superseded by the #46 audit), and no
+coverage of the modules added since (kafka, grpc, http3, wamp's actual
+mechanism, http-proxy). The "WebService extends AbstractService" claim
+was false (it is the endpoint SPI interface). Rewrite: a current-state
+service-branch (DP/DF + ServicesManager) coverage table over ALL
+protocol modules — every class name grep-verified against the source
+(0 broken), stubs marked (rtsp socket server), non-manager clients
+scoped honestly (wamp roles, graphql plain clients, the gRPC client's
+own channel), framework-native modules distinguished (http, graphql,
+web-services), and pointers to each module's doc/COMPLIANCE.md as the
+authoritative SPEC-compliance matrix (no duplication). No dates, no
+history, no volatile counts.
