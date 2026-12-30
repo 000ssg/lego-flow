@@ -11,6 +11,8 @@
 - RFC 3418 -- Management Information Base (MIB) for the Simple Network Management Protocol (SNMP)
 - RFC 3826 -- The Advanced Encryption Standard (AES) Cipher Algorithm in the SNMP User-based Security Model
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 Codec verification carries the net-snmp reference implementation's golden

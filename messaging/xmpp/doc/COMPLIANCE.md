@@ -8,6 +8,8 @@
 - XEP-0325 — IoT Control
 - XEP-0347 — IoT Discovery
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 6120 — XMPP Core

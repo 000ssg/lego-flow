@@ -6,7 +6,9 @@
 - KIP-98: Exactly Once Delivery and Transactional Messaging
 - KIP-429: Kafka Consumer Incremental Rebalance Protocol (cooperative rebalance)
 - RFC 4616: SASL PLAIN Authentication
-- RFC 7677: SCRAM-SHA-256 Authentication
+- RFC 7802: SCRAM-SHA-256 (SCRAM SASL mechanism, updates RFC 5802)
+
+Local copies with source URLs: [doc/specs](specs/README.md).
 
 ## Compliance Matrix
 
@@ -141,7 +143,7 @@
 |------------|--------|-------------|
 | SASL handshake mechanism negotiation | ✅ Implemented | `SaslHandshakeRequest/Response`; `KafkaBrokerTest` |
 | SASL PLAIN (RFC 4616) | ✅ Implemented | `PlainSaslServer`; `PlainSaslServerTest`, `KafkaBrokerTest` |
-| SCRAM-SHA-256 (RFC 7677) with PBKDF2 | ✅ Implemented | `ScramSha256Server`; `ScramSha256ServerTest` |
+| SCRAM-SHA-256 (RFC 7802) with PBKDF2 | ✅ Implemented | `ScramSha256Server`; `ScramSha256ServerTest` |
 | Credential store (PLAIN + SCRAM) | ✅ Implemented | `CredentialStore`; `CredentialStoreTest` |
 | Per-connection auth state tracking | ✅ Implemented | `KafkaBroker.ConnectionState`; `KafkaBrokerTest` |
 | Unsupported mechanism error (UNSUPPORTED_SASL_MECHANISM) | ✅ Implemented | `KafkaBroker.handleSaslHandshake`; `KafkaBrokerTest` |

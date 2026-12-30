@@ -4,6 +4,8 @@
 - MQTT Version 3.1.1 — OASIS Standard (29 October 2014)
 - MQTT Version 5.0 — OASIS Standard (07 March 2019)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### MQTT v3.1.1 — Control Packets

@@ -16,6 +16,8 @@
 - RFC 4616 -- The PLAIN Simple Authentication and Security Layer (SASL) Mechanism (August 2006)
 - RFC 2195 -- IMAP/POP AUTHorize Extension for Simple Challenge/Response (September 1997)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 5321 -- Core SMTP Commands

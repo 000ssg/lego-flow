@@ -1,4 +1,4 @@
-# WAMP Specification — Local Copies
+# WAMP — Reference Specifications (local copies)
 
 Local copies of the specification sections the `messaging/wamp` module
 implements and the `interop-wamp` tests (vs. Crossbar) validate. Protocol

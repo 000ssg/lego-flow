@@ -5,6 +5,8 @@
 - Protocol Buffers Encoding -- https://protobuf.dev/programming-guides/encoding/
 - gRPC Status Codes -- https://grpc.github.io/grpc/core/md_doc_statuscodes.html
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Protocol Buffers -- Wire Types

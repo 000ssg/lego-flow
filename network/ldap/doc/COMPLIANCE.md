@@ -5,6 +5,8 @@
 - RFC 4514 — String Representation of Distinguished Names
 - RFC 4515 — String Representation of Search Filters
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 4511 — Protocol Operations

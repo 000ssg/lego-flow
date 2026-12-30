@@ -1,5 +1,7 @@
 # Telnet Negotiation Compliance
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## RFC 855 — Telnet Option Negotiation
 
 | Feature | Status |

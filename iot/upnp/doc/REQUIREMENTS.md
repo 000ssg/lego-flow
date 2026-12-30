@@ -1357,3 +1357,7 @@ README Tests badge: 551 → 554.
 ## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
 
 the upnp README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — UPnP Forum specs recovered + pinned (6 docs) (task #48)
+
+The legacy UPnP Forum spec PDFs were removed from upnp.org (the site now serves an OCF SPA landing page for every path): 6 docs recovered from Internet Archive captures of the genuine upnp.org URLs (UDA 1.0, UDA 1.1, AV Architecture:1, AVTransport:1, RenderingControl:1, ContentDirectory:1) — provenance note in the README; the 4 pre-existing docs stay. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

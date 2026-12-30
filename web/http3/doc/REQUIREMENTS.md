@@ -897,3 +897,7 @@ the module README's Tests badge — the Documentation Scoping rule).
 ## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
 
 the http3 README's demo table names now link each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — spec pin completed (RFC 7748 + RFC 9002) (task #48)
+
+doc/specs/README.md: RFC 7748 row now a local copy, RFC 9002 (loss detection + congestion control) added; the README carries the RFC 9000 spec-version verification record. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

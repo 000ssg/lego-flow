@@ -3,6 +3,8 @@
 ## Specifications Covered
 - RTSP — RFC 7826 (Real-Time Streaming Protocol, December 2016); version 1.0 is the only defined version
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 7826 — RTSP Methods

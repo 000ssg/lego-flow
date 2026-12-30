@@ -319,3 +319,7 @@ carries no variance risk and the 87 % margin makes it unnecessary.
 (1325/1518) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 228 → 242.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 7252 (CoAP) + RFC 6690 (Observe) + RFC 7641 (Proxying) + RFC 7959 (Blockwise) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

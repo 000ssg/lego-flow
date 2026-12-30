@@ -225,3 +225,7 @@ The module had no real socket transport: the in-memory branch (loopback `GrpcCha
 
 - Module: 389 tests / 0 failures (fresh surefire reconciliation; `./gradlew :lego-flow-grpc:test` green).
 - Interop: grpcio 1.62.1 (Python reference) in BOTH roles — forward cell (lego client → grpcio server) 7/7: all four call types + INVALID_ARGUMENT trailers-only + the metadata echo + UNIMPLEMENTED; reverse cell (grpcio client → lego server) 6/6 via the one-shot container client, cross-checked against the lego server's independent record of exactly 6 calls with exact request fields. Details + the python `with_call` tuple bug found live: `interop-tests/doc/plans/WIP.md` §8.39.
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: gRPC PROTOCOL-HTTP2.md (the gRPC-over-HTTP2 specification, sha-pinned) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

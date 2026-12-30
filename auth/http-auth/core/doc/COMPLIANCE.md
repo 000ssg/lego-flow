@@ -6,6 +6,8 @@
 - **RFC 7519** — JSON Web Token (JWT) claims structure
 - **RFC 7515** — JSON Web Signature (JWS) — signing and verification
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 7235 — HTTP/1.1 Authentication

@@ -4,6 +4,8 @@
 - ITU-T X.680 (2021) -- Abstract Syntax Notation One (ASN.1): Specification of basic notation
 - ITU-T X.690 (2021) -- ASN.1 encoding rules: BER, CER, DER
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### X.680 -- ASN.1 Universal Types

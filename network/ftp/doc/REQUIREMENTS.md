@@ -150,3 +150,7 @@ FtpInteropTest against the pinned vsftpd 3.0.5 reference (CI 138384964604 + loca
 
 - The README Tests badge lagged the two tests `1f4e6cc6` (the CI 138384964604 fix) added to `FtpClientTest` — that commit recorded "550/550" in its message but did not update the shield. Full-suite XML reconciliation (local `./gradlew test`): 550 tests, 0 failures.
 - `doc/specs/README.md` — removed the fetch date ("fetched 2026-12-23"): current-state docs carry no dates (strict rule); the source URLs remain the provenance.
+
+## 2026-12-30: doc/specs pin — spec pin completed (RFC 2389/2428/4217) (task #48)
+
+doc/specs: RFC 2389 (FEAT), RFC 2428 (EPRT/EPSV), RFC 4217 (FTPS) added to the existing RFC 959/3659 pins. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

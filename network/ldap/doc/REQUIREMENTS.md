@@ -245,3 +245,7 @@ plus the OpenLDAP 2.6.15 source trace established the mechanism.
 ## 2026-12-25: Docs audit — ARCHITECTURE.md date removal
 
 - `doc/ARCHITECTURE.md` — removed the date from the pointer to `doc/REQUIREMENTS.md` in the filter-encoding section: current-state docs carry no dates (strict rule); the pointer itself and the case history in this document are unchanged.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 4511 (LDAP protocol) + RFC 4514 (LDAP string escaping/URI) + RFC 4515 (matching rules) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

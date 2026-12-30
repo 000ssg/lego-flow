@@ -5,6 +5,8 @@
 - **SAML 2.0** — Security Assertion Markup Language 2.0
 - **De facto standards** — Reverse proxy SSO header conventions (nginx, Traefik, Apache, Authelia, Authentik, Keycloak Gatekeeper)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Reverse Proxy SSO (Header-Based)

@@ -6,6 +6,8 @@
 - RFC 6587 — Transmission of Syslog Messages over TCP (April 2012)
 - RFC 5425 — Transport Layer Security (TLS) Transport Mapping for Syslog (March 2009)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 5424 — The Syslog Protocol

@@ -126,3 +126,7 @@
 - `interop-tests` SipInteropTest 3/3 against live Asterisk (full
   401 → 200 → 200 unregister + wrong-password 403) — see
   interop-tests/doc/REQUIREMENTS.md 2026-12-22 (RTSP+SIP entry).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: RFC 3261 (SIP core) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -4,6 +4,8 @@
 - RFC 4559 — SPNEGO-based HTTP Authentication
 - RFC 4178 — SPNEGO (via gssapi module)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 4559 — SPNEGO-based HTTP Authentication

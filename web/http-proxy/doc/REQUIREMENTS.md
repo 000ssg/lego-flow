@@ -199,3 +199,7 @@ The user's quality directive after the SNMP stub discovery ("an implementation m
 - `:lego-flow-http:test` 644/644 (fresh per-class XML — the core change is driver-neutral).
 - interop-web 42/42 across 6 classes in a genuine `--rerun-tasks` run, nginx verified healthy BEFORE the run, per-class XML reconciled, nginx stopped after.
 - Dependency mirror: UNCHANGED (`lego-flow-http` + `lego-flow-http-proxy` already in both mirror files).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: RFC 9110 (the HTTP messages the proxy forwards) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

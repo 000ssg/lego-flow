@@ -11,10 +11,13 @@ implementation's source (net-snmp 5.9.4), and (c) live wire captures.
 | [rfc1901.txt](rfc1901.txt) | RFC 1901 — SNMP (v1/v2c message/PDU format, error semantics) | https://www.rfc-editor.org/rfc/rfc1901.txt |
 | [rfc1902.txt](rfc1902.txt) | RFC 1902 — SNMPv2 Management Protocol (MIB structure) | https://www.rfc-editor.org/rfc/rfc1902.txt |
 | [rfc1905.txt](rfc1905.txt) | RFC 1905 — SNMPv2 Management Statistics MIB | https://www.rfc-editor.org/rfc/rfc1905.txt |
+| [rfc3411.txt](rfc3411.txt) | RFC 3411 — An Architecture for Describing Simple Network Management Protocol Management Frameworks (the security/access/message-processing model separation this module's layers follow) | https://www.rfc-editor.org/rfc/rfc3411.txt |
 | [rfc3412.txt](rfc3412.txt) | RFC 3412 — SNMPv3 message framework (incl. §4.3 ScopedPduData CHOICE) | https://www.rfc-editor.org/rfc/rfc3412.txt |
+| [rfc3413.txt](rfc3413.txt) | RFC 3413 — Simple Network Management Protocol (SNMP) Applications (the GET/GETNEXT/GETBULK/SET, REPORT, TRAP, and INFORM operations) | https://www.rfc-editor.org/rfc/rfc3413.txt |
 | [rfc3414.txt](rfc3414.txt) | RFC 3414 — USM security model (key derivation A.2, A.4 encoding sample) | https://www.rfc-editor.org/rfc/rfc3414.txt |
+| [rfc3415.txt](rfc3415.txt) | RFC 3415 — View-Based Access Control Model (VACM) for SNMP (the `VacmAccessControl` security-to-group / access / view tables) | https://www.rfc-editor.org/rfc/rfc3415.txt |
 | [rfc3416.txt](rfc3416.txt) | RFC 3416 — SNMPv3 protocol operations (incl. the Report PDU, tag [8]) | https://www.rfc-editor.org/rfc/rfc3416.txt |
-| [rfc3417.txt](rfc3417.txt) | RFC 3417 — View-Based Access Control Model (VACM) | https://www.rfc-editor.org/rfc/rfc3417.txt |
+| [rfc3417.txt](rfc3417.txt) | RFC 3417 — Transport Mappings for the Simple Network Management Protocol (SNMP) | https://www.rfc-editor.org/rfc/rfc3417.txt |
 | [rfc3826.txt](rfc3826.txt) | RFC 3826 — AES-128 privacy protocol (usmAesCfb128Protocol, CFB128) | https://www.rfc-editor.org/rfc/rfc3826.txt |
 
 ## Key verified wire facts (frozen with the interop effort)

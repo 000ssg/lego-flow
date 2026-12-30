@@ -85,3 +85,7 @@
 ## 2026-12-18: docs — badge sync
 
 - `README.md` — the missing Tests badge added (192).
+
+## 2026-12-30: doc/specs pin — spec reference pinned (pointer-only) (task #48)
+
+doc/specs/README.md is pointer-only: the ASN.1 specs (ITU-T X.680 et al.) are registration-gated at itu.int — the README states the exact revisions + URLs and the reason no local copy exists. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

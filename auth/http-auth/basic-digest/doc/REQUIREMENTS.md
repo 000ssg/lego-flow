@@ -37,3 +37,7 @@ DigestChallenge constructions hard-code the flag false, so `toHeaderValue`
 cannot emit it) — a real client cannot apply the §3.7 retry-with-new-nonce
 logic. Line demoted with the mechanism; new Known Limitations section (stale
 flag + `NonceManager.isStale` returns true for ANY unknown nonce).
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 7616 (HTTP Authentication) + RFC 7617 (Digest) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

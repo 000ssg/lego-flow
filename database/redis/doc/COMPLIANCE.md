@@ -5,6 +5,8 @@
 - Redis Serialization Protocol (RESP) version 3 (Redis 6.0+)
 - Redis Command Reference (redis.io)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RESP2 — Wire Protocol Types

@@ -8,8 +8,10 @@
 - SORT/THREAD -- RFC 5256 (June 2008)
 - MOVE -- RFC 6851 (January 2013)
 - LIST-EXTENDED -- RFC 5258 (June 2008)
-- LITERAL+ -- RFC 7888 (May 2016)
+- Non-synchronizing Literals ({N+}, capability `LITERAL+`) -- RFC 7888 (May 2016)
 - UNSELECT -- RFC 3691 (February 2004)
+
+Local copies with source URLs: [doc/specs](specs/README.md).
 
 ## Compliance Matrix
 

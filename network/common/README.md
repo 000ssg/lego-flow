@@ -123,3 +123,4 @@ registry.register(ObjectIdentifier.parse("1.3.6.1.4.1.99999.1"), "myCustomOid");
 - [Architecture](doc/ARCHITECTURE.md)
 - [Requirements](doc/REQUIREMENTS.md)
 - [Compliance](doc/COMPLIANCE.md)
+- [Specifications](doc/specs/README.md)

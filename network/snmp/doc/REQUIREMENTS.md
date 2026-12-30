@@ -270,3 +270,7 @@ golden vectors from reference bytes so the non-conformance cannot regress silent
 ### Specs
 - Local copies with source URLs: `doc/specs/` (RFC 1901, 1902, 1905, 3412, 3414,
   3416, 3417, 3826).
+
+## 2026-12-30: doc/specs pin — spec pin completed (RFC 3411/3413/3415) (task #48)
+
+doc/specs: RFC 3411 (architecture), RFC 3413 (applications), RFC 3415 (VACM) added to the existing v3 framework pins; the RFC 3417 row relabeled to its actual title (Transport Mappings). README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

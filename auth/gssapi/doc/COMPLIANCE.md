@@ -5,6 +5,8 @@
 - RFC 4121 — Kerberos V5 GSS-API Mechanism (via JDK implementation)
 - RFC 4178 — SPNEGO (Simple and Protected GSSAPI Negotiation Mechanism)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 2743 — GSS-API Version 2

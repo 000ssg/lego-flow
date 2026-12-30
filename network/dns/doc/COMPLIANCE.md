@@ -8,6 +8,8 @@
 - RFC 8484 — DNS Queries over HTTPS (DoH) (October 2018)
 - RFC 7858 — DNS over Transport Layer Security (DoT) (May 2016)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 1035 — Message Format

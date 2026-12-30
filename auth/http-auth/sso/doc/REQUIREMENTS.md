@@ -46,3 +46,7 @@
 
 AGENTS.md's SsoManager / ReverseProxySsoConfig lines updated to match (pointing
 at doc/COMPLIANCE.md).
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: SAML 2.0 core (Assertions and Protocols) + Bindings — the individual OASIS PDFs 404, so both were extracted from the official OASIS complete-set zip (saml-2.0-os.zip). doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

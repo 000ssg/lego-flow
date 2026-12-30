@@ -1,5 +1,7 @@
 # Telnet Gateway Compliance
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## RFC 854 — The Telnet Protocol (Bridge Layer)
 
 ### IAC Handling

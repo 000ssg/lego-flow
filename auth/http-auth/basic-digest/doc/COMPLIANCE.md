@@ -5,6 +5,8 @@
 - **RFC 7617** — The 'Basic' HTTP Authentication Scheme
 - **RFC 7616** — HTTP Digest Access Authentication
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 7617 — HTTP Basic Authentication

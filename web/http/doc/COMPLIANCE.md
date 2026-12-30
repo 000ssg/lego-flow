@@ -11,6 +11,8 @@
 - RFC 6455 — The WebSocket Protocol
 - RFC 6797 — HTTP Strict Transport Security (HSTS)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 **Verification levels** — `live`: a real request/response exchange over

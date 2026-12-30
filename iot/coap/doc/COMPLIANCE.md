@@ -6,6 +6,8 @@
 - RFC 7959 — Block-Wise Transfers in the Constrained Application Protocol (CoAP)
 - RFC 6690 — Constrained RESTful Environments (CoRE) Link Format
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 7252 — CoAP Core

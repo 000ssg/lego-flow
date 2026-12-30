@@ -430,7 +430,7 @@ Ten network protocol modules including shared BER/ASN.1 codec and cluster protoc
 - **SSH** — Transport, kex, ciphers, auth, channels, SFTP, SCP
 - **FTP** — Client + server, TLS, REST, implicit FTPS
 - **Cluster Core** — Membership SPI, event model, health checking, consistent hashing (Ketama)
-- **Cluster Discovery** — DNS-SD/mDNS zero-config peer discovery (RFC 6762/8305)
+- **Cluster Discovery** — DNS-SD/mDNS zero-config peer discovery (RFC 6762/6763)
 
 ### Media Category (media/)
 
@@ -911,7 +911,7 @@ graph LR
 |--------|----------|-------|
 | `network/cluster` | `lego-flow-cluster` (pom) | Aggregator for cluster protocols |
 | `network/cluster/core` | `lego-flow-cluster-core` | `ClusterNode`, `ClusterEvent`, `ClusterMembership`, `ClusterManager`, `ConsistentHashRing` |
-| `network/cluster/discovery` | `lego-flow-cluster-discovery` | DNS-SD/mDNS (RFC 6762/8305) |
+| `network/cluster/discovery` | `lego-flow-cluster-discovery` | DNS-SD/mDNS (RFC 6762/6763) |
 | `service/cluster-coordination` | `lego-flow-cluster-coordination` | etcd client: shared state, leases, locks, leader election |
 
 ### Extended Existing Modules

@@ -9,6 +9,8 @@
 - **RFC 7235** — HTTP/1.1 Authentication (§4.3–4.4 Proxy Auth)
 - **RFC 7617** — HTTP Basic Authentication (Base64 credentials)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 7230 — Message Forwarding

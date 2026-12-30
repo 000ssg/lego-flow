@@ -4,6 +4,8 @@
 - Modbus Application Protocol Specification V1.1b3 (Modbus Organization, April 2012)
 - Modbus Messaging on TCP/IP Implementation Guide V1.0b (Modbus Organization, October 2006)
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Modbus TCP — MBAP Header

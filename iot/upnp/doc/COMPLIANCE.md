@@ -10,6 +10,8 @@
 - UPnP ConnectionManager:1 Service
 - DLNA Guidelines (selected profiles)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### UDA 1.0/1.1 — Discovery (SSDP)

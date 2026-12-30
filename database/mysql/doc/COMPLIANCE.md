@@ -4,6 +4,8 @@
 - MySQL Client/Server Protocol — MySQL 8.0 Reference Manual, Chapter 14 (MySQL Client/Server Protocol)
 - MySQL Internals: COM_* commands, packet framing, authentication protocols
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Packet Framing

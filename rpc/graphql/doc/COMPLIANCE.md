@@ -5,6 +5,8 @@
 - GraphQL over HTTP (draft)
 - graphql-transport-ws Protocol
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Type System

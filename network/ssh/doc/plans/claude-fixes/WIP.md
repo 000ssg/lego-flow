@@ -97,7 +97,7 @@ Canonical table: `../../FINDINGS.md` (re-baselined 2026-12-04). Summary:
   - ssh-ed25519 "per RFC 8701" in compatibility matrix — also wrong (ed25519 host key is OpenSSH's PROTOCOL.ed25519, not an RFC)
 - **Strict KEX (`kex-strict-c/s-v00@openssh.com`) is a NON-STANDARD OpenSSH extension.** Its behavior must be derived from OpenSSH source/behavior, not from a phantom RFC.
 - **Root cause of the cycling identified**: phantom requirements implemented → interop still failed (other real bugs) → failure misdiagnosed as "wrong value of phantom requirement" → revert/re-apply cycle.
-- **Consequence**: every "RFC 8701" claim must be re-verified against (a) the actual RFCs stored in `doc/rfcs/` (see below) and (b) empirical OpenSSH captures. The 383-byte KEXINIT padding is now SUSPECT and must be disproven/proven empirically.
+- **Consequence**: every "RFC 8701" claim must be re-verified against (a) the actual RFCs stored in `doc/specs/` (renamed from doc/rfcs 2026-12-30) (see below) and (b) empirical OpenSSH captures. The 383-byte KEXINIT padding is now SUSPECT and must be disproven/proven empirically.
 - Action: RFC library created at `network/ssh/doc/rfcs/` with source URLs (per user directive: store RFCs in git, document original URLs).
 
 ## Verified Wire Formats (from actual RFC text, 2026-11-30)

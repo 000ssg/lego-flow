@@ -243,3 +243,7 @@ changed; the frozen FREEZE-F1..F13 registry is untouched.
 - Source audit (task #46): `SshClientService.createChannelHandler` javadoc said
   "returns a placeholder" before connect — the code THROWS
   IllegalStateException; javadoc corrected to "fails loudly".
+
+## 2026-12-30: doc/specs pin — doc/rfcs → doc/specs converted; spec pin completed (task #48)
+
+doc/rfcs renamed to doc/specs; doc/specs/README.md rewritten to the canonical format; RFC 4251/4462/8268/8332/8709 + SFTP draft-ietf-secsh-filexfer-13 added (the datatracker HTML — the ietf.org .txt 404s); the RFC 8701 not-implemented warning stays. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

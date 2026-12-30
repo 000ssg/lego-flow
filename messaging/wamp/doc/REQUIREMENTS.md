@@ -291,3 +291,7 @@ the module README's Tests badge — the Documentation Scoping rule).
 ## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
 
 the wamp README's demo tables now link each demo to its source file in the demos module (in-process + WebSocket) (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — doc/specs navigation links added (task #48)
+
+doc/specs is pre-existing (wamp-proto, sha-pinned README); the README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md), the COMPLIANCE pointer was added (the README link line was the only missing piece).

@@ -5,6 +5,8 @@
 - RFC 9113 — HTTP/2 (revised)
 - RFC 7541 — HPACK: Header Compression for HTTP/2
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 9113 / RFC 7540 — HTTP/2

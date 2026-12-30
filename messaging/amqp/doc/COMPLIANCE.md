@@ -5,6 +5,8 @@
 > the spec differently at the wire level. A client that works against one broker will fail against
 > another — not because of bugs, but because the spec leaves implementation-defined behavior.
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Executive Summary
 
 | Broker | Wire Compliance | SASL Flow | Address Model | Reference Quality |

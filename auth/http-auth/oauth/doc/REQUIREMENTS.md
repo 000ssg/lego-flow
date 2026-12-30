@@ -44,3 +44,7 @@
 - §4 discovery: server-side holder only — no `fromJson`/parse/fetch.
 
 New Known Limitations section with the four bullets.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: OAuth 2.0 RFC 6749 + RFC 6750 (Bearer) + RFC 7591 (dynamic registration) + RFC 7636 (PKCE) + RFC 7662 (introspection) + OpenID Connect Core 1.0 (html) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

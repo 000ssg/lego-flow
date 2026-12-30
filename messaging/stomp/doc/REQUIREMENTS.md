@@ -240,3 +240,7 @@ need to handle frame boundaries" inline comment (which read as a production
 gap) is replaced with the actual scope statement. AGENTS.md's stale
 "service pipeline" claims for `StompMessage`/`codec` corrected. No behavior
 change.
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: STOMP 1.2 specification (stomp-specification-1.2.html, stomp.github.io) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -288,3 +288,7 @@ README Tests badge: 356 → 365.
 ## 2026-12-25: Docs audit — AGENTS.md run-ID removal
 
 - `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `MysqlServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: doc/specs pin — spec reference pinned (pointer-only) (task #48)
+
+doc/specs/README.md is pointer-only: the MySQL wire protocol is version-tracked vendor documentation (MySQL 8.0 protocol pages) — the README states the URL + exact version and the reason no local copy exists. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -133,5 +133,5 @@ Demo applications (`DemoFtpAll`, `FtpServerDemo`, `FileTransferDemo`, `FtpsDemo`
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Root README](../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

@@ -7,6 +7,8 @@
 - RFC 3659 — Extensions to FTP
 - RFC 4217 — Securing FTP with TLS
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Transport Branches
 
 The matrix below covers the shared protocol core. Both transport branches

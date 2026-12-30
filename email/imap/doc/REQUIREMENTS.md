@@ -324,3 +324,7 @@ See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
 2026-12-08 Phase 13 entry); the javadoc keeps the CONTRACT (a timeout is
 never EOF; only a closed-and-drained peer is) plus a pointer. No behavior
 change.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: the module's spec set — RFC 3501-core era RFCs + the extensions it implements (RFC 2177, 2342, 3691, 5256, 5258, 6851, 7162, 7888, 9051) local copies. doc/COMPLIANCE.md: the LITERAL+ row rephrased to name the RFC 7888 feature (non-synchronizing literals). README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

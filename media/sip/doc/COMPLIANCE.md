@@ -3,6 +3,8 @@
 ## Specifications Covered
 - SIP — RFC 3261 (Session Initiation Protocol, June 2002)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 3261 — SIP Methods

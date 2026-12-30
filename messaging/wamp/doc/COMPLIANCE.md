@@ -4,6 +4,8 @@
 - WAMP Basic Profile — The Web Application Messaging Protocol (wamp-proto/wamp-proto spec)
 - WAMP Advanced Profile — full feature set
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### WAMP Basic Profile — Session Lifecycle

@@ -175,5 +175,5 @@ This module has no external PostgreSQL driver dependencies. It implements the wi
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

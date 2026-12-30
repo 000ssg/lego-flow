@@ -44,3 +44,7 @@ run-verified number.
 ## 2026-12-18: docs — code-vs-doc verification sweep + badge sync
 
 - `README.md` — Tests badge synced to 132. `AGENTS.md` — the test-count lines removed.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 7235 (HTTP Authentication) + RFC 7515/7519 (JWT — the `Authorization: Bearer` tokens) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

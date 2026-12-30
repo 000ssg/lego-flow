@@ -90,4 +90,5 @@ The demo application lives in the top-level `demos` module (`ssg.legoflow.networ
 - [Architecture](doc/ARCHITECTURE.md) — module design, Mermaid diagrams, transport model
 - [Requirements](doc/REQUIREMENTS.md) — technical requirements and commit history
 - [Compliance Matrix](doc/COMPLIANCE.md) — RFC 5424/5425/5426/6587 coverage with known limitations
+- [Specifications](doc/specs/README.md) — pinned reference specs (local copies, source URLs)
 - [Development Guide](CLAUDE.md) — coding conventions and testing practices for Claude

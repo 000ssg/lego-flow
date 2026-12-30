@@ -319,3 +319,7 @@ The `AmqpFrameCodec` interface javadoc still read "Stub interface for Phase 1 co
 ## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
 
 the amqp README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: OASIS AMQP 1.0 core (amqp-core-complete-v1.0-os.pdf) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

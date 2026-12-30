@@ -2,9 +2,11 @@
 
 ## Specifications Covered
 - RFC 6762 — Multicast DNS (mDNS)
-- RFC 8305 — DNS-Based Service Discovery (DNS-SD)
+- RFC 6763 — DNS-Based Service Discovery (DNS-SD)
 - RFC 1035 — DNS wire format (packet encoding)
 - RFC 2782 — SRV resource records
+
+Local copies with source URLs: [doc/specs](specs/README.md).
 
 ## Compliance Matrix
 
@@ -23,7 +25,7 @@
 | §11 | Duplicate packet suppression | ✅ Implemented | `DnsSdBrowser` deduplicates by record identity; `DnsSdBrowserTest` |
 | §13 | Record lifetime management | ✅ Implemented | TTL expiry in `DnsSdBrowser` cache; `DnsSdBrowserTest` |
 
-### RFC 8305 — DNS-Based Service Discovery
+### RFC 6763 — DNS-Based Service Discovery
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|

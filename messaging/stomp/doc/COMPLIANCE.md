@@ -3,6 +3,8 @@
 ## Specifications Covered
 - STOMP Protocol Specification, Version 1.2 -- stomp.github.io (June 2012)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### STOMP 1.2 -- Client Commands

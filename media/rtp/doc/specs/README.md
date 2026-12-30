@@ -1,4 +1,4 @@
-# RTP — Local Specification Copies
+# RTP — Reference Specifications (local copies)
 
 Offline copies of the specifications this module implements, with the
 source URLs. Verify a formula or wire layout against these before

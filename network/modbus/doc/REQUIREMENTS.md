@@ -180,3 +180,7 @@ See WIP.md Phase 7, D-23, and the modbus measurement table.
 ## 2026-12-18: docs — A/B pointer re-scope
 
 - `AGENTS.md` — the "Why both" A/B measurement numbers moved to a pointer at doc/ARCHITECTURE.md, Transport Branches (measurements are measurement evidence, not AGENTS-tier content).
+
+## 2026-12-30: doc/specs pin — spec reference pinned (pointer-only) (task #48)
+
+doc/specs/README.md is pointer-only: the Modbus Application Protocol spec is WAF-gated at the source — the README states the URL + version (V1.1b3) and the reason no local copy exists. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -149,3 +149,7 @@
 - **Evidence gate** — reproduced in a Linux container on kernel 6.8.0-117-generic (the CI runner's family) before touching the test: alias without the flag + wildcard with the flag → EADDRINUSE (the exact CI signature); alias WITH the flag + wildcard with the flag → OK; no alias → OK. The real relay socket (Colima's grpc forwarder) carries the flag — the fixture now matches the real relay instead of a macOS-only idealization of it.
 - **Fix** — the test's alias channel sets `StandardSocketOptions.SO_REUSEADDR` before binding.
 - **Verification** — `:lego-flow-rtp:test` 127/127 green (fresh per-class XML, RtpTransportTest 6/6).
+
+## 2026-12-30: doc/specs pin — doc/specs navigation link added (task #48)
+
+doc/specs is pre-existing (RFC 3550/3551/6184 + the COMPLIANCE pointer); the README.md Documentation-section spec link was the only missing piece.

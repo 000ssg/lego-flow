@@ -9,6 +9,8 @@
 - **RFC 7591** — OAuth 2.0 Dynamic Client Registration Protocol
 - **OpenID Connect Core 1.0** — Identity layer on top of OAuth 2.0
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 6749 — OAuth 2.0 Authorization Framework

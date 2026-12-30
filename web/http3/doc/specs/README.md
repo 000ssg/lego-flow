@@ -1,4 +1,4 @@
-# Pinned Specification Texts (source of truth)
+# HTTP/3 — Reference Specifications (local copies)
 
 Local copies of the RFCs that the `quic/` and `qpack/` packages
 implement. Code and tests cite these files' section numbers as the
@@ -18,7 +18,8 @@ Discipline — "the docs say" is not evidence, the spec text is).
 | RFC 9114 — HTTP/3 | <https://www.rfc-editor.org/rfc/rfc9114.txt> | [rfc9114.txt](rfc9114.txt) |
 | RFC 9204 — QPACK: Field Compression for HTTP/3 | <https://www.rfc-editor.org/rfc/rfc9204.txt> | [rfc9204.txt](rfc9204.txt) |
 | RFC 7541 — HPACK: HTTP/2 Header Compression | <https://www.rfc-editor.org/rfc/rfc7541.txt> | [rfc7541.txt](rfc7541.txt) |
-| RFC 7748 — X25519 Function for Diffie-Hellman | <https://www.rfc-editor.org/rfc/rfc7748.txt> | fetched per-need (the §5 ladder is implemented in `QuicTls13Ecdhe` and pinned by the RFC 8448 trace values) |
+| RFC 7748 — X25519 Function for Diffie-Hellman | <https://www.rfc-editor.org/rfc/rfc7748.txt> | [rfc7748.txt](rfc7748.txt) (the §5 ladder is implemented in `QuicTls13Ecdhe` and pinned by the RFC 8448 trace values) |
+| RFC 9002 — QUIC Loss Detection and Congestion Control | <https://www.rfc-editor.org/rfc/rfc9002.txt> | [rfc9002.txt](rfc9002.txt) (the PTO formula `srtt + max(4·var, 1) + maxAckDelay` and the exponential PTO backoff — the `QuicLossDetection` recovery loop) |
 
 ## Spec facts used in implementation and tests (evidence anchors)
 

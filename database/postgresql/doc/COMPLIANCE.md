@@ -3,6 +3,8 @@
 ## Specifications Covered
 - PostgreSQL v3 Frontend/Backend Protocol (PostgreSQL Documentation, Chapter 55)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Startup Phase

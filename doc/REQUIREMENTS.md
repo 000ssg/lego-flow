@@ -346,7 +346,7 @@ Implemented 8-phase cluster protocol suite enabling multi-node deployment of Leg
 
 ## Requirements
 1. Core cluster abstractions (node, events, membership, lifecycle, hashing)
-2. Zero-config node discovery via DNS-SD/mDNS (RFC 6762/8305)
+2. Zero-config node discovery via DNS-SD/mDNS (RFC 6762/6763)
 3. Shared state via etcd/Raft (KV store, transactions, locks, election, leases, watch)
 4. gRPC client-side load balancing (round-robin, least-request, consistent hash)
 5. NATS cluster messaging bus with health monitoring
@@ -8202,3 +8202,45 @@ own channel), framework-native modules distinguished (http, graphql,
 web-services), and pointers to each module's doc/COMPLIANCE.md as the
 authoritative SPEC-compliance matrix (no duplication). No dates, no
 history, no volatile counts.
+
+## 2026-12-30: doc/specs pin — every protocol module pins its reference specs with source URLs + exact revisions; the doc/specs rule codified (task #48)
+
+**Summary** — the doc/specs pinning that was only partially in place (dns
+canonical, ssh as doc/rfcs, a handful of others) is now uniform across all
+41 spec-holding modules: local copies where obtainable (RFC `.txt` from
+rfc-editor.org, OASIS `.pdf`/`.html`, official `.md`/`.html` — every fetch
+verified: PDF magic + first-page text, RFC titles transcribed from the
+fetched file's header — three guessed titles were wrong), and pointer-only
+READMEs where caching is impossible (version-tracked vendor docs, no formal
+spec, WAF-gated, registration-gated sources) — each with URL + exact
+revision + reason. Every module's `doc/specs/README.md` documents its
+content (canonical title + File/Specification/Source table); every module
+README's Documentation section links it; every module's doc/COMPLIANCE.md
+references it next to the specification list it describes against. The rule
+is codified in root AGENTS.md ("Reference Specifications (doc/specs)") +
+doc/DOCUMENTATION_PRINCIPLES.md (tier row, new-module checklist,
+anti-pattern row). Wrong citations found and fixed while pinning: kafka
+cited RFC 7677 for SCRAM-SHA-256 (the implemented mechanism is RFC 7802),
+cluster/discovery + the root docs cited RFC 8305 (Happy Eyeballs) for
+DNS-SD (RFC 6763), the imap LITERAL+ COMPLIANCE row (RFC 7888
+non-synchronizing literals). Also: ssh doc/rfcs → doc/specs conversion +
+README rewrite + 6 docs added, 6 UPnP Forum spec PDFs recovered from
+Internet Archive captures (upnp.org removed the legacy PDFs — provenance
+note in the module README).
+
+**REFERENCES** —
+- web/{http, http2, http-proxy} — new local spec pins (RFC 9110/9112/6455, RFC 9113/7541, RFC 9110)
+- web/http3 — RFC 7748 local copy + RFC 9002 pin added
+- messaging/{amqp, mqtt, stomp, xmpp} — new local spec pins (OASIS AMQP 1.0, MQTT 3.1.1/5.0, STOMP 1.2, RFC 6120-6122 + XEP-0323/0325/0347)
+- messaging/kafka — RFC 7677 → 7802 correction (doc/specs, COMPLIANCE, AGENTS.md)
+- messaging/{nats, wamp}, database/{mysql, postgresql, redis}, network/{common, dns, modbus, telnet/telnet-gateway} — pointer-only READMEs (nats: no formal spec; mysql: version-tracked vendor docs; common: ITU registration-gated ASN.1; modbus: WAF-gated; telnet-gateway: spec set lives in the sibling telnet modules) + local pins where applicable (wamp/dns pre-existing — navigation links only; postgresql: RFC 5802 local + pointer row; redis: protocol spec, sha-pinned)
+- rpc/{graphql, grpc} — new local spec pins (sha-pinned June 2018 spec + transport README; PROTOCOL-HTTP2.md)
+- email/{imap, smtp} — new local spec pins (imap: + the LITERAL+ row fix)
+- iot/coap, media/{rtsp, sip} — new local spec pins
+- iot/upnp — 6 UPnP Forum PDFs recovered from Internet Archive captures + provenance note
+- network/{ftp, snmp} — spec pins completed (RFC 2389/2428/4217; RFC 3411/3413/3415)
+- network/{cluster/discovery, ldap, syslog, telnet/telnet-base, telnet/telnet-negotiation} — new local spec pins (cluster/discovery: the RFC 8305 → 6763 correction, module + root docs)
+- network/ssh — doc/rfcs → doc/specs conversion + README rewrite + 6 docs added
+- auth/{gssapi, http-auth/{basic-digest, core, oauth, spnego, sso}} — new local spec pins (SAML 2.0 from the OASIS complete-set zip — the individual PDFs 404)
+- AGENTS.md, doc/DOCUMENTATION_PRINCIPLES.md — the doc/specs rule (new section + tier row + checklist item + anti-pattern row)
+- doc/ARCHITECTURE.md — the RFC 8305 → 6763 correction (2 lines)

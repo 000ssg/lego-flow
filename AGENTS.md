@@ -167,6 +167,7 @@ module/
     ARCHITECTURE.md         — Module purpose, Mermaid diagrams, design decisions
     COMPLIANCE.md           — Spec compliance matrix
     REQUIREMENTS.md         — Historical requirements tracking (append-only)
+    specs/                  — Pinned reference specifications + README (protocol modules)
   src/main/java/
   src/test/java/
 ```
@@ -182,6 +183,38 @@ Every module MUST have all files. New modules without these are **non-compliant*
 - **doc/REQUIREMENTS.md** — append-only history: per-commit entries, CI run numbers, iteration sequences, the "why it took N iterations" record.
 
 > The project-agnostic form of these rules — reusable as the documentation basis for other projects — is [doc/DOCUMENTATION_PRINCIPLES.md](doc/DOCUMENTATION_PRINCIPLES.md).
+
+### Reference Specifications (doc/specs)
+
+Protocol leaf modules pin the specification text their implementation is
+verified against in `doc/specs/` — offline-stable, byte-identical reference
+texts that are leg (a) of the Protocol Fix Discipline evidence gate
+("spec text, reference implementation source, live captures"):
+
+- **Local copy where obtainable** — RFC `.txt` from rfc-editor.org, OASIS
+  `.pdf`/`.html` from docs.oasis-open.org, official `.md`/`.html` (grpc,
+  redis, graphql, wamp). Verify every fetch: PDF magic + first-page text
+  (pypdf), and transcribe the RFC title from the fetched file's header —
+  never from memory (three guessed titles were wrong in the 2026-12-26/27
+  audit: IMAP 5256, SMTP 1870, SNMP 3417).
+- **`doc/specs/README.md` is mandatory** — canonical title
+  `# <Module> — Reference Specifications (local copies)`, a `| File |
+  Specification | Source |` table with the source URL of every file; where
+  the module froze wire facts during an interop effort, a "Key verified wire
+  facts" section (snmp, http3).
+- **Pointer-only fallback** (no local copy possible): the README states the
+  URL, the exact version/revision, and WHY caching is not possible (WAF- or
+  registration-gated sources — modbus, DLNA/ITU; no formal spec — nats;
+  version-tracked vendor manuals — mysql).
+- **Navigation**: the module `README.md`'s Documentation section links the
+  specs README; `doc/COMPLIANCE.md` references it next to the specification
+  list it describes against — `Local copies with source URLs:
+  [doc/specs](specs/README.md).` (pointer-only variant: `Spec references
+  (source URLs + exact versions; no local copies): …`).
+- Applies to protocol leaf modules implementing a wire protocol; modules
+  without a spec set (web-services, email/common, media/common,
+  network/terminals/* — terminal emulators whose reference is version-tracked
+  vendor manuals) carry no `doc/specs/`.
 
 ### Documentation Format Rules
 - **README.md**: Must include shields (Java, Maven, License, Tests, Version). Mermaid or text diagrams only — no ASCII art.

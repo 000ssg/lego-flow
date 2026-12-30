@@ -1160,3 +1160,7 @@ The v4 (KIP-482 batched) `AddPartitionsToTxn` response encoder wrote the LITERAL
 ## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
 
 the kafka README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — spec pin corrected (RFC 7677 → 7802) (task #48)
+
+The module cites RFC 7677 for SCRAM-SHA-256, but the implemented mechanism is RFC 7802 (the module has no OAUTHBEARER/JWT use of 7677): doc/specs (rfc7677.txt removed, rfc7802.txt added, RFC 4616 title fixed), doc/COMPLIANCE.md lines + AGENTS.md now cite 7802. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -4,6 +4,8 @@
 - NATS Protocol (text-based, client-server messaging)
 - NATS JetStream (persistent streaming extension)
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### NATS Core — Protocol Operations

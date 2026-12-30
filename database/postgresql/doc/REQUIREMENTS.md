@@ -366,3 +366,7 @@ The extended query protocol's Describe was implemented by EXECUTING the statemen
 
 ### Verification
 - `mvn test -pl database/postgresql` — 347 tests, 0 failures (macOS).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: RFC 5802 (SCRAM — the SASL mechanism the module implements) local copy; the PostgreSQL wire protocol itself is version-tracked vendor documentation (pointer row in the README). README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

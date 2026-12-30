@@ -9,6 +9,8 @@
 - RFC 9002 — QUIC Loss Detection and Congestion Control
 - RFC 9204 — QPACK: Field Compression for HTTP/3
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 9114 — HTTP/3

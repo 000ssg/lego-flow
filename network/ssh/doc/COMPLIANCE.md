@@ -13,6 +13,8 @@
 - RFC 8709 — Ed25519 Public Key Algorithm
 - draft-ietf-secsh-filexfer-02 — SFTP Version 3
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 4251 — SSH Protocol Architecture

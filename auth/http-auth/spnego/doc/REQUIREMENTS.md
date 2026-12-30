@@ -61,3 +61,7 @@ context is not yet established, so the continuation 401 is a bare
 complete negotiation (RFC 4559 §2 requires the SPNEGO token in the
 continuation 401). Line demoted with the mechanism; Known Limitations bullet
 added.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 4178 (Kerberos V5 CNAME) + RFC 4559 (SPNEGO) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).
