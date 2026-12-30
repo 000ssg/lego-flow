@@ -208,9 +208,9 @@ Run all telnet demos:
 mvn test -pl demos -Dtest="**/telnet/**"
 ```
 
-- `GatewayDemo` — Full gateway features with all terminal types
-- `NegotiationDemo` — All negotiation handlers (TTYPE, NAWS, Speed, Binary, Linemode, NewEnv)
-- `TelnetDemo` — Base protocol (IAC escaping, commands, negotiation, subnegotiation)
+- [GatewayDemo](../../../demos/src/main/java/ssg/legoflow/network/telnet/gateway/demo/GatewayDemo.java) — Full gateway features with all terminal types
+- [NegotiationDemo](../../../demos/src/main/java/ssg/legoflow/network/telnet/negotiation/demo/NegotiationDemo.java) — All negotiation handlers (TTYPE, NAWS, Speed, Binary, Linemode, NewEnv)
+- [TelnetDemo](../../../demos/src/main/java/ssg/legoflow/network/telnet/base/demo/TelnetDemo.java) — Base protocol (IAC escaping, commands, negotiation, subnegotiation)
 
 ## Documentation
 

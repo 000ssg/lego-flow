@@ -88,10 +88,10 @@ Runnable demos live in the top-level `demos` module (`ssg.legoflow.http.demo`), 
 
 | Category | Demos |
 |----------|-------|
-| **All** | DemoHttpAll (full feature tour) |
-| **Server** | MinimalServer, StaticFileServer, UserManagementServer, SecureServer (SSL+HSTS), WebSocketServer, CachingServer, FullFeaturedServer |
-| **Client** | MinimalClient, AdaptiveClient (content negotiation headers), RangeClient, SecureClient, WebSocketClient |
-| **Multi** | MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo, AuthenticatedClientServerDemo (client + authed server + forward proxy, all on real sockets) |
+| **All** | [DemoHttpAll](../../demos/src/main/java/ssg/legoflow/http/demo/DemoHttpAll.java) (full feature tour) |
+| **Server** | [MinimalServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/MinimalServer.java), [StaticFileServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/StaticFileServer.java), [UserManagementServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/UserManagementServer.java), [SecureServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/SecureServer.java) (SSL+HSTS), [WebSocketServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/WebSocketServer.java), [CachingServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/CachingServer.java), [FullFeaturedServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/FullFeaturedServer.java) |
+| **Client** | [MinimalClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/MinimalClient.java), [AdaptiveClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/AdaptiveClient.java) (content negotiation headers), [RangeClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/RangeClient.java), [SecureClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/SecureClient.java), [WebSocketClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/WebSocketClient.java) |
+| **Multi** | [MultiServerDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/MultiServerDemo.java), [ClientServerPairDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/ClientServerPairDemo.java), [LoadBalancedDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/LoadBalancedDemo.java), [AuthenticatedClientServerDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/AuthenticatedClientServerDemo.java) (client + authed server + forward proxy, all on real sockets) |
 
 Each demo has a corresponding test class in the `demos` module exercising it end-to-end.
 

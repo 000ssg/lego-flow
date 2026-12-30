@@ -565,3 +565,7 @@ parsing — real implementation would need full DNS parsing" comment is
 replaced. AGENTS.md gains the legacy-set row AND the previously-undocumented
 `service` package row (`DnsService` DP/DF adapter — the A/B comparison
 benchmark runs it). No behavior change.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the dns README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

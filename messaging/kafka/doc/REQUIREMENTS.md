@@ -1156,3 +1156,7 @@ The v4 (KIP-482 batched) `AddPartitionsToTxn` response encoder wrote the LITERAL
 
 ### Verification
 - `:lego-flow-kafka:test` — 1323/1323 (fresh XML; the full codec suite incl. the two new pins).
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the kafka README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

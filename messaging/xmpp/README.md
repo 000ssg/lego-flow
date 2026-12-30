@@ -127,14 +127,14 @@ client.getControlManager().sendControl(
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.xmpp.demo`):
 
-1. **DemoXmppAll** — Full feature tour (chat, presence, roster, IoT)
-2. **SimpleChatDemo** — Two clients exchange messages
-3. **PresenceDemo** — Presence statuses (online/away/dnd) and subscription management
-4. **RosterDemo** — Roster management: add/remove contacts, groups
-5. **IoTSensorDemo** — Register an IoT sensor, publish data, respond to read requests
-6. **IoTControlDemo** — Register an actuator, handle control commands, confirm actions
-7. **IoTDiscoveryDemo** — Register things, search by tags, claim ownership (XEP-0347)
-8. **SmartHomeDemo** — Multi-device smart home with sensors, controls, and discovery
+1. **[DemoXmppAll](../../demos/src/main/java/ssg/legoflow/xmpp/demo/DemoXmppAll.java)** — Full feature tour (chat, presence, roster, IoT)
+2. **[SimpleChatDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/SimpleChatDemo.java)** — Two clients exchange messages
+3. **[PresenceDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/PresenceDemo.java)** — Presence statuses (online/away/dnd) and subscription management
+4. **[RosterDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/RosterDemo.java)** — Roster management: add/remove contacts, groups
+5. **[IoTSensorDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/IoTSensorDemo.java)** — Register an IoT sensor, publish data, respond to read requests
+6. **[IoTControlDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/IoTControlDemo.java)** — Register an actuator, handle control commands, confirm actions
+7. **[IoTDiscoveryDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/IoTDiscoveryDemo.java)** — Register things, search by tags, claim ownership (XEP-0347)
+8. **[SmartHomeDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/SmartHomeDemo.java)** — Multi-device smart home with sensors, controls, and discovery
 
 ## Dependencies
 

@@ -155,7 +155,7 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.database.postgresql.demo`):
 
-**DemoPostgreSqlAll** — full feature tour, and **PostgreSqlDemo** — demonstrates the full lifecycle of a PostgreSQL wire protocol session:
+**[DemoPostgreSqlAll](../../demos/src/main/java/ssg/legoflow/database/postgresql/demo/DemoPostgreSqlAll.java)** — full feature tour, and **[PostgreSqlDemo](../../demos/src/main/java/ssg/legoflow/database/postgresql/demo/PostgreSqlDemo.java)** — demonstrates the full lifecycle of a PostgreSQL wire protocol session:
 1. Start an embedded server on an ephemeral port
 2. Simple query: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE
 3. Extended query: prepared statements with parameter binding

@@ -315,3 +315,7 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-25: stub sweep — stale "Phase 2" javadoc on AmqpFrameCodec corrected
 
 The `AmqpFrameCodec` interface javadoc still read "Stub interface for Phase 1 context wiring. Phase 2 implements the full ChannelHandler accumulation logic" although `AmqpFrameCodecImpl` (FrameExtractor + FrameAccumulator) IS the implementation — the interface is not a stub, the comment was stale. Reworded to point at the real impl. No code change; `:lego-flow-amqp:test` 446/446 green.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the amqp README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

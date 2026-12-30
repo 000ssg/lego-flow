@@ -121,9 +121,9 @@ DnsMessage response = doh.send(DnsMessage.query("example.com", RecordType.A));
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.network.dns.demo`):
 
-1. **DemoDnsAll** — Full feature tour (query types, zone management, DNSSEC, transports)
-2. **DnsServerDemo** -- Creates an authoritative server with example.com zone, adds various record types (A, AAAA, NS, MX, TXT, SRV, CNAME), and resolves queries against it
-3. **ZoneManagementDemo** -- Parses a BIND-format zone file, queries the zone for A, MX, and nonexistent records (NXDOMAIN)
+1. **[DemoDnsAll](../../demos/src/main/java/ssg/legoflow/network/dns/demo/DemoDnsAll.java)** — Full feature tour (query types, zone management, DNSSEC, transports)
+2. **[DnsServerDemo](../../demos/src/main/java/ssg/legoflow/network/dns/demo/DnsServerDemo.java)** -- Creates an authoritative server with example.com zone, adds various record types (A, AAAA, NS, MX, TXT, SRV, CNAME), and resolves queries against it
+3. **[ZoneManagementDemo](../../demos/src/main/java/ssg/legoflow/network/dns/demo/ZoneManagementDemo.java)** -- Parses a BIND-format zone file, queries the zone for A, MX, and nonexistent records (NXDOMAIN)
 
 ## Dependencies
 

@@ -124,12 +124,12 @@ The demo applications live in the top-level `demos` module (`ssg.legoflow.http2.
 
 | Demo                | Description                                              |
 |---------------------|----------------------------------------------------------|
-| DemoHttp2All        | Full feature tour                                         |
-| SimpleHttp2Server   | Minimal HTTP/2 server — hello world over TLS             |
-| MultiplexingDemo    | Multiple concurrent streams over a single connection     |
-| ServerPushDemo      | Server push with PUSH_PROMISE frames                     |
-| H2cUpgradeDemo      | HTTP/1.1 → HTTP/2 cleartext upgrade                      |
-| FlowControlDemo     | Connection and stream flow control with large payloads   |
+| [DemoHttp2All](../../demos/src/main/java/ssg/legoflow/http2/demo/DemoHttp2All.java)        | Full feature tour                                         |
+| [SimpleHttp2Server](../../demos/src/main/java/ssg/legoflow/http2/demo/SimpleHttp2Server.java)   | Minimal HTTP/2 server — hello world over TLS             |
+| [MultiplexingDemo](../../demos/src/main/java/ssg/legoflow/http2/demo/MultiplexingDemo.java)    | Multiple concurrent streams over a single connection     |
+| [ServerPushDemo](../../demos/src/main/java/ssg/legoflow/http2/demo/ServerPushDemo.java)      | Server push with PUSH_PROMISE frames                     |
+| [H2cUpgradeDemo](../../demos/src/main/java/ssg/legoflow/http2/demo/H2cUpgradeDemo.java)      | HTTP/1.1 → HTTP/2 cleartext upgrade                      |
+| [FlowControlDemo](../../demos/src/main/java/ssg/legoflow/http2/demo/FlowControlDemo.java)     | Connection and stream flow control with large payloads   |
 
 Each demo has a corresponding test class in the `demos` module.
 

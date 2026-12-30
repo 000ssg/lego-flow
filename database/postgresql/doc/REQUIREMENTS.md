@@ -348,3 +348,7 @@ CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETe
 ## 2026-12-25: Docs audit — AGENTS.md run-ID removal
 
 - `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `PgServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the postgresql README's demo entries now link to their source files in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

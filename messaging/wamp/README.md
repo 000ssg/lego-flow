@@ -128,20 +128,20 @@ The demo applications live in the top-level `demos` module (`ssg.legoflow.wamp.d
 
 | Demo | Description |
 |---|---|
-| `DemoWampAll` | Full feature tour of the WAMP module |
-| `SimpleRpcDemo` | Caller/Callee RPC: register an "add" procedure, call it through a Dealer |
-| `SimplePubSubDemo` | Publisher/Subscriber: subscribe to a topic, publish an event through a Broker |
-| `MultiRealmDemo` | Realm isolation: overlapping topic/procedure names in two independent realms |
-| `CalculatorServiceDemo` | RPC with add/subtract/multiply/divide and divide-by-zero error handling |
-| `ChatRoomDemo` | Pub/Sub fan-out with multiple subscribers and explicit unsubscribe lifecycle |
+| [DemoWampAll](../../demos/src/main/java/ssg/legoflow/wamp/demo/base/DemoWampAll.java) | Full feature tour of the WAMP module |
+| [SimpleRpcDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/base/SimpleRpcDemo.java) | Caller/Callee RPC: register an "add" procedure, call it through a Dealer |
+| [SimplePubSubDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/base/SimplePubSubDemo.java) | Publisher/Subscriber: subscribe to a topic, publish an event through a Broker |
+| [MultiRealmDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/base/MultiRealmDemo.java) | Realm isolation: overlapping topic/procedure names in two independent realms |
+| [CalculatorServiceDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/base/CalculatorServiceDemo.java) | RPC with add/subtract/multiply/divide and divide-by-zero error handling |
+| [ChatRoomDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/base/ChatRoomDemo.java) | Pub/Sub fan-out with multiple subscribers and explicit unsubscribe lifecycle |
 
 ### WebSocket demos (`demo/websocket/`) — full adapter stack
 
 | Demo | Description |
 |---|---|
-| `WsRpcDemo` | RPC call/response over a real WebSocket transport |
-| `WsPubSubDemo` | Pub/Sub with two independent subscribers over WebSocket |
-| `FullWampServerDemo` | Multi-realm concurrent RPC + Pub/Sub (stress/integration demo) |
+| [WsRpcDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/websocket/WsRpcDemo.java) | RPC call/response over a real WebSocket transport |
+| [WsPubSubDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/websocket/WsPubSubDemo.java) | Pub/Sub with two independent subscribers over WebSocket |
+| [FullWampServerDemo](../../demos/src/main/java/ssg/legoflow/wamp/demo/websocket/FullWampServerDemo.java) | Multi-realm concurrent RPC + Pub/Sub (stress/integration demo) |
 
 Each demo has a corresponding test class that exercises it end-to-end.
 

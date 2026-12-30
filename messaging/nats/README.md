@@ -152,11 +152,11 @@ The demo applications live in the top-level `demos` module (`ssg.legoflow.messag
 
 ## Demo Applications
 
-1. **PubSubDemo** -- Basic publish/subscribe messaging with subject patterns
-2. **RequestReplyDemo** -- Service pattern with request/reply and timeout handling
-3. **QueueGroupDemo** -- Queue group load balancing across multiple subscribers
-4. **JetStreamDemo** -- Persistent streaming with streams, consumers, and pull subscriptions
-5. **NatsClusterBusDemo** -- Cluster bus over NATS (distributed pub/sub, health bus)
+1. **[PubSubDemo](../../demos/src/main/java/ssg/legoflow/messaging/nats/demo/PubSubDemo.java)** -- Basic publish/subscribe messaging with subject patterns
+2. **[RequestReplyDemo](../../demos/src/main/java/ssg/legoflow/messaging/nats/demo/RequestReplyDemo.java)** -- Service pattern with request/reply and timeout handling
+3. **[QueueGroupDemo](../../demos/src/main/java/ssg/legoflow/messaging/nats/demo/QueueGroupDemo.java)** -- Queue group load balancing across multiple subscribers
+4. **[JetStreamDemo](../../demos/src/main/java/ssg/legoflow/messaging/nats/demo/JetStreamDemo.java)** -- Persistent streaming with streams, consumers, and pull subscriptions
+5. **[NatsClusterBusDemo](../../demos/src/main/java/ssg/legoflow/messaging/nats/demo/NatsClusterBusDemo.java)** -- Cluster bus over NATS (distributed pub/sub, health bus)
 
 ## Dependencies
 

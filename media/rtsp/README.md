@@ -79,9 +79,9 @@ InterleavedFrame decoded = InterleavedFrameCodec.decode(encoded, 0);
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.media.rtsp.demo`):
 
-1. **DemoRtspAll** — Full feature tour
-2. **StreamingServerDemo** — Starts an RTSP server, registers media sources, handles client connections
-3. **ClientPlaybackDemo** — Client-side DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN sequence
+1. **[DemoRtspAll](../../demos/src/main/java/ssg/legoflow/media/rtsp/demo/DemoRtspAll.java)** — Full feature tour
+2. **[StreamingServerDemo](../../demos/src/main/java/ssg/legoflow/media/rtsp/demo/StreamingServerDemo.java)** — Starts an RTSP server, registers media sources, handles client connections
+3. **[ClientPlaybackDemo](../../demos/src/main/java/ssg/legoflow/media/rtsp/demo/ClientPlaybackDemo.java)** — Client-side DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN sequence
 
 ## Dependencies
 

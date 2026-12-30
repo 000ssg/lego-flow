@@ -192,10 +192,10 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.database.redis.demo`):
 
-1. **DemoRedisAll** — Full feature tour
-2. **RedisCacheDemo** -- SET/GET with TTL, atomic counters (INCR/DECR), hash-based object storage, MSET/MGET batch operations
-3. **RedisPubSubDemo** -- Multi-channel pub/sub with subscriber and publisher on virtual threads
-4. **RedisStreamDemo** -- Stream entries (XADD), consumer groups (XGROUP CREATE), group reading (XREADGROUP)
+1. **[DemoRedisAll](../../demos/src/main/java/ssg/legoflow/database/redis/demo/DemoRedisAll.java)** — Full feature tour
+2. **[RedisCacheDemo](../../demos/src/main/java/ssg/legoflow/database/redis/demo/RedisCacheDemo.java)** -- SET/GET with TTL, atomic counters (INCR/DECR), hash-based object storage, MSET/MGET batch operations
+3. **[RedisPubSubDemo](../../demos/src/main/java/ssg/legoflow/database/redis/demo/RedisPubSubDemo.java)** -- Multi-channel pub/sub with subscriber and publisher on virtual threads
+4. **[RedisStreamDemo](../../demos/src/main/java/ssg/legoflow/database/redis/demo/RedisStreamDemo.java)** -- Stream entries (XADD), consumer groups (XGROUP CREATE), group reading (XREADGROUP)
 
 ## Dependencies
 

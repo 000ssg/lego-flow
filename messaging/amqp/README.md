@@ -142,11 +142,11 @@ var config = ClientConfig.builder()
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.amqp.demo`):
 
-1. **SimpleSendReceiveDemo** -- Container + producer + consumer, basic message flow
-2. **PubSubDemo** -- One publisher, multiple subscribers on the same address
-3. **RequestReplyDemo** -- Request/reply pattern using correlation-id and reply-to properties
-4. **TransactionDemo** -- Transactional delivery states (commit/rollback)
-5. **DemoAmqpAll** -- All-in-one scenario
+1. **[SimpleSendReceiveDemo](../../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/SimpleSendReceiveDemo.java)** -- Container + producer + consumer, basic message flow
+2. **[PubSubDemo](../../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/PubSubDemo.java)** -- One publisher, multiple subscribers on the same address
+3. **[RequestReplyDemo](../../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/RequestReplyDemo.java)** -- Request/reply pattern using correlation-id and reply-to properties
+4. **[TransactionDemo](../../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/TransactionDemo.java)** -- Transactional delivery states (commit/rollback)
+5. **[DemoAmqpAll](../../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/DemoAmqpAll.java)** -- All-in-one scenario
 
 ## Dependencies
 

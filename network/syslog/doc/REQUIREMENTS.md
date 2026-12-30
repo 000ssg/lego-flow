@@ -119,3 +119,7 @@ See WIP.md D-31.
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `doc/ARCHITECTURE.md` — the TLS bullet restated to the real API: `Builder.ssl(SSLContext)` + `SslPipelineByteTransport` (R-4 closed).
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the syslog README's demo entry now links to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

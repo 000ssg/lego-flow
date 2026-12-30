@@ -173,10 +173,10 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.email.smtp.demo`):
 
-1. **DemoSmtpAll** — Full feature tour
-2. **SimpleSmtpDemo** -- Local server and client exchanging a single plain text message
-3. **MultiRecipientDemo** -- Sending a message to multiple recipients in one transaction
-4. **AuthSmtpDemo** -- Server with authentication requirement and domain-based relay restrictions
+1. **[DemoSmtpAll](../../demos/src/main/java/ssg/legoflow/email/smtp/demo/DemoSmtpAll.java)** — Full feature tour
+2. **[SimpleSmtpDemo](../../demos/src/main/java/ssg/legoflow/email/smtp/demo/SimpleSmtpDemo.java)** -- Local server and client exchanging a single plain text message
+3. **[MultiRecipientDemo](../../demos/src/main/java/ssg/legoflow/email/smtp/demo/MultiRecipientDemo.java)** -- Sending a message to multiple recipients in one transaction
+4. **[AuthSmtpDemo](../../demos/src/main/java/ssg/legoflow/email/smtp/demo/AuthSmtpDemo.java)** -- Server with authentication requirement and domain-based relay restrictions
 
 ## Dependencies
 

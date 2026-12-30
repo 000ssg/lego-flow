@@ -151,10 +151,10 @@ wsHandler.registerSubscription(session, subscriptionId, publisher);
 
 The demo applications and demo schemas live in the top-level `demos` module (`ssg.legoflow.rpc.graphql.demo`).
 
-1. **StarWarsSchema** -- Classic Star Wars example with Character interface, Human/Droid types, Episode enum, SearchResult union, hero/human/droid/search queries
-2. **TodoSchema** -- CRUD application with mutations (addTodo, toggleTodo, deleteTodo, clearCompleted), input objects, enum filtering
-3. **ChatSchema** -- Chat room with subscriptions (newMessage), mutations (sendMessage), SubscriptionPublisher integration
-4. **DemoGraphqlAll** -- Comprehensive demo exercising all 13 major GraphQL features: schema definition, query execution, mutations, variables/arguments, fragments, directives, interfaces/unions, introspection, validation, SDL round-trip, subscriptions, error handling, and JSON codec
+1. **[StarWarsSchema](../../demos/src/main/java/ssg/legoflow/rpc/graphql/demo/StarWarsSchema.java)** -- Classic Star Wars example with Character interface, Human/Droid types, Episode enum, SearchResult union, hero/human/droid/search queries
+2. **[TodoSchema](../../demos/src/main/java/ssg/legoflow/rpc/graphql/demo/TodoSchema.java)** -- CRUD application with mutations (addTodo, toggleTodo, deleteTodo, clearCompleted), input objects, enum filtering
+3. **[ChatSchema](../../demos/src/main/java/ssg/legoflow/rpc/graphql/demo/ChatSchema.java)** -- Chat room with subscriptions (newMessage), mutations (sendMessage), SubscriptionPublisher integration
+4. **[DemoGraphqlAll](../../demos/src/main/java/ssg/legoflow/rpc/graphql/demo/DemoGraphqlAll.java)** -- Comprehensive demo exercising all 13 major GraphQL features: schema definition, query execution, mutations, variables/arguments, fragments, directives, interfaces/unions, introspection, validation, SDL round-trip, subscriptions, error handling, and JSON codec
 
 ## Dependencies
 

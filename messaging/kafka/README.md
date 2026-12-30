@@ -172,9 +172,9 @@ pair[1].close();
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.kafka.demo`):
 
-1. **SimpleProducerConsumerDemo** -- Starts broker, produces messages with string keys/values, consumes them with consumer group
-2. **AdminClientDemo** -- API version negotiation, topic create/delete, metadata inspection
-3. **TransactionalProducerDemo** -- Transactional producer with commit/abort lifecycle
+1. **[SimpleProducerConsumerDemo](../../demos/src/main/java/ssg/legoflow/messaging/kafka/demo/SimpleProducerConsumerDemo.java)** -- Starts broker, produces messages with string keys/values, consumes them with consumer group
+2. **[AdminClientDemo](../../demos/src/main/java/ssg/legoflow/messaging/kafka/demo/AdminClientDemo.java)** -- API version negotiation, topic create/delete, metadata inspection
+3. **[TransactionalProducerDemo](../../demos/src/main/java/ssg/legoflow/messaging/kafka/demo/TransactionalProducerDemo.java)** -- Transactional producer with commit/abort lifecycle
 
 ## Dependencies
 

@@ -249,3 +249,7 @@ CI 138133924006, `interop-messaging-core` job: `MqttMosquittoInteropTest` 2/3 fa
 
 ### Verification
 - `:lego-flow-mqtt:test` green; `:interop-tests` `interop-messaging-core` group 15/15 (MQTT 3/3, Stomp 3/3, AMQP 6/6) — three consecutive runs, result XML verified.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the mqtt README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

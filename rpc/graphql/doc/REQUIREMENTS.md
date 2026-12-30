@@ -290,3 +290,7 @@ noted for the post-interop compliance review sweep.
   XMLs): 334 tests, 0 failures, 0 errors.
 - Dual build system: `mvn -q -DskipTests test-compile -pl interop-tests
   -am` clean (the mirror dep + this module change resolve).
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the graphql README's demo entries now link to their source files in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).

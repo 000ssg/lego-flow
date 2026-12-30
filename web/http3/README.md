@@ -138,12 +138,12 @@ The demo applications live in the top-level `demos` module (`ssg.legoflow.http3.
 
 | Demo                | Description                                              |
 |---------------------|----------------------------------------------------------|
-| SimpleHttp3Server   | Minimal HTTP/3 server — hello world over QUIC            |
-| MultiplexingDemo    | Multiple concurrent streams without head-of-line blocking|
-| ZeroRttDemo         | 0-RTT connection resumption with early data              |
-| ConnectionMigrationDemo | Connection migration across network changes           |
-| ServerPushDemo      | Server push with HTTP/3 PUSH_PROMISE                     |
-| DemoHttp3All        | Comprehensive demo: all features including TLS handshake, QPACK dynamic table |
+| [SimpleHttp3Server](../../demos/src/main/java/ssg/legoflow/http3/demo/SimpleHttp3Server.java)   | Minimal HTTP/3 server — hello world over QUIC            |
+| [MultiplexingDemo](../../demos/src/main/java/ssg/legoflow/http3/demo/MultiplexingDemo.java)    | Multiple concurrent streams without head-of-line blocking|
+| [ZeroRttDemo](../../demos/src/main/java/ssg/legoflow/http3/demo/ZeroRttDemo.java)         | 0-RTT connection resumption with early data              |
+| [ConnectionMigrationDemo](../../demos/src/main/java/ssg/legoflow/http3/demo/ConnectionMigrationDemo.java) | Connection migration across network changes           |
+| [ServerPushDemo](../../demos/src/main/java/ssg/legoflow/http3/demo/ServerPushDemo.java)      | Server push with HTTP/3 PUSH_PROMISE                     |
+| [DemoHttp3All](../../demos/src/main/java/ssg/legoflow/http3/demo/DemoHttp3All.java)        | Comprehensive demo: all features including TLS handshake, QPACK dynamic table |
 
 Each demo has a corresponding test class in the `demos` module.
 
