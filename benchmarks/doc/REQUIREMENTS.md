@@ -3,16 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: 2026-07-29
-- **Total Tests**: 0 (benchmarking module — no unit tests, benchmark assertions only)
 - **Purpose**: JMH microbenchmarks for protocol throughput, latency, and serialization performance
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Initial Commit — CI/CD Pipeline, JMH Benchmarks, Protocol Interoperability Tests](#commit-long-term-enhancements-2026-07-29)
 
 ---
 
@@ -110,3 +101,11 @@
 ## 2026-12-25: Docs audit — README Documentation section
 
 - `README.md` — added a Documentation section linking `doc/ARCHITECTURE.md` + `doc/REQUIREMENTS.md` (no COMPLIANCE.md — a benchmark harness, not a protocol implementation).
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

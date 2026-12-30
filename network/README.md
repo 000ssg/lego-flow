@@ -19,28 +19,33 @@ Aggregator module for network protocol implementations in the Lego Flow framewor
 | [modbus](modbus/) | `lego-flow-modbus` | Modbus TCP |
 | [ssh](ssh/) | `lego-flow-ssh` | SSH (RFC 4251-4256) |
 | [ftp](ftp/) | `lego-flow-ftp` | FTP (RFC 959) |
-| [cluster](cluster/) | `lego-flow-cluster` | Multi-node clustering protocols |
+| [cluster](cluster/) | `lego-flow-cluster` | Multi-node clustering (aggregator: `core` membership/events/hashing, `discovery` DNS-SD/mDNS) |
+| [terminals](terminals/) | `lego-flow-terminals` | Terminal emulators (aggregator: `terminals-base` SPI + VT52, VT100, VT200, VT400, VT500, ANSI, XTERM, TN3270, TN5250) |
+| [telnet](telnet/) | `lego-flow-telnet` | Telnet (RFC 854) (aggregator: `telnet-base`, `telnet-negotiation`, `telnet-gateway`) |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| common | 9 |
-| dns | 39 |
-| ldap | 19 |
-| snmp | 23 |
-| syslog | 13 |
-| modbus | 11 |
-| ssh | 57 |
-| ftp | 27 |
-| cluster | — (aggregator) |
-| **Total** | **198+** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [common](common/) | [DemoNetworkCommonAll](../demos/src/main/java/ssg/legoflow/network/common/demo/DemoNetworkCommonAll.java) |
+| [dns](dns/) | [DemoDnsAll](../demos/src/main/java/ssg/legoflow/network/dns/demo/DemoDnsAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/network/dns/demo/) |
+| [ldap](ldap/) | [DemoLdapAll](../demos/src/main/java/ssg/legoflow/network/ldap/demo/DemoLdapAll.java) |
+| [snmp](snmp/) | [DemoSnmpAll](../demos/src/main/java/ssg/legoflow/network/snmp/demo/DemoSnmpAll.java) |
+| [syslog](syslog/) | [DemoSyslogAll](../demos/src/main/java/ssg/legoflow/network/syslog/demo/DemoSyslogAll.java) |
+| [modbus](modbus/) | [DemoModbusAll](../demos/src/main/java/ssg/legoflow/network/modbus/demo/DemoModbusAll.java) |
+| [ssh](ssh/) | [DemoSshAll](../demos/src/main/java/ssg/legoflow/ssh/demo/DemoSshAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/ssh/demo/) |
+| [ftp](ftp/) | [DemoFtpAll](../demos/src/main/java/ssg/legoflow/ftp/demo/DemoFtpAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/ftp/demo/) |
+| [terminals](terminals/) | [TerminalDemo](../demos/src/main/java/ssg/legoflow/network/terminals/base/demo/TerminalDemo.java) · [all emulator demos](../demos/src/main/java/ssg/legoflow/network/terminals/) |
+| [telnet](telnet/) | [TelnetDemo](../demos/src/main/java/ssg/legoflow/network/telnet/base/demo/TelnetDemo.java) · [NegotiationDemo](../demos/src/main/java/ssg/legoflow/network/telnet/negotiation/demo/NegotiationDemo.java) · [GatewayDemo](../demos/src/main/java/ssg/legoflow/network/telnet/gateway/demo/GatewayDemo.java) |
 
 ## Build Commands
 
 ```bash
 # Build all network modules
-mvn test -pl network/common,network/dns,network/ldap,network/snmp,network/syslog,network/modbus,network/ssh,network/ftp,network/cluster -am
+mvn test -pl network/common,network/dns,network/ldap,network/snmp,network/syslog,network/modbus,network/ssh,network/ftp,network/cluster,network/terminals,network/telnet -am
 
 # Gradle
 ./gradlew :lego-flow-dns:test :lego-flow-ssh:test

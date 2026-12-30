@@ -90,11 +90,5 @@
 - No filter priority ordering — filters execute in insertion order only
 - StateListener mechanism exists only on AbstractDataProcessor, not on AbstractDataFilter
 
-## Test Coverage Summary
-- Total module tests: 85 (8 files)
-- Key unit test classes: `AbstractDataProcessorTest`, `DataFilterTest`, `ProcessorStateTest`, `ProcessorStatisticsTest`, `ContextTest`
-- Key demo test classes: `SimplePassthroughDemoTest`, `FilterChainDemoTest`, `StringToIntConverterDemoTest`, `BidirectionalPipeDemoTest`, `StatefulProcessorDemoTest`, `StatisticsAggregationDemoTest`
-- All DP/DF data flow paths verified (consume, submit, produce, accept)
-- All valid and invalid state transitions verified
-- Filter chain ordering verified for both consume and submit directions
-- Thread safety verified via concurrent data structure usage
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

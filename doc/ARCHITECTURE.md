@@ -864,16 +864,16 @@ java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar ".*Compariso
 Multi-node clustering support across 8 phases, enabling deployment of Lego Flow services in clusters without external infrastructure (or with optional etcd).
 
 **Phases 1–3:**
-- **Phase 1** — Core abstractions: `ClusterNode`, `ClusterEvent`, `ClusterMembership`, `ClusterManager`, `ClusterConfig`, `ClusterStatus`, `ClusterTransport`, `ConsistentHashRing` (116 tests)
-- **Phase 2** — DNS-SD/mDNS Discovery: `DnsSdDiscovery`, `DnsSdBrowser`, `MdnsResponder` (102 tests)
-- **Phase 3** — etcd/Raft Coordination: `EtcdClient`, `EtcdKVStore`, `EtcdLease`, `EtcdLock`, `EtcdElection`, `EtcdWatcher`, `EtcdDiscovery`, `RaftLeaderElection` (168 tests)
+- **Phase 1** — Core abstractions: `ClusterNode`, `ClusterEvent`, `ClusterMembership`, `ClusterManager`, `ClusterConfig`, `ClusterStatus`, `ClusterTransport`, `ConsistentHashRing`
+- **Phase 2** — DNS-SD/mDNS Discovery: `DnsSdDiscovery`, `DnsSdBrowser`, `MdnsResponder`
+- **Phase 3** — etcd/Raft Coordination: `EtcdClient`, `EtcdKVStore`, `EtcdLease`, `EtcdLock`, `EtcdElection`, `EtcdWatcher`, `EtcdDiscovery`, `RaftLeaderElection`
 
 **Phases 4–8:**
-- **Phase 4** — gRPC Cluster Resolver + LB: `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`, `ClusterSubchannel` (8 tests)
-- **Phase 5** — NATS Cluster Bus: `NatsClusterBus`, `NatsClusterHealthBus`, `NatsDistributedPubSub` (4 tests)
-- **Phase 6** — Sticky Sessions: `StickySessionRouter`, `SessionCookieBuilder`, `StickySessionHasher`, `StickySessionFeature` (5 tests)
-- **Phase 7** — Cache Coherence: `CacheCoherenceFeature`, `HttpCacheInvalidator`, `ClusterHealthMonitor` (4 tests)
-- **Phase 8** — Integration Demos: 7 demo scenarios with 9 tests (runner + aggregate)
+- **Phase 4** — gRPC Cluster Resolver + LB: `GrpcLoadBalancer`, `RoundRobinBalancer`, `LeastRequestBalancer`, `ConsistentHashBalancer`, `ClusterSubchannel`
+- **Phase 5** — NATS Cluster Bus: `NatsClusterBus`, `NatsClusterHealthBus`, `NatsDistributedPubSub`
+- **Phase 6** — Sticky Sessions: `StickySessionRouter`, `SessionCookieBuilder`, `StickySessionHasher`, `StickySessionFeature`
+- **Phase 7** — Cache Coherence: `CacheCoherenceFeature`, `HttpCacheInvalidator`, `ClusterHealthMonitor`
+- **Phase 8** — Integration Demos: 7 demo scenarios (runner + aggregate)
 
 ### New Modules
 
@@ -1014,4 +1014,4 @@ graph TD
 
 ### Test Coverage
 
-Per-module test counts and coverage: see each module's `AGENTS.md` (Test count line) and `doc/COMPLIANCE.md` — the per-module docs are the single source of truth.
+Per-module test counts: the module `README.md` `Tests` badge (the Documentation Scoping rule); per-requirement test refs: each module's `doc/COMPLIANCE.md` matrix Verification column.

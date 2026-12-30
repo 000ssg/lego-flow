@@ -51,3 +51,13 @@ environment, module policy).
 (53/63) on a single local run — deterministic, no variance surface.
 
 README Tests badge: 70 → 71.
+
+## 2026-12-30: Documentation audit (task #27, S1) — §4 multi-round-trip line demoted to ⚠️ Partial after code verification
+
+The line claimed the SPNEGO continuation flow works; verification found
+`authenticate()` computes the GSS response token but DISCARDS it when the
+context is not yet established, so the continuation 401 is a bare
+`WWW-Authenticate: Negotiate` with no server token — a real client cannot
+complete negotiation (RFC 4559 §2 requires the SPNEGO token in the
+continuation 401). Line demoted with the mechanism; Known Limitations bullet
+added.

@@ -10,10 +10,16 @@ import java.util.ArrayList;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 /**
- * Codec for encoding and decoding DNS messages.
- * 
- * Implements DNS protocol with standard wire format.
- * 
+ * Legacy message-level codec for the top-level {@link DnsMessage} model,
+ * with a pooled encode buffer (exercised by the buffer-pooling benchmark).
+ *
+ * <p><b>NOT the production wire format</b>: the transports, server and
+ * client use {@link ssg.legoflow.network.dns.protocol.DnsCodec} (name
+ * compression, all 19+ record types, interop-verified against bind9).
+ * This class encodes/decodes one message without name compression and
+ * with a limited record subset — it is retained for the legacy message
+ * API, not as a wire path.
+ *
  * @since 0.1.0
  */
 public final class DnsCodec {
@@ -101,7 +107,8 @@ public final class DnsCodec {
      * @since 0.1.0
      */
     public static DnsMessage decode(byte[] data) {
-        // Simplified parsing - real implementation would need full DNS parsing
+        // Legacy limited parse (no name compression, record subset) —
+        // the production parser is protocol.DnsCodec
         ByteBuffer buf = ByteBuffer.wrap(data);
         
         // Parse header

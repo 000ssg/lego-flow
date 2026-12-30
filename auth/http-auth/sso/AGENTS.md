@@ -14,10 +14,10 @@ Implements Single Sign-On federation, reverse proxy SSO with header injection, a
 ### SSO Federation
 - `SsoConfig` — Domain, cookie name, session timeout, trusted services, secure cookies
 - `SsoSession` — Federated session tracking authenticated services, attributes
-- `SsoManager` — JWT-based SSO: login (set cookie), validateSession (check cookie), logout (clear + propagate), AutoCloseable
+- `SsoManager` — JWT-based SSO: login (set cookie), validateSession (check cookie), logout (clears the cookie and RETURNS the propagation URL set — the propagation leg itself is not implemented, doc/COMPLIANCE.md), AutoCloseable
 
 ### Reverse Proxy SSO
-- `ReverseProxySsoConfig` — Header names (user, roles, email, name), trusted proxies
+- `ReverseProxySsoConfig` — Header names (user, roles, email, name), trusted proxies (config-only: no enforcement exists, doc/COMPLIANCE.md)
 - `AuthHeaderInjector` — Inject/strip auth headers for backend forwarding
 - `ReverseProxySso` — Extract principal from proxy headers, prepare backend requests
 

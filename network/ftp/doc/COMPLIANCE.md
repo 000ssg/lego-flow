@@ -128,8 +128,5 @@ that core and are verified against each other:
 2. MODE supports Stream mode only — Block and Compressed modes are intentionally unsupported (rarely used)
 3. SMNT accepts root mount point only — mounting arbitrary paths is not supported
 
-## Test Coverage Summary
-- Total module tests: 542 (36 test classes)
-- Key unit test classes: `FtpProtocolCodecTest`, `FtpCommandTest`, `FtpReplyCodeTest`, `FtpReplyTest`, `FtpCommandHandlerTest`, `FtpSessionTest`, `FtpServerTest`, `FtpClientTest`, `FtpListParserTest`, `MlsdParserTest`, `ActiveDataConnectionTest`, `PassiveDataConnectionTest`, `DataTransferTest`, `InMemoryFileSystemTest`, `LocalFileSystemTest`, `FtpsHandlerTest`
-- Key demo/integration test classes (in the `demos` module): `DemoFtpAllTest`, `ClientServerIntegrationTest`, `FileTransferDemoTest`, `FtpServerDemoTest`, `FtpsIntegrationTest`, `SimpleFtpClientDemoTest`
-- Sections fully covered: RFC 959 commands, Reply codes, Feature negotiation (RFC 2389), IPv6 extensions (RFC 2428), FTP extensions (RFC 3659), FTPS/TLS (RFC 4217), cross-branch E2E (`FtpServiceBranchE2ETest`)
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

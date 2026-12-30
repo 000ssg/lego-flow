@@ -1341,3 +1341,15 @@ README Tests badge: 551 → 554.
 - **Spec pins** — ContentDirectory: Browse's ten argument triples + `A_ARG_TYPE_BrowseFlag` allowed values EXACTLY {BrowseMetadata, BrowseDirectChildren} (v4-2015 §5.3.17/§5.5.8; v2-2006 §2.3.12 — the anacrolix/dms reference SCPD carries the same two values; the live upnpclient sends them through its SCPD-validated path). ConnectionManager: the GetProtocolInfo OUT arguments are NAMED `Source`/`Sink` per v1.0.1 §2.4.1.1 Table 4 (the related state variables carry the SourceProtocolInfo/SinkProtocolInfo names) + the five-action table. AvTransport (13 actions / 26 state variables incl. SeekMode + CurrentPlayMode allowed values), RenderingControl (10 actions / 6 state variables incl. the ui2 0-100 step-1 ranges + Channel allowed values).
 - **Tests (+10)** — the round-trip contract `ScpdDocument.parseXml(generateScpd()) == SCPD` per service (generation/parsing contract — sanity, not spec-proof), the spec-table pins above, and handler cross-checks (`handleAction` response-map keys == the model's OUT argument names — the names a control point reads responses by). The independent parser in the evidence chain is the live upnpclient validating the REGENERATED document through its own parse+validate path (the in-VM reverse-cell re-run passed against the generated XML, incl. the BrowseFlag allowedValues).
 - Module suite: 556 → 566 tests, 0 failures. README Tests badge: 554 → 566 (the badge had lagged the 554→556 unit pins; this entry realigns it).
+
+## 2026-12-30: Documentation audit (task #27, S1 + #28) — SCPD line precision fix; the iot category parent gained its missing docs
+
+- S1: the §2.3 SCPD line now states the actual generation contract — each
+  service's `generateScpd()` returns the spec-pinned `ScpdDocument` model's
+  `toXml()`, with the `parseXml(generateScpd()) == model` round trip as the
+  generation/parsing contract; the Verification column names the per-service
+  `generateScpd()` + the round-trip pins. (No behavior change — the SCPD
+  model-generation work predates this entry.)
+- #28: the `iot/` category parent had NO docs (non-compliant) — iot/README.md
+  + iot/AGENTS.md created (sub-module table + Demo Applications with source
+  links + build commands), CLAUDE.md symlinked.

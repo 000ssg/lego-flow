@@ -204,10 +204,5 @@
 - No per-message compression within streaming calls
 - Group wire types (deprecated) are rejected at decode time
 
-## Test Coverage Summary
 
-- Total tests: 389 (the authoritative count lives in the [README](../README.md) Tests badge)
-- Key unit test classes: `ProtobufCodecTest`, `WireTypeTest`, `FieldTagTest`, `FieldDescriptorTest`, `MessageDescriptorTest`, `ServiceDescriptorTest`, `GrpcFrameCodecTest`, `GrpcHeadersTest`, `GrpcStatusTest`, `GrpcTimeoutTest`, `GrpcEncodingTest`, `MetadataTest`, `MetadataKeyTest`, `MethodDescriptorTest`, `MethodTypeTest`, `StatusExceptionTest`, `GrpcServerTest`, `GrpcServiceRegistryTest`, `ServerCallTest`, `GrpcChannelTest`, `GrpcStubTest`, `ClientCallTest`, `CallOptionsTest`, `GrpcServiceBranchE2ETest` (service branch over loopback TCP)
-- Key demo test classes (in the `demos` module): `DemoGrpcAllTest`, `CalculatorServiceTest`, `FileDownloadServiceTest`, `UploadServiceTest`, `ChatServiceTest`
-- Sections fully covered: All protobuf wire types, all 18 field types, all 17 status codes, all 4 call types (in-memory AND over real h2c TCP), all 6 timeout units, gRPC framing with compression, metadata (string + binary), server interceptors, client interceptors, runtime descriptors, real socket transport (grpcio-verified in both roles)
-- Key areas needing improvement: TLS (h2), gRPC-web, health checking, reflection, retry policies
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

@@ -30,6 +30,13 @@ correctly with production-grade servers and clients.
 - The module has no `build.gradle.kts` of its own; its configuration lives
   in the root build script.
 - No COMPLIANCE.md — tests validate interoperability, not spec compliance.
+- **Docs sync rule**: every interop change (new protocol, reference,
+  role, or CI group; a renamed compose file; a status change) updates
+  `doc/ci-groups.md` AND `doc/COMPATIBILITY.md` in the same commit.
+  `COMPATIBILITY.md` is the scoped reference/role/group matrix — NOT a
+  per-feature checklist (feature-level spec coverage belongs in each
+  protocol module's `doc/COMPLIANCE.md`; the previous unscoped version
+  of this doc drifted into false "not implemented" claims).
 
 ## SSH Interop Scope
 

@@ -33,3 +33,14 @@
 ## 2026-12-18: docs — volatile-content removal
 
 - `AGENTS.md` — the test-count lines removed; the count lives in the `README.md` Tests badge.
+
+## 2026-12-30: Documentation audit (task #27, S1) — four ✅ lines demoted to ⚠️ Partial after code verification
+
+- §4.3 password grant: the server never validates resource-owner credentials
+  — it issues tokens for any username/password.
+- §4.3 hybrid code+id_token: the `id_token` is an unsigned placeholder missing
+  `exp`/`iat`/`auth_time`; the JwtTokenProvider is not wired.
+- §3 bearer: error responses carry `realm` only — no `error`/`error_description`.
+- §4 discovery: server-side holder only — no `fromJson`/parse/fetch.
+
+New Known Limitations section with the four bullets.

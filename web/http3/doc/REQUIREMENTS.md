@@ -3,17 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 24, 2026
-- **Total Tests**: 313
 - **Purpose**: Full HTTP/3 (RFC 9114) implementation over QUIC (RFC 9000) with QPACK (RFC 9204), stream multiplexing, 0-RTT, connection migration, server push, and Alt-Svc discovery
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest -> oldest)**
-  - [Implement 3 Missing HTTP/3 Features](#implement-3-missing-http3-features)
-  - [Initial Commit — HTTP/3 Module Implementation](#initial-commit--http3-module-implementation)
 
 ---
 
@@ -895,3 +885,11 @@ stack live.
 - `mvn -B test -pl web/http3` — 558 tests, 0 failures (550 + 8 C6b pins, incl. the 3 transport-parameter pins; fresh surefire reconciliation).
 - `./gradlew :lego-flow-http3:test` — green (build-system consistency).
 - Live interop (`interop-tests`): `Http3CaddyInteropTest` 3/3 against caddy 2.11.9 (quic-go v0.63.0) — caddy as h3 CLIENT → lego server (the DCID demux, the SETTINGS exchange, the QPACK + body round trip through the reverse_proxy chain) and lego CLIENT → caddy server (GET/200 through the proxy to the lego origin); `Http3AioquicInteropTest` 4/4 re-verified after the fixes (no regression from C6a).
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

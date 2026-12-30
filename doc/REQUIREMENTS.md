@@ -8038,3 +8038,90 @@ The user directive: the services version of HTTP (server + client) MUST be teste
 - interop-tests/doc/REQUIREMENTS.md — the full entry: the evidence chain (healthy router, the 0.4 s sibling pass, the single-slot dispatch mechanism), the two reorders + the javadoc invariant, the MQTT audit, the verification.
 - interop-tests/doc/plans/WIP.md — the §8.41 ledger entry.
 - interop-tests/src/test/java/ssg/legoflow/interop/wamp/WampInteropTest.java — the two listener-before-request reorders + the class-javadoc invariant.
+
+## 2026-12-30: 5-scope documentation audit (task #27) + source-comment audit (task #46) + category docs (task #28) — every current-state doc now verifiably true; stubs and legacy code marked; overclaiming compliance rows demoted
+
+**GLOBAL** — cross-module audit; per-module entries (same date) carry the module-scoped detail.
+
+**S1 — verify ALL COMPLIANCE.md against implementation + tests** (all 44 matrices):
+Stage 1 — every backticked test-class reference across the matrices resolves to
+an existing test file (672 refs after this arc, 0 broken — re-run after the
+edits). Stage 2 — stub/fake-marker scan over production source with a
+per-module cross-check of every flagged class (imap, rtsp, xmpp, stomp, dns,
+ssh, grpc). Result: 11 overclaiming rows demoted —
+auth/http-auth/{basic-digest,spnego,oauth,sso} (stale re-challenge cannot emit
+`stale=true`; the SPNEGO continuation 401 lacks its token; oauth's four
+partial-leg rows; sso trusted-proxy ❌ + logout ⚠️), network/ssh (host-based ⚠️
+— no server branch; keyboard-interactive ⚠️ — INFO_REQUEST round trip
+unimplemented, previously an ABSENT row); one precision fix (iot/upnp §2.3
+SCPD generation contract); one new stub-marked limitation (media/rtsp
+socket branch). xmpp (SASL rows), rpc/grpc (the in-memory remote channel is
+already ⚠️ Simulation), imap (AUTHENTICATE already ⚠️), and the etcd SPI
+(already marked in-memory) verified HONEST — no change.
+
+**S2 — REQUIREMENTS.md cleanup**: drifted TOCs dropped from 9 files (blocks,
+interop-tests, benchmarks, web/web-services, web/http, web/http2, web/http3,
+demos, messaging/wamp) + the root README; stale `Total Tests` header lines
+removed; append-only history preserved (event records like "badge 550→558"
+stay — they are the history).
+
+**S3 — diagram/doc consistency**: interop-tests/doc/ARCHITECTURE.md mermaid
+rebuilt (7 test-side nodes → 11 reference-service nodes, all 16 groups) and
+its compose table replaced with a pointer to the canonical ci-groups.md table
+(the 4th copy); the root README mermaid's auth subgraph fixed (auth/ is a
+top-level category, not under web/) + the FFM API row moved to "not yet used"
+(grep-verified: no `java.lang.foreign` usage anywhere); volatile test-count
+suffixes removed from the root doc/ARCHITECTURE.md and all 9 category READMEs
+(single source of truth: the module README's Tests badge).
+
+**S4 — interop comparison doc DROPPED**: interop-tests/doc/COMPARISON.md was a
+per-test-method inventory with a stale `SshServerInteropTest` reference and
+unverifiable external claims; the telnet module's inbound reference repointed
+to ci-groups.md.
+
+**S5 — README/compliance docs made true**: interop-tests/doc/COMPATIBILITY.md
+rewritten as the scoped reference/role/group matrix (29 verified rows +
+evidence discipline) — NOT a per-feature checklist (that is each module's
+COMPLIANCE.md) — with the MANDATORY same-commit update rule wired into
+interop-tests/AGENTS.md ("Docs sync rule"); the interop README's duplicate
+group tables + stale Test Coverage section replaced with pointers; the root
+README's interop section corrected (11-group table → pointer, local-only line,
+Roadmap Phase 3 etcd row).
+
+**Source-comment audit (task #46)** — deprecated/inconsistent statements in
+production source, per the audit's extended scope: legacy duplicate code sets
+marked as legacy with the production path named where it was previously
+readable as production — messaging/stomp `codec.StompCodec` + `StompMessage`
+(AGENTS.md's "service pipeline" claim corrected), network/dns `codec.DnsCodec`
++ `channel.DnsChannelHandler` (+ the undocumented `service` package row added),
+database/redis `codec.RedisCodec` (encode real / decode a NAMED STUB); stale
+javadoc fixed (network/ssh `createChannelHandler` — "returns a placeholder" →
+fails loudly; network/dns `DnsService` "for now" comment); phase-history
+narratives trimmed from email/imap + email/smtp javadocs to invariant +
+REQUIREMENTS pointer (the history is already in the module docs); blocks
+doc/USAGE.md's dead COMPARISON.md link repointed to ARCHITECTURE.md. One
+PROTOCOL DEFECT surfaced (logged, NOT fixed — Protocol Fix Discipline
+evidence gate required): the postgresql server's `handleDescribe` executes the
+prepared statement with dummy params to obtain column info instead of
+describing the parsed plan (task #47).
+
+**Task #28 — category docs**: all 9 category-parent READMEs (web, network,
+messaging, database, email, rpc, auth, media, iot) gained the Demo
+Applications table (module link + `Demo*All` source link + package-directory
+link — no counts, no rot); iot/ gained its missing README.md + AGENTS.md +
+CLAUDE.md symlink (the non-compliance fix); the 18 leaf-README demo-name → source-file link
+conversion is the follow-up commit (task #45).
+
+**Verification**: all-file test-ref reconciliation re-run post-edit (672 refs,
+0 broken); every demoted/new compliance row cites only verified code
+(file:line evidence) and existing test classes; the legacy-code markings were
+cross-checked against repo-wide usage greps (each legacy set's only consumers
+are the buffer-pooling benchmark / its own tests).
+
+**REFERENCES** (same-date entries): interop-tests (S2/S3/S4/S5), blocks
+(S2 + USAGE link), benchmarks / web/web-services / web/http / web/http2 /
+web/http3 / demos / messaging/wamp (S2), auth/http-auth/basic-digest + spnego
++ oauth + sso (S1 demotions), iot/upnp (S1 precision + #28 parent docs),
+media/rtsp (stub limitation), messaging/stomp + network/dns + database/redis
+(#46 legacy markings), network/ssh (S1 rows + #46 javadoc), email/imap +
+email/smtp (#46 javadoc trims).

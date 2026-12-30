@@ -43,7 +43,7 @@
 | §2.1 | UDN (Unique Device Name) | ✅ Implemented | `DeviceDescription`; `DeviceDescriptionTest` |
 | §2.1 | Friendly name, manufacturer, model | ✅ Implemented | `DeviceDescription`; `DeviceDescriptionTest` |
 | §2.1 | Device icons | ✅ Implemented | `DeviceIcon`; `DeviceDescriptionTest` |
-| §2.3 | Service description (SCPD) — generated from each service's spec-pinned `ScpdDocument` model (`generateScpd()` = the model's `toXml()`; the round trip `parseXml(generateScpd()) == model` is the generation/parsing contract) | ✅ Implemented | `ScpdDocument` with actions and state variables; `ScpdDocumentTest`, the per-service `*ComplianceTest` round-trip pins |
+| §2.3 | Service description (SCPD) — generated from each service's spec-pinned `ScpdDocument` model (each service's `generateScpd()` returns the model's `toXml()`; the round trip `parseXml(generateScpd()) == model` is the generation/parsing contract) | ✅ Implemented | `ScpdDocument` record (actions + stateVariables) with `toXml`/`parseXml`; `ContentDirectory`/`AvTransport`/`RenderingControl`/`ConnectionManagerService.generateScpd()`; `ScpdDocumentTest`, the per-service `*ComplianceTest` round-trip pins |
 | §2.3 | Action descriptions | ✅ Implemented | `ActionDescription`, `ArgumentDescription`; `ScpdDocumentTest` |
 | §2.3 | State variable descriptions | ✅ Implemented | `StateVariableDescription`; `ScpdDocumentTest` |
 | §2 | XML namespace: urn:schemas-upnp-org:device-1-0 | ✅ Implemented | Used in `DeviceDescription` XML generation |
@@ -171,7 +171,5 @@
 - **No media transcoding** — media server serves files as-is with no format conversion
 - **DIDL-Lite generation uses simplified XML** — manually constructed rather than using a proper XML builder, which could produce invalid XML for edge-case metadata values
 
-## Test Coverage Summary
-- Key unit test classes: `SsdpMessageTest`, `SsdpServiceTest`, `SsdpTtlConfigurationTest`, `MultiInterfaceSsdpServiceTest`, `DeviceDescriptionTest`, `ScpdDocumentTest`, `SoapMessageTest`, `SoapClientTest`, `EventMessageTest`, `GenaSubscriberTest`, `DlnaProtocolInfoTest`, `DlnaHeadersTest`, `DlnaDeviceClassTest`, `ContentDirectoryTest`, `ContentDirectoryComplianceTest`, `ContentItemTypeTest`, `DidlLiteParserTest`, `SearchCriteriaTest`, `AvTransportTest`, `AvTransportComplianceTest`, `RenderingControlTest`, `RenderingControlComplianceTest`, `ConnectionManagerComplianceTest`, `MediaServerActionDispatchTest`, `MediaRendererActionDispatchTest`, `ControlPointTest`, `MediaServerProxyTest`, `MediaRendererProxyTest`, `UpnpDeviceHttpServerTest`, `GenaEventServerTest`, `MediaServerDeviceSsdpE2ETest`, `MediaRendererProxyGenaTest`
-- Key demo test classes (in the top-level `demos` module, `ssg.legoflow.upnp.demo`): `SimpleMediaServerDemoTest`, `SimpleMediaRendererDemoTest`, `MediaControllerDemoTest`, `DlnaPlayerDemoTest`, `MultiRoomDemoTest`
-- All compliance matrix items: ✅ Implemented
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

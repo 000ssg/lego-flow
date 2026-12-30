@@ -32,7 +32,7 @@ processor.submit(ctx, 100);                   // produce() receives ["100"]
 
 A `DP<I,O>`'s `accept` output is another processor's `consume` input —
 protocol modules chain this way (e.g. codec DF → protocol state machine →
-application handler). See [doc/COMPARISON.md](../../doc/COMPARISON.md) for
+application handler). See [doc/ARCHITECTURE.md](ARCHITECTURE.md) for
 the design rationale.
 
 ## Testing

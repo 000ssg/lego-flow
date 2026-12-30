@@ -130,5 +130,5 @@ against real reference implementations:
 | Terminal 256/true color | xterm ctlseqs | CSI 38;5;n and CSI 38;2;r;g;b |
 
 **Test locations**: `interop-tests/src/test/java/ssg/legoflow/interop/`
-**Test infrastructure**: See `interop-tests/doc/COMPARISON.md` for full matrix.
+**Inter-op scope**: See `interop-tests/doc/ci-groups.md` (canonical per-group reference implementations and CI wiring).
 

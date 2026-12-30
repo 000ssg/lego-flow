@@ -14,7 +14,7 @@
 | Header propagation | Authentication headers forwarded to backend (`x-forwarded-user`, `x-forwarded-roles`, etc.) | ✅ Implemented | `ReverseProxySsoTest` |
 | Spoofing prevention | Auth headers stripped from untrusted client requests before upstream headers are applied | ✅ Implemented | `AuthHeaderInjectorTest` |
 | Configurable headers | Header names are configurable for different proxy implementations | ✅ Implemented | `ReverseProxySsoConfigTest` |
-| Trusted proxy IPs | Only requests from configured trusted proxy IP addresses are accepted | ✅ Implemented | `ReverseProxySsoTest` |
+| Trusted proxy IPs | Only requests from configured trusted proxy IP addresses are accepted | ❌ Not implemented — `trustedProxies`/`requireProxy` are config fields never consulted by any logic; `extractPrincipal()` trusts the auth headers regardless of requester, and the `HttpRequest` type has no peer-address member, so source-based filtering is structurally impossible at this layer (the header-STRIP leg in the row above is what actually prevents spoofing in the proxy flow) | `ReverseProxySsoConfigTest` |
 | Principal extraction | Principal extracted from proxy headers with roles and attributes | ✅ Implemented | `ReverseProxySsoTest` |
 
 ### Reverse Proxy Compatibility
@@ -88,15 +88,16 @@
 | JWT-based SSO | SSO session issued as JWT cookie | ✅ Implemented | `SsoManagerTest` |
 | Login | Set SSO cookie on successful authentication | ✅ Implemented | `SsoManagerTest` |
 | Session validation | Validate SSO cookie and return principal | ✅ Implemented | `SsoManagerTest` |
-| Logout | Clear SSO cookie and propagate to trusted services | ✅ Implemented | `SsoManagerTest` |
+| Logout | Clear SSO cookie and propagate to trusted services | ⚠️ Partial — the cookie clearing is real; propagation is only the RETURNED set of service URLs that need logout — no code performs the actual propagation | `SsoManagerTest` |
 | Federated tracking | `SsoSession` tracks authenticated services, attributes | ✅ Implemented | `SsoSessionTest` |
 | Resource cleanup | `SsoManager` implements `AutoCloseable` | ✅ Implemented | `SsoManagerTest` |
 
 ## Known Limitations
+- Trusted-proxy IP enforcement does not exist — the config fields are inert and the request type carries no peer address; anti-spoofing relies on the header-strip leg only
+- SSO logout propagation is not performed — `logout()` returns the service URLs that need propagation; no component calls them
 - Artifact binding — complex SOAP backchannel implementation; out of scope for current lightweight approach
 - Full Single Logout (SLO) protocol — requires front-channel + back-channel coordination with multiple SPs; LogoutRequest/Response generation and parsing are implemented for basic SLO
 - SAML parser uses string-based XML extraction rather than a full XML parser; sufficient for assertion parsing in typical SSO integrations
 
-## Test Coverage Summary
-- Total module tests: 151 (13 files)
-- Key test classes: `SsoManagerTest`, `SsoSessionTest`, `ReverseProxySsoTest`, `AuthHeaderInjectorTest`, `ReverseProxySsoConfigTest`, `SamlAssertionParserTest`, `SamlConfigTest`, `SamlAuthnRequestTest`, `SamlPostBindingTest`, `SamlSignatureValidatorTest`, `SamlLogoutTest`, `SamlEncryptedAssertionTest`
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

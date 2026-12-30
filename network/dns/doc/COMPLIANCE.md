@@ -168,15 +168,8 @@
 - ⚠️ RecursiveResolver does not resolve NS names when glue records are absent and cache is empty
 - ⚠️ Integration tests require network access for DoH/DoT (unit tests use loopback only)
 
-## Test Coverage Summary
 
-- Total module tests: 519 (53 test classes; the D-41 contract suites add 77 tests in 10 suites with wire round-trips, hand-rolled DNSSEC signatures, and zone-parse content pins)
-- Codec/wire: `DnsCodecTest`, `DnsCodecEncodingTest`, `DnsCodecExtendedTest`, `DnsCodecCoverageTest`, `DnsCodecWireRoundTripTest`, `DnsHeaderTest`, `DnsMessageTest`, `DnsNameTest`, `DnsQuestionTest`, `DnsRecordTest`, `OpCodeTest`, `RecordClassTest`, `RecordTypeTest`, `ResponseCodeTest`
-- RDATA/DNSSEC: `ARecordTest`, `AaaaRecordTest`, `DnsRDataExtendedTest`, `DnssecRecordsTest`, `DnssecRecordsExtendedTest`, `RDataCommonTest`, `RDataEqualityTest`, `DnssecValidatorTest`, `DnssecValidatorCryptoTest`, `DnssecValidatorEdgeTest`
-- Resolver: `DnsCacheTest`, `StubResolverTest`, `StubResolverExtendedTest`, `RecursiveResolverTest`, `RecursiveResolverWireTest`, `DnsResolverExtendedTest`
-- Server: `AuthoritativeZoneTest`, `AuthoritativeZoneEdgeTest`, `ZoneFileTest`, `ZoneFileExtendedTest`, `ZoneFileParseContentTest`, `DnsServerIntegrationTest`, `DnsServerRobustnessTest`
-- Client/transport/service: `DnsClientTest`, `DnsClientServiceTest`, `DnsClientServiceEndToEndTest`, `DnsLookupTest`, `DnsLookupE2ETest`, `UdpTransportTest`, `UdpTransportStrayDatagramTest`, `TcpTransportTest`, `TcpTransportExtendedTest`, `DohTransportTest`, `DotTransportTest`, `InMemoryDnsTransportTest`, `DnsTransportExtendedTest`, `DnsServiceTest`, `TransportEvaluationTest` (A/B harness, `transport-eval` tag)
-
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Requirements](REQUIREMENTS.md)

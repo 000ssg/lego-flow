@@ -315,3 +315,12 @@ See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
 ## 2026-12-25: Docs audit — AGENTS.md run-ID removal
 
 - `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `ImapServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Source-comment audit (task #46) — javadoc history parenthetical trimmed to invariant + pointer
+
+`ImapTransportStreamAdapter`'s javadoc carried the Phase 13 rewrite narrative
+("previously mapped ANY non-positive timeout result to -1 after a hardcoded
+5 s") inline. The history is already recorded in doc/REQUIREMENTS.md (the
+2026-12-08 Phase 13 entry); the javadoc keeps the CONTRACT (a timeout is
+never EOF; only a closed-and-drained peer is) plus a pointer. No behavior
+change.

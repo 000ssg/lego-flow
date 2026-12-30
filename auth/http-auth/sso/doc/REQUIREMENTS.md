@@ -32,3 +32,17 @@
 ## 2026-12-18: docs — volatile-content removal
 
 - `AGENTS.md` — the test-count lines removed; the count lives in the `README.md` Tests badge.
+
+## 2026-12-30: Documentation audit (task #27, S1) — trusted-proxy line → ❌, logout line → ⚠️ Partial, after code verification
+
+- Trusted proxy: `trustedProxies`/`requireProxy` are config fields never
+  consulted by any logic; `extractPrincipal()` trusts the auth headers
+  regardless of requester, and the HttpRequest type has no peer-address
+  member, so source-based filtering is structurally impossible at this layer
+  (the header-STRIP leg is what actually prevents spoofing in the proxy
+  flow). Line → ❌ Not implemented with the mechanism.
+- Logout: the cookie clearing is real, but propagation is only the RETURNED
+  set of service URLs — no code performs the propagation. Line → ⚠️ Partial.
+
+AGENTS.md's SsoManager / ReverseProxySsoConfig lines updated to match (pointing
+at doc/COMPLIANCE.md).

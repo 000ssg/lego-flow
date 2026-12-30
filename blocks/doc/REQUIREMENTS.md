@@ -3,17 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 16, 2026
-- **Total Tests**: 93 (9 files)
 - **Purpose**: Core data processing framework (DP, DF, Context, State, Statistics)
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Statistics Fast Path (2026-12-15, opt_2 P1-7)](#commit-statistics-fast-path-2026-12-15-opt_2-p1-7)
-  - [Single-Item DP/DF Path (2026-12-15, opt_2 P1-6)](#commit-single-item-dpdfdf-path-2026-12-15-opt_2-p1-6)
 
 ---
 
@@ -159,3 +149,15 @@ See doc/plans/opt_2/WIP.md (Phase 6, O2-14, B-1 Phase-6 rows, B-3 row 6).
 ## 2026-12-25: Docs audit — README doc-link completeness
 
 - `README.md` — the Documentation section linked only Architecture + Requirements; added the missing `doc/COMPLIANCE.md` link (rule: every README links its own doc trio).
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).
+
+Also in this arc: doc/USAGE.md's pipeline-rationale link pointed at the
+nonexistent doc/COMPARISON.md (dropped long ago) — repointed to
+doc/ARCHITECTURE.md (the current-state design rationale).

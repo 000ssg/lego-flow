@@ -553,3 +553,15 @@ README Tests badge: 521 → 525.
 ## 2026-12-25: Docs audit — AGENTS.md run-ID + date removal
 
 - `AGENTS.md` — removed the two CI run-ID citations (136453263455: the one-shot-loop OOM that motivated the deterministic per-connection close; 136735245049: the contested-port test redesign) and the "2026-12-19" date on the REQUIREMENTS pointer: the invariants (budgeted one-shot state + completion close, contested-port test shape, eval deadline as hang detector) are unchanged, and the case history stays in this doc/REQUIREMENTS.md.
+
+## 2026-12-30: Source-comment audit (task #46) — the legacy top-level/`codec`/`channel` set is marked as legacy; the `service` package documented
+
+The top-level `DnsMessage` model + `codec/DnsCodec` (no name compression,
+limited record subset) + `channel/DnsChannelHandler` (an echo handler) are
+used ONLY by the buffer-pooling benchmark — the production wire path is
+`protocol.DnsCodec` (interop-verified against bind9). Both legacy classes now
+carry the explicit legacy javadoc naming the production path; the "Simplified
+parsing — real implementation would need full DNS parsing" comment is
+replaced. AGENTS.md gains the legacy-set row AND the previously-undocumented
+`service` package row (`DnsService` DP/DF adapter — the A/B comparison
+benchmark runs it). No behavior change.

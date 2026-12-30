@@ -114,9 +114,5 @@
 - **Block transfer is tested in isolation** — concurrent block transfers and recovery from lost blocks are simplified
 - **FETCH, PATCH, iPATCH methods** — defined in `CoapCode` but not exercised by server routing (RFC 8132)
 
-## Test Coverage Summary
-- Total tests: 228 (23 files)
-- Key unit test classes: `CoapMessageTest`, `CoapCodeTest`, `CoapCodecTest`, `CoapOptionTest`, `CoapOptionCodecTest`, `ContentFormatTest`, `BlockOptionTest`, `BlockTransferTest`, `ObserveRegistryTest`, `ObserveRelationTest`, `LinkFormatParserTest`, `WellKnownCoreResourceTest`, `CoapResourceTest`, `CoapServerTest`, `CoapServerExtendedTest`, `CoapClientTest`, `CoapClientConfigTest`, `CoapDiscoveryTest`
-- Service-branch suites: `CoapClientServiceTest`, `CoapServerServiceTest` (L1), `CoapServiceBranchE2ETest` (L3 loopback UDP round trips + observe push + bounded failure), `TransportEvaluationTest` (tag `transport-eval`, the D-30 A/B evidence — asserts correctness/sanity only)
-- Sections fully covered: Message format (§3), Message types CON/NON/ACK/RST (§4), Request methods GET/POST/PUT/DELETE (§5.2), Response codes (§5.9), Options processing (§5.4), Content-Format (§5.10), Observe (RFC 7641 — registration/deregistration/notification/ordering; expiry not implemented), Block-wise transfers (RFC 7959), CoRE Link Format (RFC 6690)
-- Key areas needing improvement: DTLS security, proxy support, NSTART congestion control, observation expiry, CoAP over TCP, group communication, OSCORE
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

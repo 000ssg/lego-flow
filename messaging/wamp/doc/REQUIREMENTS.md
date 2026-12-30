@@ -3,17 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 16, 2026
-- **Total Tests**: 113
 - **Purpose**: WAMP protocol implementation with invariant core + WebSocket adapter
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest -> oldest)**
-  - [WebSocket Adapter Completion — Full Server, Demo, and Test Expansion](#websocket-adapter-completion--full-server-demo-and-test-expansion-2026-06-16)
-  - [Initial Commit — WAMP Module Implementation](#initial-commit--wamp-module-implementation-2026-06-16)
 
 ---
 
@@ -289,3 +279,11 @@ follow-up — the pinned copy is its baseline.
 ## 2026-12-25: Docs audit — specs/README current-state compliance
 
 - `doc/specs/README.md` — removed the "fetched 2026-12-22" date (the pinned clone-commit hash remains the stable spec identifier) and the "as of 2026-12-22" wording in the wamp-proto.org-down note: current-state docs carry no dates and no "as of" (strict rule). The draft's own header date (2025-09-16) is a fact about the spec and stays.
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

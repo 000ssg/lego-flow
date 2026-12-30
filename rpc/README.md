@@ -14,13 +14,15 @@ Aggregator module for RPC and query protocol implementations in the Lego Flow fr
 | [grpc](grpc/) | `lego-flow-grpc` | gRPC protocol (Google RPC) |
 | [graphql](graphql/) | `lego-flow-graphql` | GraphQL query language |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| grpc | 31 |
-| graphql | 20 |
-| **Total** | **51** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [grpc](grpc/) | [DemoGrpcAll](../demos/src/main/java/ssg/legoflow/rpc/grpc/demo/DemoGrpcAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/rpc/grpc/demo/) |
+| [graphql](graphql/) | [DemoGraphqlAll](../demos/src/main/java/ssg/legoflow/rpc/graphql/demo/DemoGraphqlAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/rpc/graphql/demo/) |
 
 ## Build Commands
 

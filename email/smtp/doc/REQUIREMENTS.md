@@ -222,3 +222,11 @@ A local `mvn -T 1C clean install` (full parallel load) failed `SmtpTransportStre
 ## 2026-12-25: Docs audit — AGENTS.md run-ID removal
 
 - `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `SmtpServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Source-comment audit (task #46) — javadoc rebuild narrative trimmed to invariant + pointer
+
+`SmtpClientService`'s javadoc carried the Phase 12 rebuild narrative inline
+("from the stub shape — a hardcoded default@example.com mail — to the real
+channel datapath"). The history is already in doc/REQUIREMENTS.md (the
+2026-12-08 Phase 12 entry); the javadoc keeps the invariant (real channel
+datapath) plus a pointer. No behavior change.

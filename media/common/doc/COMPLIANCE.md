@@ -97,11 +97,5 @@
 - IPv6 multicast scoping not validated
 - No SCTP transport protocol support
 
-## Test Coverage Summary
-- Total module tests: 180 (20 files)
-- Key unit test classes: `OriginTest`, `ConnectionInfoTest`, `TimingTest`, `BandwidthTest`, `RepeatTimeTest`, `AttributeTest`, `RtpMapTest`, `FormatParametersTest`, `DirectionTest`, `MediaTypeTest`, `TransportProtocolTest`, `IceCandidateTest`, `FingerprintTest`, `SdpParserTest`, `SdpWriterTest`, `SdpNegotiatorTest`, `PayloadTypeTest`, `PayloadRegistryTest`, `SessionBuilderTest`, `MediaBuilderTest`
-- All RFC 4566 session-level and media-level line types are covered
-- RFC 3264 offer/answer negotiation covered with compatible, incompatible, and mixed scenarios
-- All 18 RFC 3551 static payload types verified
-- RFC 5245 ICE candidate parsing with all candidate types
-- RFC 4572 DTLS fingerprint parsing verified
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

@@ -214,8 +214,10 @@ public final class DnsService extends AbstractService<ByteBuffer, ByteBuffer> {
     }
 
     private void processOutboundData(ByteBuffer data) {
-        // In server mode, outbound data would be sent through the DNS transport
-        // For now, track via statistics
+        // DP/DF output surface: the channel is driven by the service
+        // framework; this path decodes the response message and routes it
+        // to the callback for pipeline consumers (the A/B comparison
+        // benchmark runs this adapter)
         if (responseCallback != null && data.hasRemaining()) {
             byte[] bytes = new byte[data.remaining()];
             data.get(bytes);

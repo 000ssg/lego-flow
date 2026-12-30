@@ -3,16 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 24, 2026
-- **Total Tests**: 168
 - **Purpose**: Full HTTP/2 (RFC 7540 / RFC 9113) implementation with HPACK, stream multiplexing, flow control, server push, and H2c upgrade
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Initial Commit — HTTP/2 Module Implementation](#initial-commit--http2-module-implementation)
 
 ---
 
@@ -162,3 +153,11 @@ hand-built probe with a wrong incremental new-name type byte (0x25 = a
 dynamic-table-size update in that HPACK layout, not a new-name literal; the
 correct byte is 0x40 — x/net v0.60.0 `encodeTypeByte` + RFC 7541 C.2.1 vector
 + a live Caddy 200). Details: `interop-tests/doc/plans/WIP.md` §8.27.
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

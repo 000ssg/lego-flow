@@ -14,9 +14,8 @@ import java.util.concurrent.TimeUnit;
  * retries after each transport timeout — but must not retry forever: an
  * unresponsive peer surfaces as a bounded {@link SocketTimeoutException}
  * instead of an eternal hang. Only a closed-and-drained peer is true EOF.
- * (enforce_dpdf Phase 13: this adapter previously mapped ANY non-positive
- * timeout result to -1 after a hardcoded 5 s, so a peer that was merely
- * silent looked exactly like a closed connection.)
+ * (A timeout result is never mapped to -1 — the Phase 13 rewrite that
+ * established this contract is recorded in doc/REQUIREMENTS.md.)
  *
  * <p>The read-wait cap is MUTABLE ({@link #setReadWaitMs(long)}): the
  * IDLE accommodation (RFC 2177) — the session raises the cap while idling

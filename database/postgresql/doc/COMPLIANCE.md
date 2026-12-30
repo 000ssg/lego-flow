@@ -196,9 +196,5 @@ with 'N' in BOTH branches — a documented gap, not a branch difference.
 - In-memory database supports basic-to-intermediate SQL (no subqueries, window functions, CTEs; a bare constant SELECT without FROM returns 0 rows)
 - No connection pooling
 
-## Test Coverage Summary
 
-- Total tests: 337
-- Key unit test classes: `PgCodecTest`, `PgTypeTest`, `TransactionStatusTest`, `PgSeverityTest`, `SqlStateTest`, `CleartextAuthTest`, `Md5AuthTest`, `ScramSha256Test`, `ScramSha256AuthTest`, `ScramUtilsTest`, `PgClientTest`, `PgResultTest`, `PgAuthIntegrationTest`, `InMemoryDatabaseTest`, `AggregateQueryTest`, `JoinQueryTest`, `QueryExecutorTest`, `CopyHandlerTest`, `NotificationManagerTest`, `PgTransportStreamAdapterTest`, `PgClientServiceTest`, `PgServerServiceTest`, `PgServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`)
-- Sections fully covered: All frontend/backend message types (codec), all 3 authentication methods (including SCRAM-SHA-256 integration tests), simple query protocol, extended query protocol, COPY IN/OUT, LISTEN/NOTIFY, transaction status tracking, error/notice handling, 22 type OIDs, 30 SQLSTATE codes, aggregate functions with GROUP BY/HAVING, INNER/LEFT JOIN
-- Key areas needing improvement: SSL/TLS, binary format transfer, subqueries, window functions, array/composite types
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

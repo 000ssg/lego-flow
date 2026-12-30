@@ -18,7 +18,7 @@
 | §4 | SPNEGO token detection via OID prefix | ✅ Implemented | `NegotiateAuthSchemeTest` |
 | §4 | SPNEGO token parsing and mechanism token extraction | ✅ Implemented | `NegotiateAuthSchemeTest` |
 | §4 | GSS-API server context establishment (acceptSecContext) | ✅ Implemented | `NegotiateAuthSchemeTest` |
-| §4 | Multi-round-trip support (continuation challenge) | ✅ Implemented | `NegotiateAuthSchemeTest` |
+| §4 | Multi-round-trip support (continuation challenge) | ⚠️ Partial — the continuation challenge is emitted as a bare `WWW-Authenticate: Negotiate` with NO server token: `authenticate()` computes the GSS response token but discards it when the context is not yet established, so a real client cannot complete negotiation (RFC 4559 §2 requires the SPNEGO token in the continuation 401) | `NegotiateAuthSchemeTest` |
 | §4 | Principal name extraction from established context | ✅ Implemented | `NegotiateAuthSchemeTest` |
 
 ### RFC 4178 — SPNEGO (via gssapi module)
@@ -39,11 +39,10 @@
 | Credential extraction | Extract Negotiate token as Bearer-style credential | ✅ Implemented | `NegotiateAuthSchemeTest` |
 
 ## Known Limitations
+- Continuation challenge is a bare `WWW-Authenticate: Negotiate` — the GSS response token is computed but discarded when the context is not yet established, so a real client cannot complete multi-round-trip negotiation (RFC 4559 §2)
 - No actual KDC testing — tests verify parameter validation, token format, and flow logic without a live Kerberos infrastructure
 - GSS-API context establishment delegates to JDK `GSSContext` via the gssapi module; not a from-scratch Kerberos implementation
 - SPNEGO token parsing (ASN.1 DER) is handled by the gssapi module's `SpnegoTokenHandler`
 
-## Test Coverage Summary
-- Total module tests: 70 (3 files)
-- Key test classes: `NegotiateAuthSchemeTest` (40 tests), `NegotiateAuthSchemeCoverageTest` (12 tests), `SpnegoConfigTest` (18 tests)
-- Coverage areas: scheme name, null config, missing auth header, wrong scheme, empty token, invalid Base64, invalid SPNEGO, challenge header, credential extraction, case-insensitive matching, realm stripping, builder defaults, fluent chaining, factory method, toString
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

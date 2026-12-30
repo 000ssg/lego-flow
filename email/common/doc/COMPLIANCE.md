@@ -138,11 +138,5 @@
 - **Line length enforcement** is not applied during parsing -- messages with lines exceeding 998 characters are accepted leniently.
 - **Charset detection heuristic** falls back to ISO-8859-1 for non-UTF-8 non-ASCII content; more sophisticated detection (e.g., ICU4J) is not included.
 
-## Test Coverage Summary
 
-- Total tests: 260
-- Key test classes: `MimeParserTest`, `MimeWriterTest`, `MimePartTest`, `MimeMultipartTest`, `MimeHeadersTest`, `ContentTypeTest`, `ContentDispositionTest`, `ContentTransferEncodingTest`, `MultipartTypeTest`, `Base64CodecTest`, `QuotedPrintableCodecTest`, `EncodedWordCodecTest`, `CharsetUtilsTest`, `EmailAddressTest`, `AddressParserTest`, `HeaderFieldTest`, `DateTimeParserTest`, `MessageIdTest`, `ParameterParserTest`, `MimeMessageBuilderTest`, `MimePartBuilderTest`, `MultipartBuilderTest`
-- All RFC 2045/2046/2047 core features are covered by tests
-- RFC 2231 parameter continuations and charset encoding covered
-- RFC 5322 address parsing, date-time parsing, and message-id parsing covered
-- Builder integration tests verify correct MIME structure generation
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

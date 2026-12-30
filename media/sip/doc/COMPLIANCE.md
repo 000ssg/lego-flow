@@ -148,8 +148,5 @@ stateDiagram-v2
 - **No SRTP/ZRTP key exchange** — no secure media key negotiation
 - **SDP negotiation delegated** — offer/answer handled by `media-common` module SDP parser/negotiator
 
-## Test Coverage Summary
-- Total module tests: 227 (20 files)
-- Key unit test classes: `SipCodecTest`, `SipHeadersTest`, `ViaHeaderTest`, `CSeqHeaderTest`, `AddressHeaderTest`, `ClientTransactionTest`, `ServerTransactionTest`, `SipRegistrarTest`, `SipRegistrationClientTest`, `SipDialogTest`, `UdpSipTransportTest`, `TcpSipTransportTest`, `SipUserAgentTest`
-- Sections fully covered: All core SIP methods (INVITE through OPTIONS), message codec with auto-detection, transaction state machines, dialog lifecycle, registration bindings, dual transport, user agent
-- Key areas needing improvement: Extension methods, authentication, TLS, DNS SRV, proxy/forking, reliable provisional responses
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

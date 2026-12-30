@@ -3,16 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: 2026-07-28 (Quick Wins commit moved demos from protocol modules)
-- **Total Tests**: 0 (demo module — excluded from install/deploy lifecycle)
 - **Purpose**: Protocol demonstration and example code, separated from production library sources
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Quick Wins Commit — Cleanup ephemeral files, configure Maven parallelism, consolidate AGENTS.md](#commit-quick-wins-2026-07-28)
 
 ---
 
@@ -331,3 +322,11 @@ The http-related functionality (http-proxy, http-auth) is supposed to extend the
 
 ### Verification
 - `:demos:test` 784/784 (was 783), all result XMLs reconciled.
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

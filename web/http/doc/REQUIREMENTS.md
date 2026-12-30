@@ -3,18 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 16, 2026
-- **Total Tests**: 644
 - **Purpose**: Full HTTP/1.1 (RFC 2616) implementation with pluggable feature system
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Stream-Oriented ByteBuffer Codec Fixes (2026-07-06)](#commit-tbd--stream-oriented-bytebuffer-codec-fixes-2026-07-06)
-  - [Demo Expansion — Remaining Demo Sources and Tests (2026-06-16)](#commit-demo-expansion--remaining-demo-sources-and-tests-2026-06-16)
-  - [Initial Commit — HTTP Module Implementation](#initial-commit--http-module-implementation)
 
 ---
 
@@ -367,3 +356,11 @@ verified only in-memory.
 - **Coupling, both directions** — http-proxy USES http: the lego `HttpClient` is now the forward upstream leg AND the reverse backend leg (the whole client → proxy → origin chain runs on lego components); `ProxyHandler` is the base-http slot for the add-on (any `HttpServerHost`/router runs a proxy). http "uses" http-proxy via the COMPLIANCE matrix: RFC 7230 §5.7 (message forwarding) and RFC 7235 §4.4 (Proxy-Authenticate/407) are NO LONGER "Not Implemented" — they are provided by the http-proxy add-on, with live references (interop-web `HttpProxyInteropTest` + `HttpProxyCombinedInteropTest`, chain integration tests).
 - **Docs** — doc/COMPLIANCE.md (§5.7 + §4.4 rows → provided by the add-on with live refs; Known Limitations re-scoped to the add-on's explicit STUBs and the plain-HTTP upstream edge; test count 606 → 644), README/AGENTS/ARCHITECTURE (the exchange-core drivers list), the root AGENTS.md (new "Stub & Prototype Discipline" section — the rule codified), the top doc/REQUIREMENTS.md.
 - **Verification** — `:lego-flow-http:test` 644/644 (fresh per-class XML); `:lego-flow-http-proxy:test` 256/256 (the add-on's own suite — see its REQUIREMENTS entry); interop-web 42/42 across 6 classes (new `HttpProxyCombinedInteropTest` 9/9 — lego client → lego proxy → nginx, both proxy roles), nginx verified healthy before the run, `--rerun-tasks` genuine rerun, per-class XML reconciled (WIP §8.23).
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

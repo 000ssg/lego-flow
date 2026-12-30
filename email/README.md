@@ -15,14 +15,16 @@ Aggregator module for email protocol implementations in the Lego Flow framework.
 | [smtp](smtp/) | `lego-flow-smtp` | SMTP protocol (RFC 5321) |
 | [imap](imap/) | `lego-flow-imap` | IMAP4rev2 (RFC 9051) |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| common | 22 |
-| smtp | 29 |
-| imap | 27 |
-| **Total** | **78** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [common](common/) | [DemoEmailCommonAll](../demos/src/main/java/ssg/legoflow/email/common/demo/DemoEmailCommonAll.java) |
+| [smtp](smtp/) | [DemoSmtpAll](../demos/src/main/java/ssg/legoflow/email/smtp/demo/DemoSmtpAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/email/smtp/demo/) |
+| [imap](imap/) | [DemoImapAll](../demos/src/main/java/ssg/legoflow/email/imap/demo/DemoImapAll.java) |
 
 ## Build Commands
 

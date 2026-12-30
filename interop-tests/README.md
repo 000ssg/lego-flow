@@ -7,7 +7,7 @@ Kafka, crossbar, ...) for protocol compliance validation.
 ## Documentation
 
 - [**CI Parallel Groups & SSH Scope**](doc/ci-groups.md) — group strategy, the four CI SSH cells, local-only SSH verification
-- [**Compatibility Report**](doc/COMPATIBILITY.md) — cross-checking of implementations against references
+- [**Interop Compatibility**](doc/COMPATIBILITY.md) — which protocols are verified against which pinned reference, in which roles, in which CI group (mandatory on interop changes)
 - [**Cycling Prevention**](doc/CYCLING_PREVENTION.md) — why the SSH fix effort cycled before and the guardrails that prevent it
 
 ## Build policy
@@ -176,51 +176,23 @@ The SSH cell 1 target is addressed via `interop.sshd.host` /
 `interop.sshd.port` / `interop.sshd.user` / `interop.sshd.password`
 (defaults: localhost, 2222, legoflow, legoflow).
 
-## Test Coverage
-
-41 test classes, ~375 tests. SSH classes:
-
-| Test class | Tests | Reference | Scope |
-|------------|-------|-----------|-------|
-| `SshOpenSshClientInteropTest` (in `network/ssh`) | 30 | OpenSSH sshd | lego client → OpenSSH — CI cell 1 |
-| `SshOpenSshCliLegoServerTest` | 4 | OpenSSH CLI | OpenSSH client → lego — CI cell 2 |
-| `SshLegoClientMinaServerTest` | 4 | MINA SSHD server | lego client → MINA — CI cell 3 |
-| `SshMinaClientLegoServerTest` | 5 | MINA SSHD client | MINA client → lego — CI cell 4 |
-| `SshOpenSShInteropTest` | 21 | OpenSSH sshd | MINA client ↔ OpenSSH — local only |
-| `SshAesGcmInteropTest` | 1 | OpenSSH sshd | MINA → OpenSSH, aes128-gcm forced — local only |
-
-All other protocol classes (HTTP, MQTT, AMQP, Kafka, WAMP, DNS, Redis,
-PostgreSQL, MySQL, LDAP, SMTP, FTP, IMAP, NATS, STOMP, XMPP, Telnet,
-Terminal emulators, COAP, gRPC, RTP, RTSP, SIP, Syslog, Modbus, GraphQL) are listed in
-[ci-groups.md](doc/ci-groups.md) and their respective module compliance docs.
-
 ## CI Integration
 
-Interoperability tests run against Docker containers in GitHub Actions CI.
-Tests are split into 12 groups for parallel execution — see
-[ci-groups.md](doc/ci-groups.md) for details:
+Interoperability tests run against Docker containers in GitHub Actions CI,
+split into parallel groups. The canonical group table (services, roles,
+CI jobs, the SSH cells, local-only verification, tag conventions) is
+[ci-groups.md](doc/ci-groups.md). Each CI job starts **only its group's**
+containers, health-checks them, and stops them after the tests complete
+(even on failure).
 
-| Group | CI job | Services |
-|-------|--------|----------|
-| `interop-messaging-core` | `interoperability-tests` ✅ | mosquitto, rabbitmq, artemis |
-| `interop-kafka` | `interoperability-tests` ✅ (failIfNoTests=false) | kafka |
-| `interop-wamp` | `interoperability-tests` ✅ (failIfNoTests=false) | crossbar |
-| `interop-web` | `interoperability-tests` ✅ | nginx, caddy (h2c) |
-| `interop-database` | `interoperability-tests` ✅ | redis, postgres, mysql |
-| `interop-email` | `interoperability-tests` ✅ | mailpit, dovecot (built) |
-| `interop-directory` | `interoperability-tests` ✅ | openldap |
-| `interop-filetransfer` | `interoperability-tests` ✅ | vsftpd, telnetd |
-| `interop-messaging` | `interoperability-tests` ✅ | nats, prosody |
-| `interop-iot` | `interoperability-tests` ✅ | modbus (pymodbus, built) |
-| `interop-rpc` | `interoperability-tests` ✅ | graphql (yoga + graphql-ws, built) |
-| `interop-infra` | `interoperability-tests` ✅ | rsyslog, californium, mediamtx + ffmpeg, asterisk |
-| `interop-ssh` | `ssh-interop` ✅ | OpenSSH Docker + in-process |
+The per-protocol test classes live in `src/test/java/ssg/legoflow/interop/`;
+per-requirement spec coverage lives in each protocol module's
+`doc/COMPLIANCE.md`.
 
-Each CI job starts **only its group's** containers, health-checks them, and
-stops them after the tests complete (even on failure).
+## Interop Compatibility
 
-## Test Results & Quality Assessment
-
-The [**Compatibility Report**](doc/COMPATIBILITY.md) provides a detailed
-assessment of Lego Flow implementation quality against the reference
-implementations.
+The [**Interop Compatibility**](doc/COMPATIBILITY.md) document records
+which protocols are verified against which pinned reference implementation,
+in which roles, and in which CI group. It is mandatory on interop changes
+(new protocol, reference, role, or group) and is kept in sync with
+`doc/ci-groups.md`.

@@ -4,7 +4,6 @@
 
 This document audits every protocol implementation in the Lego Flow project against the DP/DF (DataProcessor/DataFilter) + Service framework pattern. The goal is to track which protocols can be composed within the same `ServicesManager` engine using `ChannelHandler` integration with `DataChannel`.
 
-**Last Updated: 2026-08-06**
 **Target: 100% compliance for all server and client sides — ACHIEVED**
 
 ## Framework Reference Pattern

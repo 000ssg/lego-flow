@@ -80,7 +80,5 @@ read as a working tunnel.
 | §4.3.6 | Bidirectional byte relay via virtual threads (`ConnectTunnel`) | ✅ Implemented | relay unit: `ConnectTunnelTest`; loopback E2E both directions: `ForwardProxyServerTest.testConnectRelaysBothDirections`; **live**: the interop drives a real HTTP exchange through the tunnel to the live nginx origin. EOF in either direction tears the tunnel down in both (the finishing relay closes the peer's streams — without that the upstream close parks the client-side read for the full socket timeout) |
 | §4.3.6 | Tunnel lifetime bounded by configurable idle timeout | ✅ Implemented | `ForwardProxyServer` applies the proxy config's read timeout to the client AND upstream sockets; a blocked relay read outlasting it raises `SocketTimeoutException`, which tears the tunnel down in both directions |
 
-## Test Coverage Summary
-- Total module tests: 256
-- Key test classes: `ProxyHeadersTest`, `ForwardProxyTest`, `ForwardProxyServerTest` (socket-bound E2E incl. the CONNECT relay), `ForwardProxyChainIntegrationTest` + `ReverseProxyChainIntegrationTest` (the combined http ↔ http-proxy wiring — lego client → proxy server/edge → live lego backends, no seam overrides), `ReverseProxyTest` (real-backend-leg routing pins), `ConnectTunnelTest`, `BasicProxyAuthTest`, `ProxyAuthHandlerTest`, `CachingProxyTest`, `InMemoryProxyCacheStoreTest`, `LoadBalancerTest`, `HealthCheckerTest` (real-probe pins), `ProxyFilterTest`, `ProxyErrorHandlerTest`, `ProxyAccessControlTest`, `ProxyHandlerTest`
-- Per the root Stub & Prototype Discipline: the forward upstream and reverse backend legs are REAL (lego `HttpClient`); the handler-path CONNECT and the WebSocket upgrade answer are explicitly marked STUBs and are pinned only by tests whose names say so
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

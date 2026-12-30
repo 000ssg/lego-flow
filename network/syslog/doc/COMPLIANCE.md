@@ -114,13 +114,5 @@
 6. **No message queuing** — Messages are sent synchronously; no local buffer for reliability
 7. **No hostname verification** — TLS certificate hostname verification delegated entirely to JDK defaults
 
-## Test Coverage Summary
 
-- **Total module tests**: 154 (18 test classes; one `@Disabled` in `SenderDeadlineTest` carries the D-13c platform evidence)
-- **Protocol**: `SyslogCodecTest`, `SyslogMessageTest`, `StructuredDataTest`, `FacilityTest`, `SeverityTest`, `SyslogParseExceptionTest`
-- **Transport (socket branch)**: `UdpTransportTest`, `TcpTransportTest`, `FramingModeTest`, `SyslogFrameDecoderTest`, `InMemorySyslogTransportTest`, `SenderDeadlineTest`
-- **Service branch**: `SyslogSenderServiceTest`, `SyslogCollectorServiceTest`, `SyslogTlsServiceTest` (TLS cross-branch E2E)
-- **High-level API**: `SyslogSenderTest`, `SyslogCollectorTest`
-- **A/B evaluation**: `TransportEvaluationTest` (tag `transport-eval`, excluded from CI by D-36, `-PrunTransportEval` to include)
-- **Sections fully covered**: PRI computation, all header fields with NILVALUE, facility codes (0-23), severity levels (0-7), structured data encoding/decoding/escaping, UDP transport, TCP framing (both modes + auto-detection), TLS transport (octet counting), high-level sender/collector APIs, service-branch loopback + cross-branch interop
-- **Key areas needing improvement**: BOM prefix support, message signing (RFC 5848), BSD syslog compatibility (RFC 3164), rate limiting, message queuing
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

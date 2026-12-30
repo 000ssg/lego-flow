@@ -28,3 +28,12 @@
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `README.md` — the quick start uses the real constructor `new BasicAuthScheme(userStore)` (the only ctor takes a `BasicUserStore`). `AGENTS.md` — the test-count lines removed.
+
+## 2026-12-30: Documentation audit (task #27, S1) — §3.7 stale line demoted to ⚠️ Partial after code verification
+
+The §3.7 line claimed full stale-nonce retry support; verification against the
+production code found the re-challenge NEVER carries `stale=true` (both
+DigestChallenge constructions hard-code the flag false, so `toHeaderValue`
+cannot emit it) — a real client cannot apply the §3.7 retry-with-new-nonce
+logic. Line demoted with the mechanism; new Known Limitations section (stale
+flag + `NonceManager.isStale` returns true for ANY unknown nonce).

@@ -19,18 +19,20 @@ Aggregator module for messaging protocol implementations in the Lego Flow framew
 | [xmpp](xmpp/) | `lego-flow-xmpp` | XMPP with IoT extensions |
 | [wamp](wamp/) | `lego-flow-wamp` | WAMP — Web Application Messaging |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| kafka | 25 |
-| amqp | 18 |
-| stomp | 13 |
-| nats | 28 |
-| mqtt | 21 |
-| xmpp | 33 |
-| wamp | 32 |
-| **Total** | **170** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [kafka](kafka/) | [DemoKafkaAll](../demos/src/main/java/ssg/legoflow/messaging/kafka/demo/DemoKafkaAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/messaging/kafka/demo/) |
+| [amqp](amqp/) | [DemoAmqpAll](../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/DemoAmqpAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/messaging/amqp/demo/) |
+| [stomp](stomp/) | [DemoStompAll](../demos/src/main/java/ssg/legoflow/messaging/stomp/demo/DemoStompAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/messaging/stomp/demo/) |
+| [nats](nats/) | [DemoNatsAll](../demos/src/main/java/ssg/legoflow/messaging/nats/demo/DemoNatsAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/messaging/nats/demo/) |
+| [mqtt](mqtt/) | [DemoMqttAll](../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/DemoMqttAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/) |
+| [xmpp](xmpp/) | [DemoXmppAll](../demos/src/main/java/ssg/legoflow/xmpp/demo/DemoXmppAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/xmpp/demo/) |
+| [wamp](wamp/) | [DemoWampAll](../demos/src/main/java/ssg/legoflow/wamp/demo/base/DemoWampAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/wamp/demo/) |
 
 ## Build Commands
 

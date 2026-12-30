@@ -46,9 +46,10 @@
 |---------|------------|--------|-------------|
 | §5 | Authentication requests | ✅ Implemented | `AuthTest` |
 | §5.1 | Responses (success/failure) — AuthResult sealed interface | ✅ Implemented | `AuthTest` |
-| §7 | Public key authentication | ✅ Implemented | `AuthTest` |
-| §8 | Password authentication | ✅ Implemented | `AuthTest` |
-| §9 | Host-based authentication | ✅ Implemented | `AuthTest` |
+| §7 | Public key authentication | ✅ Implemented | `AuthTest`, `PublicKeyAuthTest` (RFC 4252 §7 sign-data pin); interop matrix (both roles vs OpenSSH) |
+| §8 | Password authentication | ✅ Implemented | `AuthTest`, `PasswordAuthTest`; interop matrix (both roles vs OpenSSH) |
+| §9 | Host-based authentication | ⚠️ Partial — the `HostBasedAuth` message encoding + sign-data are real (`HostBasedAuthTest`); the client sends it through the generic `authenticate` dispatch, but the SERVER has no `hostbased` branch in `SshServer` (it answers USERAUTH_FAILURE), so the server role cannot complete it |
+| §6.2 | keyboard-interactive (INFO_REQUEST/INFO_RESPONSE exchange) | ⚠️ Partial — the client `KeyboardInteractiveAuth` request encoding is real (`KeyboardInteractiveAuthTest`); the INFO_REQUEST (50) → INFO_RESPONSE round trip is NOT implemented (the client maps message 50 to a `Failure`), and the server always answers USERAUTH_FAILURE (see the `SshServer` comment) |
 
 ### RFC 4462 — SSH GSS-API Methods
 
@@ -167,8 +168,9 @@
 | — | Directory upload (recursive) | ✅ Implemented | `ScpTest` |
 | — | Timestamp preservation (-p flag) | ✅ Implemented | `ScpTest` — T command send/parse, mtime/atime on client and server |
 
-## Test Coverage Summary
-- Total module tests: 940 (99 test classes; the D-41 contract suites add 90 tests in 10 suites with wire-layout pins and golden vectors)
-- Key unit test classes: `SshTransportCodecTest`, `SshVersionTest`, `SshPacketTest`, `SshMessageTypeTest`, `KexInitTest`, `DiffieHellmanGroup14Test`, `DiffieHellmanGroup16Test`, `EcdhKexTest`, `CipherTest`, `MacTest`, `CompressionTest`, `HostKeyTest`, `KnownHostsTest`, `SshPublicKeyTest`, `AuthTest`, `ConnectionTest`, `SftpTest`, `ScpTest`, `SshAgentTest`, `SshAgentCodecTest`, `AgentForwardingChannelTest`, `X11ForwardingConfigTest`, `X11ForwardingChannelTest`, `SshCertificateTest`, `CertificateHostKeyAlgorithmTest`, `GssApiAuthTest`
-- Key integration test classes: `SshClientTest`, `SshServerTest`, `SshClientConfigTest`, `SshServerConfigTest`
-- Sections fully covered: Transport layer (RFC 4253), Authentication (RFC 4252), GSS-API methods (RFC 4462), Connection (RFC 4254), Key exchange (RFC 5656, 8268, 8731), Signatures (RFC 8332, 8709), SFTP (draft-ietf-secsh-filexfer-02), Agent forwarding (draft-miller-ssh-agent), X11 forwarding (RFC 4254 §6.3.1), Certificate host keys (OpenSSH PROTOCOL.certkeys)
+## Known Limitations
+
+- **keyboard-interactive** — message-level request encoding only: the INFO_REQUEST/INFO_RESPONSE round trip is not implemented (server always answers USERAUTH_FAILURE; the client treats message 50 as a failure)
+- **host-based authentication** — client-side message construction only; the server dispatch has no `hostbased` branch
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

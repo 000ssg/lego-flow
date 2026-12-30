@@ -160,3 +160,11 @@ Wiring the real `handleRequest` core into the socket branch (RTSP persistent-con
 
 ### Verification
 - `:lego-flow-rtsp:test` — 267/267 (fresh XML; no behavior change — markers and docs only).
+
+## 2026-12-30: Documentation audit (task #27, S1) — socket-branch STUB surfaced in doc/COMPLIANCE.md
+
+The `RtspServer` javadoc and README already marked the socket branch as a
+STUB (`start()` binds a real socket, `handleClient` closes each connection
+without servicing it); the compliance matrix carried no such row, so a reader
+of the matrix alone would never see it. New Known Limitations bullet names the
+stub and the real paths (in-process `handleRequest` + the service branch).

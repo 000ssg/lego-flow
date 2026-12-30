@@ -137,8 +137,5 @@ nginx). `unit`: isolated codec/handler tests.
 - Forward-proxy upstreams are plain HTTP over the lego client; TLS upstreams ride the CONNECT tunnel (an `https://` absolute-form target gets an explicit 502, not a guess)
 - SSL/TLS is modeled (`SslFilter`, `SslHandshakeHandler`, `SslConfig`) but delegates to JDK SSLEngine; not a from-scratch TLS implementation
 
-## Test Coverage Summary
-- Total module tests: 644
-- Key unit test classes: `HttpProtocolCodecTest`, `HttpRequestTest`, `HttpResponseTest`, `HttpStatusTest`, `HttpHeadersTest`, `ChunkedCodecTest`, `FixedLengthCodecTest`, `CloseDelimitedCodecTest`, `ByteRangeHandlerTest`, `IfRangeHandlerTest`, `MultipartByteRangeHandlerTest`, `ContentNegotiatorTest`, `CacheControlTest`, `CacheValidatorTest`, `ExpiresHandlerTest`, `PreconditionEvaluatorTest`, `InMemoryResponseCacheTest`, `AuthorizationHandlerTest`, `ConnectionManagerTest`, `PipeliningHandlerTest`, `UpgradeHandlerTest`, `WebSocketHandshakeTest`, `WebSocketFrameCodecTest`, `WebSocketSessionTest`, `WebSocketCloseCodeTest`, `WebSocketCloseHandshakeTest`, `WebSocketSubprotocolTest`, `WebSocketExtensionTest`, `HstsPolicyTest`, `SslFilterTest`, `SslHandshakeHandlerTest`, `HttpRouterTest`, `HttpServerTest`, `HttpClientTest`, `HttpClientSocketTest`, `HttpServerHostTest`, `SocketHttpTransportTest`, `RedirectHandlerTest`, `ConnectHandlerTest`, `OptionsTraceTest`, `DateHeaderGeneratorTest`, `ExpectContinueHandlerTest`
-- Key demo test classes: `SimpleServerClientDemoTest`, `UserManagementDemoTest`, `ChunkedTransferDemoTest`, `ByteRangeDemoTest`, `CachingDemoTest`, `CompressionDemoTest`, `ContentNegotiationDemoTest`, `KeepAliveDemoTest`, `WebSocketDemoTest`, `SecureServerDemoTest`, `StaticContentDemoTest`
-- Sections fully covered: Message syntax (RFC 7230), Semantics (RFC 7231), Conditional requests (RFC 7232), Byte ranges (RFC 7233), Caching (RFC 7234), Authentication (RFC 7235 partial), WebSocket (RFC 6455), HSTS (RFC 6797)
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

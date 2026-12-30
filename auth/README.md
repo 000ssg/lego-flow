@@ -19,17 +19,19 @@ Aggregator module for authentication and security implementations in the Lego Fl
 | [sso](http-auth/sso/) | `lego-flow-http-auth-sso` | Reverse proxy SSO, SAML |
 | [spnego](http-auth/spnego/) | `lego-flow-http-auth-spnego` | HTTP Negotiate (SPNEGO) |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| gssapi | 8 |
-| http-auth/core | 14 |
-| http-auth/basic-digest | 6 |
-| http-auth/oauth | 19 |
-| http-auth/sso | 13 |
-| http-auth/spnego | 3 |
-| **Total** | **63** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [gssapi](gssapi/) | [DemoGssapiAll](../demos/src/main/java/ssg/legoflow/auth/gssapi/demo/DemoGssapiAll.java) |
+| [core](http-auth/core/) | [DemoHttpAuthCoreAll](../demos/src/main/java/ssg/legoflow/http/auth/demo/DemoHttpAuthCoreAll.java) |
+| [basic-digest](http-auth/basic-digest/) | [DemoBasicDigestAll](../demos/src/main/java/ssg/legoflow/http/auth/basic/demo/DemoBasicDigestAll.java) |
+| [oauth](http-auth/oauth/) | [DemoOAuthAll](../demos/src/main/java/ssg/legoflow/http/auth/oauth2/demo/DemoOAuthAll.java) |
+| [sso](http-auth/sso/) | [DemoSsoAll](../demos/src/main/java/ssg/legoflow/http/auth/sso/demo/DemoSsoAll.java) |
+| [spnego](http-auth/spnego/) | [DemoSpnegoAll](../demos/src/main/java/ssg/legoflow/http/auth/spnego/demo/DemoSpnegoAll.java) |
 
 ## Build Commands
 

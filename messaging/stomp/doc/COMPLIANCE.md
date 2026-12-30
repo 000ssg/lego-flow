@@ -143,8 +143,5 @@
 | Persistence adapter SPI | ✅ Implemented | `StompPersistenceAdapter` interface with session/message storage; wired into broker lifecycle; `StompSelectorTest` |
 | In-memory persistence reference | ✅ Implemented | `InMemoryStompPersistenceAdapter` with `ConcurrentHashMap` storage |
 
-## Test Coverage Summary
 
-- Total tests: 242 (0 failures, 0 skipped)
-- Key unit test classes: `StompCodecTest` (43), `StompFrameCodecTest` (18, incl. stream reassembly), `StompHeadersTest` (14), `StompFrameTest` (10), `StompCommandTest` (5), `StompSessionTest` (10), `StompTransactionTest` (9), `StompEventListenerTest` (10), `HeartbeatMonitorTest` (17), `StompBrokerTest` (20), `StompClientTest` (14), `StompAuthTest` (5), `StompAclTest` (5), `StompSelectorTest` (6), `StompPersistenceTest` (5), `StompMessageTest` (8) + message `StompCodecTest` (7), `InMemoryTransportTest` (8), `PipelineTransportTest` (8), service layer: `StompClientServiceTest` (5), `StompClientChannelHandlerTest` (6), `StompServerServiceTest` (7), `StompServerChannelHandlerTest` (5)
-- Sections fully covered: all 16 commands (codec), frame format, header escaping, stream reassembly, version negotiation, heart-beats, all 3 ack modes, transactions, receipts, TCP via the service layer, authentication, ACL, selectors, priority, max-size, persistence
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

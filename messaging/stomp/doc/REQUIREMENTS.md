@@ -228,3 +228,15 @@ buffer-pool helpers `getBufferFromPool`/`returnBufferToPool` are DEAD CODE —
 candidates for a future cleanup commit (no behavior change expected).
 
 README Tests badge: 258 → 264.
+
+## 2026-12-30: Source-comment audit (task #46) — the legacy `codec` package is marked as legacy, not production
+
+`codec/StompCodec` (the message-level pooled-buffer codec over
+`StompMessage`) is used ONLY by the buffer-pooling benchmark — the transports
+use `core.StompCodec` (frame-level `StompFrame`, STOMP 1.2 header escaping,
+`StompFrameCodec` reassembly). The class javadoc now says so explicitly and
+names the production path; the "simplified implementation — in practice would
+need to handle frame boundaries" inline comment (which read as a production
+gap) is replaced with the actual scope statement. AGENTS.md's stale
+"service pipeline" claims for `StompMessage`/`codec` corrected. No behavior
+change.

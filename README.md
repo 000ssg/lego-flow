@@ -9,27 +9,6 @@
 
 A composable data processing framework for Java built on JDK 25, providing layered abstractions from low-level data blocks to high-level protocol implementations.
 
-## Table of Contents
-
-- [Architecture](#architecture)
-- [Modules](#modules)
-- [JDK 25 Features](#jdk-25-features)
-- [Performance Optimizations](#performance)
-- [Dual API Design](#dual-api-design)
-- [Quick Start](#quick-start)
-- [Building & Running](#building-and-running)
-- [Testing](#testing)
-- [Benchmarking](#benchmarking)
-- [Interoperability Testing](#interoperability)
-- [Documentation](#documentation)
-- [Installation](#installation)
-- [Roadmap](#roadmap)
-- [License](#license)
-- [Authors](#authors)
-
----
-
-<a id="architecture"></a>
 ## Architecture
 
 ```mermaid
@@ -40,6 +19,9 @@ graph TD
         http2["http2<br/><small>RFC 9113, HPACK</small>"]
         http3["http3<br/><small>RFC 9114, QUIC, QPACK</small>"]
         proxy["http-proxy<br/><small>forward/reverse/caching</small>"]
+    end
+
+    subgraph "Auth (auth/)"
         auth["auth<br/><small>Basic, Digest, OAuth, SSO, SPNEGO</small>"]
     end
 
@@ -183,7 +165,6 @@ flowchart LR
 
 ---
 
-<a id="modules"></a>
 ## Modules
 
 | Category | Module | Artifact | Description |
@@ -225,7 +206,7 @@ flowchart LR
 | **network** | ftp | lego-flow-ftp | FTP/FTPS (RFC 959, RFC 4217): client + server, TLS |
 | **network** | cluster/core | lego-flow-cluster-core | Cluster membership, events, lifecycle, consistent hashing |
 | **network** | cluster/discovery | lego-flow-cluster-discovery | DNS-SD/mDNS (RFC 6762/8305) service discovery |
-| **service** | cluster-coordination | lego-flow-cluster-coordination | etcd v3: shared state, leases, locks, leader election |
+| **service** | cluster-coordination | lego-flow-cluster-coordination | Etcd SPI: in-memory shared state, leases, locks, leader election (SPI simulation — no etcd wire; see module `doc/COMPLIANCE.md`) |
 | **media** | rtsp | lego-flow-rtsp | RTSP 2.0 (RFC 7826): streaming control, SDP negotiation |
 | **media** | rtp | lego-flow-rtp | RTP/RTCP (RFC 3550): real-time transport, jitter buffer, SSRC management |
 | **media** | sip | lego-flow-sip | SIP (RFC 3261): VoIP signaling, dialog state machine, registration |
@@ -235,7 +216,6 @@ flowchart LR
 
 ---
 
-<a id="jdk-25-features"></a>
 ## JDK 25 Features
 
 Lego Flow targets JDK 25 and builds on the stable language features below
@@ -246,19 +226,16 @@ Lego Flow targets JDK 25 and builds on the stable language features below
 | 21 | **Virtual Threads** (JEP 444) | All server accept loops and per-session threads; `SelectableChannelManager` connection/processing pools — `Executors.newVirtualThreadPerTaskExecutor()` throughout |
 | 21 | **Pattern Matching for switch** (JEP 441) | Message dispatch over sealed hierarchies — `WampSerializer`'s `switch` over `WampMessage` subtypes (`case WampMessage.Hello m ->`); int-code switches in protocol codecs (Kafka `ApiVersionsCodec`) |
 | 17+ | **Sealed Types + Exhaustive Switch** | 45 sealed interfaces across the protocol message hierarchies (`WampMessage`, `PgMessage`, `RespType`, search criteria, …) with compiler-verified exhaustive dispatch |
-| 25 | **Foreign Function & Memory API** (JEP 454→) | Potential zero-copy buffer handling in DataProcessor for high-performance I/O |
 
 Features introduced in JDK 22–25 — Structured Concurrency (JEP 480), Scoped
-Values (JEP 481), Stream Gatherers (JEP 485), unnamed variables (JEP 456) —
-are not yet used in production code paths: context propagation is done by
-explicit `Context` passing (the DP/DF design), and service startup is a
-sequential dependency-ordered loop in `AbstractServicesManager.startAll()`.
+Values (JEP 481), Stream Gatherers (JEP 485), unnamed variables (JEP 456),
+and the Foreign Function & Memory API (JEP 454) — are not yet used in
+production code paths: context propagation is done by explicit `Context`
+passing (the DP/DF design), and service startup is a sequential
+dependency-ordered loop in `AbstractServicesManager.startAll()`.
 
 ---
 
----
-
-<a id="performance"></a>
 ## Performance Optimizations
 
 Lego Flow applies several performance optimizations across all protocol modules:
@@ -330,7 +307,6 @@ JMH suite (`benchmarks`) and a per-protocol A/B `TransportEvaluationTest` suite:
   single-element array in one place
 
 
-<a id="dual-api-design"></a>
 ## Dual API Design
 
 Starting from the **service** module upward, all public APIs expose both synchronous and asynchronous variants in procedural and functional styles:
@@ -363,7 +339,6 @@ var svc = ServiceBuilder.<String, Integer>create("parser")
 
 ---
 
-<a id="quick-start"></a>
 ## Quick Start
 
 ### Prerequisites
@@ -402,7 +377,6 @@ mvn compile -pl blocks -am
 
 ---
 
-<a id="building-and-running"></a>
 ## Building & Running
 
 ### Maven
@@ -440,7 +414,6 @@ mvn test -pl blocks
 
 ---
 
-<a id="testing"></a>
 ## Testing
 
 Each module includes:
@@ -455,7 +428,6 @@ demos, and benchmarks
 
 ---
 
-<a id="benchmarking"></a>
 ## Benchmarking
 
 The `benchmarks/` module contains JMH-based microbenchmarks for protocol throughput, latency, and serialization performance.
@@ -501,29 +473,20 @@ See [benchmarks/README.md](benchmarks/README.md) for details.
 
 ---
 
-<a id="interoperability"></a>
 ## Interoperability Testing
 
-The `interop-tests/` module validates protocol implementations against real reference servers.
-Each interop group has its **own** Docker Compose file — start only the group you are running
-(see [interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md)):
+The `interop-tests/` module validates protocol implementations against real
+reference servers. Each interop group has its **own** Docker Compose file —
+start only the group you are running. The canonical group table (16 groups,
+reference services, CI jobs, the SSH cells, local-only verification) is
+[interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md); the
+per-protocol compatibility status is
+[interop-tests/doc/COMPATIBILITY.md](interop-tests/doc/COMPATIBILITY.md).
 
-| Group | Compose file |
-|-------|--------------|
-| `interop-messaging-core` | `interop-tests/docker-compose.core.yml` (artemis, rabbitmq, mosquitto) |
-| `interop-kafka` | `interop-tests/docker-compose.kafka.yml` (kafka) |
-| `interop-wamp` | `interop-tests/docker-compose.wamp.yml` (crossbar) |
-| `interop-ssh` | cells 2–4 in-process; cell 1 uses the `interop-tests/docker/sshd` OpenSSH image (port 2222) |
-| `interop-web` | `interop-tests/docker-compose.web.yml` (nginx) |
-| `interop-database` | `interop-tests/docker-compose.database.yml` (redis, postgres, mysql) |
-| `interop-email` | `interop-tests/docker-compose.email.yml` (mailpit, dovecot) |
-| `interop-directory` | `interop-tests/docker-compose.directory.yml` (openldap) |
-| `interop-filetransfer` | `interop-tests/docker-compose.filetransfer.yml` (vsftpd, telnetd) |
-| `interop-messaging` | `interop-tests/docker-compose.messaging.yml` (nats, prosody) |
-| `interop-infra` | `interop-tests/docker-compose.infra.yml` (rsyslog, californium, mediamtx+ffmpeg, asterisk) |
-
-Local-only verification tests without a CI group (dns, grpc, rtp, terminal, ssh) carry
-`@Tag("interop-local-only")` and run in unfiltered local full-suite runs only.
+Local-only verification tests without a CI group (the assumption-gated SSH
+cells, the terminal emulator suites, the legacy in-memory gRPC class) carry
+`@Tag("interop-local-only")` and run in unfiltered local full-suite runs
+only.
 
 ### Maven
 ```bash
@@ -561,17 +524,15 @@ open interop-tests/build/reports/tests/test/index.html
 
 ### Test Coverage
 
-The suite covers 33 test classes and ~279 tests across HTTP, MQTT, AMQP,
-STOMP, Kafka, WAMP, DNS, Redis, PostgreSQL, MySQL, LDAP, SMTP, FTP, IMAP,
-NATS, XMPP, Telnet, terminal emulators, CoAP, gRPC, RTP, RTSP, SIP, and
-Syslog — plus the SSH interop cells (CI: 30 + 4 + 4 + 5; local-only: 21 + 1).
-Group scope, reference services, and run commands:
-[interop-tests/README.md](interop-tests/README.md) and
+The suite covers HTTP, HTTP/3, MQTT, AMQP, STOMP, Kafka, WAMP, DNS, Redis,
+PostgreSQL, MySQL, LDAP, SMTP, FTP, IMAP, NATS, XMPP, Telnet, Modbus,
+GraphQL, gRPC, UPnP, terminal emulators, CoAP, RTP, RTSP, SIP, SNMP, and
+Syslog — plus the SSH interop cells. Group scope, reference services, and
+run commands: [interop-tests/README.md](interop-tests/README.md) and
 [interop-tests/doc/ci-groups.md](interop-tests/doc/ci-groups.md).
 
 ---
 
-<a id="roadmap"></a>
 ## Roadmap
 
 v0.1.0 released. The framework covers 40+ protocol modules across 9 categories.
@@ -585,7 +546,7 @@ Multi-node clustering support for deploying Lego Flow services across multiple n
 |-------|-----------|----------|--------|
 | 1 | Core abstractions | ClusterNode, ClusterEvent, ClusterMembership | ✅ Done |
 | 2 | Zero-config discovery | DNS-SD/mDNS (RFC 6762/8305) | ✅ Done |
-| 3 | Shared state + election | etcd v3 client (Raft-backed) | ✅ Done |
+| 3 | Shared state + election | etcd SPI client (in-memory simulation — see `service/cluster-coordination/doc/COMPLIANCE.md`) | ✅ Done |
 | 4 | Client-side RPC load balancing | gRPC cluster resolver + balancers | ✅ Done |
 | 5 | Cluster messaging bus | NATS pub/sub + ordered invalidation | ✅ Done |
 | 6 | Data partitioning + sticky sessions | Consistent Hashing (Ketama) + HTTP sticky sessions | ✅ Done |
@@ -594,7 +555,6 @@ Multi-node clustering support for deploying Lego Flow services across multiple n
 
 ---
 
-<a id="documentation"></a>
 ## Documentation
 
 > Root documentation: [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Protocol Implementation Guidelines](doc/PROTOCOL-GUIDELINES.md) | [DP/DF Compliance](doc/COMPARISON.md) | [Benchmark Comparison](doc/COMPARISON.md)
@@ -686,7 +646,6 @@ Multi-node clustering support for deploying Lego Flow services across multiple n
 
 ---
 
-<a id="installation"></a>
 ## Installation
 
 Lego Flow is published to [GitHub Packages](https://maven.pkg.github.com/000ssg/lego-flow).
@@ -762,14 +721,12 @@ dependencies {
 
 ---
 
-<a id="license"></a>
 ## License
 
 MIT
 
 ---
 
-<a id="authors"></a>
 ## Authors
 
 - **Sergey Sidorov**

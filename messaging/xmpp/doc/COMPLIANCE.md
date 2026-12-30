@@ -160,10 +160,5 @@
 | Client reader loop on virtual thread via injected transport | ✅ Implemented | `XmppClient(ByteTransport)` read loop; `XmppServiceIntegrationTest` |
 | Server accepts per-connection transport, drives non-blocking read loop | ✅ Implemented | `XmppServer.handleConnection(ByteTransport)`; `XmppServerTest`, `XmppServiceIntegrationTest` |
 
-## Test Coverage Summary
-- Total module tests: 284 (suite green, JaCoCo instruction coverage 81.7%)
-- Key unit test classes: `XmppStreamTest`, `XmppCodecTest`, `SaslAuthenticatorTest`, `TlsHandlerTest`, `JIDTest`, `MessageStanzaTest`, `PresenceStanzaTest`, `IqStanzaTest`, `RosterTest`, `PresenceManagerTest`, `SensorDataTest`, `SensorDataExtensionTest`, `SensorManagerTest`, `ControlExtensionTest`, `ControllableNodeTest`, `ControlManagerTest`, `DiscoveryExtensionTest`, `DiscoveryManagerTest`, `IoTRegistryTest`, `XmppClientTest`, `XmppClientConfigTest`, `MucOccupantTest`, `MucMessageTest`, `MucRoomTest`, `MucRoomManagerTest`, `PubSubNodeTest`, `PubSubItemTest`, `PubSubSubscriptionTest`, `PubSubManagerTest`, `StreamManagementTest`
-- New transport/service test classes: `XmppTransportTest` (SPI round-trip, close semantics, pipeline transport), `XmppServerTest` (headless server, `handleConnection`, connection lifecycle), `XmppServiceIntegrationTest` (real TCP round-trip via `SelectableChannelManager`), `XmppClientServiceTest`, `XmppServerServiceTest` (DP/DF compliance, consume routing, builder)
-- Key demo test classes (in the `demos` module): `DemoXmppAllTest`, `SimpleChatDemoTest`, `PresenceDemoTest`, `IoTSensorDemoTest`, `IoTControlDemoTest`, `IoTDiscoveryDemoTest`, `SmartHomeDemoTest` (`RosterDemo` has no dedicated test)
-- Sections fully covered: XML stream lifecycle (RFC 6120 §4), TLS/STARTTLS (§5), SASL authentication (§6), Stanzas (§8), JID format with PRECIS normalization (RFC 6122/7622), Roster (RFC 6121 §2), Presence (§4), Messaging (§5), IoT extensions (XEP-0323/0325/0347), MUC (XEP-0045), PubSub (XEP-0060), Stream Management (XEP-0198), transport SPI + service layer (framework convention)
-- Key areas needing improvement: service discovery (XEP-0030), message archiving (XEP-0313), full standalone XMPP server
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

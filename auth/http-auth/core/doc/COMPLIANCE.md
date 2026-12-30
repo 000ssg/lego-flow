@@ -52,6 +52,5 @@
 | Sessions | Thread-safe `ConcurrentHashMap` session store | ✅ Implemented | `InMemorySessionStoreTest` |
 | Sessions | `SessionManager` implements `AutoCloseable` for resource cleanup | ✅ Implemented | `SessionManagerTest` |
 
-## Test Coverage Summary
-- Total module tests: 134 (14 files)
-- Key test classes: `AuthFilterTest`, `AuthSchemeRegistryTest`, `AuthMiddlewareTest`, `JwtTokenProviderTest`, `JwtClaimsTest`, `SessionManagerTest`, `HttpSessionTest`, `InMemorySessionStoreTest`, `SessionCookieTest`
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

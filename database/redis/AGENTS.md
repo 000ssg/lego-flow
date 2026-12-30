@@ -28,7 +28,7 @@ The `redis` module implements the Redis RESP2/RESP3 wire protocol. It provides a
 |---------|---------|
 | `protocol` | RESP wire protocol: `RespType` (sealed interface, 15 record types), `RespCodec` (encoder), `RespParser` (streaming decoder), `RespVersion` (RESP2/RESP3), `RespParseException` |
 | `command` | Command framework: `RedisCommand` enum (arity + flags), `CommandArgs` (parsed arguments), `CommandHandler` (functional interface), `CommandRegistry` (dispatch) |
-| `codec` | `RedisCodec` — RESP command array encode/decode |
+| `codec` | `RedisCodec` — legacy command array encode (real, pooled buffer); decode is a SIMPLIFIED STUB (returns UNKNOWN) — the production RESP stack is the `protocol` package |
 | `channel` | `RedisChannelHandler` — channel handler for protocol messages (forwarding + error routing) |
 | `server` | Server core: `RedisServer` (socket-branch acceptor + the branch-neutral `handleConnection(RedisTransport)` seam), `ClientConnection` (per-client state, stream-based, auth tracking), `Database` (key-value store), `KeyExpiration` (TTL), `DataType` enum, `PubSubManager`, `StreamStore`, `TransactionExecutor`, `HyperLogLog` |
 | `server.impl` | Command handlers by category: `StringCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `HashCommands`, `KeyCommands`, `PubSubCommands`, `StreamCommands`, `TransactionCommands`, `ServerCommands`, `HyperLogLogCommands`, `GeoCommands` |

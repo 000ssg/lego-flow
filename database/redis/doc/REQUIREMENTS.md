@@ -351,3 +351,15 @@ The same 100 ms wall-clock ceiling in `RedisTransportStreamAdapterTest.zeroLengt
 ## 2026-12-25: Docs audit — AGENTS.md run-ID removal
 
 - `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `RedisServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Source-comment audit (task #46) — the legacy `codec.RedisCodec` is marked: encode real, decode a named STUB
+
+`codec/RedisCodec` (pooled buffer over the top-level `RedisCommand`) is a
+benchmark surface — the production RESP stack is the `protocol` package
+(`RespCodec` + `RespParser`, RESP2/RESP3). Its `encode` is a real RESP array
+encoding (golden-pinned by `ClientPipelinesTest`); its `decode` is a
+SIMPLIFIED STUB returning UNKNOWN (already pinned by name:
+`ClientPipelinesTest.codecDecodeIsSimplifiedStub` — no laundering). The class
+javadoc + the "Simplified parsing — real implementation would need full RESP
+parsing" comment now say exactly that. AGENTS.md's `codec` package row
+corrected. No behavior change.

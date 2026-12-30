@@ -3,16 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: 2026-07-29
-- **Total Tests**: 21 integration test methods across 4 test classes
 - **Purpose**: Protocol interoperability tests against real reference server implementations
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Initial Commit — CI/CD Pipeline, JMH Benchmarks, Protocol Interoperability Tests](#commit-long-term-enhancements-2026-07-29)
 
 ---
 
@@ -830,3 +821,10 @@ Class: listener attached after the trigger (a past event never re-fires for a li
 ### CI note
 
 The fix rides the next push (the UPnP commits' push is pending; run 141947879704 predates them — its first `interop-upnp` run comes with the same push). The next wamp interop run confirms the reorder under the CI load regime; the class javadoc records the demonstrated case, so the listener-before-request ordering is a documented invariant, not a local convention.
+
+## 2026-12-30: Documentation audit (task #27, S3/S4/S5) — the interop docs are now a single source of truth: COMPATIBILITY.md rewritten as the scoped matrix, COMPARISON.md dropped, README de-duplicated, ARCHITECTURE diagram rebuilt
+
+- **S4** — doc/COMPARISON.md DROPPED: a ~130-row per-test-method inventory that referenced a nonexistent `SshServerInteropTest` and carried unverifiable external claims ("Apache MINA SSHD ✅ Tests OpenSSH"; "Netty Telnet ❌ No telnet module" while netty-codec-telnet exists in the repo); the telnet module's inbound reference repointed to doc/ci-groups.md.
+- **S5** — doc/COMPATIBILITY.md REWRITTEN: the old version drifted into false "not implemented" claims (it was a per-feature checklist, which is each module's doc/COMPATIBILITY.md job). The new version is the scoped reference/role/group matrix — 29 "References verified in CI" rows (pinned reference, roles, CI group) + the local-only/assumption-gated section + the evidence discipline (the reference parser is the oracle). The MANDATORY maintenance rule (every interop change updates doc/ci-groups.md AND doc/COMPATIBILITY.md in the same commit) is wired into interop-tests/AGENTS.md as the "Docs sync rule".
+- **S3** — README.md de-duplicated: the 12-row group table + SSH class table (duplicates of doc/ci-groups.md) and the stale "Test Coverage" section replaced with pointers; doc/ARCHITECTURE.md's mermaid rebuilt (7 test-side nodes → 11 reference-service nodes covering all 16 groups) and its 10-row compose table replaced with a pointer to the canonical table (the 4th copy).
+- **S2** — the drifted TOC dropped from doc/REQUIREMENTS.md.

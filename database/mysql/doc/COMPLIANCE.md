@@ -203,8 +203,5 @@ Known Limitations) — a documented gap, not a branch difference.
 - In-memory database only (no disk persistence)
 - No stored procedures / functions / triggers
 
-## Test Coverage Summary
-- Total tests: 356
-- Key test classes: `MysqlPacketTest`, `MysqlClientServiceTest`, `MysqlServerServiceTest`, `MysqlServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`), `InMemoryMysqlTransportTest`, `MysqlTransportStreamAdapterTest`, `MysqlCodecTest`, `HandshakeV10Test`, `OkPacketTest`, `ErrPacketTest`, `EofPacketTest`, `LengthEncodedIntTest`, `LengthEncodedStringTest`, `CapabilityFlagsTest`, `StatusFlagsTest`, `ColumnTypeTest`, `MysqlNativePasswordTest`, `CachingSha2PasswordTest`, `JoinQueryTest`, `OrderByLimitTest`, `AggregateQueryTest`, `WhereClauseTest`, `TransactionRollbackTest` (`DemoMysqlAllTest` lives in the top-level `demos` module, `ssg.legoflow.database.mysql.demo`)
-- Sections fully covered: Packet framing (multi-packet split/reassemble), all command encode/decode, HandshakeV10 encode/decode, OK/ERR/EOF encode/decode, length-encoded types (all boundary values), capability and status flags, column type classification, both auth plugins (generate + verify + stored hash), JOIN queries (INNER/LEFT, aliases, multi-table), ORDER BY/LIMIT, GROUP BY with aggregates, advanced WHERE (AND/OR, comparisons, LIKE, IS NULL, IN), transaction rollback
-- Key areas needing improvement: TLS support, protocol compression, RSA full auth, subqueries, cursor support
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

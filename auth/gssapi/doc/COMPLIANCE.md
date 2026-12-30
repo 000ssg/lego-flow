@@ -45,6 +45,5 @@
 - All tests run without an actual KDC — parameter validation, OID correctness, and ASN.1 format verification only
 - Context establishment delegates to JDK `GSSContext`; not a from-scratch Kerberos implementation
 
-## Test Coverage Summary
-- Total module tests: 154 (8 files)
-- Key test classes: `GssOidsTest`, `GssConfigTest`, `GssContextFactoryTest`, `GssContextWrapperTest`, `SpnegoTokenHandlerTest`, `KerberosCredentialManagerTest`
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

@@ -181,12 +181,8 @@
 - Address parsing in ENVELOPE is simplified (wraps raw header value, does not fully parse RFC 5322 addresses)
 - Message persistence is in-memory only -- no disk-based durable storage
 
-## Test Coverage Summary
-- Total module tests: 484 (36 files)
-- Key test classes: `ImapCommandTest` / `ImapCommandCoverageTest`, `ImapProtocolTest` (codec round trips), `ImapTagTest`, `ImapLiteralTest`, `ImapStatusTest`, `SearchEngineTest`, `SortEngineTest`, `FetchHandlerTest`, `ImapIntegrationTest` (socket-branch server ↔ client round trips), `ImapTransportStreamAdapterTest` (bounded reads, the re-armable IDLE read bound), `ImapClientServiceTest` / `ImapServerServiceTest` (service-branch builder/state/descriptor), `ImapServiceBranchE2ETest` (L3: LOGIN in the connect handshake, SELECT/FETCH with verified data, verified flags, the IDLE push path with the RFC 2177 accommodation, concurrent sessions, session teardown, bounded LOGIN and connect failures), `TransportEvaluationTest` (D-29 A/B evidence, tag `transport-eval`)
-- Sections covered by tests: command parsing, case-insensitive matching, state requirements for all 4 state categories, tag generation/reset/counter, untagged/continuation constants, codec round trips, search/sort/thread engines, fetch data items, server session integration, client operations, CONDSTORE, IDLE (both branches)
-- Both transport branches share the same test suite wherever the seam allows (the socket branch runs the integration tests, the service branch runs the L3 E2E rig)
 
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).
 ## Related Documentation
 
 - [Module README](../README.md) | [Architecture](ARCHITECTURE.md) | [Requirements](REQUIREMENTS.md)
