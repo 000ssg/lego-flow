@@ -16,7 +16,7 @@ The `stomp` module implements STOMP 1.2 (Simple Text Oriented Messaging Protocol
 - `StompCodec` -- text-based frame parser/serializer with header escaping per STOMP 1.2 spec
 - `StompFrameCodec` -- frame stream reassembly over a `ByteTransport` (bounded `receiveBy(deadline)` for handshakes, unbounded `receive()` for session loops)
 - `StompFrame` -- immutable frame record (command, headers, body)
-- `StompMessage` -- application message type (service pipeline)
+- `StompMessage` -- legacy application message type (message-level `codec` + benchmarks; NOT the transport path, which uses `StompFrame`)
 - `InMemoryTransport` / `PipelineTransport` / `WebSocketStompTransport` -- `ByteTransport` implementations (in-memory pairs, DataChannel pipeline for TCP, WebSocket text frames)
 - `StompSession` -- session lifecycle (CONNECTING/CONNECTED/DISCONNECTING/DISCONNECTED)
 - `StompTransaction` -- transaction buffer for BEGIN/COMMIT/ABORT with buffered SEND/ACK/NACK
@@ -26,9 +26,9 @@ The `stomp` module implements STOMP 1.2 (Simple Text Oriented Messaging Protocol
 
 | Package | Purpose |
 |---------|---------|
-| (top level) | `StompMessage` -- application message type |
+| (top level) | `StompMessage` -- legacy message type (used by `codec` + benchmarks) |
 | `core` | Transport-agnostic STOMP protocol: commands, frames, frame codec, headers, session, broker, broker config, client, transactions, heart-beats, event listener |
-| `codec` | `StompMessage` codec for the service pipeline |
+| `codec` | legacy message-level `StompCodec` (pooled buffer; benchmark surface) — the production frame codec is `core.StompCodec` |
 | `transport` | `InMemoryTransport` + `PipelineTransport` (`ByteTransport` implementations), `StompFrameCodec` (frame stream reassembly) |
 | `client/service` | `StompClientService` + `StompClientChannelHandler` (TCP service layer) |
 | `server/service` | `StompServerService` + `StompServerChannelHandler` (TCP service layer) |

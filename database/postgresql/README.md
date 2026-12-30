@@ -4,7 +4,7 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
-[![Tests](https://img.shields.io/badge/Tests-337-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-347-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.1.0-SNAPSHOT-blue.svg)]()
 
 PostgreSQL wire protocol module for the Lego Flow framework, providing client and server implementations of the PostgreSQL v3 frontend/backend protocol.
@@ -155,7 +155,7 @@ The decision and the measurement evidence live in [doc/plans/enforce_dpdf/WIP.md
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.database.postgresql.demo`):
 
-**DemoPostgreSqlAll** — full feature tour, and **PostgreSqlDemo** — demonstrates the full lifecycle of a PostgreSQL wire protocol session:
+**[DemoPostgreSqlAll](../../demos/src/main/java/ssg/legoflow/database/postgresql/demo/DemoPostgreSqlAll.java)** — full feature tour, and **[PostgreSqlDemo](../../demos/src/main/java/ssg/legoflow/database/postgresql/demo/PostgreSqlDemo.java)** — demonstrates the full lifecycle of a PostgreSQL wire protocol session:
 1. Start an embedded server on an ephemeral port
 2. Simple query: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE
 3. Extended query: prepared statements with parameter binding
@@ -175,5 +175,5 @@ This module has no external PostgreSQL driver dependencies. It implements the wi
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

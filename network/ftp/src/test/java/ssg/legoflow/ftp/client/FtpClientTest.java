@@ -6,6 +6,7 @@ import org.junit.jupiter.api.*;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 /**
  * Integration tests for {@link FtpClient} with a real server.
@@ -190,6 +191,34 @@ class FtpClientTest {
         assertThat(client.isPassiveMode()).isFalse();
         client.setPassiveMode(true);
         assertThat(client.isPassiveMode()).isTrue();
+    }
+
+    @Test
+    void testFeaturesReportsServerExtensions() throws IOException {
+        try (var client = createConnectedClient()) {
+            // FEAT (RFC 959 §4.2) multi-line 211 reply: the client must
+            // strip the "Features:" header / "End" trailer and the leading
+            // spaces, keeping the advertised extension names.
+            List<String> features = client.features();
+            assertThat(features)
+                    .contains("MLSD", "SIZE", "MDTM", "UTF8", "EPRT", "EPSV", "PASV");
+            assertThat(features)
+                    .noneMatch(f -> f.startsWith("Features") || f.equals("End"));
+        }
+    }
+
+    @Test
+    void testSupportsGatesOnAdvertisedSet() throws IOException {
+        try (var client = createConnectedClient()) {
+            // Positive + case-insensitive arm: the in-repo server
+            // advertises MLSD (RFC 3659).
+            assertThat(client.supports("MLSD")).isTrue();
+            assertThat(client.supports("mlsd")).isTrue();
+            // Negative arm: a never-advertised extension must read false,
+            // the adaptation path for limited servers (e.g. the interop
+            // reference vsftpd 3.0.5, which answers MLSD with 500).
+            assertThat(client.supports("FUTURE-EXT")).isFalse();
+        }
     }
 
     private FtpClient createConnectedClient() throws IOException {

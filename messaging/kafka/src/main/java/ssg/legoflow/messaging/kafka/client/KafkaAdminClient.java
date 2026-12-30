@@ -20,7 +20,6 @@ public final class KafkaAdminClient implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(KafkaAdminClient.class);
 
     private final KafkaConnection connection;
-    private final Map<Short, Short> negotiatedVersions;
 
     /**
      * Creates a new admin client over an injected transport.
@@ -30,7 +29,6 @@ public final class KafkaAdminClient implements AutoCloseable {
      */
     public KafkaAdminClient(ByteTransport transport, String clientId) {
         this.connection = new KafkaConnection(transport, clientId);
-        this.negotiatedVersions = new HashMap<>();
     }
 
     /**
@@ -40,7 +38,16 @@ public final class KafkaAdminClient implements AutoCloseable {
      * @return the negotiated version, or 0 if not yet negotiated
      */
     public short getNegotiatedVersion(short apiKey) {
-        return negotiatedVersions.getOrDefault(apiKey, (short) 0);
+        return connection.getNegotiatedVersion(apiKey);
+    }
+
+    /**
+     * Triggers API version negotiation if not yet done.
+     *
+     * @throws IOException if the request fails
+     */
+    public void ensureNegotiated() throws IOException {
+        connection.ensureNegotiated();
     }
 
     /**

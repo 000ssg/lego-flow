@@ -171,3 +171,15 @@ reflected in the count. AGENTS.md refreshed to the run-verified number.
 
 - `TelnetServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — this module's 30 s teardown latch was the SAME shape as the pg one that starved both the 30 s scale (run 134701147783, macos: exactly 30.02 s) and the 90 s scale (run 136515663532, macos: 90.09 s): the awaited FIN round-trip (client close → manager EOF dispatch → handler `onDisconnect` → listener) is 3–4 sequential manager-thread hops riding machine load, and no latch budget outlasts the documented 3-min whole-machine stall — this module passed 136515663532 only because its latch window did not overlap the worst storm window (the pg entry in database/postgresql/doc/REQUIREMENTS.md carries the mechanism + the log evidence). Fix: the test now drives the removal through the handler's public `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change); the listener fires on the test thread, the handler's first-caller-wins idempotency (the `clients.remove` null guard) makes the real background FIN a no-op, and the 30 s latch degrades to a race fallback.
 - Verification: the E2E class clean locally (8/8, 0 failures); the FAMILY MUTATION ARM ran here (a neutralized `onDisconnect` — `var state = null` — turned the teardown test RED in 34 s: the drive has teeth); concurrent 8-suite load (the six family E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green.
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `TelnetServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the telnet-gateway README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — spec reference pinned (pointer-only) (task #48)
+
+doc/specs/README.md is pointer-only: the gateway bridges the telnet-base/telnet-negotiation spec set (RFC 854 + the option RFCs, pinned in those modules' doc/specs) — the README points at them. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

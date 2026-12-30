@@ -33,8 +33,11 @@ import java.util.List;
  *       TransactionalId, ProducerId, ProducerEpoch, VerifyOnly (bool, spec default false),
  *       Topics[] }}. Response: leading {@code ThrottleTimeMs} + ignorable {@code ErrorCode}
  *       + {@code ResultsByTransaction[] { TransactionalId, TopicResults[] }}. The in-house
- *       model is a single transaction — v4 encodes it as a one-element batch; a v4 response
- *       with a single transaction decodes to the model shape.</li>
+ *       model is a single transaction — v4 encodes it as a one-element batch; the
+ *       {@code TransactionalId} key carries the client's id (the broker echoes the
+ *       request's id, as a real broker does; {@code null} = unspecified, a null
+ *       compact string); a v4 response with a single transaction decodes to the
+ *       model shape.</li>
  * </ul>
  * The model does not expose {@code ThrottleTimeMs} (response) or {@code VerifyOnly}
  * (request v4): the spec defaults ({@code 0}, {@code false}) are written and read +
@@ -412,7 +415,15 @@ public final class AddPartitionsToTxnCodec {
         int size = 4; // ThrottleTimeMs
         size += 2; // ErrorCode (ignorable)
         size += 1; // numTransactions varint (1 → 1 byte)
-        size += 1 + 1 + "txn".getBytes(StandardCharsets.UTF_8).length; // placeholder compact txnId (1 byte varint + 1 byte varint + 3)
+        // ResultsByTransaction key — the client's transactional id (a real
+        // broker echoes the request's id; null = unspecified, varint 0).
+        String txnId = resp.transactionalId();
+        if (txnId == null) {
+            size += KafkaCodecPrimitives.varintSize(0); // null compact string
+        } else {
+            int idBytes = txnId.getBytes(StandardCharsets.UTF_8).length;
+            size += KafkaCodecPrimitives.varintSize(idBytes + 1) + idBytes;
+        }
         size += 1; // numTopicResults varint
         for (AddPartitionsToTxnResponse.TopicResponse t : resp.topics()) {
             size += 1 + 1 + t.name().getBytes(StandardCharsets.UTF_8).length; // compact name
@@ -427,7 +438,7 @@ public final class AddPartitionsToTxnCodec {
         buf.putInt(DEFAULT_THROTTLE_TIME_MS);
         buf.putShort((short) 0); // ErrorCode (ignorable) — 0 = NO_ERROR
         KafkaCodecPrimitives.writeVarint(buf, 1 + 1); // KIP-482: 1 transaction → N+1 = 2
-        KafkaCodecPrimitives.writeCompactString(buf, "txn"); // single-transaction batch placeholder
+        KafkaCodecPrimitives.writeCompactString(buf, txnId); // ResultsByTransaction key (nullable)
         KafkaCodecPrimitives.writeVarint(buf, resp.topics().size() + 1); // KIP-482: N+1
         for (AddPartitionsToTxnResponse.TopicResponse t : resp.topics()) {
             KafkaCodecPrimitives.writeCompactString(buf, t.name());
@@ -451,7 +462,7 @@ public final class AddPartitionsToTxnCodec {
         int txnCount = KafkaCodecPrimitives.readVarint(b) - 1; // KIP-482: N+1
         AddPartitionsToTxnResponse first = null;
         for (int i = 0; i < txnCount; i++) {
-            KafkaCodecPrimitives.readCompactString(b); // TransactionalId (key), read + discarded
+            String txnId = KafkaCodecPrimitives.readCompactString(b); // ResultsByTransaction key (nullable)
             int topicCount = KafkaCodecPrimitives.readVarint(b) - 1; // KIP-482: N+1
             List<AddPartitionsToTxnResponse.TopicResponse> topics = new ArrayList<>(topicCount);
             for (int j = 0; j < topicCount; j++) {
@@ -467,7 +478,7 @@ public final class AddPartitionsToTxnCodec {
             }
             KafkaCodecPrimitives.skipTaggedFields(b); // per-transaction
             if (first == null) {
-                first = new AddPartitionsToTxnResponse(topics);
+                first = new AddPartitionsToTxnResponse(txnId, topics);
             }
         }
         KafkaCodecPrimitives.skipTaggedFields(b); // top-level

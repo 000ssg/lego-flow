@@ -15,14 +15,16 @@ Aggregator module for database protocol implementations in the Lego Flow framewo
 | [postgresql](postgresql/) | `lego-flow-postgresql` | PostgreSQL v3 wire protocol |
 | [mysql](mysql/) | `lego-flow-mysql` | MySQL client/server wire protocol |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| redis | 21 |
-| postgresql | 20 |
-| mysql | 27 |
-| **Total** | **68** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [redis](redis/) | [DemoRedisAll](../demos/src/main/java/ssg/legoflow/database/redis/demo/DemoRedisAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/database/redis/demo/) |
+| [postgresql](postgresql/) | [DemoPostgreSqlAll](../demos/src/main/java/ssg/legoflow/database/postgresql/demo/DemoPostgreSqlAll.java) |
+| [mysql](mysql/) | [DemoMysqlAll](../demos/src/main/java/ssg/legoflow/database/mysql/demo/DemoMysqlAll.java) |
 
 ## Build Commands
 

@@ -5,6 +5,8 @@
 - Redis Serialization Protocol (RESP) version 3 (Redis 6.0+)
 - Redis Command Reference (redis.io)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RESP2 — Wire Protocol Types
@@ -278,9 +280,5 @@ suite). Both branches bound a silent peer identically (the adapter
 retries until its cap, then fails with `SocketTimeoutException`; -1 only
 when closed and drained).
 
-## Test Coverage Summary
 
-- Total module tests: 403 (32 files)
-- Key unit test classes: `RespCodecTest`, `RespParserTest`, `RedisClientTest`, `ClusterInfoTest`, `RedisCommandTest`, `GeoCommandsTest`, per-category command suites, `AuthenticationTest`, `RedisTransportStreamAdapterTest`, `InMemoryRedisTransportTest`, `RedisClientServiceTest`, `RedisServerServiceTest`, `RedisServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`)
-- Sections fully covered: all 15 RESP wire types (codec round-trip, RESP2 + RESP3), streaming parser (partial reads, inline commands, null sentinels), the full command surface (string/list/set/sorted-set/hash/key/pub-sub/streams/transactions/server/HyperLogLog/geo), AUTH, the stream adapter's bounded-read contract, the service-branch client and server over loopback (L3 E2E incl. AUTH, concurrent sessions, session teardown, bounded failures), and the A/B transport evaluation
-- Key areas needing improvement: TLS/SSL, Lua scripting, ACL, persistence, replication, multi-node cluster server
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

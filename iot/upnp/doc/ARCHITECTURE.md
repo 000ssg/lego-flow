@@ -133,6 +133,7 @@ Both directions are implemented: the client side is `GenaSubscriber` (SUBSCRIBE/
 - Each service has: serviceType, serviceId, SCPDURL, controlURL, eventSubURL
 - Standard service types: ContentDirectory, AVTransport, RenderingControl, ConnectionManager
 - SCPD (Service Control Protocol Description) XML defines available actions and state variables
+- The SCPD is **generated from a model, never handwritten**: each service owns a spec-pinned `ScpdDocument` (actions with argument name/direction/relatedStateVariable triples + state variables with allowed values), and `generateScpd()` is the model's `toXml()` serialization. The control-point-side `ScpdDocument.parseXml` must reconstruct EXACTLY that model (the round-trip contract), and the served document's argument names are the keys a control point reads action responses by — the model is the single source of truth, the XML its serialization
 
 ## Media Server Architecture
 
@@ -145,6 +146,7 @@ Both directions are implemented: the client side is `GenaSubscriber` (SUBSCRIBE/
 ### ContentDirectory Service
 - Exposes content as a hierarchical tree of containers and items
 - Root container ID is "0"
+- A container-typed item added via `addContent` is registered in the container index (and un-registered by `removeContent`) — Browse resolves `ObjectID` through that index, so a container that is not indexed yields a SILENTLY EMPTY child list (no error) for every control point browsing it; both add paths (`addContainer` and container-typed `addContent`) must index
 - Browse returns DIDL-Lite XML with `<container>` and `<item>` elements
 - Search supports UPnP search criteria syntax (e.g., `upnp:class derivedfrom "object.item.audioItem"`)
 - Items contain `<res>` elements with protocolInfo, size, duration, bitrate

@@ -6,14 +6,17 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
+import java.net.StandardSocketOptions;
 import java.nio.channels.DatagramChannel;
 import java.util.Objects;
 /**
  * UDP transport for paired RTP/RTCP channels (RFC 3550 Section 11).
  *
  * <p>Manages two adjacent UDP ports: the RTP port (even) and the RTCP
- * port (RTP port + 1). Uses non-blocking {@link DatagramChannel} for
- * efficient I/O with virtual threads.
+ * port (RTP port + 1). The channels are blocking {@link DatagramChannel}s
+ * parked on virtual threads, and are bound with {@code SO_REUSEADDR} so a
+ * receiver can coexist with a host-side relay socket holding a loopback
+ * alias of the port (a container-&gt;host port forwarder, e.g. Colima).
  *
  * @since 0.1.0
  */
@@ -49,6 +52,13 @@ public final class RtpTransport implements AutoCloseable {
         var rtpChannel = DatagramChannel.open();
         var rtcpChannel = DatagramChannel.open();
         try {
+            // SO_REUSEADDR: a host-side port forwarder may hold a loopback
+            // alias of the RTP port (Colima's grpc forwarder holds
+            // 127.0.0.1:<port> to relay container->host flows); without the
+            // flag the wildcard bind collides with the alias (EADDRINUSE)
+            // and the receiver cannot start on such a host.
+            rtpChannel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+            rtcpChannel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
             rtpChannel.bind(new InetSocketAddress(bindAddress.getAddress(), rtpPort));
             rtcpChannel.bind(new InetSocketAddress(bindAddress.getAddress(), rtpPort + 1));
             LOG.info("RTP transport bound to {}:{}/{}", bindAddress.getAddress(),

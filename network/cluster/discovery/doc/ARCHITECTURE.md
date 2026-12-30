@@ -6,7 +6,7 @@ The cluster discovery module implements zero-configuration service discovery usi
 
 ## Protocol Overview
 
-DNS-SD (RFC 6762, RFC 8305) uses multicast DNS on link-local address `224.0.0.251:5353` to resolve service names to IP addresses. Each node publishes a service record containing its identity, port, and metadata. Other nodes browse for services and build a membership table from the responses.
+DNS-SD (RFC 6763) and mDNS (RFC 6762) uses multicast DNS on link-local address `224.0.0.251:5353` to resolve service names to IP addresses. Each node publishes a service record containing its identity, port, and metadata. Other nodes browse for services and build a membership table from the responses.
 
 ### Discovery Flow
 

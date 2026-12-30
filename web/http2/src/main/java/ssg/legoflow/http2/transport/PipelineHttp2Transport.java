@@ -15,4 +15,8 @@ public final class PipelineHttp2Transport extends PipelineByteTransport implemen
     public PipelineHttp2Transport(DataChannel channel) {
         super(channel);
     }
+
+    public PipelineHttp2Transport(DataChannel channel, int initialRingCapacity) {
+        super(channel, initialRingCapacity);
+    }
 }

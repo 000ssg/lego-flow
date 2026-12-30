@@ -11,7 +11,13 @@
 - RFC 3418 -- Management Information Base (MIB) for the Simple Network Management Protocol (SNMP)
 - RFC 3826 -- The Advanced Encryption Standard (AES) Cipher Algorithm in the SNMP User-based Security Model
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
+
+Codec verification carries the net-snmp reference implementation's golden
+vectors alongside round-trips (the independent-parser evidence chain,
+Protocol Fix Discipline — round-trips alone are never the proof).
 
 ### RFC 3411 -- SNMP Architecture
 
@@ -147,11 +153,5 @@
 - No SHA-256/SHA-384/SHA-512 authentication protocols (RFC 7860)
 - No AES-192/AES-256 privacy protocols
 
-## Test Coverage Summary
 
-- Total tests: 325 (27 test files)
-- Key unit test classes: `SnmpCodecTest`, `SnmpValueTest`, `SnmpOidsTest`, `UsmEngineTest`, `UsmKeyUtilsTest`, `VacmAccessControlTest`, `MibTreeTest`, `SnmpAgentTest`, `SnmpRequestProcessorTest`
-- Integration test classes: `SnmpManagerAgentIntegrationTest` (socket branch), `SnmpServiceBranchE2ETest` (service branch: full operation surface, trap delivery, bounded failure)
-- Transport evaluation: `TransportEvaluationTest` (tag `transport-eval`) — A/B evidence harness for the keep-both decision (WIP.md D-22)
-- Sections fully covered: All 7 PDU types (codec round-trip), all 13 SMIv2 value types, USM auth (MD5 + SHA-1) with tamper detection, USM priv (DES-CBC + AES-128-CFB) with round-trip, key derivation (password-to-key + localization), VACM (3 tables + end-to-end access check), MIB tree (get/next/ceiling/subtree/CRUD), agent request processing (all PDU types), manager-agent integration (GET/GETNEXT/GETBULK/SET over loopback)
-- Key areas needing improvement: TCP transport, automatic engine discovery, timeliness enforcement, SNMP counter auto-maintenance, SHA-2 and AES-192/256 support
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

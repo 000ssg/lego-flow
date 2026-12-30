@@ -6,7 +6,7 @@
 
 ## Module Purpose
 
-The `rtsp` module implements RTSP 2.0 (RFC 7826) from scratch. It provides protocol codec, server, client, and interleaved binary transport (RTP-over-TCP) for real-time media streaming control.
+The `rtsp` module implements RTSP (RFC 7826) from scratch. It provides protocol codec, server, client, and interleaved binary transport (RTP-over-TCP) for real-time media streaming control.
 
 ## Key Interfaces
 

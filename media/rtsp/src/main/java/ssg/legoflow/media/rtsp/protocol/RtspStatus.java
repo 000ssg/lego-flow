@@ -1,7 +1,7 @@
 package ssg.legoflow.media.rtsp.protocol;
 
 /**
- * RTSP 2.0 response status codes as defined in RFC 7826 section 17.
+ * RTSP response status codes as defined in RFC 7826 section 17.
  *
  * @since 0.1.0
  */

@@ -36,7 +36,7 @@ The `kafka` module implements the Apache Kafka wire protocol (binary protocol ov
 
 | Package | Purpose |
 |---------|---------|
-| `auth` | SASL authentication: `SaslMechanism` (interface), `PlainSaslServer` (RFC 4616), `ScramSha256Server` (RFC 7677), `CredentialStore` (passwords + SCRAM keys), `AuthenticationException` |
+| `auth` | SASL authentication: `SaslMechanism` (interface), `PlainSaslServer` (RFC 4616), `ScramSha256Server` (RFC 7802), `CredentialStore` (passwords + SCRAM keys), `AuthenticationException` |
 | `broker` | Broker implementation: `KafkaBroker` (TCP accept loop, request dispatch), `ConsumerGroupCoordinator` (group protocol), `PartitionLog` (append-only log + compaction), `TransactionManager` (idempotency + txn + consumer-in-txn), `ConfigManager` (dynamic config), `BrokerCluster` (multi-broker simulation), `ReplicaManager` (replica state), `PartitionAssigner`/`RangeAssigner`/`StickyAssigner` (assignment strategies) |
 | `broker/storage` | Pluggable storage backend: `LogStorage` (interface), `LogStorageFactory` (factory), `InMemoryLogStorage` (volatile default), `MappedFileLogStorage` (durable, segment-based, memory-mapped), `StoredBatch` (batch record) |
 | `client` | Client implementations: `KafkaProducer` (send, batching, idempotent, transactional), `KafkaConsumer` (subscribe, poll, commit, seek, heartbeat, cooperative rebalance), `KafkaAdminClient` (topic CRUD, metadata, config, groups), `KafkaConnection` (TCP framing), `ConsumerRecord`, `RebalanceListener` |

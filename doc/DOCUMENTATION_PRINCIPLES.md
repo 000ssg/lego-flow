@@ -45,6 +45,7 @@ can outlive the change that made it stale.**
 | `doc/ARCHITECTURE.md` | current state (distilled) | design decisions + distilled rationale (mechanism + invariant); measurement evidence in distilled form (decision + headline numbers + pointer to the per-run table) | run-by-run narrative, run IDs, dates |
 | `doc/COMPLIANCE.md` | current state (distilled) | spec compliance matrix (spec section → status → test ref) | narrative |
 | `doc/REQUIREMENTS.md` | history (append-only) | per-commit entries, run numbers, iteration sequences, the "why it took N iterations" record | — (current-state rules do not apply; entries are never rewritten) |
+| `doc/specs/` (+ `README.md`) | reference (pinned) | local copies of the spec text the module's implementation is verified against; the README lists every file with its source URL and exact revision (or, where no copy is possible, the pointer + the reason) | narrative, per-commit state, derived "key facts" without spec-section anchors |
 
 Tier notes:
 
@@ -91,6 +92,7 @@ A new module is non-compliant until every item is present:
 - [ ] `CLAUDE.md` — symlink to `AGENTS.md`
 - [ ] `doc/ARCHITECTURE.md` — purpose, Mermaid diagram(s), design decisions with rationale
 - [ ] `doc/COMPLIANCE.md` — spec compliance matrix (if the module implements a spec)
+- [ ] `doc/specs/` + `doc/specs/README.md` — pinned specification text(s), or a pointer-only README with URL + exact version + reason (protocol modules only; the module README and COMPLIANCE link it)
 - [ ] `doc/REQUIREMENTS.md` — first entry recording the module's creation
 - [ ] parent module list updated; a root `doc/REQUIREMENTS.md` entry (new module = global change)
 - [ ] build registration in every build system the project uses (dual-build projects: both)
@@ -127,6 +129,7 @@ Rules:
 | Copied alias files | silent divergence from the canonical doc | symlinks |
 | Duplicate facts across files | two homes = eventual divergence | one home + pointer |
 | Unverified external claims | "the docs say" is not evidence; fixes cycled on fabricated citations | evidence gate: spec text + reference implementation + live capture; measurements need a reproducible harness |
+| Unpinned spec reference | the spec text is re-fetched (or re-guessed) per verification; titles/versions drift from the text actually used; fetches fail or 404 without a local fallback | `doc/specs/` local copy + README with source URL and exact revision; pointer-only with a stated reason where caching is impossible |
 | Volatile info in tactical docs | re-educates every reader about last week's CI run | 1–2 line tactical implication + pointer to ARCHITECTURE.md / REQUIREMENTS.md |
 
 ## Appendix — Lego Flow instantiation

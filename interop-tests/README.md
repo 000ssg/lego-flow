@@ -1,13 +1,13 @@
 # Lego Flow Interoperability Tests
 
 Integration tests that connect Lego Flow protocol implementations to real
-reference server implementations (nginx, mosquitto, OpenSSH, MINA SSHD,
+reference server implementations (nginx, caddy, mosquitto, OpenSSH, MINA SSHD,
 Kafka, crossbar, ...) for protocol compliance validation.
 
 ## Documentation
 
 - [**CI Parallel Groups & SSH Scope**](doc/ci-groups.md) — group strategy, the four CI SSH cells, local-only SSH verification
-- [**Compatibility Report**](doc/COMPATIBILITY.md) — cross-checking of implementations against references
+- [**Interop Compatibility**](doc/COMPATIBILITY.md) — which protocols are verified against which pinned reference, in which roles, in which CI group (mandatory on interop changes)
 - [**Cycling Prevention**](doc/CYCLING_PREVENTION.md) — why the SSH fix effort cycled before and the guardrails that prevent it
 
 ## Build policy
@@ -35,10 +35,15 @@ runs) start in isolation and never mix instances across groups.
 | `docker-compose.core.yml` | `interop-messaging-core` | artemis (5675, 8161), rabbitmq (5672, 61613, 15672), mosquitto (1883) |
 | `docker-compose.kafka.yml` | `interop-kafka` | kafka (9092) |
 | `docker-compose.wamp.yml` | `interop-wamp` | crossbar (8081) |
-
-The `interop-rest` group's services (nginx, redis, postgres, nats, xmpp,
-openldap, smtp, ftp, sshd, telnet, dns, ...) are provisioned separately for
-local runs — see [ci-groups.md](doc/ci-groups.md).
+| `docker-compose.web.yml` | `interop-web` | nginx (8080), caddy (8443, h2c) |
+| `docker-compose.database.yml` | `interop-database` | redis (6379), postgres (5432), mysql (3306) |
+| `docker-compose.email.yml` | `interop-email` | mailpit (25) |
+| `docker-compose.directory.yml` | `interop-directory` | openldap (389) |
+| `docker-compose.filetransfer.yml` | `interop-filetransfer` | vsftpd (2121:21), telnetd (2223:23) |
+| `docker-compose.messaging.yml` | `interop-messaging` | nats (4222), prosody (5222) |
+| `docker-compose.iot.yml` | `interop-iot` | modbus — pymodbus (5020:502, built from `docker/modbus-server`) |
+| `docker-compose.rpc.yml` | `interop-rpc` | graphql — graphql-yoga + graphql-ws (8400:4000, built from `docker/graphql-server`) |
+| `docker-compose.infra.yml` | `interop-infra` | rsyslog (514/udp), coap (5683/udp) |
 
 ## SSH interop scope
 
@@ -87,6 +92,24 @@ docker compose -f docker-compose.core.yml up -d
 docker compose -f docker-compose.kafka.yml up -d
 # wamp group
 docker compose -f docker-compose.wamp.yml up -d
+# web group (HTTP/nginx, HTTP/2 h2c/caddy)
+docker compose -f docker-compose.web.yml up -d
+# database group (Redis, PostgreSQL, MySQL)
+docker compose -f docker-compose.database.yml up -d
+# email group (SMTP)
+docker compose -f docker-compose.email.yml up -d
+# directory group (LDAP)
+docker compose -f docker-compose.directory.yml up -d
+# file transfer group (FTP, Telnet)
+docker compose -f docker-compose.filetransfer.yml up -d
+# messaging group (NATS, XMPP)
+docker compose -f docker-compose.messaging.yml up -d
+# iot group (Modbus)
+docker compose -f docker-compose.iot.yml up -d
+# rpc group (GraphQL)
+docker compose -f docker-compose.rpc.yml up -d
+# infra group (Syslog, CoAP)
+docker compose -f docker-compose.infra.yml up -d
 ```
 
 Wait for the health checks to pass (each file's own `ps` shows `healthy`):
@@ -106,6 +129,8 @@ cd /path/to/lego-flow
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
 # SSH cells 2-4 (no Docker needed):
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh
+# All REST groups:
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-web
 ```
 
 #### Maven
@@ -128,6 +153,15 @@ cd interop-tests
 docker compose -f docker-compose.core.yml down
 docker compose -f docker-compose.kafka.yml down
 docker compose -f docker-compose.wamp.yml down
+docker compose -f docker-compose.web.yml down
+docker compose -f docker-compose.database.yml down
+docker compose -f docker-compose.email.yml down
+docker compose -f docker-compose.directory.yml down
+docker compose -f docker-compose.filetransfer.yml down
+docker compose -f docker-compose.messaging.yml down
+docker compose -f docker-compose.iot.yml down
+docker compose -f docker-compose.rpc.yml down
+docker compose -f docker-compose.infra.yml down
 ```
 
 ## Custom Configuration
@@ -142,43 +176,23 @@ The SSH cell 1 target is addressed via `interop.sshd.host` /
 `interop.sshd.port` / `interop.sshd.user` / `interop.sshd.password`
 (defaults: localhost, 2222, legoflow, legoflow).
 
-## Test Coverage
-
-33 test classes, ~275 tests. SSH classes:
-
-| Test class | Tests | Reference | Scope |
-|------------|-------|-----------|-------|
-| `SshOpenSshClientInteropTest` (in `network/ssh`) | 30 | OpenSSH sshd | lego client → OpenSSH — CI cell 1 |
-| `SshOpenSshCliLegoServerTest` | 4 | OpenSSH CLI | OpenSSH client → lego — CI cell 2 |
-| `SshLegoClientMinaServerTest` | 4 | MINA SSHD server | lego client → MINA — CI cell 3 |
-| `SshMinaClientLegoServerTest` | 5 | MINA SSHD client | MINA client → lego — CI cell 4 |
-| `SshOpenSShInteropTest` | 21 | OpenSSH sshd | MINA client ↔ OpenSSH — local only |
-| `SshAesGcmInteropTest` | 1 | OpenSSH sshd | MINA → OpenSSH, aes128-gcm forced — local only |
-
-All other protocol classes (HTTP, MQTT, AMQP, Kafka, WAMP, DNS, Redis,
-PostgreSQL, MySQL, LDAP, SMTP, FTP, IMAP, NATS, STOMP, XMPP, Telnet,
-Terminal emulators, COAP, gRPC, RTP, RTSP, SIP, Syslog) are listed in
-[ci-groups.md](doc/ci-groups.md) and their respective module compliance docs.
-
 ## CI Integration
 
-Interoperability tests run against Docker containers in GitHub Actions CI.
-Tests are split into 5 groups for parallel execution — see
-[ci-groups.md](doc/ci-groups.md) for details:
+Interoperability tests run against Docker containers in GitHub Actions CI,
+split into parallel groups. The canonical group table (services, roles,
+CI jobs, the SSH cells, local-only verification, tag conventions) is
+[ci-groups.md](doc/ci-groups.md). Each CI job starts **only its group's**
+containers, health-checks them, and stops them after the tests complete
+(even on failure).
 
-| Group | CI job | Services |
-|-------|--------|----------|
-| `interop-messaging-core` | `interoperability-tests` ✅ | mosquitto, rabbitmq, artemis |
-| `interop-kafka` | `interoperability-tests` ✅ (failIfNoTests=false) | kafka |
-| `interop-wamp` | `interoperability-tests` ✅ (failIfNoTests=false) | crossbar |
-| `interop-ssh` | `ssh-interop` ✅ | OpenSSH Docker + in-process |
-| `interop-rest` | no CI job — local only | (existing services) |
+The per-protocol test classes live in `src/test/java/ssg/legoflow/interop/`;
+per-requirement spec coverage lives in each protocol module's
+`doc/COMPLIANCE.md`.
 
-Each CI job starts **only its group's** containers, health-checks them, and
-stops them after the tests complete (even on failure).
+## Interop Compatibility
 
-## Test Results & Quality Assessment
-
-The [**Compatibility Report**](doc/COMPATIBILITY.md) provides a detailed
-assessment of Lego Flow implementation quality against the reference
-implementations.
+The [**Interop Compatibility**](doc/COMPATIBILITY.md) document records
+which protocols are verified against which pinned reference implementation,
+in which roles, and in which CI group. It is mandatory on interop changes
+(new protocol, reference, role, or group) and is kept in sync with
+`doc/ci-groups.md`.

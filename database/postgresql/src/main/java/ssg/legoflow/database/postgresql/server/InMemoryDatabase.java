@@ -72,6 +72,58 @@ public final class InMemoryDatabase {
     }
 
     /**
+     * Returns the result column metadata of a statement WITHOUT executing it —
+     * the PostgreSQL wire protocol's Describe contract (protocol-flow,
+     * extended query: the statement variant's RowDescription describes the
+     * rows "that will be returned when the statement is eventually executed").
+     * Row-producing statements are SELECTs; every other command this engine
+     * executes (INSERT/UPDATE/DELETE/CREATE TABLE/DROP TABLE/BEGIN/COMMIT/
+     * ROLLBACK/SET) produces no rows and yields the empty list the server
+     * answers with NoData.
+     *
+     * @param sql the prepared statement's SQL
+     * @return the result columns; empty for a row-less command
+     * @throws SqlException if the statement is unsupported or references
+     *                      unknown tables or columns
+     */
+    public List<ColumnDescription> describeColumns(String sql) {
+        sql = sql.trim();
+        String upper = sql.toUpperCase();
+
+        if (!upper.startsWith("SELECT")) {
+            // Row-less commands: recognize the same command set execute()
+            // dispatches (an unsupported statement must surface as an error,
+            // not a lying NoData) — without running any of them.
+            if (upper.startsWith("INSERT") || upper.startsWith("UPDATE") || upper.startsWith("DELETE")
+                    || upper.startsWith("BEGIN") || upper.startsWith("START TRANSACTION")
+                    || upper.startsWith("COMMIT") || upper.startsWith("ROLLBACK") || upper.startsWith("SET")
+                    || upper.startsWith("DROP TABLE")) {
+                return List.of();
+            }
+            if (upper.startsWith("CREATE TABLE")) {
+                if (!CREATE_TABLE_PATTERN.matcher(sql).find()) {
+                    throw new SqlException(SqlState.SYNTAX_ERROR, "Invalid CREATE TABLE: " + sql);
+                }
+                return List.of();
+            }
+            throw new SqlException(SqlState.SYNTAX_ERROR, "Unsupported SQL: " + sql);
+        }
+
+        if (containsJoin(sql)) {
+            JoinSelectParse parsed = parseJoinSelect(sql);
+            return buildJoinProjections(parsed.colExpr, parsed.joinParsed.tableContexts).columns;
+        }
+
+        ParsedSelect parsed = parseSelectClauses(sql);
+        TableDef table = getTable(parsed.tableName);
+        List<SelectExpr> selectExprs = parseSelectExprs(parsed.colExpr, table, null);
+        if (selectExprs.stream().anyMatch(SelectExpr::isAggregate) || parsed.groupBy != null) {
+            return aggregateColumns(table, selectExprs);
+        }
+        return selectColumns(table, parsed.colExpr, selectExprs);
+    }
+
+    /**
      * Returns the table names in this database.
      *
      * @return the set of table names
@@ -186,19 +238,15 @@ public final class InMemoryDatabase {
         }
 
         // Resolve columns (non-aggregate path)
+        List<ColumnDescription> columns = selectColumns(table, parsed.colExpr, selectExprs);
         List<Integer> colIndices = new ArrayList<>();
-        List<ColumnDescription> columns = new ArrayList<>();
         if (parsed.colExpr.trim().equals("*")) {
             for (int i = 0; i < table.columns().size(); i++) {
                 colIndices.add(i);
-                ColDef col = table.columns().get(i);
-                columns.add(makeColDesc(col));
             }
         } else {
             for (SelectExpr expr : selectExprs) {
-                int idx = findColumnIndex(table, expr.sourceCol());
-                colIndices.add(idx);
-                columns.add(makeColDesc(expr.alias(), table.columns().get(idx).type()));
+                colIndices.add(findColumnIndex(table, expr.sourceCol()));
             }
         }
 
@@ -365,7 +413,44 @@ public final class InMemoryDatabase {
         return exprs;
     }
 
+    /**
+     * Builds the result columns of a non-aggregate single-table SELECT
+     * (shared by the execution path and the metadata-only describe path —
+     * one source of truth for the names/types a SELECT returns).
+     */
+    private List<ColumnDescription> selectColumns(TableDef table, String colExpr, List<SelectExpr> selectExprs) {
+        List<ColumnDescription> columns = new ArrayList<>();
+        if (colExpr.trim().equals("*")) {
+            for (ColDef col : table.columns()) {
+                columns.add(makeColDesc(col));
+            }
+        } else {
+            for (SelectExpr expr : selectExprs) {
+                int idx = findColumnIndex(table, expr.sourceCol());
+                columns.add(makeColDesc(expr.alias(), table.columns().get(idx).type()));
+            }
+        }
+        return columns;
+    }
+
     // ======== Aggregate execution ========
+
+    /**
+     * Builds the result columns of an aggregate SELECT (shared by the
+     * execution path and the metadata-only describe path).
+     */
+    private List<ColumnDescription> aggregateColumns(TableDef table, List<SelectExpr> selectExprs) {
+        List<ColumnDescription> resultColumns = new ArrayList<>();
+        for (SelectExpr expr : selectExprs) {
+            if (expr.isAggregate()) {
+                resultColumns.add(makeColDesc(expr.alias(), PgType.INT8));
+            } else {
+                int idx = findColumnIndex(table, expr.sourceCol());
+                resultColumns.add(makeColDesc(expr.alias(), table.columns().get(idx).type()));
+            }
+        }
+        return resultColumns;
+    }
 
     private ResultSet executeAggregateSelect(TableDef table, List<SelectExpr> selectExprs, ParsedSelect parsed) {
         // Filter rows by WHERE
@@ -404,15 +489,7 @@ public final class InMemoryDatabase {
         }
 
         // Build result columns
-        List<ColumnDescription> resultColumns = new ArrayList<>();
-        for (SelectExpr expr : selectExprs) {
-            if (expr.isAggregate()) {
-                resultColumns.add(makeColDesc(expr.alias(), PgType.INT8));
-            } else {
-                int idx = findColumnIndex(table, expr.sourceCol());
-                resultColumns.add(makeColDesc(expr.alias(), table.columns().get(idx).type()));
-            }
-        }
+        List<ColumnDescription> resultColumns = aggregateColumns(table, selectExprs);
 
         // Compute aggregates per group
         List<String[]> resultRows = new ArrayList<>();
@@ -567,7 +644,16 @@ public final class InMemoryDatabase {
         return upper.contains(" JOIN ") && upper.contains(" ON ");
     }
 
-    private ResultSet executeJoinSelect(String sql) {
+    /**
+     * A parsed JOIN SELECT's column expression and FROM/JOIN structure.
+     */
+    private record JoinSelectParse(String colExpr, JoinParsed joinParsed) {}
+
+    /**
+     * Parses the column expression and the FROM/JOIN section of a JOIN SELECT
+     * (shared by the execution path and the metadata-only describe path).
+     */
+    private JoinSelectParse parseJoinSelect(String sql) {
         String upper = sql.toUpperCase();
         int selectIdx = upper.indexOf("SELECT ") + 7;
         int fromIdx = findKeyword(upper, " FROM ");
@@ -581,7 +667,13 @@ public final class InMemoryDatabase {
 
         // First, separate the FROM/JOIN section from trailing clauses (WHERE, GROUP BY, etc.)
         // We do this by finding trailing clause keywords that are NOT between JOIN and ON
-        JoinParsed joinParsed = parseJoinClauses(afterFrom);
+        return new JoinSelectParse(colExpr, parseJoinClauses(afterFrom));
+    }
+
+    private ResultSet executeJoinSelect(String sql) {
+        JoinSelectParse joinSelect = parseJoinSelect(sql);
+        String colExpr = joinSelect.colExpr;
+        JoinParsed joinParsed = joinSelect.joinParsed;
         String whereClause = joinParsed.whereClause;
         String orderBy = joinParsed.orderBy;
         String limitStr = joinParsed.limitStr;
@@ -640,6 +732,62 @@ public final class InMemoryDatabase {
         }
 
         // Build result columns and project
+        JoinProjectionSet plan = buildJoinProjections(colExpr, tableContexts);
+        List<ColumnDescription> resultColumns = plan.columns;
+        List<JoinProjection> projections = plan.projections;
+
+        // Check if we have aggregates with GROUP BY in joins
+        boolean hasAgg = projections.stream().anyMatch(p -> p.aggregateFunc != null);
+        if (hasAgg || groupBy != null) {
+            return executeJoinAggregate(joinedRows, resultColumns, projections,
+                    tableContexts, groupBy, having, orderBy, limitStr);
+        }
+
+        // Project result rows
+        List<String[]> resultRows = new ArrayList<>();
+        for (Map<String, String[]> joinedRow : joinedRows) {
+            String[] row = new String[projections.size()];
+            for (int i = 0; i < projections.size(); i++) {
+                JoinProjection proj = projections.get(i);
+                String[] tableRow = joinedRow.get(proj.tableAlias);
+                if (tableRow != null) {
+                    TableContext ctx = tableContexts.get(proj.tableAlias);
+                    int colIdx = findColumnIndex(ctx.table(), proj.colName);
+                    row[i] = tableRow[colIdx];
+                }
+            }
+            resultRows.add(row);
+        }
+
+        // Order
+        if (orderBy != null) {
+            sortRows(resultRows, orderBy, resultColumns);
+        }
+
+        // Limit
+        if (limitStr != null) {
+            int limit = Integer.parseInt(limitStr);
+            if (resultRows.size() > limit) {
+                resultRows = resultRows.subList(0, limit);
+            }
+        }
+
+        return new ResultSet(resultColumns, resultRows, "SELECT " + resultRows.size());
+    }
+
+    /**
+     * A JOIN SELECT's built result columns and row projections.
+     */
+    private record JoinProjectionSet(List<ColumnDescription> columns, List<JoinProjection> projections) {}
+
+    /**
+     * Builds the result columns and row projections of a JOIN SELECT from its
+     * parsed structure — no rows are read (shared by the execution path and
+     * the metadata-only describe path).
+     *
+     * @throws SqlException for an unknown table/alias or column
+     */
+    private JoinProjectionSet buildJoinProjections(String colExpr, Map<String, TableContext> tableContexts) {
         List<ColumnDescription> resultColumns = new ArrayList<>();
         List<JoinProjection> projections = new ArrayList<>();
 
@@ -697,43 +845,7 @@ public final class InMemoryDatabase {
             }
         }
 
-        // Check if we have aggregates with GROUP BY in joins
-        boolean hasAgg = projections.stream().anyMatch(p -> p.aggregateFunc != null);
-        if (hasAgg || groupBy != null) {
-            return executeJoinAggregate(joinedRows, resultColumns, projections,
-                    tableContexts, groupBy, having, orderBy, limitStr);
-        }
-
-        // Project result rows
-        List<String[]> resultRows = new ArrayList<>();
-        for (Map<String, String[]> joinedRow : joinedRows) {
-            String[] row = new String[projections.size()];
-            for (int i = 0; i < projections.size(); i++) {
-                JoinProjection proj = projections.get(i);
-                String[] tableRow = joinedRow.get(proj.tableAlias);
-                if (tableRow != null) {
-                    TableContext ctx = tableContexts.get(proj.tableAlias);
-                    int colIdx = findColumnIndex(ctx.table(), proj.colName);
-                    row[i] = tableRow[colIdx];
-                }
-            }
-            resultRows.add(row);
-        }
-
-        // Order
-        if (orderBy != null) {
-            sortRows(resultRows, orderBy, resultColumns);
-        }
-
-        // Limit
-        if (limitStr != null) {
-            int limit = Integer.parseInt(limitStr);
-            if (resultRows.size() > limit) {
-                resultRows = resultRows.subList(0, limit);
-            }
-        }
-
-        return new ResultSet(resultColumns, resultRows, "SELECT " + resultRows.size());
+        return new JoinProjectionSet(resultColumns, projections);
     }
 
     private record JoinParsed(Map<String, TableContext> tableContexts, List<JoinClause> joins,

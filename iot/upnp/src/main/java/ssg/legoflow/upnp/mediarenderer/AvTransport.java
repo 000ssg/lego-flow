@@ -1,5 +1,10 @@
 package ssg.legoflow.upnp.mediarenderer;
 
+import ssg.legoflow.upnp.device.ActionDescription;
+import ssg.legoflow.upnp.device.ArgumentDescription;
+import ssg.legoflow.upnp.device.ScpdDocument;
+import ssg.legoflow.upnp.device.StateVariableDescription;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
@@ -512,164 +517,112 @@ public class AvTransport {
     }
 
     /**
-     * Generates the SCPD XML for this service.
+     * The SCPD model — the single source of truth for the service's SCPD
+     * wire document: the generated XML is its serialization
+     * ({@link ScpdDocument#toXml()}) and the CP side parses the served
+     * document back into this same model ({@link ScpdDocument#parseXml(String)}).
+     *
+     * @since 0.1.0
+     */
+    public static final ScpdDocument SCPD = new ScpdDocument(List.of(
+            new ActionDescription("SetAVTransportURI", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("CurrentURI", ArgumentDescription.DIRECTION_IN, "AVTransportURI"),
+                    new ArgumentDescription("CurrentURIMetaData", ArgumentDescription.DIRECTION_IN, "AVTransportURIMetaData"))),
+            new ActionDescription("Play", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Speed", ArgumentDescription.DIRECTION_IN, "TransportPlaySpeed"))),
+            new ActionDescription("Pause", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"))),
+            new ActionDescription("Stop", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"))),
+            new ActionDescription("Seek", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Unit", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_SeekMode"),
+                    new ArgumentDescription("Target", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_SeekTarget"))),
+            new ActionDescription("Next", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"))),
+            new ActionDescription("Previous", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"))),
+            new ActionDescription("GetTransportInfo", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("CurrentTransportState", ArgumentDescription.DIRECTION_OUT, "TransportState"),
+                    new ArgumentDescription("CurrentTransportStatus", ArgumentDescription.DIRECTION_OUT, "TransportStatus"),
+                    new ArgumentDescription("CurrentSpeed", ArgumentDescription.DIRECTION_OUT, "TransportPlaySpeed"))),
+            new ActionDescription("GetPositionInfo", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("Track", ArgumentDescription.DIRECTION_OUT, "CurrentTrack"),
+                    new ArgumentDescription("TrackDuration", ArgumentDescription.DIRECTION_OUT, "CurrentTrackDuration"),
+                    new ArgumentDescription("TrackMetaData", ArgumentDescription.DIRECTION_OUT, "CurrentTrackMetaData"),
+                    new ArgumentDescription("TrackURI", ArgumentDescription.DIRECTION_OUT, "CurrentTrackURI"),
+                    new ArgumentDescription("RelTime", ArgumentDescription.DIRECTION_OUT, "RelativeTimePosition"),
+                    new ArgumentDescription("AbsTime", ArgumentDescription.DIRECTION_OUT, "AbsoluteTimePosition"),
+                    new ArgumentDescription("RelCount", ArgumentDescription.DIRECTION_OUT, "RelativeCounterPosition"),
+                    new ArgumentDescription("AbsCount", ArgumentDescription.DIRECTION_OUT, "AbsoluteCounterPosition"))),
+            new ActionDescription("SetNextAVTransportURI", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("NextURI", ArgumentDescription.DIRECTION_IN, "NextAVTransportURI"),
+                    new ArgumentDescription("NextURIMetaData", ArgumentDescription.DIRECTION_IN, "NextAVTransportURIMetaData"))),
+            new ActionDescription("GetDeviceCapabilities", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("PlayMedia", ArgumentDescription.DIRECTION_OUT, "PossiblePlaybackStorageMedia"),
+                    new ArgumentDescription("RecMedia", ArgumentDescription.DIRECTION_OUT, "PossibleRecordStorageMedia"),
+                    new ArgumentDescription("RecQualityModes", ArgumentDescription.DIRECTION_OUT, "PossibleRecordQualityModes"))),
+            new ActionDescription("GetTransportSettings", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("PlayMode", ArgumentDescription.DIRECTION_OUT, "CurrentPlayMode"),
+                    new ArgumentDescription("RecQualityMode", ArgumentDescription.DIRECTION_OUT, "CurrentRecordQualityMode"))),
+            new ActionDescription("GetMediaInfo", List.of(
+                    new ArgumentDescription("InstanceID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_InstanceID"),
+                    new ArgumentDescription("NrTracks", ArgumentDescription.DIRECTION_OUT, "NumberOfTracks"),
+                    new ArgumentDescription("MediaDuration", ArgumentDescription.DIRECTION_OUT, "CurrentMediaDuration"),
+                    new ArgumentDescription("CurrentURI", ArgumentDescription.DIRECTION_OUT, "AVTransportURI"),
+                    new ArgumentDescription("CurrentURIMetaData", ArgumentDescription.DIRECTION_OUT, "AVTransportURIMetaData"),
+                    new ArgumentDescription("NextURI", ArgumentDescription.DIRECTION_OUT, "NextAVTransportURI"),
+                    new ArgumentDescription("NextURIMetaData", ArgumentDescription.DIRECTION_OUT, "NextAVTransportURIMetaData"),
+                    new ArgumentDescription("PlayMedium", ArgumentDescription.DIRECTION_OUT, "PlaybackStorageMedium"),
+                    new ArgumentDescription("RecordMedium", ArgumentDescription.DIRECTION_OUT, "RecordStorageMedium"),
+                    new ArgumentDescription("WriteStatus", ArgumentDescription.DIRECTION_OUT, "RecordMediumWriteStatus")))),
+            List.of(
+                    StateVariableDescription.of("A_ARG_TYPE_InstanceID", "ui4", false),
+                    new StateVariableDescription("A_ARG_TYPE_SeekMode", "string", false, null,
+                            List.of("TRACK_NR", "ABS_TIME", "REL_TIME"), null, null, null),
+                    StateVariableDescription.of("A_ARG_TYPE_SeekTarget", "string", false),
+                    StateVariableDescription.of("TransportState", "string", true),
+                    StateVariableDescription.of("TransportStatus", "string", false),
+                    StateVariableDescription.of("TransportPlaySpeed", "string", false),
+                    StateVariableDescription.of("AVTransportURI", "string", false),
+                    StateVariableDescription.of("AVTransportURIMetaData", "string", false),
+                    StateVariableDescription.of("CurrentTrack", "ui4", false),
+                    StateVariableDescription.of("CurrentTrackDuration", "string", false),
+                    StateVariableDescription.of("CurrentTrackMetaData", "string", false),
+                    StateVariableDescription.of("CurrentTrackURI", "string", false),
+                    StateVariableDescription.of("RelativeTimePosition", "string", false),
+                    StateVariableDescription.of("AbsoluteTimePosition", "string", false),
+                    StateVariableDescription.of("RelativeCounterPosition", "i4", false),
+                    StateVariableDescription.of("AbsoluteCounterPosition", "i4", false),
+                    StateVariableDescription.of("NumberOfTracks", "ui4", false),
+                    StateVariableDescription.of("CurrentMediaDuration", "string", false),
+                    StateVariableDescription.of("NextAVTransportURI", "string", false),
+                    StateVariableDescription.of("NextAVTransportURIMetaData", "string", false),
+                    StateVariableDescription.of("PlaybackStorageMedium", "string", false),
+                    StateVariableDescription.of("RecordStorageMedium", "string", false),
+                    StateVariableDescription.of("RecordMediumWriteStatus", "string", false),
+                    StateVariableDescription.of("PossiblePlaybackStorageMedia", "string", false),
+                    StateVariableDescription.of("PossibleRecordStorageMedia", "string", false),
+                    StateVariableDescription.of("PossibleRecordQualityModes", "string", false),
+                    new StateVariableDescription("CurrentPlayMode", "string", false, null,
+                            List.of("NORMAL", "SHUFFLE", "REPEAT_ONE", "REPEAT_ALL"), null, null, null),
+                    StateVariableDescription.of("CurrentRecordQualityMode", "string", false)));
+
+    /**
+     * Generates the SCPD XML for this service from {@link #SCPD}.
      *
      * @return the SCPD XML string
      * @since 0.1.0
      */
     public String generateScpd() {
-        return """
-                <?xml version="1.0"?>
-                <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-                  <specVersion><major>1</major><minor>0</minor></specVersion>
-                  <actionList>
-                    <action>
-                      <name>SetAVTransportURI</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>CurrentURI</name><direction>in</direction><relatedStateVariable>AVTransportURI</relatedStateVariable></argument>
-                        <argument><name>CurrentURIMetaData</name><direction>in</direction><relatedStateVariable>AVTransportURIMetaData</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Play</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Speed</name><direction>in</direction><relatedStateVariable>TransportPlaySpeed</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Pause</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Stop</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Seek</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Unit</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SeekMode</relatedStateVariable></argument>
-                        <argument><name>Target</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SeekTarget</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Next</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>Previous</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetTransportInfo</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>CurrentTransportState</name><direction>out</direction><relatedStateVariable>TransportState</relatedStateVariable></argument>
-                        <argument><name>CurrentTransportStatus</name><direction>out</direction><relatedStateVariable>TransportStatus</relatedStateVariable></argument>
-                        <argument><name>CurrentSpeed</name><direction>out</direction><relatedStateVariable>TransportPlaySpeed</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetPositionInfo</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>Track</name><direction>out</direction><relatedStateVariable>CurrentTrack</relatedStateVariable></argument>
-                        <argument><name>TrackDuration</name><direction>out</direction><relatedStateVariable>CurrentTrackDuration</relatedStateVariable></argument>
-                        <argument><name>TrackMetaData</name><direction>out</direction><relatedStateVariable>CurrentTrackMetaData</relatedStateVariable></argument>
-                        <argument><name>TrackURI</name><direction>out</direction><relatedStateVariable>CurrentTrackURI</relatedStateVariable></argument>
-                        <argument><name>RelTime</name><direction>out</direction><relatedStateVariable>RelativeTimePosition</relatedStateVariable></argument>
-                        <argument><name>AbsTime</name><direction>out</direction><relatedStateVariable>AbsoluteTimePosition</relatedStateVariable></argument>
-                        <argument><name>RelCount</name><direction>out</direction><relatedStateVariable>RelativeCounterPosition</relatedStateVariable></argument>
-                        <argument><name>AbsCount</name><direction>out</direction><relatedStateVariable>AbsoluteCounterPosition</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>SetNextAVTransportURI</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>NextURI</name><direction>in</direction><relatedStateVariable>NextAVTransportURI</relatedStateVariable></argument>
-                        <argument><name>NextURIMetaData</name><direction>in</direction><relatedStateVariable>NextAVTransportURIMetaData</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetDeviceCapabilities</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>PlayMedia</name><direction>out</direction><relatedStateVariable>PossiblePlaybackStorageMedia</relatedStateVariable></argument>
-                        <argument><name>RecMedia</name><direction>out</direction><relatedStateVariable>PossibleRecordStorageMedia</relatedStateVariable></argument>
-                        <argument><name>RecQualityModes</name><direction>out</direction><relatedStateVariable>PossibleRecordQualityModes</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetTransportSettings</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>PlayMode</name><direction>out</direction><relatedStateVariable>CurrentPlayMode</relatedStateVariable></argument>
-                        <argument><name>RecQualityMode</name><direction>out</direction><relatedStateVariable>CurrentRecordQualityMode</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetMediaInfo</name>
-                      <argumentList>
-                        <argument><name>InstanceID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable></argument>
-                        <argument><name>NrTracks</name><direction>out</direction><relatedStateVariable>NumberOfTracks</relatedStateVariable></argument>
-                        <argument><name>MediaDuration</name><direction>out</direction><relatedStateVariable>CurrentMediaDuration</relatedStateVariable></argument>
-                        <argument><name>CurrentURI</name><direction>out</direction><relatedStateVariable>AVTransportURI</relatedStateVariable></argument>
-                        <argument><name>CurrentURIMetaData</name><direction>out</direction><relatedStateVariable>AVTransportURIMetaData</relatedStateVariable></argument>
-                        <argument><name>NextURI</name><direction>out</direction><relatedStateVariable>NextAVTransportURI</relatedStateVariable></argument>
-                        <argument><name>NextURIMetaData</name><direction>out</direction><relatedStateVariable>NextAVTransportURIMetaData</relatedStateVariable></argument>
-                        <argument><name>PlayMedium</name><direction>out</direction><relatedStateVariable>PlaybackStorageMedium</relatedStateVariable></argument>
-                        <argument><name>RecordMedium</name><direction>out</direction><relatedStateVariable>RecordStorageMedium</relatedStateVariable></argument>
-                        <argument><name>WriteStatus</name><direction>out</direction><relatedStateVariable>RecordMediumWriteStatus</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                  </actionList>
-                  <serviceStateTable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SeekMode</name><dataType>string</dataType>
-                      <allowedValueList><allowedValue>TRACK_NR</allowedValue><allowedValue>ABS_TIME</allowedValue><allowedValue>REL_TIME</allowedValue></allowedValueList>
-                    </stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SeekTarget</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="yes"><name>TransportState</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>TransportStatus</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>TransportPlaySpeed</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>AVTransportURI</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>AVTransportURIMetaData</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentTrack</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentTrackDuration</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentTrackMetaData</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentTrackURI</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>RelativeTimePosition</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>AbsoluteTimePosition</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>RelativeCounterPosition</name><dataType>i4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>AbsoluteCounterPosition</name><dataType>i4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>NumberOfTracks</name><dataType>ui4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentMediaDuration</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>NextAVTransportURI</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>NextAVTransportURIMetaData</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>PlaybackStorageMedium</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>RecordStorageMedium</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>RecordMediumWriteStatus</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>PossiblePlaybackStorageMedia</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>PossibleRecordStorageMedia</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>PossibleRecordQualityModes</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentPlayMode</name><dataType>string</dataType>
-                      <allowedValueList><allowedValue>NORMAL</allowedValue><allowedValue>SHUFFLE</allowedValue><allowedValue>REPEAT_ONE</allowedValue><allowedValue>REPEAT_ALL</allowedValue></allowedValueList>
-                    </stateVariable>
-                    <stateVariable sendEvents="no"><name>CurrentRecordQualityMode</name><dataType>string</dataType></stateVariable>
-                  </serviceStateTable>
-                </scpd>
-                """;
+        return SCPD.toXml();
     }
 
     private void fireEvent(PlaybackEvent event) {

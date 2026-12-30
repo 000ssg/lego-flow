@@ -1,6 +1,6 @@
 # Reference OpenSSH server for SSH interop work (see network/ssh/doc/plans/claude-fixes/WIP.md).
-# TEMPORARY: until the `interop-rest` CI group's compose file exists (doc/ci-groups.md),
-# the sshd service lives here. Port 2222 is a SHARED resource — only one SSH server
+# The sshd service of the `interop-ssh` group (doc/ci-groups.md).
+# Port 2222 is a SHARED resource — only one SSH server
 # (this container OR local sshd) may bind it at a time. See WIP.md §port discipline.
 #
 # Usage:

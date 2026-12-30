@@ -1,7 +1,7 @@
 /**
- * Lego Flow RTSP 2.0 module -- Real-Time Streaming Protocol (RFC 7826).
+ * Lego Flow RTSP module -- Real-Time Streaming Protocol (RFC 7826).
  *
- * <p>Provides complete RTSP 2.0 client and server implementations for controlling
+ * <p>Provides complete RTSP client and server implementations for controlling
  * real-time media streams. The protocol is text-based with HTTP-like syntax and
  * supports interleaved binary data (RTP over RTSP TCP).
  *

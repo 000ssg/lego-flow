@@ -36,5 +36,5 @@ var digestScheme = new DigestAuthScheme(nonceManager, "SHA-256", "auth");
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [HTTP Auth README](../README.md) | [Auth Module README](../../README.md) | [Root README](../../../README.md)

@@ -3,6 +3,7 @@ package ssg.legoflow.database.postgresql.server;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ssg.legoflow.database.postgresql.common.SqlState;
+import ssg.legoflow.database.postgresql.protocol.PgType;
 import static org.assertj.core.api.Assertions.*;
 /**
  * Tests for {@link InMemoryDatabase}.
@@ -309,5 +310,89 @@ class InMemoryDatabaseTest {
         db.execute("INSERT INTO t VALUES (1, 2, true, 3.14)");
         ResultSet rs = db.execute("SELECT * FROM t");
         assertThat(rs.columns()).hasSize(4);
+    }
+
+    // ======== describeColumns (metadata-only Describe, no execution) ========
+
+    @Test
+    void testDescribeColumnsReturnsExactSelectColumns() {
+        db.execute("CREATE TABLE users (id int4, name varchar)");
+
+        var columns = db.describeColumns("SELECT * FROM users");
+
+        assertThat(columns).hasSize(2);
+        assertThat(columns.get(0).name()).isEqualTo("id");
+        assertThat(columns.get(0).typeOid()).isEqualTo(PgType.INT4.oid());
+        assertThat(columns.get(1).name()).isEqualTo("name");
+        assertThat(columns.get(1).typeOid()).isEqualTo(PgType.VARCHAR.oid());
+    }
+
+    @Test
+    void testDescribeColumnsHonorsAliasesAndAggregates() {
+        db.execute("CREATE TABLE users (id int4, name varchar)");
+        db.execute("INSERT INTO users VALUES (1, 'Alice')");
+
+        var columns = db.describeColumns("SELECT name AS n, count(*) FROM users");
+
+        assertThat(columns.get(0).name()).isEqualTo("n");
+        assertThat(columns.get(0).typeOid()).isEqualTo(PgType.VARCHAR.oid());
+        assertThat(columns.get(1).name()).isEqualTo("count");
+        assertThat(columns.get(1).typeOid()).isEqualTo(PgType.INT8.oid());
+    }
+
+    @Test
+    void testDescribeColumnsForJoins() {
+        db.execute("CREATE TABLE a (id int4, name varchar)");
+        db.execute("CREATE TABLE b (id int4, label varchar)");
+
+        var columns = db.describeColumns(
+                "SELECT a.name, b.label FROM a INNER JOIN b ON a.id = b.id");
+
+        assertThat(columns.get(0).name()).isEqualTo("name");
+        assertThat(columns.get(0).typeOid()).isEqualTo(PgType.VARCHAR.oid());
+        assertThat(columns.get(1).name()).isEqualTo("label");
+    }
+
+    @Test
+    void testDescribeColumnsEmptyForRowlessCommandsAndDoesNotExecute() {
+        db.execute("CREATE TABLE t (id int4, name varchar)");
+        db.execute("INSERT INTO t VALUES (1, 'Alice')");
+
+        // Row-less commands yield the empty list (the server answers NoData)
+        assertThat(db.describeColumns("INSERT INTO t VALUES (2, 'Bob')")).isEmpty();
+        assertThat(db.describeColumns("UPDATE t SET name = 'x'")).isEmpty();
+        assertThat(db.describeColumns("DELETE FROM t")).isEmpty();
+        assertThat(db.describeColumns("SET search_path TO public")).isEmpty();
+        assertThat(db.describeColumns("BEGIN")).isEmpty();
+        assertThat(db.describeColumns("COMMIT")).isEmpty();
+
+        // ...and NONE of them was executed: no insert, no update, no delete,
+        // the table still exists (the DROP TABLE describe must not drop it)
+        assertThat(db.rowCount("t")).isEqualTo(1);
+        assertThat(db.tableNames()).contains("t");
+        assertThat(db.describeColumns("DROP TABLE t")).isEmpty();
+        assertThat(db.tableNames()).contains("t");
+    }
+
+    @Test
+    void testDescribeColumnsThrowsForUnsupportedSql() {
+        assertThatThrownBy(() -> db.describeColumns("VACUUM"))
+                .isInstanceOf(InMemoryDatabase.SqlException.class)
+                .satisfies(e -> assertThat(((InMemoryDatabase.SqlException) e).sqlState())
+                        .isEqualTo(SqlState.SYNTAX_ERROR));
+    }
+
+    @Test
+    void testDescribeColumnsThrowsForUnknownTableAndColumn() {
+        db.execute("CREATE TABLE t (id int4)");
+
+        assertThatThrownBy(() -> db.describeColumns("SELECT * FROM no_such_table"))
+                .isInstanceOf(InMemoryDatabase.SqlException.class)
+                .satisfies(e -> assertThat(((InMemoryDatabase.SqlException) e).sqlState())
+                        .isEqualTo(SqlState.UNDEFINED_TABLE));
+        assertThatThrownBy(() -> db.describeColumns("SELECT no_such_col FROM t"))
+                .isInstanceOf(InMemoryDatabase.SqlException.class)
+                .satisfies(e -> assertThat(((InMemoryDatabase.SqlException) e).sqlState())
+                        .isEqualTo(SqlState.UNDEFINED_COLUMN));
     }
 }

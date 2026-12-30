@@ -1,0 +1,64 @@
+// The gRPC interop contract — the WIRE TRUTH for the `interop-grpc` group.
+//
+// The field numbers and types here are the source of truth the lego
+// runtime descriptors must match (the lego side builds no code from this
+// file — it mirrors these numbers in MessageDescriptors). Changing a
+// number here WITHOUT mirroring it in the lego interop test breaks the
+// wire compatibility both directions silently.
+//
+// All four gRPC call types + the error-status path + the custom-
+// metadata echo path, in one service:
+//   Add        unary            (2,3) -> sum 5; echoes x-interop-* request
+//                                 metadata back in the trailing metadata
+//   EchoChunks server streaming count N -> N chunks (index + data)
+//   Sum        client streaming N chunks -> total + count
+//   Chat       bidi streaming   echo each message as "echo:<text>"
+//   Fail       unary            aborts INVALID_ARGUMENT "boom interop"
+
+syntax = "proto3";
+
+package interop;
+
+service Calc {
+  rpc Add (AddRequest) returns (AddResponse);
+  rpc EchoChunks (StreamRequest) returns (stream Chunk);
+  rpc Sum (stream Chunk) returns (SumResponse);
+  rpc Chat (stream ChatMsg) returns (stream ChatMsg);
+  rpc Fail (FailRequest) returns (FailResponse);
+}
+
+message AddRequest {
+  int32 a = 1;
+  int32 b = 2;
+}
+
+message AddResponse {
+  int32 sum = 1;
+}
+
+message StreamRequest {
+  int32 count = 1;
+  string text = 2;
+}
+
+message Chunk {
+  int32 index = 1;
+  bytes data = 2;
+}
+
+message SumResponse {
+  int32 total = 1;
+  int32 count = 2;
+}
+
+message ChatMsg {
+  string text = 1;
+}
+
+message FailRequest {
+  int32 code = 1;
+}
+
+message FailResponse {
+  string unused = 1;
+}

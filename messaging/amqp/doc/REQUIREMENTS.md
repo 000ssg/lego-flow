@@ -311,3 +311,15 @@ See doc/plans/opt_2/WIP.md (O2-11) and service `doc/ARCHITECTURE.md` § "Accept 
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` — the `AmqpEventListener` bullet reworded to the real API: `latchOnFirst(latch, event)` for single-connection tests; ID-specific tests filter by `connectionId` in a custom listener (this listener has no ID-based latch factories, unlike stomp/mqtt). Verified against `AmqpEventListener.java`.
+
+## 2026-12-25: stub sweep — stale "Phase 2" javadoc on AmqpFrameCodec corrected
+
+The `AmqpFrameCodec` interface javadoc still read "Stub interface for Phase 1 context wiring. Phase 2 implements the full ChannelHandler accumulation logic" although `AmqpFrameCodecImpl` (FrameExtractor + FrameAccumulator) IS the implementation — the interface is not a stub, the comment was stale. Reworded to point at the real impl. No code change; `:lego-flow-amqp:test` 446/446 green.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the amqp README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: OASIS AMQP 1.0 core (amqp-core-complete-v1.0-os.pdf) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -111,12 +111,5 @@
 | DM-6 | Filter chain demo (path, method, content-type) | ✅ Implemented | `DemoWebServicesAll.demoFilterChain()`; `DemoWebServicesAllTest` |
 | DM-7 | Response formats demo (JSON, XML, plain-text) | ✅ Implemented | `DemoWebServicesAll.demoResponseFormats()`; `DemoWebServicesAllTest` |
 
-## Test Coverage Summary
-- Total module tests: 114
-- Key unit test classes: `WebServiceTest`, `WebServiceRegistryTest`, `WebServiceFilterTest`, `JsonCodecTest`, `ContentNegotiatorTest`
-- Key demo test classes: `HelloWorldDemoTest`, `EchoDemoTest`, `TodoApiDemoTest`, `UserApiDemoTest`, `MultiEndpointDemoTest`, `ContentNegotiationDemoTest`, `WebServiceFilterDemoTest`
-- Full request/response pipeline verified (filter → route → map → handle → map → filter)
-- Content negotiation verified (q-factor, specificity, wildcards, 406)
-- Multi-endpoint CRUD operations verified (GET, POST, PUT, DELETE)
-- Filter chain ordering and cross-cutting concerns verified
-- Registry lookup by name and path verified
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

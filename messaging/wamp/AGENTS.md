@@ -12,6 +12,8 @@ The **wamp** module implements the WAMP (Web Application Messaging Protocol) wit
 
 This separation allows the WAMP protocol logic to remain independent of any specific transport, enabling future adapters (raw TCP, long-polling) without modifying core code.
 
+**Spec baseline**: the module is implemented against the WAMP 2.0 IETF draft (wamp-proto, docName `draft-oberstet-hybi-crossbar-wamp-04`). Pinned local copies of the spec sections used (basic profile + advanced message definitions) live in `doc/specs/` with source URLs and clone commit in `doc/specs/README.md` — consult them before changing message formats or request/response correlation, and diff new spec versions against the pinned copy before adopting changes.
+
 ## Key Interfaces
 
 ### WampMessage (sealed)

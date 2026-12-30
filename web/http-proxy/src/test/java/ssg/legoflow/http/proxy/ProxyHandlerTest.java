@@ -7,6 +7,7 @@ import ssg.legoflow.http.proxy.reverse.BackendServer;
 import ssg.legoflow.http.proxy.reverse.ProxyRoute;
 import ssg.legoflow.http.proxy.reverse.ReverseProxy;
 import ssg.legoflow.http.proxy.reverse.ReverseProxyConfig;
+import ssg.legoflow.http.server.HttpServerHost;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 class ProxyHandlerTest {
@@ -15,7 +16,7 @@ class ProxyHandlerTest {
     void testForwardProxyHandler() {
         var fp = new ForwardProxy(new ForwardProxyConfig()) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "forwarded");
             }
         };
@@ -27,14 +28,23 @@ class ProxyHandlerTest {
     }
 
     @Test
-    void testReverseProxyHandler() {
-        var rp = new ReverseProxy(new ReverseProxyConfig());
-        rp.addRoute(ProxyRoute.of("/", new BackendServer("backend", 8080)));
+    void testReverseProxyHandler() throws Exception {
+        // Real backend leg — a live lego responder, not a canned forwarder
+        var host = new HttpServerHost("127.0.0.1", 0,
+                (ctx, request) -> HttpResponse.of(HttpStatus.OK, "proxied " + request.getUri()));
+        host.start();
+        try {
+            var rp = new ReverseProxy(new ReverseProxyConfig());
+            rp.addRoute(ProxyRoute.of("/", new BackendServer("127.0.0.1", host.getPort())));
 
-        var handler = ProxyHandler.forReverseProxy(rp);
-        var request = HttpRequest.of(HttpMethod.GET, "/page");
-        var response = handler.handle(null, request);
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
+            var handler = ProxyHandler.forReverseProxy(rp);
+            var request = HttpRequest.of(HttpMethod.GET, "/page");
+            var response = handler.handle(null, request);
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBodyAsString()).isEqualTo("proxied /page");
+        } finally {
+            host.close();
+        }
     }
 
     @Test
@@ -70,7 +80,7 @@ class ProxyHandlerTest {
     void testForwardProxyHandlerConnectMethod() {
         var fp = new ForwardProxy(new ForwardProxyConfig()) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK);
             }
         };
@@ -92,7 +102,7 @@ class ProxyHandlerTest {
     void testHandlerWithNullContext() {
         var fp = new ForwardProxy(new ForwardProxyConfig()) {
             @Override
-            protected HttpResponse simulateUpstreamRequest(HttpRequest request, TargetAddress target) {
+            protected HttpResponse performUpstreamRequest(HttpRequest request, TargetAddress target) {
                 return HttpResponse.of(HttpStatus.OK, "works");
             }
         };

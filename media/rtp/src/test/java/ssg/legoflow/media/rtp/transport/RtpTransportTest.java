@@ -3,7 +3,9 @@ package ssg.legoflow.media.rtp.transport;
 import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
 import static org.assertj.core.api.Assertions.*;
 /**
  * Tests for {@link RtpTransport}.
@@ -53,6 +55,35 @@ class RtpTransportTest {
                 new InetSocketAddress("127.0.0.1", 0), 20004);
         transport.close();
         transport.close(); // should not throw
+    }
+
+    /**
+     * A host-side relay (Colima's grpc port forwarder) holds a loopback
+     * alias of the RTP port; the receiver's wildcard bind must coexist
+     * with it (SO_REUSEADDR) — without the flag this is EADDRINUSE and
+     * the receiver cannot start on such a host.
+     *
+     * <p>The alias carries SO_REUSEADDR too: a real relay socket must,
+     * and the Linux kernel requires the flag on BOTH members of a
+     * wildcard+specific UDP pair (probed on kernel 6.8: alias without
+     * the flag → EADDRINUSE on the transport's bind) — the macOS/BSD
+     * kernel is lenient, so the flag-less alias passed locally but not
+     * on the CI runner.
+     */
+    @Test
+    void testBindCoexistsWithLoopbackAlias() throws IOException {
+        try (DatagramChannel alias = DatagramChannel.open()) {
+            alias.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+            alias.bind(new InetSocketAddress("127.0.0.1", 20010));
+            var transport = RtpTransport.bind(
+                    InetSocketAddress.createUnresolved("0.0.0.0", 0), 20010);
+            try {
+                assertThat(transport.rtpPort()).isEqualTo(20010);
+                assertThat(transport.rtcpPort()).isEqualTo(20011);
+            } finally {
+                transport.close();
+            }
+        }
     }
 
     @Test

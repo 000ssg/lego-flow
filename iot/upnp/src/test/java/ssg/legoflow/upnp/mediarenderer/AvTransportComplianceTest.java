@@ -174,4 +174,14 @@ class AvTransportComplianceTest {
         assertThat(settings.playMode()).isEqualTo(AvTransport.PlayMode.REPEAT_ALL);
         assertThat(settings.recQualityMode()).isEqualTo("2:HIGH");
     }
+
+    @Test
+    void testScpdRoundTripParseOfGeneratedXml() {
+        // Generation/parsing contract: the served XML is the model's
+        // serialization, and the CP-side parser must reconstruct EXACTLY
+        // that model — a drift in either half of the path breaks this.
+        var parsed = ssg.legoflow.upnp.device.ScpdDocument.parseXml(
+                avTransport.generateScpd());
+        assertThat(parsed).isEqualTo(AvTransport.SCPD);
+    }
 }

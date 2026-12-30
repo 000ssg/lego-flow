@@ -53,3 +53,9 @@ costs/
 *-guessed-vs-actual-estimates*
 buildSrc/.gradle/
 buildSrc/build/
+
+# local interop diagnostic artifacts (aioquic qlog dumps, python bytecode,
+# the grpc reverse-cell client result file on the shared results volume)
+interop-tests/qlog/
+interop-tests/results/
+**/__pycache__/

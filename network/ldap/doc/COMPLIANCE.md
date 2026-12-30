@@ -5,6 +5,8 @@
 - RFC 4514 — String Representation of Distinguished Names
 - RFC 4515 — String Representation of Search Filters
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 4511 — Protocol Operations
@@ -79,6 +81,13 @@
 | §3 | Nested filter expressions | ✅ Implemented | Recursive parsing; `FilterParserTest` |
 | §4 | BER encoding of filters | ✅ Implemented | `LdapFilterCodec`; `LdapCodecTest` |
 
+> **Wire form (interop)**: the filter encoder emits the flattened de-facto
+> form the OpenLDAP ecosystem uses (assertion components / filter lists /
+> extensible components directly inside the application tag, no wrapping
+> SEQUENCE) — verified byte-identical to the reference client and accepted
+> by OpenLDAP (round-trip alone cannot prove this; golden-byte pins in
+> `LdapFilterCodecRoundTripTest`). The decoder accepts both forms.
+
 ### RFC 4511 — Client and Server
 
 | Section | Requirement | Status | Verification |
@@ -101,12 +110,5 @@
 - **No intermediate response handling** — `IntermediateResponse` is codec-supported but not wired into client flows
 - **No connection pooling** — each `LdapClient` instance uses a single socket connection
 
-## Test Coverage Summary
-- Total module tests: 262 (23 test classes)
-- Codec: `LdapCodecTest`, `LdapCodecExtendedTest`, `LdapCodecMessageRoundTripTest`, `LdapFilterCodecRoundTripTest`, `LdapCodecExceptionTest`
-- DN/filter: `DistinguishedNameTest`, `DnParserTest`, `RdnTest`, `FilterParserTest`, `FilterParserExtendedTest`, `LdapFilterExtendedTest`, `SearchFilterTest`, `FilterParseExceptionTest`
-- Protocol/control: `LdapMessagesTest`, `LdapProtocolTest`, `LdapControlsTest`, `SortControlTest`
-- Server: `InMemoryDirectoryBackendTest`
-- Client/service/transport: `LdapClientExceptionTest`, `LdapClientServiceTest`, `LdapServiceTest`, `LdapServiceBranchE2ETest`, `InMemoryLdapTransportTest`
-- Sections fully covered: All protocol operations (BER codec), DN parsing with escaping, all search filter types, controls, client CRUD, server with in-memory backend, stream-oriented codec, service-branch E2E
-- Key areas needing improvement: SASL authentication, TLS/StartTLS, referral chasing, schema validation
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

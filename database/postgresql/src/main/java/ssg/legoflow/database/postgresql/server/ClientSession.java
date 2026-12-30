@@ -416,21 +416,8 @@ public final class ClientSession implements Runnable {
             // Send ParameterDescription
             send(out, PgCodec.encodeBackend(
                     new BackendMessage.ParameterDescription(stmt.parameterTypes())));
-            // Try to describe the result columns
-            try {
-                String sql = stmt.sql();
-                if (sql.toUpperCase().trim().startsWith("SELECT")) {
-                    String[] dummyParams = new String[stmt.parameterTypes().length];
-                    Arrays.fill(dummyParams, "NULL");
-                    // Use a dummy execution to get column info
-                    ResultSet rs = executor.database().execute(sql, dummyParams);
-                    send(out, PgCodec.encodeBackend(new BackendMessage.RowDescription(rs.columns())));
-                } else {
-                    send(out, PgCodec.encodeBackend(new BackendMessage.NoData()));
-                }
-            } catch (Exception e) {
-                send(out, PgCodec.encodeBackend(new BackendMessage.NoData()));
-            }
+            // Describe the result columns WITHOUT executing the statement
+            sendDescribeResult(out, stmt.sql());
         } else {
             Portal portal = portals.get(msg.name());
             if (portal == null) {
@@ -439,16 +426,33 @@ public final class ClientSession implements Runnable {
                                 "Portal not found: " + msg.name())));
                 return;
             }
-            try {
-                ResultSet rs = executor.database().execute(portal.statement().sql(), portal.parameterStrings());
-                if (rs.hasData()) {
-                    send(out, PgCodec.encodeBackend(new BackendMessage.RowDescription(rs.columns())));
-                } else {
-                    send(out, PgCodec.encodeBackend(new BackendMessage.NoData()));
-                }
-            } catch (Exception e) {
+            // Portal variant: RowDescription or NoData only (no
+            // ParameterDescription), and the statement is not executed
+            sendDescribeResult(out, portal.statement().sql());
+        }
+    }
+
+    /**
+     * The shared tail of the Describe variants: a RowDescription for a
+     * row-producing statement, NoData otherwise, ErrorResponse when the
+     * statement cannot be described (an undescribable statement must surface
+     * as an error, not a lying NoData).
+     * The statement is NOT executed — Describe describes the rows "that
+     * will be returned when the statement is eventually executed"
+     * (protocol-flow, extended query), so it must have no side effects.
+     */
+    private void sendDescribeResult(OutputStream out, String sql) throws IOException {
+        try {
+            List<BackendMessage.ColumnDescription> columns = executor.database().describeColumns(sql);
+            if (columns.isEmpty()) {
                 send(out, PgCodec.encodeBackend(new BackendMessage.NoData()));
+            } else {
+                send(out, PgCodec.encodeBackend(new BackendMessage.RowDescription(columns)));
             }
+        } catch (InMemoryDatabase.SqlException e) {
+            send(out, PgCodec.encodeBackend(QueryExecutor.makeError(e.sqlState(), e.getMessage())));
+        } catch (Exception e) {
+            send(out, PgCodec.encodeBackend(QueryExecutor.makeError(SqlState.INTERNAL_ERROR, e.getMessage())));
         }
     }
 

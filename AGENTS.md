@@ -101,6 +101,7 @@ All requirements, design decisions, and their evolution MUST be tracked in the r
 - Use `CountDownLatch` for synchronization, not `Thread.sleep`
 - Verify callbacks with latches, not timeouts
 - Use `patch`/`write_file` for edits, never chat-blocks for code
+- **Wire-format tests pin the spec, not the implementation** — every encode/decode layout needs at least one golden vector whose expected value comes from the spec text, captured reference bytes, or the reference implementation's parser; a same-codebase round trip is never the proof (the off-by-one ACK gap passed a 550-test suite — see "Wire Format Golden-Pin Discipline (http3 lesson)" below)
 - Timing branches (thresholds, backoffs, staleness windows) are pinned with an EXPLICIT clock seam (package-private `LongSupplier`/timestamp injection), never with `Thread.sleep` stimuli: a sleep is only a LOWER bound on elapsed time — under CI load the macOS/Windows overshoot (50 ms+) inflates whatever the sleep "samples" (e.g. an RTT) and can push a threshold past a fixed aging budget, flipping the branch on one platform only (CI 136301938294: QUIC 9/8 time threshold on macOS). Same discipline for guard states held while an operation is in flight (pending claims, in-flight markers): bound them in time like the negative cache — a stalled operation's cleanup arrives late or never, and an unbounded marker parks the key behind a dead claim (upnp `pendingFetches`, the in-flight sibling of the failed-device backoff)
 - **Wait budgets ride the load regime, not the suite label** — a test's wait budgets must outlast the regime its worker actually runs in, never a presumed "load-free micro-suite": a vthread-handoff micro-suite in a full-graph part-c worker runs under the documented 5–15 s dispatch regime (a 3-min whole-machine stall has been observed), and a budget shorter than the regime fails under load instead of detecting a hang (CI 136373492986: `SpscHandoffTest`'s 5 s budget read a mid-stall producer as a lost wake — exactly one 1024-byte chunk short, the handoff code never at fault — the SAME signature has a second, non-budget shape: a close landing in the reader's between-call gap after the writer's final onRead, where the ambiguous receive -1 read that close as clean EOF and silently discarded the buffered tail; CI 136648972422, one day after the budget fix — the transport now drains a closed ring before -1 and endpoints distinguish via `isOpen()`, doc/AGENTS_test_patterns.md §19). The D-38 30 s scale applies per regime; the D-39 90 s shape where one side must outlast the peer's own budget; and wake/interrupt latency pins assert against the BUDGET with regime headroom — a lost wake burns the full budget and reads indistinguishably from a slow one (doc/AGENTS_test_patterns.md §17)
 
@@ -166,6 +167,7 @@ module/
     ARCHITECTURE.md         — Module purpose, Mermaid diagrams, design decisions
     COMPLIANCE.md           — Spec compliance matrix
     REQUIREMENTS.md         — Historical requirements tracking (append-only)
+    specs/                  — Pinned reference specifications + README (protocol modules)
   src/main/java/
   src/test/java/
 ```
@@ -177,9 +179,42 @@ Every module MUST have all files. New modules without these are **non-compliant*
 - **AGENTS.md / CLAUDE.md** — strategic + important tactical only: module purpose, key interfaces, package breakdown, module-specific conventions/invariants, test *patterns*, load-tolerance budget *policy*, and 1–2 line tactical implications of recent fixes (with a pointer to ARCHITECTURE.md). **Never**: test counts (total or per-suite), CI run IDs / per-run narratives, dates, "as of", branch references, iteration stories.
 - **README.md** — current overall info that MAY depend on commit: overview, features, quick-start, badges. The `Tests` shield is the home of the test count — update it when the count changes.
 - **doc/ARCHITECTURE.md** — design decisions + distilled rationale (mechanism + invariant, e.g. "the negative cache is time-bounded so one transient failure cannot park an identity permanently"). No run-by-run narrative, no dates.
+- **doc/COMPLIANCE.md** — spec-coverage status + per-requirement test refs (the matrix's Verification column). **Never**: test counts (the README badge is their home), a class inventory (AGENTS.md's Testing section), or a "Test Coverage Summary" section duplicating the matrix / Known Limitations — the 2026-12-30 S1 audit removed those: the http3 breakdown summed to 550 against its own 558 total with stale per-package values, and a count copy always drifts from the badge it mirrors.
 - **doc/REQUIREMENTS.md** — append-only history: per-commit entries, CI run numbers, iteration sequences, the "why it took N iterations" record.
 
 > The project-agnostic form of these rules — reusable as the documentation basis for other projects — is [doc/DOCUMENTATION_PRINCIPLES.md](doc/DOCUMENTATION_PRINCIPLES.md).
+
+### Reference Specifications (doc/specs)
+
+Protocol leaf modules pin the specification text their implementation is
+verified against in `doc/specs/` — offline-stable, byte-identical reference
+texts that are leg (a) of the Protocol Fix Discipline evidence gate
+("spec text, reference implementation source, live captures"):
+
+- **Local copy where obtainable** — RFC `.txt` from rfc-editor.org, OASIS
+  `.pdf`/`.html` from docs.oasis-open.org, official `.md`/`.html` (grpc,
+  redis, graphql, wamp). Verify every fetch: PDF magic + first-page text
+  (pypdf), and transcribe the RFC title from the fetched file's header —
+  never from memory (three guessed titles were wrong in the 2026-12-26/27
+  audit: IMAP 5256, SMTP 1870, SNMP 3417).
+- **`doc/specs/README.md` is mandatory** — canonical title
+  `# <Module> — Reference Specifications (local copies)`, a `| File |
+  Specification | Source |` table with the source URL of every file; where
+  the module froze wire facts during an interop effort, a "Key verified wire
+  facts" section (snmp, http3).
+- **Pointer-only fallback** (no local copy possible): the README states the
+  URL, the exact version/revision, and WHY caching is not possible (WAF- or
+  registration-gated sources — modbus, DLNA/ITU; no formal spec — nats;
+  version-tracked vendor manuals — mysql).
+- **Navigation**: the module `README.md`'s Documentation section links the
+  specs README; `doc/COMPLIANCE.md` references it next to the specification
+  list it describes against — `Local copies with source URLs:
+  [doc/specs](specs/README.md).` (pointer-only variant: `Spec references
+  (source URLs + exact versions; no local copies): …`).
+- Applies to protocol leaf modules implementing a wire protocol; modules
+  without a spec set (web-services, email/common, media/common,
+  network/terminals/* — terminal emulators whose reference is version-tracked
+  vendor manuals) carry no `doc/specs/`.
 
 ### Documentation Format Rules
 - **README.md**: Must include shields (Java, Maven, License, Tests, Version). Mermaid or text diagrams only — no ASCII art.
@@ -230,6 +265,109 @@ Guardrails, now mandatory for protocol work:
    captured reference bytes.
 
 Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md)
+
+---
+
+## Wire Format Golden-Pin Discipline (http3 lesson)
+
+The http3 interop effort (2026-12-26) found three spec deviations in the
+live QUIC/QPACK path — an off-by-one in the ACK range gap formula
+(RFC 9000 §19.3.1), an unconditional QPACK Section Acknowledgment
+(RFC 9204 §4.4.1), draft-era static-table entries 52–98 — and a fourth
+version question that verification resolved as NO drift (both stacks on
+the final RFC 9000, matching the pinned spec; an earlier unverified
+"draft-vs-final" claim was refuted against the pinned text — the same
+assume-don't-verify failure mode, on the analysis side) — and the
+550-test unit suite caught **none** of the deviations until the live
+aioquic interop. The implementation was ASSUMED, not verified (the SSH
+lesson's root cause, now seen at AUTHORING time, not just fix time); the
+suite missed it because the tests were written from the same mental model
+as the code. Guardrails, now mandatory for protocol wire-format code:
+
+1. **Every wire layout has a golden pin, not just a round trip** — for
+   every encoded/decoded layout (varint, frame, header, key schedule,
+   header block) at least one test asserts the EXACT values from the spec:
+   (a) the spec text's own examples/appendix vectors, (b) bytes captured
+   from the reference implementation, or (c) the spec's formula applied
+   directly (the http3 ACK tests pin `buildAckRanges` output against
+   `largest = previous_smallest − gap − 2`, RFC 9000 §19.3.1 — a
+   same-codebase round trip would never have caught the off-by-one,
+   because encoder and decoder shared it).
+2. **The test's source of truth is independent of the implementation's** —
+   a test that derives its expected values from the implementation under
+   test, or from the same (possibly wrong) document the implementation was
+   written from (the QPACK table test re-asserted the draft-era table the
+   code had transcribed), is not a test of the spec. The test cites the
+   spec section in its name/comment, and the expected value is transcribed
+   from THAT section.
+3. **Version match before interop** — before any interop run: (a) the
+   pinned spec in `doc/specs/` names the exact revision (final RFC or
+   draft number); (b) the module docs state which revision the LIVE path
+   follows; (c) where they differ, the deltas are listed. "Both sides
+   agree" is not "both sides are the pinned spec." The http3 check found
+   no drift (both stacks negotiate the final RFC 9000 0x00000001, the
+   same revision pinned in `doc/specs/`; the reference's extra RFC 9369
+   v2 support is a different negotiated version, out of scope) — and it
+   refuted an earlier unverified "draft" claim, which is exactly what
+   this gate is for.
+4. **An independent parser is in the evidence chain** — where the
+   reference implementation ships a parser (aioquic), the proof for a
+   layout is the reference parser accepting our bytes (or rejecting our
+   deliberately-wrong ones with the spec's error) — the live rig's
+   `FRAME_ENCODING_ERROR` close on the off-by-one ACK was the oracle the
+   unit suite lacked. Round-trips and self-consistency checks may exist
+   alongside; they are never the proof.
+
+Full analysis: [interop-tests/doc/CYCLING_PREVENTION.md](interop-tests/doc/CYCLING_PREVENTION.md) (http3 case study)
+
+---
+
+## Stub & Prototype Discipline (http-proxy lesson)
+
+The http-proxy module was declared "implemented" with **hidden fakes**
+where real behavior was required: a canned `simulateUpstreamRequest`
+that returned fabricated bodies instead of forwarding, a health checker
+whose DEFAULT probe was `_ -> true` (an unresolvable "host:8080"
+"verified" as healthy), a cluster probe that echoed the caller's own
+state back at itself, and docs claiming "real TCP forwarding" for a leg
+that never ran. The 80-95 % coverage measured over such code was
+*covering bugs*. Recurring defect shape: **assumed, not verified** —
+the implementation looks complete, reads as complete, and is tested —
+at the stub, not at the behavior. Guardrails, now mandatory:
+
+1. **Explicit marking, never implicit** — anything in prototype/stub
+   phase MUST be marked where it is declared (a `STUB` javadoc block
+   stating what is real, what is not, and where the real path lives),
+   in the module docs, and in any test that pins its output. It is
+   NEVER treated as READY/IMPLEMENTED in READMEs, COMPLIANCE.md rows,
+   or coverage reports. No hidden "simulators": a method whose name or
+   surroundings read as production behavior must not silently be fake.
+2. **Tests must not launder a stub** — a test that asserts a stub's
+   output as if it were the real behavior hides the gap (the
+   http-proxy suite asserted canned response bodies for 20+ months of
+   coverage). Either drive the REAL path (a self-started server /
+   loopback rig — the project's standing test rules) or mark the test
+   as pinning the STUB explicitly (name + comment), like
+   `testWebSocketUpgradeStubAnswers101`.
+3. **Seams are legal, silence is not** — an overridable seam
+   (`performUpstreamRequest`, `setRequestForwarder`, `setHealthCheckFunction`)
+   is fine for decision-logic unit tests WHEN the javadoc says
+   "overriding this seam = decision logic only, not the real path" AND
+   a real-path test exists for the same behavior. A seam with no
+   real-path sibling is a hole, not a design.
+4. **Errors are explicit, never guessed** — a capability the
+   implementation does not have must FAIL LOUDLY with a specific
+   message (an `https://` upstream gets 502 "TLS upstream not
+   supported — use CONNECT for <host>"), not be approximated (the old
+   code guessed TLS from port 443) or silently faked.
+5. **Coverage over stub-launched code is flagged** — when reviewing
+   coverage or "all tests pass" as evidence of quality, ask which lines
+   the stubs launched: percent-over-stub is not percent-over-behavior.
+   The coverage gate (D-40/D-55) measures lines; this discipline is the
+   semantic complement to it.
+
+Lesson record: `web/http-proxy/doc/REQUIREMENTS.md` + the strict-rule
+section history in the top `doc/REQUIREMENTS.md` (2026-12-24).
 
 ---
 
@@ -290,3 +428,5 @@ root cause). General cycling analysis:
 - **CI test workers are heap-capped at 1 g and dump on OOM** (D-53, run 134111499609): each test-worker JVM defaults to a max heap of 1/4 of the agent's RAM — on the 6-worker ubuntu part-c agent the E2E load peak let the workers grow toward that ceiling and the aggregate demand (6 × RAM/4 + the 2 g daemon) outran the agent's RAM: the OS refused NATIVE allocations (`JPLISAgent !errorOutstanding`, `OutOfMemoryError` thrown from the UncaughtExceptionHandler — a native exhaustion, not a heap-space OOM, and the worker died with no per-test output). `build.gradle.kts` (gated on the `CI` env var, like D-36) now caps each CI test worker at 1 g (`-PciTestHeap` overrides; 6 workers + the daemon fit a typical agent) and adds `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=build/`; the ubuntu part job uploads `**/build/*.hprof` as a failure artifact so the next real leak leaves evidence. Local dev keeps the default ceiling (a too-small ceiling would turn a heavy suite into a heap OOM).
 - **The windows job widens the dynamic port range (best-effort)** (D-54, run 134111499609; syntax corrected after the 136474140415 audit): Windows' default dynamic range (49152-65535, ~16 k ports) is the exhaustion floor for the port-0 bind churn the test suites produce under `--parallel` — the dns suite's UDP→TCP bind pair saw a `BindException` even with the retry loop. The job runs `netsh int ipv4 set dynamicportrange protocol=tcp startport=10000 numberofports=55000 store=active` + the udp variant before the tests; a per-protocol refusal logs a warning and never fails the job — the in-test retry-with-backoff (D-31 extended: 5 attempts, growing 100/250/500/1000 ms backoff, `DnsServer.bindBackoff` shared with the service branch) is the backstop. The ORIGINAL D-54 command (`set dynamicport start= num=`) was a syntax error the windows-latest image rejects — the mitigation was INERT since D-54 (every run logged the WARNING and executed on the default range; the 136474140415 windows job log is the evidence: netsh's usage output), and the bind-backoff was the actual protection until the correction; the step's `show dynamicportrange` output must show the widened range to prove the step is live.
 - **Coverage measurement swings with E2E timing; the gate is defended by pin tests, never by lowering floors** (D-55, runs 135283030509 → 135790202944): on byte-identical code the Coverage Gate failed (`:lego-flow-service 80.8 % < floor 81 %`) after the previous run had passed at `81.2 %` — the mechanism is STRUCTURAL: real-socket E2E tests with wall-clock deadlines (`soTimeout`/`latch.await`/read-timeout arms) cross the TIMEOUT branch instead of the SUCCESS branch under CI load, so the covered-line set shifts between runs (service −0.4, stomp −1.3, upnp −0.2 between those two runs; stomp measured 82.0 % in CI vs 85.11 % local on the same code). Floors are ratchets calibrated to the CI measurement (D-52); a zero-headroom floor plus that swing is a gate flip. The fix (owner-agreed): DETERMINISTIC PIN TESTS that exercise BOTH arms of a timing-flipping branch unconditionally (expired-deadline injection, closed/stalled peers, guaranteed-elapse budgets), added to the EXISTING test class — a new class is justified only where the branch has zero coverage — so the covered-line set is stable regardless of which arm the E2E run happens to take, and the module sits above its floor with margin (all 14 modules ≤ 82.2 % lifted above 82 % on 2026-12-19 — ledger `doc/plans/coverage/WIP_COVERAGE.md`, per-module `doc/REQUIREMENTS.md` entries). DIAGNOSIS when the gate flips on byte-identical code: diff the per-module % against the previous run's gate log — a module moving a few % with unchanged code is variance, not a regression: add pin tests for the flipping branches; do NOT lower the floor (ratchet) and do NOT widen budgets (Flake-Fix Discipline: classify before fixing — variance is a measurement-coupling, fixed structurally).
+- **The interop Docker gate is isolated, self-healing, and self-diagnosing** (D-56, runs 139393713886 → 139532935985 → 139875670989): three consecutive FTP interop failures in three different shapes (host-side published-leg refusals ×2, in-container health-gate failure ×1) — the third tripped the Flake-Fix trigger rule (redesign the isolation, do not patch). The anomaly that drove the redesign: with the compose healthcheck's `retries: 15`/`start_period: 10s`, moby's semantics (verified against the daemon source) make it impossible for a FRESH container to read `unhealthy` within 10 s of start, yet the gate read it at t≈10 s — the gate polled a contaminated/stale container state, and the old diagnostics (`docker logs | tail -30` only) recorded nothing to tell which. The coupling: every interop job runs `docker compose` from the same directory → on a shared GH-hosted VM all groups share ONE compose project — one group's `down --remove-orphans` (its Stop step) wipes the OTHER groups' running containers, and a stale container left on a recycled VM (verified locally to abort `compose up` with a name collision) contaminates the next job's `up`/`inspect`. The redesigned gate (`.github/workflows/ci.yml` `interoperability-tests`): job-level `COMPOSE_PROJECT_NAME: lego-<group>` (per-group projects, no cross-group reach); a stale-container pre-clean BY NAME before `up` (names are unique per group, so this never touches another group's services, and it removes what `down` cannot — label-less stale containers); on the 180 s wait timeout a diagnostic dump + ONE bounded environment reset (`down --remove-orphans` + `up` + a full fresh re-wait), dump + fail on the second timeout (a reset, not a longer wait — classify before fixing: the failure is death/contamination, not slow start); and on EVERY failure path `diagnose()` dumps VM memory, project-scoped `docker ps -a`, per-container `State` via `index`-templating (`RestartCount`/`ExitCode`/`OOMKilled` are omitempty — a bare `{{.State.X}}` reference errors on the missing map key and kills the whole format) + the full health JSON (per-check probe output — the evidence the 139875670989 run lacked) + logs, uploaded as the `interop-diag-<group>` artifact.
+- **The interop gate verifies the published leg FROM THE HOST, and diagnostics cover the mid-run window** (D-57, runs 140001071652 → 140286872360): the 4th/5th FTP failures defeated the D-56 gate — it read `All services healthy!` at t≈5-6 s, then 32-52 s later the test's connect to `localhost:2121` was refused 5× while telnet passed in the same window. Root cause (evidence chain): the ftp container DIED in-container after the gate passed (vsftpd 3.0.5 instability — the same image has segfaulted locally, exit 139); the Stop step tore it down in 0.7-1 ms (an already-exited container) vs telnet's 10.1 s (a running one — local baseline 10.4 s: vsftpd ignores SIGTERM, SIGKILL at the 10 s grace); moby verified locally (an exited container reads `unhealthy`, never frozen `healthy`; a probe success during `start_period` sets `healthy` immediately — the t+5 s read); the in-container loopback-bind hypothesis ruled out by the run's build log (the exact config → wildcard bind). The gate hole: `wait_healthy` polls until the FIRST all-healthy, never re-verifies, and the in-container loopback healthcheck cannot see the published leg the test actually connects to (host 127.0.0.1:2121 → docker-proxy → container eth0:21). The fix: (1) the ftp Dockerfile pins `listen_address=0.0.0.0` — the healthcheck probes `127.0.0.1:21` and would pass for a loopback-only listener while the published leg is refused, so the all-interfaces bind is pinned where it matters (`pasv_address=127.0.0.1` stays — the identity-mapped 30000-30009 data leg for the host-local client); (2) `restart: unless-stopped` on the filetransfer services — a demonstrated in-container death self-heals in seconds, and a user `stop`/`kill` sets `UserStopped` so the Stop step is never fought; (3) the gate gains an `expectHostPorts` matrix field (filetransfer: `2121` + `30000-30009` — the passive range's host-side liveness is the docker-proxy's, vsftpd binds in-container on demand per PASV) and `wait_host_legs()` — a bounded 60 s probe of each expected port from the host at the same `127.0.0.1` endpoint the tests use (IPv4-explicit, the healthchecks' rule) — with `wait_all_ready()` = healthy AND host legs, ONE unified failure flow (diag + ONE bounded reset + full re-verify of BOTH views → diag + fail); groups without the field keep D-56 behavior unchanged. The diagnostic dump becomes a shared `.interop-diagnose.sh` (each step is a fresh shell — the gate sources it, and a NEW "Dump interop diagnostics (on test failure)" step sources it too, the upload moving AFTER the tests) extended with the host-side listener state (`ss`/`netstat`, the port followed by a non-digit — ss lines end in the remote address, so a bare `$` anchor matches nothing) + per-container `docker port` — a mid-run leg death (the 4th/5th class) is now diagnosed and uploaded, and `ExitCode`/`RestartCount`/`OOMKilled` record WHY. WHY vsftpd dies on the GH VM within ~30-50 s stays open — the next occurrence arrives with evidence, not inference. Investigation probe artifacts recorded too: zsh has no `/dev/tcp` and macOS has no coreutils `timeout` — both silently failed early probes (false "port CLOSED" verdicts, one triggering an unnecessary colima restart); the gate's probe degrades to the bare `bash /dev/tcp` probe when `timeout` is absent instead of reading a missing binary as "leg dead" — verify the probe before trusting the verdict.

@@ -15,8 +15,11 @@ import java.util.stream.Collectors;
 /**
  * Client connection to an etcd cluster.
  *
- * <p>Manages connection lifecycle: connecting to endpoints,
- * detecting leader changes, and reconnecting on failure.
+ * <p>Manages the connection lifecycle at the SPI level: selecting the
+ * first configured endpoint (the simulated connect never fails) and
+ * firing state-change events. There is NO wire session, NO failover,
+ * and NO auto-reconnect at the SPI level (doc/COMPLIANCE.md, Connection
+ * rows); the wire-backed implementation slots into the same class set.
  *
  * <p>Implements the SPI for etcd connectivity used by
  * {@link EtcdKVStore}, {@link EtcdLease}, {@link EtcdLock}, etc.

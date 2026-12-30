@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: May 2026
-- **Tests**: 529
+- **Tests**: 566
 - **Dependencies**: service (UDP), http (server), web-services (XML endpoints)
 - **Standards**: UPnP Device Architecture 1.0/2.0, DLNA Guidelines
 
@@ -1321,3 +1321,43 @@ parked-state classes one by one, redesign the test's isolation.
   failures in the XML.
 
 README Tests badge: 551 → 554.
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the four CI run-ID citations (136301938294 ×2, 136766760707 ×2) from the `ControlPoint` invariant bullet and the `ControlPointFailedRetryTest` / `MediaServerDeviceSsdpE2ETest` entries: the invariants (time-bounded failed-device backoff, time-bounded in-flight fetch claim, wire-split discovery wait, UDN-scoped message log) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entries now point here).
+
+## 2026-12-29: ContentDirectory container index — a container-typed addContent was never browsable (found by the live upnpclient interop)
+
+- **The defect** — `ContentDirectory.addContent(item)` for a CONTAINER-typed `ContentItem` stored the item but never registered it in the `containers` index (only the root `"0"` went through `addContainer`); `browseDirectChildren` resolves `ObjectID` through that index, so a control point browsing a container-typed item's children got a SILENTLY EMPTY list — no error, no log. Discovered live by the reference control point (upnpclient 2.0.3, the reverse-cell interop): the lego `MediaServerDevice`'s nested containers were invisible to a real CP.
+- **Fix** — `addContent` now indexes container-typed items (the same `ContentContainer` record `addContainer` builds); `removeContent` un-indexes them. Both add paths index — the invariant is recorded in doc/ARCHITECTURE.md (ContentDirectory Service).
+- **Unit pins (the user directive: this gap "MUST HAVE BEEN DISCOVERED ON unit tests level — surely they must be added")** — `ContentDirectoryTest`: `testAddContentOfContainerTypeIsBrowsableAndLinksChildren` (a container "2" added via `addContent` appears in the root browse with type CONTAINER, and its children resolve through a `browse("2")`), `testRemoveContentUnindexesContainer` (both arms — a container added via `addContent` and one via `addContainer` — become unbrowsable and `getContainer`-null after `removeContent`).
+- **Documented deferred deviation (not fixed here)** — Browse on an INVALID ObjectID returns a silent empty instead of spec error 701 "No such object" (ContentDirectory v4-2015 §5.5.8.5 Table 32) — tracked, separate effort.
+- Pinned spec (new): `doc/specs/UPnP-av-ConnectionManager-v1-Service.pdf` (v1.0.1, 70 pp) — the `Source`/`Sink` GetProtocolInfo naming evidence (below).
+
+## 2026-12-29: SCPD model generation enforced — spec-pinned `ScpdDocument` models replace the hardcoded XML text blocks
+
+- **Directive** — check whether the hardcoded SCPD should be replaced by a generated one, then enforce the generator/parser and add tests for the generation/parsing path (no invented names/structures — every argument triple and allowed value is spec-verified).
+- **Change** — all four services now own `public static final ScpdDocument SCPD` (the existing `ssg.legoflow.upnp.device` model chain: `ActionDescription`/`ArgumentDescription`/`StateVariableDescription` with allowed values) and `generateScpd()` delegates to `SCPD.toXml()` — the hardcoded XML text blocks are gone; the model is the single source of truth, the served XML its serialization (doc/ARCHITECTURE.md, Service Types).
+- **Spec pins** — ContentDirectory: Browse's ten argument triples + `A_ARG_TYPE_BrowseFlag` allowed values EXACTLY {BrowseMetadata, BrowseDirectChildren} (v4-2015 §5.3.17/§5.5.8; v2-2006 §2.3.12 — the anacrolix/dms reference SCPD carries the same two values; the live upnpclient sends them through its SCPD-validated path). ConnectionManager: the GetProtocolInfo OUT arguments are NAMED `Source`/`Sink` per v1.0.1 §2.4.1.1 Table 4 (the related state variables carry the SourceProtocolInfo/SinkProtocolInfo names) + the five-action table. AvTransport (13 actions / 26 state variables incl. SeekMode + CurrentPlayMode allowed values), RenderingControl (10 actions / 6 state variables incl. the ui2 0-100 step-1 ranges + Channel allowed values).
+- **Tests (+10)** — the round-trip contract `ScpdDocument.parseXml(generateScpd()) == SCPD` per service (generation/parsing contract — sanity, not spec-proof), the spec-table pins above, and handler cross-checks (`handleAction` response-map keys == the model's OUT argument names — the names a control point reads responses by). The independent parser in the evidence chain is the live upnpclient validating the REGENERATED document through its own parse+validate path (the in-VM reverse-cell re-run passed against the generated XML, incl. the BrowseFlag allowedValues).
+- Module suite: 556 → 566 tests, 0 failures. README Tests badge: 554 → 566 (the badge had lagged the 554→556 unit pins; this entry realigns it).
+
+## 2026-12-30: Documentation audit (task #27, S1 + #28) — SCPD line precision fix; the iot category parent gained its missing docs
+
+- S1: the §2.3 SCPD line now states the actual generation contract — each
+  service's `generateScpd()` returns the spec-pinned `ScpdDocument` model's
+  `toXml()`, with the `parseXml(generateScpd()) == model` round trip as the
+  generation/parsing contract; the Verification column names the per-service
+  `generateScpd()` + the round-trip pins. (No behavior change — the SCPD
+  model-generation work predates this entry.)
+- #28: the `iot/` category parent had NO docs (non-compliant) — iot/README.md
+  + iot/AGENTS.md created (sub-module table + Demo Applications with source
+  links + build commands), CLAUDE.md symlinked.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the upnp README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — UPnP Forum specs recovered + pinned (6 docs) (task #48)
+
+The legacy UPnP Forum spec PDFs were removed from upnp.org (the site now serves an OCF SPA landing page for every path): 6 docs recovered from Internet Archive captures of the genuine upnp.org URLs (UDA 1.0, UDA 1.1, AV Architecture:1, AVTransport:1, RenderingControl:1, ContentDirectory:1) — provenance note in the README; the 4 pre-existing docs stay. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -7,8 +7,9 @@ import java.nio.ByteBuffer;
 /**
  * Stateful codec that accumulates raw bytes and emits complete AMQP frames.
  *
- * <p>Stub interface for Phase 1 context wiring. Phase 2 implements the
- * full ChannelHandler accumulation logic.
+ * <p>Introduced as a Phase 1 context-wiring seam; the full
+ * ChannelHandler accumulation logic lives in
+ * {@link AmqpFrameCodecImpl} (FrameExtractor + FrameAccumulator).
  */
 public interface AmqpFrameCodec extends ChannelHandler {
 

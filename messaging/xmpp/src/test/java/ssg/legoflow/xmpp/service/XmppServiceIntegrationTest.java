@@ -150,24 +150,22 @@ class XmppServiceIntegrationTest {
         }
         assertThat(server.getServer().isRunning()).isTrue();
 
-        // Create multiple clients and connect them with small delays to avoid race conditions
+        // Create multiple clients and connect them with small delays to avoid race conditions.
+        // Unique descriptor name per client: the channel manager keys primary
+        // channels 1:1 by name — the builder default ("xmpp-client") shared by
+        // all three made the second connect fail fast (a same-named
+        // re-registration cross-wires event pipelines), and the old
+        // catch-and-retry then re-entered connect() in CONNECTING state,
+        // masking the real error as "Invalid state transition: CONNECTING →
+        // CONNECTING" (CI 138096960490, part c).
         var clients = new XmppClientService[3];
         for (int i = 0; i < 3; i++) {
             // D-38 30 s policy scale (connect detector).
             clients[i] = XmppClientService.builder("localhost", port)
+                    .name("xmpp-client-" + i)
                     .timeoutMs(30_000)
                     .build();
-            try {
-                clients[i].connect(ctx);
-            } catch (RuntimeException e) {
-                // Retry once if connection fails due to timing
-                if (i > 0) {
-                    Thread.sleep(50);
-                    clients[i].connect(ctx);
-                } else {
-                    throw e;
-                }
-            }
+            clients[i].connect(ctx);
             assertThat(clients[i].getClient()).as("Client " + i + " should connect").isNotNull();
             assertThat(clients[i].getClient().isConnected()).as("Client " + i + " should be connected").isTrue();
             // Small delay between connections to avoid race conditions

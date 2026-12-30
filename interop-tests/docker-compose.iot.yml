@@ -1,0 +1,33 @@
+# Reference servers for the `interop-iot` group ONLY
+# (Modbus TCP via pymodbus — the de-facto industry Modbus stack).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.iot.yml up -d
+# Verify:    docker compose -f docker-compose.iot.yml ps
+# Teardown:  docker compose -f docker-compose.iot.yml down
+
+services:
+  modbus:
+    build:
+      context: ./docker/modbus-server
+    container_name: modbus-test
+    ports:
+      # Host port 5020, NOT the standard 502: standard published ports are
+      # an environmental coupling on the GH-hosted runner (CI 139393713886,
+      # filetransfer: the published privileged port 21 was intermittently
+      # REFUSED while an unprivileged published port on the same host worked
+      # in the same second). The container keeps the standard 502 internally
+      # (isolated); only the host-side mapping moves — the same pattern as
+      # this file's filetransfer sibling (2121:21). 5020 is free across
+      # every group compose file.
+      - "5020:502"        # Modbus TCP
+    healthcheck:
+      # Bare TCP connect — Modbus TCP is a persistent-connection protocol,
+      # the server accepts and waits for the first frame, so a connect is a
+      # valid liveness probe. Python one-liner: the slim image has neither
+      # bash nor nc.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 502), timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s

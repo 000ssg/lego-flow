@@ -1,0 +1,14 @@
+{
+  "name": "graphql-reference-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "graphql": "16.10.0",
+    "graphql-yoga": "5.24.6",
+    "graphql-ws": "5.16.2",
+    "ws": "8.23.4"
+  }
+}

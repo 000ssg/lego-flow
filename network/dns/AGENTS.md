@@ -36,6 +36,8 @@ The `dns` module implements the Domain Name System protocol (RFC 1034/1035) with
 | `resolver` | Resolvers: `DnsResolver` interface, `StubResolver` (forwarding with caching), `RecursiveResolver` (iterative from root hints, referral following), `DnsCache` (TTL-based, thread-safe) |
 | `client` | Client: `DnsClient` (UDP-first with TCP fallback, sync+async), `DnsClientService` (DP/DF/service branch), `DnsLookup` (high-level A/AAAA/MX/SRV/TXT/PTR convenience) |
 | `transport` | Transport layers: `UdpTransport` (RFC 1035), `TcpTransport` (2-byte length prefix), `DohTransport` (RFC 8484, POST+GET), `DotTransport` (RFC 7858, TLS on port 853) |
+| `service` | DP/DF adapter: `DnsService` (own-channel client/server mode, query/response callbacks — the A/B comparison benchmark runs it) + `DnsChannelHandler` |
+| (top level) / `codec` / `channel` | Legacy message-level API (`DnsMessage`, limited `DnsCodec` without name compression, echo `DnsChannelHandler`) — benchmark surface only; NOT the production wire path (`protocol.DnsCodec`) |
 
 Demo applications (`DnsServerDemo`, `ZoneManagementDemo`, `DemoDnsAll`) live in the top-level `demos` module (`ssg.legoflow.network.dns.demo`), not in this module.
 
@@ -76,6 +78,18 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   protocol family of the resolved target (`UdpTransport`, `DnsClientService`,
   legacy `DnsService`). A dual-stack wildcard socket carrying single-stack
   loopback traffic loses response datagrams on that platform (WIP.md D-13b).
+- **Truncated datagrams are recovered from the header, never dropped** —
+  bind9 truncates a >512-byte UDP response MID-RECORD (RFC 1035 §4.2.2):
+  the tail is undecodable as a whole message, but the 12-byte header is
+  intact and carries TC. Both client branches recover it
+  (`DnsCodec.decodeHeader` in `UdpTransport.send` and
+  `DnsClientService.onDatagram`) and deliver a header-only message so the
+  TCP fallback fires. Dropping the datagram instead makes the query time
+  out — the pre-bind9-interop shape, which only ever saw lego's own
+  server's clean zero-record TC response (decodable, so the bug stayed
+  hidden behind round-trip tests). Pinned by
+  `DnsClientTruncatedResponseFallbackTest` (raw bind9 shape) and live by
+  `DnsInteropTest.testTruncatedUdpResponseFallsBackToTcp`.
 - **One-shot TCP rides the 90 s scale + bounded retries**: a
   whole-machine stall can starve the client's query write past the server
   read deadline (a bare EOF mid-exchange), and a queued response can be
@@ -95,13 +109,13 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   the response data; `onDisconnect`/`onError` keep the backstop close) —
   waiting for the client's FIN + the manager's EOF dispatch held each
   connection's state open for the whole stall window, and that backlog is
-  what killed the 1 g CI worker on the one-shot loop (run 136453263455);
+  what killed the 1 g CI worker on the one-shot loop;
   the one-shot server owns that socket's lifecycle. The
   `DnsOneShotTcpConnectRaceTest` loop count (500 exchanges) is a
   machine-load parameter sized to the D-16 pin's demonstrated strength
   (~1 %/exchange pre-fix failure rate), never to machine load — if the
   loop's churn matters in a CI failure, resize the count first
-  (`doc/REQUIREMENTS.md`, 2026-12-19).
+  (`doc/REQUIREMENTS.md`).
 
 ### Zone Handling
 - `AuthoritativeZone` stores records in `ConcurrentHashMap<DnsName, Map<RecordType, List<DnsRecord>>>`
@@ -140,8 +154,8 @@ All RDATA types implement the `RData` sealed interface. The codec uses exhaustiv
   The contested-port TEST must never assume a freed port stays available:
   a released ephemeral port is a re-allocation target for any concurrent
   port-0 bind (TCP and UDP are separate namespaces — a sibling listener can
-  hold the numeric port while the test's UDP blocker held it, CI
-  136735245049), and no retry backoff outwaits a holder that keeps the port
+  hold the numeric port while the test's UDP blocker held it), and no retry
+  backoff outwaits a holder that keeps the port
   — pin the rollback with a second CONTESTED start, and the positive start
   on a fresh port-0 instance (mechanism + the redesign in this module's
   `doc/REQUIREMENTS.md`).

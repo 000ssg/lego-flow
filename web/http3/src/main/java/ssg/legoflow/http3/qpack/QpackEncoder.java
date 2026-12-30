@@ -215,9 +215,9 @@ public class QpackEncoder {
      */
     public ByteBuffer encodeInsertWithLiteralName(String name, String value) {
         var out = new ByteArrayOutputStream();
-        // Instruction format: 01xxxxxx
-        out.write(0x40);
-        encodeString(out, name);
+        // Instruction format: 01 H NameLen(5+) — the H bit and the name length
+        // varint (5-bit prefix) are embedded in the first byte (RFC 9204 §4.3.3).
+        encodeEmbeddedString(out, 5, 0x40, 0x20, name);
         encodeString(out, value);
         dynamicTable.insert(name, value);
         return ByteBuffer.wrap(out.toByteArray());
@@ -342,10 +342,9 @@ public class QpackEncoder {
         }
 
         if (useDynamicTable) {
-            // Insert with literal name
+            // Insert with literal name (RFC 9204 §4.3.3)
             var instrBuf = new ByteArrayOutputStream();
-            instrBuf.write(0x40);
-            encodeStringTo(instrBuf, name);
+            encodeEmbeddedString(instrBuf, 5, 0x40, 0x20, name);
             encodeStringTo(instrBuf, value);
             encoderInstructions.writeBytes(instrBuf.toByteArray());
             dynamicTable.insert(name, value);
@@ -355,12 +354,39 @@ public class QpackEncoder {
             return relativeToAbsolute(newRelIdx);
         }
 
-        // Literal with literal name: 001Nxxxx
-        // Pattern: 0010xxxx (N=0)
-        out.write(0x20);
-        encodeString(out, name);
+        // Literal with literal name: 001Nxxxx (RFC 9204 §4.5.6) — the H bit and the
+        // name length varint (3-bit prefix) are embedded in the first byte, the name
+        // bytes follow directly, then the value as an 8-bit prefix string literal.
+        encodeEmbeddedString(out, 3, 0x20, 0x08, name);
         encodeString(out, value);
         return -1;
+    }
+
+    /**
+     * Encodes a string literal whose length varint shares its first byte with the
+     * surrounding field-line/instruction pattern — the name of a Literal Field Line
+     * with Literal Name (§4.5.6, 3-bit prefix, H bit 0x08) or of an Insert With
+     * Literal Name instruction (§4.3.3, 5-bit prefix, H bit 0x20).
+     *
+     * @param out        the output stream
+     * @param prefixBits the prefix width of the embedded length varint
+     * @param prefix     the fixed bit pattern of the first byte
+     * @param huffmanBit the H bit position in the first byte
+     * @param value      the string to encode
+     */
+    private void encodeEmbeddedString(ByteArrayOutputStream out, int prefixBits, int prefix, int huffmanBit, String value) {
+        byte[] raw = value.getBytes(StandardCharsets.UTF_8);
+        byte[] data = raw;
+        boolean huffman = false;
+        if (useHuffman) {
+            byte[] huffmanEncoded = QpackHuffman.encode(raw);
+            if (huffmanEncoded.length < raw.length) {
+                data = huffmanEncoded;
+                huffman = true;
+            }
+        }
+        encodeInteger(out, data.length, prefixBits, prefix | (huffman ? huffmanBit : 0));
+        out.writeBytes(data);
     }
 
     /**

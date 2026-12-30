@@ -347,3 +347,27 @@ The same 100 ms wall-clock ceiling in `RedisTransportStreamAdapterTest.zeroLengt
 
 - `RedisServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — this module's 30 s teardown latch (comment carried the wrong premise: "the pg E2E observed one under full-suite load at 5 s") was the SAME shape as the pg one that starved both the 30 s scale (run 134701147783, macos: exactly 30.02 s) and the 90 s scale (run 136515663532, macos: 90.09 s): the awaited FIN round-trip (client close → manager EOF dispatch → handler `onDisconnect` → listener) is 3–4 sequential manager-thread hops riding machine load, and no latch budget outlasts the documented 3-min whole-machine stall — this module passed 136515663532 only because its latch window did not overlap the worst storm window (the pg entry in database/postgresql/doc/REQUIREMENTS.md carries the mechanism + the log evidence). Fix: the test now drives the removal through the handler's public `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change); the listener fires on the test thread, the handler's first-caller-wins idempotency makes the real background FIN a no-op, and the 30 s latch degrades to a race fallback (the `connectedClients` unlist poll stays a 30 s single-unpark hop).
 - Verification: the E2E class clean locally (8/8, 0 failures); concurrent 8-suite load (the six family E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green; the mutation arm was verified on the telnet sibling (neutralized `onDisconnect` → red in 34 s).
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `RedisServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Source-comment audit (task #46) — the legacy `codec.RedisCodec` is marked: encode real, decode a named STUB
+
+`codec/RedisCodec` (pooled buffer over the top-level `RedisCommand`) is a
+benchmark surface — the production RESP stack is the `protocol` package
+(`RespCodec` + `RespParser`, RESP2/RESP3). Its `encode` is a real RESP array
+encoding (golden-pinned by `ClientPipelinesTest`); its `decode` is a
+SIMPLIFIED STUB returning UNKNOWN (already pinned by name:
+`ClientPipelinesTest.codecDecodeIsSimplifiedStub` — no laundering). The class
+javadoc + the "Simplified parsing — real implementation would need full RESP
+parsing" comment now say exactly that. AGENTS.md's `codec` package row
+corrected. No behavior change.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the redis README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: the Redis protocol specification (redis-protocol-spec.md, sha-pinned) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

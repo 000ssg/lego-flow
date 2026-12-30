@@ -65,6 +65,8 @@ public enum KafkaErrors {
     INVALID_SESSION_TIMEOUT(26, "Invalid session timeout"),
     /** The group is rebalancing. */
     REBALANCE_IN_PROGRESS(27, "Rebalance in progress"),
+    /** The group member is asked to rejoin with a new member id. */
+    REJOIN_GROUP(58, "Rejoin group"),
     /** The committing offset data size is not valid. */
     INVALID_COMMIT_OFFSET_SIZE(28, "Invalid commit offset size"),
     /** Topic authorization failed. */

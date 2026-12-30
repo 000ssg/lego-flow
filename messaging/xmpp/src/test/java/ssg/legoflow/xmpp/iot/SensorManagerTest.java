@@ -44,8 +44,14 @@ class SensorManagerTest {
         assertThat(data.fields()).hasSize(1);
     }
 
+    /**
+     * Pins the STUB (SensorManager.requestSensorData javadoc): a REMOTE
+     * node gets back a fabricated empty SensorData — no XEP-0323 IQ is
+     * sent. Renamed per the stub discipline so this cannot be read as
+     * verifying a real remote read.
+     */
     @Test
-    void testRequestSensorDataRemote() {
+    void testRequestSensorDataRemoteStubReturnsSimulatedEmptyData() {
         var data = manager.requestSensorData(JID.parse("remote@other.com")).join();
         assertThat(data).isNotNull();
         assertThat(data.fields()).isEmpty();

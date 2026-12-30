@@ -11,14 +11,14 @@ class WampSerializerTest {
 
     @Test
     void testSerializeDeserializeHello() {
-        var hello = new WampMessage.Hello("realm1", Map.of("roles", Map.of()));
+        var hello = new WampMessage.Hello("realm1", Map.of(), Map.of("roles", Map.of()));
         var json = serializer.serialize(hello);
         var deserialized = serializer.deserialize(json);
 
         assertThat(deserialized).isInstanceOf(WampMessage.Hello.class);
         var result = (WampMessage.Hello) deserialized;
         assertThat(result.realm()).isEqualTo("realm1");
-        assertThat(result.details()).containsKey("roles");
+        assertThat(result.roles()).containsKey("roles");
     }
 
     @Test
@@ -127,7 +127,7 @@ class WampSerializerTest {
         details.put("small", 1.0E-5);
         details.put("pi", 1.5);
         details.put("neg", -2.25);
-        var out = serializer.serialize(new WampMessage.Hello("realm", details));
+        var out = serializer.serialize(new WampMessage.Hello("realm", details, Map.of()));
         var back = (WampMessage.Hello) serializer.deserialize(out);
         assertThat(back.details().get("b")).isEqualTo(true);
         assertThat(back.details().get("big")).isEqualTo(1.0E10);

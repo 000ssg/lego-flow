@@ -54,8 +54,14 @@ class ControlManagerTest {
         assertThat(success).isTrue();
     }
 
+    /**
+     * Pins the STUB (ControlManager.sendControl javadoc): a REMOTE node
+     * gets back a simulated {@code true} — no XEP-0325 IQ is sent.
+     * Renamed per the stub discipline so this cannot be read as
+     * verifying a real remote control round trip.
+     */
     @Test
-    void testSendControlRemote() {
+    void testSendControlRemoteStubSimulatesSuccess() {
         boolean success = manager.sendControl(
                 JID.parse("remote@other.com"), "param", "value").join();
         assertThat(success).isTrue();

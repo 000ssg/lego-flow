@@ -15,17 +15,29 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 /**
- * RTSP 2.0 server implementation supporting TCP connections.
+ * RTSP server implementation supporting TCP connections.
  *
- * <p>The server listens for TCP connections and handles RTSP requests
- * for media streaming control. Each client connection is processed
- * on a virtual thread.
+ * <p>The protocol CORE is real: {@link #handleRequest(RtspRequest)}
+ * serves OPTIONS/DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN/GET_PARAMETER (the
+ * in-process entry the module tests exercise), and the SERVICE branch
+ * ({@code server.service.RtspServerService}) carries it over a
+ * manager-driven channel.
  *
- * <p>Usage:
+ * <p><b>STUB</b> — the SOCKET branch is not wired: {@link #start()}
+ * binds a real {@code ServerSocket} and accepts real client
+ * connections, but {@code handleClient} closes each one WITHOUT
+ * servicing any request (no bytes are read or written). A TCP client
+ * that connects to this socket-branch server is silently dropped.
+ * Until the socket branch drives {@code handleRequest} (with the
+ * RTSP persistent-connection read loop + interleaved data), this class
+ * must not be treated as a working socket server — the real paths are
+ * the in-process {@code handleRequest} and the service branch.
+ *
+ * <p>Usage (in-process / service branch):
  * <pre>{@code
  * var server = new RtspServer(8554);
  * server.registerMedia(myMediaSource);
- * server.start();
+ * var response = server.handleRequest(request); // real
  * }</pre>
  *
  * @since 0.1.0
@@ -54,7 +66,7 @@ public final class RtspServer implements AutoCloseable {
         this.port = port;
         this.mediaSources = new ConcurrentHashMap<>();
         this.sessions = new ConcurrentHashMap<>();
-        this.serverName = "LegoFlow-RTSP/2.0";
+        this.serverName = "LegoFlow-RTSP/1.0";
         this.running = new AtomicBoolean(false);
     }
 
@@ -380,10 +392,17 @@ public final class RtspServer implements AutoCloseable {
         }
     }
 
+    /**
+     * STUB (class javadoc) — the socket branch is not wired: the
+     * accepted connection is closed WITHOUT servicing any request.
+     * The protocol core ({@code handleRequest}) and the service branch
+     * are the real paths.
+     */
     private void handleClient(Socket socket) {
         try {
-            // RTSP connections are handled through the HTTP framework layer;
-            // this method is a placeholder for future transport integration.
+            // STUB: no request is read and no response is written —
+            // the connection is dropped.
+            LOG.debug("STUB: socket-branch connection dropped (not wired)");
             Thread.sleep(500);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -1,0 +1,44 @@
+# Reference servers for the `interop-email` group ONLY
+# (SMTP via Mailpit, IMAP via Dovecot).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+#
+# Dovecot is BUILT (not pulled): there is no official Dovecot image on
+# Docker Hub (the bare `dovecot` repo is a pull-restricted community
+# organization). The image (docker/dovecot/Dockerfile) builds Dovecot
+# 2.4 from the distro package with the identity + seeded message the
+# interop expects; `up -d --build` builds it when the context changed.
+#
+# Usage:     docker compose -f docker-compose.email.yml up -d --build
+# Verify:    docker compose -f docker-compose.email.yml ps
+# Teardown:  docker compose -f docker-compose.email.yml down
+
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: mailpit-test
+    ports:
+      - "25:1025"    # SMTP (mailpit defaults to 1025)
+      - "8025:8025"  # Web UI (not used by tests)
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8025/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  dovecot:
+    build:
+      context: docker/dovecot
+    image: legoflow-interop-dovecot
+    container_name: dovecot-test
+    ports:
+      - "143:143"   # IMAP (plaintext; the lego client has no TLS, module gap R-4)
+    healthcheck:
+      # bash (not /bin/sh): /dev/tcp is a bash feature. Reads the IMAP
+      # greeting — it must be a `* OK ...` banner, not a connection error.
+      # ($$ = literal $ for compose interpolation — a bare $line would be
+      # interpolated to empty and the probe would always fail.)
+      test: ["CMD", "/bin/bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/143; IFS= read -r -t 5 line <&3; [[ $$line == *OK* ]]"]
+      interval: 5s
+      timeout: 5s
+      retries: 12

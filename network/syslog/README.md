@@ -83,11 +83,12 @@ collector.start(msg -> {
 
 The demo application lives in the top-level `demos` module (`ssg.legoflow.network.syslog.demo`):
 
-1. **DemoSyslogAll** — End-to-end send/collect tour: UDP and TCP transports, RFC 5424 encoding, structured data, all facilities/severities (default: in-house `SyslogCollector`; optionally an external rsyslog/syslog-ng)
+1. **[DemoSyslogAll](../../demos/src/main/java/ssg/legoflow/network/syslog/demo/DemoSyslogAll.java)** — End-to-end send/collect tour: UDP and TCP transports, RFC 5424 encoding, structured data, all facilities/severities (default: in-house `SyslogCollector`; optionally an external rsyslog/syslog-ng)
 
 ## Documentation
 
 - [Architecture](doc/ARCHITECTURE.md) — module design, Mermaid diagrams, transport model
 - [Requirements](doc/REQUIREMENTS.md) — technical requirements and commit history
 - [Compliance Matrix](doc/COMPLIANCE.md) — RFC 5424/5425/5426/6587 coverage with known limitations
+- [Specifications](doc/specs/README.md) — pinned reference specs (local copies, source URLs)
 - [Development Guide](CLAUDE.md) — coding conventions and testing practices for Claude

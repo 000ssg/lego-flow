@@ -93,7 +93,7 @@ public final class SnmpRequestProcessor {
             case SnmpPdu.GetBulkRequest req -> processGetBulk(req);
             case SnmpPdu.SetRequest req -> processSet(req);
             case SnmpPdu.InformRequest req -> processInform(req);
-            case SnmpPdu.Response _, SnmpPdu.TrapV2 _ ->
+            case SnmpPdu.Response _, SnmpPdu.TrapV2 _, SnmpPdu.Report _ ->
                     new SnmpPdu.Response(requestPdu.requestId(), 5, 0, VarBindList.empty());
         };
     }

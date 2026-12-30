@@ -18,7 +18,7 @@ class RtspCodecTest {
 
         byte[] encoded = RtspCodec.encodeRequest(request);
         String text = new String(encoded);
-        assertThat(text).startsWith("OPTIONS rtsp://server/media RTSP/2.0\r\n");
+        assertThat(text).startsWith("OPTIONS rtsp://server/media RTSP/1.0\r\n");
         assertThat(text).contains("Cseq: 1\r\n");
         assertThat(text).contains("User-Agent: Test/1.0\r\n");
         assertThat(text).endsWith("\r\n\r\n");
@@ -46,7 +46,7 @@ class RtspCodecTest {
 
         byte[] encoded = RtspCodec.encodeResponse(response);
         String text = new String(encoded);
-        assertThat(text).startsWith("RTSP/2.0 200 OK\r\n");
+        assertThat(text).startsWith("RTSP/1.0 200 OK\r\n");
         assertThat(text).contains("Cseq: 1\r\n");
         assertThat(text).endsWith("\r\n\r\n");
     }
@@ -66,7 +66,7 @@ class RtspCodecTest {
 
     @Test
     void testDecodeRequest() throws IOException {
-        String raw = "DESCRIBE rtsp://server/media RTSP/2.0\r\n"
+        String raw = "DESCRIBE rtsp://server/media RTSP/1.0\r\n"
                 + "CSeq: 2\r\n"
                 + "Accept: application/sdp\r\n"
                 + "\r\n";
@@ -80,7 +80,7 @@ class RtspCodecTest {
     @Test
     void testDecodeRequestWithBody() throws IOException {
         String body = "v=0\r\n";
-        String raw = "ANNOUNCE rtsp://server/media RTSP/2.0\r\n"
+        String raw = "ANNOUNCE rtsp://server/media RTSP/1.0\r\n"
                 + "CSeq: 5\r\n"
                 + "Content-Type: application/sdp\r\n"
                 + "Content-Length: " + body.length() + "\r\n"
@@ -94,7 +94,7 @@ class RtspCodecTest {
 
     @Test
     void testDecodeResponse() throws IOException {
-        String raw = "RTSP/2.0 200 OK\r\n"
+        String raw = "RTSP/1.0 200 OK\r\n"
                 + "CSeq: 1\r\n"
                 + "Public: OPTIONS, DESCRIBE, SETUP\r\n"
                 + "\r\n";
@@ -107,7 +107,7 @@ class RtspCodecTest {
     @Test
     void testDecodeResponseWithBody() throws IOException {
         String body = "v=0\r\no=- 12345 1 IN IP4 127.0.0.1\r\n";
-        String raw = "RTSP/2.0 200 OK\r\n"
+        String raw = "RTSP/1.0 200 OK\r\n"
                 + "CSeq: 2\r\n"
                 + "Content-Type: application/sdp\r\n"
                 + "Content-Length: " + body.length() + "\r\n"
@@ -165,7 +165,7 @@ class RtspCodecTest {
 
     @Test
     void testDecodeResponseSessionNotFound() throws IOException {
-        String raw = "RTSP/2.0 454 Session Not Found\r\n"
+        String raw = "RTSP/1.0 454 Session Not Found\r\n"
                 + "CSeq: 10\r\n"
                 + "\r\n";
         var response = RtspCodec.decodeResponse(raw.getBytes());

@@ -16,7 +16,7 @@ graph TD
     L2["VACM Access Control<br/>(security-to-group, access table, view tree family)"]
     L3["USM Security Engine<br/>(HMAC-MD5-96/SHA-96 auth, DES-CBC/AES-128-CFB priv,<br/>key derivation, replay protection)"]
     L4["MIB Tree<br/>(ConcurrentSkipListMap, sorted OID storage,<br/>exact/next/ceiling/subtree queries)"]
-    L5["BER Codec<br/>(SNMPv3 message, ScopedPdu, 7 PDU types,<br/>13 SMIv2 value types, USM security params)"]
+    L5["BER Codec<br/>(SNMPv3 message, ScopedPdu, 8 PDU types,<br/>13 SMIv2 value types, USM security params)"]
     L6["network-common module<br/>(BerEncoder, BerDecoder, ASN.1 types, ObjectIdentifier)"]
     L7["blocks module<br/>(DP&lt;I,O&gt;, DF&lt;T&gt;, Context, State, Statistics)"]
 

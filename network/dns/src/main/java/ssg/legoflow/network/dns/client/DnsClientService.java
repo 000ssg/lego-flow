@@ -2,6 +2,7 @@ package ssg.legoflow.network.dns.client;
 
 import ssg.legoflow.blocks.Context;
 import ssg.legoflow.network.dns.protocol.DnsCodec;
+import ssg.legoflow.network.dns.protocol.DnsHeader;
 import ssg.legoflow.network.dns.protocol.DnsMessage;
 import ssg.legoflow.network.dns.transport.DnsTcpFraming;
 import ssg.legoflow.service.AbstractService;
@@ -273,17 +274,32 @@ public final class DnsClientService extends AbstractService<ByteBuffer, ByteBuff
 
     /** Called by the channel handler when a response datagram arrives. */
     void onDatagram(DatagramPacketInfo packet) {
+        byte[] data = packet.toByteArray();
+        DnsMessage message;
         try {
-            DnsMessage message = DnsCodec.decode(packet.toByteArray());
-            var future = pending.get(message.header().id());
-            if (future != null) {
-                future.complete(message);
-            }
-            // Unknown ID: a stray datagram on this ephemeral port — never
-            // accepted as an answer (RFC 1035 §4.1).
+            message = DnsCodec.decode(data);
         } catch (RuntimeException e) {
-            // Undecodable datagram — ignore, as the socket branch does.
+            // A datagram truncated on the wire (TC=1) is not decodable as a
+            // whole — its tail is cut mid-record — but the 12-byte header is
+            // intact. Recover it and deliver it, so the query falls back to
+            // TCP instead of stalling until the deadline (RFC 1035 §4.2.2 —
+            // the same recovery the socket branch does in UdpTransport).
+            try {
+                var header = DnsCodec.decodeHeader(data);
+                if (!header.tc()) {
+                    return; // undecodable non-truncated datagram — ignore
+                }
+                message = DnsMessage.builder().header(header).build();
+            } catch (RuntimeException headerError) {
+                return; // not even the header decodes — ignore
+            }
         }
+        var future = pending.get(message.header().id());
+        if (future != null) {
+            future.complete(message);
+        }
+        // Unknown ID: a stray datagram on this ephemeral port — never
+        // accepted as an answer (RFC 1035 §4.1).
     }
 
     @Override

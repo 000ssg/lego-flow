@@ -1,0 +1,60 @@
+# Reference services for the `interop-grpc` group ONLY
+# (gRPC: grpcio in BOTH roles — server for the lego client cell,
+# client for the reverse cell against the lego GrpcServerService).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.grpc.yml up -d --build
+# Verify:    docker compose -f docker-compose.grpc.yml ps
+# Teardown:  docker compose -f docker-compose.grpc.yml down
+
+services:
+  grpcio:
+    # gRPC reference SERVER (grpcio, pinned 1.62.1). BUILT like the aioquic
+    # reference (no runnable grpcio server image exists): python slim +
+    # the pinned library + docker/grpcio/{interop.proto,server.py} — the
+    # interop.Calc contract (all four call types + error + metadata echo;
+    # the .proto field numbers are the WIRE TRUTH the lego runtime
+    # descriptors must match). The lego client-role tests dial the
+    # published port and expect the contract's responses.
+    build: ./docker/grpcio
+    image: lego-interop-grpcio:1.62.1
+    container_name: grpcio-test
+    ports:
+      - "51070:51070"
+    healthcheck:
+      # A real gRPC round trip: the in-container one-shot client
+      # Add(1,1) must return sum 2 (server.py --probe).
+      test: ["CMD", "python", "/app/server.py", "--probe"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  grpcio-client:
+    # gRPC reference CLIENT — the REVERSE cell: the one-shot python
+    # client dials the lego GrpcServerService on the HOST
+    # (host.docker.internal:51071 — the lego origin binds the wildcard,
+    # so it is reachable from this container; the CI ubuntu runner
+    # defines host-gateway for Linux), runs the full interop.Calc
+    # surface, asserts every result, and writes the result file to the
+    # shared results volume — the host-side test polls THAT FILE (the
+    # client is one-shot: restart "no", it exits 0/1 and stays exited;
+    # the lego server's call records are the second half of the proof).
+    # The 180 s connect-retry deadline starts at `compose up` — BEFORE the
+    # gate finishes and the test JVM starts — and the lego origin (51071,
+    # in-process in the test) binds only at the test's class init, so the
+    # deadline must outlast gate + JVM startup + class init on the CI
+    # runner (the client-outlasts-peer-budget rule). The host-side test's
+    # 240 s poll in turn outlasts THIS deadline (a no-connection failure
+    # arrives as the client's FAIL file, not a test timeout).
+    image: lego-interop-grpcio:1.62.1
+    container_name: grpcio-client-test
+    command: ["python", "/app/client.py",
+              "--host", "host.docker.internal",
+              "--port", "51071",
+              "--results", "/results/client-result.txt",
+              "--deadline", "180"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./results:/results
+    restart: "no"

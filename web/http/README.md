@@ -4,9 +4,9 @@
 [![Java](https://img.shields.io/badge/Java-25+-orange.svg)](https://www.oracle.com/java/)
 [![Version](https://img.shields.io/badge/Version-0.1.0-blue.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-606-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-644-brightgreen.svg)]()
 
-Full RFC 2616 HTTP/1.1 implementation with a pluggable feature system, SSL/TLS support, WebSocket upgrade, static content serving, and standard profiles for server and client configurations.
+Full RFC 2616 HTTP/1.1 implementation with a pluggable feature system, SSL/TLS support, WebSocket upgrade, static content serving, and standard profiles for server and client configurations. Real socket transport both ways: the `HttpClient` performs actual TCP request/response exchanges, and `HttpServerHost` puts any request handler (router, auth middleware, lambda) on a real port.
 
 ## Features by Category
 
@@ -35,14 +35,27 @@ server.getRouter().get("/hello", (ctx, req) ->
     HttpResponse.of(HttpStatus.OK, "Hello, World!"));
 ```
 
+### Socket Server
+
+```java
+var router = new HttpRouter();
+router.get("/hello", (ctx, req) -> HttpResponse.of(HttpStatus.OK, "Hello, World!"));
+var host = HttpServerHost.of("127.0.0.1", 0, router); // port 0 = ephemeral
+host.start();
+// host.getPort() resolves the real binding; host.close() stops it
+```
+
 ### Minimal Client
 
 ```java
 var client = new HttpClient(new ClientConfig(StandardProfiles.clientMinimal()));
 
-var request = HttpRequest.of(HttpMethod.GET, "http://localhost:8080/hello");
-var response = client.send(request);
+var request = HttpRequest.of(HttpMethod.GET, "/hello");
+var response = client.send("localhost", 8080, request); // real TCP exchange
 ```
+
+The client is one request per connection (`Connection: close`); the
+`ClientConfig` read timeout (30 s default) bounds the whole exchange.
 
 ### Feature Configuration
 
@@ -75,10 +88,10 @@ Runnable demos live in the top-level `demos` module (`ssg.legoflow.http.demo`), 
 
 | Category | Demos |
 |----------|-------|
-| **All** | DemoHttpAll (full feature tour) |
-| **Server** | MinimalServer, StaticFileServer, UserManagementServer, SecureServer (SSL+HSTS), WebSocketServer, CachingServer, FullFeaturedServer |
-| **Client** | MinimalClient, AdaptiveClient (content negotiation headers), RangeClient, SecureClient, WebSocketClient |
-| **Multi** | MultiServerDemo, ClientServerPairDemo, LoadBalancedDemo |
+| **All** | [DemoHttpAll](../../demos/src/main/java/ssg/legoflow/http/demo/DemoHttpAll.java) (full feature tour) |
+| **Server** | [MinimalServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/MinimalServer.java), [StaticFileServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/StaticFileServer.java), [UserManagementServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/UserManagementServer.java), [SecureServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/SecureServer.java) (SSL+HSTS), [WebSocketServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/WebSocketServer.java), [CachingServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/CachingServer.java), [FullFeaturedServer](../../demos/src/main/java/ssg/legoflow/http/demo/server/FullFeaturedServer.java) |
+| **Client** | [MinimalClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/MinimalClient.java), [AdaptiveClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/AdaptiveClient.java) (content negotiation headers), [RangeClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/RangeClient.java), [SecureClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/SecureClient.java), [WebSocketClient](../../demos/src/main/java/ssg/legoflow/http/demo/client/WebSocketClient.java) |
+| **Multi** | [MultiServerDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/MultiServerDemo.java), [ClientServerPairDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/ClientServerPairDemo.java), [LoadBalancedDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/LoadBalancedDemo.java), [AuthenticatedClientServerDemo](../../demos/src/main/java/ssg/legoflow/http/demo/multi/AuthenticatedClientServerDemo.java) (client + authed server + forward proxy, all on real sockets) |
 
 Each demo has a corresponding test class in the `demos` module exercising it end-to-end.
 
@@ -95,5 +108,5 @@ mvn test -pl http
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Web Module README](../README.md) | [Root README](../../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

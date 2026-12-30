@@ -53,3 +53,7 @@
 ## 2026-12-18: docs — badge sync
 
 - `README.md` — the missing Tests badge added (104).
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 855/856/857/858/859/860 (option negotiation + the option RFCs) + RFC 1073/1079/1091/1143/1408 local copies. doc/specs/README.md documents the content with source URLs; doc/COMPLIANCE.md references it under the title. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

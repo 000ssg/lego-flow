@@ -1,0 +1,23 @@
+# Caddy as an HTTP/3 CLIENT for the `interop-http3` group.
+#
+# The lego test's Http3ClientService talks to the :8445 h3 edge; Caddy
+# reverse-proxies to the lego-origin Http3ServerService running on the CI/
+# local HOST (host.docker.internal:18443 — the lego origin binds the wildcard
+# so it is reachable from this container) using its upstream HTTP/3 transport
+# (transport http { versions 3 } — caddy 2.11.x) with verification skipped
+# (the lego origin presents the self-signed localhost fixture cert).
+#
+# The edge serves the same static fixture certificate (no ACME — the pair is
+# explicit, SAN DNS:localhost) so the lego client can pin it
+# (QuicTls13Trust.pinned). Routes are fully proxied; the lego origin owns the
+# response bodies and the X-Echo-Probe header echo.
+:8445 {
+	tls /certs/localhost.crt /certs/localhost.key
+
+	reverse_proxy https://host.docker.internal:18443 {
+		transport http {
+			versions 3
+			tls_insecure_skip_verify
+		}
+	}
+}

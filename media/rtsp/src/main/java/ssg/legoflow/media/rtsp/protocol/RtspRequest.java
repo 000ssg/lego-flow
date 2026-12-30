@@ -3,16 +3,17 @@ package ssg.legoflow.media.rtsp.protocol;
 import java.net.URI;
 import java.util.Objects;
 /**
- * RTSP 2.0 request message.
+ * RTSP request message.
  *
- * <p>Format: {@code METHOD rtsp://host/path RTSP/2.0\r\n headers\r\n\r\n [body]}
+ * <p>Format: {@code METHOD rtsp://host/path RTSP/1.0\r\n headers\r\n\r\n [body]}
+ * (RFC 7826 — RTSP/1.0 is the only protocol version that exists).
  *
  * @since 0.1.0
  */
 public final class RtspRequest {
 
     /** RTSP protocol version. */
-    public static final String VERSION = "RTSP/2.0";
+    public static final String VERSION = "RTSP/1.0";
 
     private final RtspMethod method;
     private final URI uri;

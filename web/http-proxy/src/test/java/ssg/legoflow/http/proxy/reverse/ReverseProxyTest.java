@@ -3,10 +3,20 @@ package ssg.legoflow.http.proxy.reverse;
 import ssg.legoflow.http.core.*;
 import ssg.legoflow.http.proxy.ProxyFilter;
 import ssg.legoflow.http.proxy.ProxyHeaders;
+import ssg.legoflow.http.server.HttpServerHost;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
+/**
+ * Routing and decision-logic tests for the reverse proxy.
+ *
+ * <p>Tests that exercise the BACKEND LEG drive a live lego
+ * {@link HttpServerHost} backend through the real lego-HttpClient leg.
+ * Tests that only exercise DECISION logic (path rewriting, header
+ * manipulation) set the {@link ReverseProxy#setRequestForwarder} seam
+ * explicitly — such a test does NOT test the real backend path.</p>
+ */
 class ReverseProxyTest {
 
     private ReverseProxy proxy;
@@ -19,15 +29,32 @@ class ReverseProxyTest {
         proxy = new ReverseProxy(config);
     }
 
-    @Test
-    void testBasicRouting() {
-        var backend = new BackendServer("backend", 8080);
-        proxy.addRoute(ProxyRoute.of("/api", backend));
+    /**
+     * Starts a real lego backend answering every request with
+     * {@code "<marker> <uri>"} — the response body proves WHICH backend
+     * answered, so routing decisions are pinned against real I/O.
+     */
+    private HttpServerHost startBackend(String marker) throws Exception {
+        var host = new HttpServerHost("127.0.0.1", 0,
+                (ctx, request) -> HttpResponse.of(HttpStatus.OK, marker + " " + request.getUri()));
+        host.start();
+        return host;
+    }
 
-        var request = HttpRequest.of(HttpMethod.GET, "/api/users");
-        var response = proxy.handleRequest(request);
-        assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBodyAsString()).contains("backend:8080");
+    @Test
+    void testBasicRouting() throws Exception {
+        var host = startBackend("backend");
+        try {
+            var backend = new BackendServer("127.0.0.1", host.getPort());
+            proxy.addRoute(ProxyRoute.of("/api", backend));
+
+            var request = HttpRequest.of(HttpMethod.GET, "/api/users");
+            var response = proxy.handleRequest(request);
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBodyAsString()).isEqualTo("backend /api/users");
+        } finally {
+            host.close();
+        }
     }
 
     @Test
@@ -111,13 +138,19 @@ class ReverseProxyTest {
     }
 
     @Test
-    void testViaHeaderAdded() {
-        var backend = new BackendServer("backend", 8080);
-        proxy.addRoute(ProxyRoute.of("/", backend));
+    void testViaHeaderAdded() throws Exception {
+        var host = startBackend("via");
+        try {
+            var backend = new BackendServer("127.0.0.1", host.getPort());
+            proxy.addRoute(ProxyRoute.of("/", backend));
 
-        var request = HttpRequest.of(HttpMethod.GET, "/page");
-        var response = proxy.handleRequest(request);
-        assertThat(ProxyHeaders.getVia(response.getHeaders())).contains("test-reverse-proxy");
+            var request = HttpRequest.of(HttpMethod.GET, "/page");
+            var response = proxy.handleRequest(request);
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
+            assertThat(ProxyHeaders.getVia(response.getHeaders())).contains("test-reverse-proxy");
+        } finally {
+            host.close();
+        }
     }
 
     @Test
@@ -131,8 +164,15 @@ class ReverseProxyTest {
         assertThat(response.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
     }
 
+    /**
+     * Pins the DOCUMENTED STUB answer (ReverseProxy.handleWebSocketUpgrade
+     * answers 101 without relaying — it is explicitly marked STUB). This
+     * test asserts the deterministic 101 exists so an upgrade request
+     * never falls through to the route lookup; it does NOT claim a
+     * working WebSocket proxy.
+     */
     @Test
-    void testWebSocketUpgrade() {
+    void testWebSocketUpgradeStubAnswers101() {
         var backend = new BackendServer("ws-backend", 8080);
         proxy.addRoute(ProxyRoute.of("/ws", backend));
 
@@ -168,36 +208,50 @@ class ReverseProxyTest {
     }
 
     @Test
-    void testFilterApplied() {
-        var backend = new BackendServer("backend", 8080);
-        proxy.addRoute(ProxyRoute.of("/", backend));
-        proxy.addFilter(new ProxyFilter() {
-            @Override
-            public HttpRequest filterRequest(HttpRequest request) { return request; }
-            @Override
-            public HttpResponse filterResponse(HttpResponse response) {
-                response.getHeaders().set("x-filtered", "yes");
-                return response;
-            }
-            @Override
-            public String getName() { return "test"; }
-        });
+    void testFilterApplied() throws Exception {
+        var host = startBackend("filtered");
+        try {
+            var backend = new BackendServer("127.0.0.1", host.getPort());
+            proxy.addRoute(ProxyRoute.of("/", backend));
+            proxy.addFilter(new ProxyFilter() {
+                @Override
+                public HttpRequest filterRequest(HttpRequest request) { return request; }
+                @Override
+                public HttpResponse filterResponse(HttpResponse response) {
+                    response.getHeaders().set("x-filtered", "yes");
+                    return response;
+                }
+                @Override
+                public String getName() { return "test"; }
+            });
 
-        var response = proxy.handleRequest(HttpRequest.of(HttpMethod.GET, "/page"));
-        assertThat(response.getHeaders().get("x-filtered")).isEqualTo("yes");
+            var response = proxy.handleRequest(HttpRequest.of(HttpMethod.GET, "/page"));
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getHeaders().get("x-filtered")).isEqualTo("yes");
+        } finally {
+            host.close();
+        }
     }
 
     @Test
-    void testLongestPrefixMatchWins() {
-        var generalBackend = new BackendServer("general", 8080);
-        var specificBackend = new BackendServer("specific", 8081);
+    void testLongestPrefixMatchWins() throws Exception {
+        var generalHost = startBackend("general");
+        var specificHost = startBackend("specific");
+        try {
+            var generalBackend = new BackendServer("127.0.0.1", generalHost.getPort());
+            var specificBackend = new BackendServer("127.0.0.1", specificHost.getPort());
 
-        proxy.addRoute(ProxyRoute.of("/api", generalBackend));
-        proxy.addRoute(ProxyRoute.of("/api/v2", specificBackend));
+            proxy.addRoute(ProxyRoute.of("/api", generalBackend));
+            proxy.addRoute(ProxyRoute.of("/api/v2", specificBackend));
 
-        var request = HttpRequest.of(HttpMethod.GET, "/api/v2/users");
-        var response = proxy.handleRequest(request);
-        assertThat(response.getBodyAsString()).contains("specific:8081");
+            var request = HttpRequest.of(HttpMethod.GET, "/api/v2/users");
+            var response = proxy.handleRequest(request);
+            assertThat(response.getStatus()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBodyAsString()).startsWith("specific /api/v2/users");
+        } finally {
+            generalHost.close();
+            specificHost.close();
+        }
     }
 
     @Test

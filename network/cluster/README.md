@@ -32,3 +32,7 @@ Aggregator module for the cluster protocol suite in the Lego Flow framework. Pro
 | Cluster Messaging | NATS (extended) | Redis Pub/Sub |
 | Workload Balancing | Consistent Hashing, Sticky Sessions | Round-robin, Least-Request |
 | Cache Coherence | NATS invalidation bus | gRPC signals |
+
+## Documentation
+
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md)

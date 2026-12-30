@@ -91,9 +91,9 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `onRead` can land in the reader's between-call gap (a vthread
   deschedule of milliseconds under full-graph load), and close latches
   eof, so the tail is final data — the entry -1 read that close as clean
-  EOF and silently discarded the tail (CI 136648972422: the SPSC
+  EOF and silently discarded the tail (the SPSC
   lockstep's final 1024-byte chunk, the second shape of the one-chunk-
-  short signature). Fast-fail is preserved (closed + empty ring returns
+  short signature; case history: `doc/REQUIREMENTS.md`). Fast-fail is preserved (closed + empty ring returns
   -1 immediately, no timeout burn); `receiveUntilIdle` drains the same
   tail; `PipelineByteTransportEofTest` pins both arms.
 - `InMemoryByteTransport` — connected pair for tests without sockets.
@@ -139,8 +139,8 @@ Protocol cores plug into the service layer through `ByteTransport`:
   `read`: a close that lands after the writer's final `onRead` leaves the
   tail buffered — the read must drain it before the -1 (socket semantics:
   -1 only once ALL buffered bytes are delivered; the pre-fix early return
-  discarded the tail, the caller-side mirror of the transport's entry -1,
-  CI 136648972422).
+  discarded the tail, the caller-side mirror of the transport's entry -1 —
+  case history: `doc/REQUIREMENTS.md`).
 - `SslByteFilter` — the shared TLS **data filter** (enforce_dpdf R-4):
   a stateful `SSLEngine` wrap/unwrap transform
   between a byte producer and a byte consumer — TLS as a DF, not a
@@ -220,7 +220,7 @@ markEof/close/interrupt wakes of a parked reader — the lost-wake window
 of the flag/park shape is the regression risk it pins; the consumer's -1
 arm distinguishes via `isOpen()` and retries a timeout-while-open — the
 SPI's -1 is ambiguous, and a -1 on a between-calls close race read as
-clean EOF and discarded the tail, CI 136648972422, doc/AGENTS_test_patterns.md §19).
+clean EOF and discarded the tail — case history: `doc/REQUIREMENTS.md`, doc/AGENTS_test_patterns.md §19).
 
 ## Dependencies
 - blocks (core DP/DF framework)

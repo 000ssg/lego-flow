@@ -28,10 +28,10 @@ The protocol core (`XmppClient`, `XmppServer`, `XmppCodec`, `XmppStream`) never 
 
 ## Features
 
-- **XMPP Core (RFC 6120)** — XML stream establishment, TLS negotiation, SASL authentication, resource binding
+- **XMPP Core (RFC 6120)** — XML stream establishment, TLS negotiation, SASL authentication *(STUB — the PLAIN/SCRAM encoding is real but the exchange is simulated; `login()` does not authenticate with the server — see [doc/COMPLIANCE.md](doc/COMPLIANCE.md) §6.1)*, resource binding
 - **XMPP IM (RFC 6121)** — presence (available, away, dnd, xa), messaging, roster with subscription states
-- **IoT Sensor Data (XEP-0323)** — read sensor values, momentary/historical data requests
-- **IoT Control (XEP-0325)** — set actuator values, control commands with confirmation
+- **IoT Sensor Data (XEP-0323)** — read sensor values, momentary/historical data requests *(local registry reads are real; the remote path is a STUB — a fabricated empty response, no IQ sent)*
+- **IoT Control (XEP-0325)** — set actuator values, control commands with confirmation *(local applies are real; the remote path is a STUB — simulated success, no IQ sent)*
 - **IoT Discovery (XEP-0347)** — device registration, discovery, and provisioning
 - **Multi-User Chat (XEP-0045)** — room creation, join/leave, occupant management, room messages
 - **Publish-Subscribe (XEP-0060)** — node creation, item publish, subscription management
@@ -127,14 +127,14 @@ client.getControlManager().sendControl(
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.xmpp.demo`):
 
-1. **DemoXmppAll** — Full feature tour (chat, presence, roster, IoT)
-2. **SimpleChatDemo** — Two clients exchange messages
-3. **PresenceDemo** — Presence statuses (online/away/dnd) and subscription management
-4. **RosterDemo** — Roster management: add/remove contacts, groups
-5. **IoTSensorDemo** — Register an IoT sensor, publish data, respond to read requests
-6. **IoTControlDemo** — Register an actuator, handle control commands, confirm actions
-7. **IoTDiscoveryDemo** — Register things, search by tags, claim ownership (XEP-0347)
-8. **SmartHomeDemo** — Multi-device smart home with sensors, controls, and discovery
+1. **[DemoXmppAll](../../demos/src/main/java/ssg/legoflow/xmpp/demo/DemoXmppAll.java)** — Full feature tour (chat, presence, roster, IoT)
+2. **[SimpleChatDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/SimpleChatDemo.java)** — Two clients exchange messages
+3. **[PresenceDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/PresenceDemo.java)** — Presence statuses (online/away/dnd) and subscription management
+4. **[RosterDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/RosterDemo.java)** — Roster management: add/remove contacts, groups
+5. **[IoTSensorDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/IoTSensorDemo.java)** — Register an IoT sensor, publish data, respond to read requests
+6. **[IoTControlDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/IoTControlDemo.java)** — Register an actuator, handle control commands, confirm actions
+7. **[IoTDiscoveryDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/IoTDiscoveryDemo.java)** — Register things, search by tags, claim ownership (XEP-0347)
+8. **[SmartHomeDemo](../../demos/src/main/java/ssg/legoflow/xmpp/demo/SmartHomeDemo.java)** — Multi-device smart home with sensors, controls, and discovery
 
 ## Dependencies
 
@@ -148,5 +148,5 @@ This module depends on:
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

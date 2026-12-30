@@ -12,13 +12,16 @@ The **http3** module is a full HTTP/3 implementation compliant with RFC 9114, bu
 ## Key Interfaces
 
 ### QuicConnection
-QUIC connection lifecycle: handshake (TLS 1.3 via `QuicTlsEngine` wrapping the JDK SSLEngine, with `HandshakePhase` tracking: INITIAL/HANDSHAKE/ESTABLISHED/CLOSED), stream creation, packet send/receive, address migration, connection close. Stores negotiated ALPN ("h3"), cipher suite, and protocol version.
+QUIC connection lifecycle: handshake (self-contained TLS 1.3 of the QUIC profile — `QuicTlsHandshake` drives the five CRYPTO-frame flights, `QuicTls13*` provide the RFC 8446 message codec / key schedule / transcript / self-contained x25519; the SSLEngine-based `QuicTlsEngine` is the superseded prototype path), stream creation, packet send/receive, address migration, connection close. Stores negotiated ALPN ("h3"), cipher suite, and protocol version.
 
 ### QuicStream
 Bidirectional or unidirectional QUIC stream. Supports ordered byte delivery within a stream while allowing independent progress across streams (no head-of-line blocking).
 
 ### QuicPacket / QuicPacketCodec
-QUIC packet types (Initial, Handshake, 0-RTT, 1-RTT, Retry). Codec handles long/short header encoding, connection ID parsing, and packet number decoding. Per-packet cryptographic protection is not applied (see COMPLIANCE known limitations).
+QUIC packet types (Initial, Handshake, 0-RTT, 1-RTT, Retry). Codec handles long/short header encoding, connection ID parsing, and packet number decoding. The codec builds to the final RFC 9000 (version 0x00000001) pinned in `doc/specs/` (Long Packet Type in mask 0x30, PN length in byte 0's low 2 bits, Initial Token field, Retry without PN/Length; the spec-version verification record — no drift between the live path, the pinned text, and the aioquic reference — is in `doc/specs/README.md`).
+
+### Quic crypto (RFC 9001 / RFC 8439)
+Per-packet protection primitives, every layer pinned by the spec's printed golden vectors (Protocol Fix Discipline — the A.1/A.2/A.3/A.4/A.5 values, not round-trips): `QuicKeySchedule` (HKDF + Expand-Label in the A.1 printed info form — NOT classic RFC 8446; initial keys, "quic key/iv/hp/ku", retry constants), `QuicAead` (AES-128-GCM via JDK + self-contained ChaCha20-Poly1305), `QuicPoly1305` (LE, BigInteger mod p), `QuicHeaderProtection` (masks, IV-XOR-pn nonce, byte-0/PN masking), `QuicPacketProtection` (protect/unprotect glue — full pn for the nonce, truncated pn in the header, AAD = unprotected header, sample at pn_offset+4; `retryIntegrity`). The live `QuicUdpEndpoint` path applies these to every sent/received packet (C4+).
 
 ### QuicLossDetection / QuicCongestionController
 Loss detection via ACK ranges, time thresholds, RTT estimation, and probe timeout (PTO) with exponential backoff. Congestion control using a Reno-like algorithm with slow start, congestion avoidance, and recovery phases.
@@ -51,14 +54,16 @@ Converts HTTP/3 headers + data into an `HttpRequest` and routes through `HttpRou
 
 ```
 ssg.legoflow.http3/
-  (root)             — Http3Connection, Http3Frame, Http3FrameCodec, Http3FrameType, Http3Settings, Http3ErrorCode
-  quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicLossDetection, QuicCongestionController, QuicConnectionState
+  (root)             — Http3Connection, Http3UdpConnection (the branch-agnostic live RFC 9114 session), Http3Frame, Http3FrameCodec, Http3FrameType, Http3Settings, Http3ErrorCode
+  quic/              — QuicConnection, QuicStream, QuicStreamManager, QuicStreamState, QuicPacket, QuicPacketCodec, QuicPacketType, QuicFrame, QuicFrameType, QuicSettings, QuicErrorCode, QuicFlowControl, QuicTlsEngine, QuicTlsHandshake, QuicTls13Messages, QuicTls13Cipher, QuicTls13Ecdhe, QuicTls13Transcript, QuicTls13Signature, QuicTls13Trust, QuicTls13CryptoStream, QuicTransportParameters, QuicTlsException, QuicLossDetection, QuicCongestionController, QuicConnectionState, QuicChaCha20, QuicPoly1305, QuicAead, QuicKeySchedule, QuicHeaderProtection, QuicPacketProtection, QuicUdpEndpoint
   qpack/             — QpackEncoder, QpackDecoder, QpackStaticTable, QpackDynamicTable, QpackHuffman
   server/            — Http3Server, Http3ServerHandler, Http3RequestAdapter
+  server/service/    — Http3ServerService, Http3ServerChannelHandler (service branch: demux by DCID)
   client/            — Http3Client
+  client/service/    — Http3ClientService, Http3ClientChannelHandler (service branch: one connection per service)
   feature/           — Http3Feature, Http3UpgradeHandler (Alt-Svc)
   config/            — Http3Config, Http3Profiles
-  transport/         — Http3Transport, InMemoryHttp3Transport
+  transport/         — Http3Transport, InMemoryHttp3Transport, QuicDatagramSink
 ```
 
 Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionMigrationDemo, ServerPushDemo, `DemoHttp3All`) live in the top-level `demos` module (`ssg.legoflow.http3.demo`), not in this module.
@@ -71,6 +76,7 @@ Demo applications (SimpleHttp3Server, MultiplexingDemo, ZeroRttDemo, ConnectionM
 - **Separate module from http** — QUIC uses UDP (fundamentally different from TCP byte streams), requiring its own connection lifecycle, loss detection, and congestion control; this justifies a separate module rather than extending http inline
 - **HttpRouter bridge** — same pattern as http2: `Http3RequestAdapter` reconstructs `HttpRequest` from pseudo-headers, routes through the unchanged `HttpRouter`, and serializes the response
 - **0-RTT** — enabled via `Http3Config.enable0Rtt(true)` / `Http3Client.setZeroRttEnabled`; early data is sent with the first packet flight
+- **Transport parameters are sent in BOTH roles, complete** — `QuicTransportParameters.encode` must write every limit a peer needs to talk to us in client AND server mode: an ABSENT `initial_max_streams_uni` (RFC 9000 §18.2) means the peer cannot open ANY uni stream — and the peer's HTTP/3 control stream is one, which go-quic opens before it accepts request streams, so the omission is a silent deadlock, not an error (C6b; details in `doc/COMPLIANCE.md` §18 row + `doc/REQUIREMENTS.md`)
 
 ## Dependencies
 

@@ -17,16 +17,18 @@ Aggregator module for HTTP/HTTPS and web service implementations in the Lego Flo
 | [web-services](web-services/) | `lego-flow-web-services` | Web service components |
 | [http-proxy](http-proxy/) | `lego-flow-http-proxy` | Forward/reverse HTTP proxy |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| http | 65 |
-| http2 | 18 |
-| http3 | 25 |
-| web-services | 13 |
-| http-proxy | 17 |
-| **Total** | **138** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [http](http/) | [DemoHttpAll](../demos/src/main/java/ssg/legoflow/http/demo/DemoHttpAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/http/demo/) |
+| [http2](http2/) | [DemoHttp2All](../demos/src/main/java/ssg/legoflow/http2/demo/DemoHttp2All.java) · [all demos](../demos/src/main/java/ssg/legoflow/http2/demo/) |
+| [http3](http3/) | [DemoHttp3All](../demos/src/main/java/ssg/legoflow/http3/demo/DemoHttp3All.java) · [all demos](../demos/src/main/java/ssg/legoflow/http3/demo/) |
+| [web-services](web-services/) | [DemoWebServicesAll](../demos/src/main/java/ssg/legoflow/ws/demo/DemoWebServicesAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/ws/demo/) |
+| [http-proxy](http-proxy/) | [DemoHttpProxyAll](../demos/src/main/java/ssg/legoflow/http/proxy/demo/DemoHttpProxyAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/http/proxy/demo/) |
 
 ## Build Commands
 

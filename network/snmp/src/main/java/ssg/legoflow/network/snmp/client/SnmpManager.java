@@ -61,6 +61,9 @@ public final class SnmpManager implements AutoCloseable {
     private volatile DatagramSocket trapSocket;
     private volatile boolean trapListenerRunning;
 
+    // Response message listener (v3 engine discovery, RFC 3414 §4)
+    private volatile java.util.function.Consumer<SnmpMessage> responseListener;
+
     /**
      * Creates an SNMP manager for SNMPv3 communication.
      *
@@ -258,6 +261,23 @@ public final class SnmpManager implements AutoCloseable {
     }
 
     /**
+     * Registers a listener for every decoded response message (the full
+     * {@link SnmpMessage}, security parameters included).
+     *
+     * <p>This is the v3 engine-discovery hook (RFC 3414 §4): the
+     * first noAuthNoPriv exchange against an unknown agent yields the
+     * authoritative engine ID/boots/time from the response's USM
+     * security parameters — the only channel a manager has for learning
+     * them. The returned PDU alone ({@code get()} etc.) does not carry
+     * that information.
+     *
+     * @param listener the callback (may be null to clear)
+     */
+    public void setResponseListener(java.util.function.Consumer<SnmpMessage> listener) {
+        this.responseListener = listener;
+    }
+
+    /**
      * Stops the trap/inform listener.
      */
     public void stopTrapListener() {
@@ -272,13 +292,23 @@ public final class SnmpManager implements AutoCloseable {
     private SnmpPdu.Response sendRequest(SnmpPdu pdu) throws IOException {
         // The request envelope is built by the transport-agnostic core
         // (shared with the service branch); only the datagram I/O below is
-        // socket-branch (enforce_dpdf Phase 6).
+        // socket-branch (enforce_dpdf Phase 6). A community without a USM
+        // user takes the v1/v2c wire form (RFC 3412 §4.1) — the community
+        // string is carried in the message, not in a USM parameter.
         int msgId = msgIdCounter.getAndIncrement();
-        SnmpMessage msg = SnmpMessageExchange.buildRequest(msgId, securityLevel,
-                remoteEngineId, remoteEngineBoots, remoteEngineTime,
-                currentUser, pdu);
+        boolean v2c = community != null && currentUser == null;
+        SnmpMessage msg = v2c
+                ? SnmpMessageExchange.buildRequestV2c(msgId, community, pdu)
+                : SnmpMessageExchange.buildRequest(msgId, securityLevel,
+                        remoteEngineId, remoteEngineBoots, remoteEngineTime,
+                        currentUser, pdu);
 
-        byte[] encoded = SnmpCodec.encodeMessage(msg);
+        // v3 requests get USM security applied (privacy + authentication,
+        // RFC 3414) before hitting the wire; v2c is community-only.
+        byte[] encoded = v2c
+                ? SnmpCodec.encodeMessage(msg)
+                : SnmpMessageExchange.finalizeRequest(msg, remoteEngineId,
+                        remoteEngineBoots, remoteEngineTime, currentUser, usmEngine);
 
         for (int attempt = 0; attempt <= retries; attempt++) {
             try {
@@ -296,7 +326,19 @@ public final class SnmpManager implements AutoCloseable {
                 System.arraycopy(response.getData(), response.getOffset(),
                         responseData, 0, response.getLength());
 
-                return SnmpMessageExchange.decodeResponse(responseData);
+                SnmpMessage responseMsg = SnmpCodec.decodeMessage(responseData);
+                var listener = responseListener;
+                if (listener != null) {
+                    try {
+                        listener.accept(responseMsg);
+                    } catch (RuntimeException e) {
+                        LOG.debug("Response listener failed", e);
+                    }
+                }
+                // USM security in reverse: verify the digest, decrypt the
+                // scoped data (the noAuthNoPriv/v2c paths pass through).
+                return SnmpMessageExchange.decodeSecureResponse(
+                        responseData, currentUser, usmEngine);
             } catch (SocketTimeoutException e) {
                 if (attempt >= retries) {
                     throw new IOException("Request timed out after %d attempts".formatted(retries + 1), e);

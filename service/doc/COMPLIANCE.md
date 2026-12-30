@@ -134,12 +134,5 @@ The NIO layer (`SelectableChannelManager`) is inherently async — the selector 
 - PassThroughConnection is a testing/demo utility, not a production transport
 - No flow control between services in a composed chain
 
-## Test Coverage Summary
-- Total module tests: 457 (53 files)
-- Key unit test classes: `ServiceTest`, `AsyncServiceTest`, `ServiceContextTest`, `ScopeTest`, `AccessControlTest`, `ServicesManagerTest`, `SelectableChannelManagerTest`, `ServicePipelineTest`, `ServiceBuilderTest`, `ServiceComposerTest`, `UdpDataChannelTest`, `MulticastDataChannelTest`, `UdpChannelManagerTest`, `PassThroughConnectionTest`, `BufferUtilsTest`
-- Key demo test classes: `EchoServiceDemoTest`, `CounterServiceDemoTest`, `AsyncEchoDemoTest`, `AccessControlDemoTest`, `PipelineDemoTest`, `AsyncPipelineDemoTest`, `LambdaServiceDemoTest`, `ComposerDemoTest`, `ServiceLifecycleDemoTest`, `MultiServiceManagerDemoTest`, `ScopePropagationDemoTest`, `ChannelManagerDemoTest`, `UdpEchoDemoTest`, `UdpMulticastDemoTest`
-- All service lifecycle transitions verified (connect, disconnect, state changes)
-- All four API styles verified (sync procedural, async procedural, functional sync, functional async)
-- Scope hierarchy and propagation verified across service boundaries
-- Channel pipeline handler chain ordering and error propagation verified
-- UDP transport (unicast and multicast) verified
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

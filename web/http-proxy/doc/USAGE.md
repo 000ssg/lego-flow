@@ -31,6 +31,15 @@ Compose `ProxyHandler` + a `ProxyFilter` (rewrites) + `ProxyCacheStore`
 upstream pool — unhealthy upstreams are ejected and re-admitted on
 recovery (`LoadBalancedProxyDemo`, `HealthEvent` drives the transitions).
 
+### Forward proxy on a socket
+
+`ForwardProxyServer` binds the transport-agnostic `ForwardProxy` to a
+real port (ephemeral with port 0; `getPort()` resolves the actual
+binding after `start()`). Plain requests are forwarded to the upstream
+named by the request; CONNECT requests are tunnelled (upstream socket +
+the `ConnectTunnel` bidirectional relay). The configuration's read
+timeout bounds the tunnel idle time.
+
 ## Demos
 
 In the `demos` module (`ssg.legoflow.http.proxy.demo`): `SimpleForwardProxyDemo`,

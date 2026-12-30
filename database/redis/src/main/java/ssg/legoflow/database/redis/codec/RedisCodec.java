@@ -7,10 +7,18 @@ import java.util.ArrayList;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 /**
- * Codec for encoding and decoding Redis commands.
- * 
- * Implements RESP (Redis Serialization Protocol).
- * 
+ * Legacy command codec for the top-level {@link RedisCommand} model, with
+ * a pooled encode buffer (exercised by the buffer-pooling benchmark).
+ *
+ * <p><b>NOT the production RESP path</b>: the client and server use the
+ * {@code protocol} package ({@link ssg.legoflow.database.redis.protocol.RespCodec}
+ * + {@link ssg.legoflow.database.redis.protocol.RespParser}, RESP2/RESP3).
+ * This class's {@code encode} is a real RESP array encoding of a command
+ * (pinned by {@code ClientPipelinesTest}); its {@code decode} is a
+ * SIMPLIFIED STUB that returns {@code UNKNOWN} (pinned by
+ * {@code ClientPipelinesTest.codecDecodeIsSimplifiedStub}) — it is not a
+ * wire parser.
+ *
  * @since 0.1.0
  */
 public final class RedisCodec {
@@ -79,13 +87,12 @@ public final class RedisCodec {
      * @since 0.1.0
      */
     public static RedisCommand decode(byte[] data) {
-        // Simplified parsing - real implementation would need full RESP parsing
+        // Legacy simplified decode (STUB): every input — including a
+        // valid RESP array — yields UNKNOWN. The production parser is
+        // protocol.RespParser.
         String text = new String(data, StandardCharsets.UTF_8);
-        
-        // Parse simple command format for demonstration
         String[] lines = text.split("\r?\n");
         if (lines.length > 0 && lines[0].startsWith("*")) {
-            // Multi-bulk reply, ignore for now
             return new RedisCommand("UNKNOWN", new ArrayList<>());
         }
         

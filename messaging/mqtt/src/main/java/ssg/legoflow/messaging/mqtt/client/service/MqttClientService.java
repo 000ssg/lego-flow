@@ -97,6 +97,19 @@ public final class MqttClientService extends AbstractService<ByteBuffer, ByteBuf
             try { client.disconnect(); } catch (Exception ignored) {}
             try { client.close(); } catch (Exception ignored) {}
         }
+        // Unregister the primary channel from the manager. The manager's
+        // 1:1 maps are keyed by descriptor name; a disconnect that leaves
+        // the entry in place makes the next same-name connect fail the
+        // SelectableChannelManager collision guard (or, pre-guard, silently
+        // cross-wire event pipelines). Synchronous on the caller thread —
+        // after this returns the name is free for reuse. Same pattern as
+        // StompClientService/XmppClientService (CI 138133924006,
+        // MqttMosquittoInteropTest: the leak made the second test's
+        // connect of a PER_CLASS shared manager hit the guard).
+        if (ctx != null) {
+            var mgr = ctx.getChannelManager();
+            if (mgr != null) mgr.unregisterChannel(this);
+        }
         transitionTo(ProcessorState.STOPPED);
     }
 

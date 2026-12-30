@@ -5,6 +5,8 @@
 - Protocol Buffers Encoding -- https://protobuf.dev/programming-guides/encoding/
 - gRPC Status Codes -- https://grpc.github.io/grpc/core/md_doc_statuscodes.html
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Protocol Buffers -- Wire Types
@@ -68,6 +70,7 @@
 | PROTOCOL-HTTP2 | Trailers with grpc-status | ✅ Implemented | `GrpcHeaders.createTrailers()`/`extractStatus()`; `GrpcHeadersTest` |
 | PROTOCOL-HTTP2 | Trailers with grpc-message (percent-encoded) | ✅ Implemented | `GrpcHeaders.percentEncode()`/`percentDecode()`; `GrpcHeadersTest` |
 | PROTOCOL-HTTP2 | Custom metadata in headers/trailers | ✅ Implemented | `GrpcHeaders.extractMetadata()`; `GrpcHeadersTest` |
+| PROTOCOL-HTTP2 | Real socket transport (cleartext h2c) | ✅ Implemented | Service branch: `GrpcClientService`/`GrpcServerService` + `GrpcServerChannelHandler` on the manager-driven datapath (the web/http2 frame/HPACK/flow-control layer underneath); `GrpcServiceBranchE2ETest` (loopback TCP), `interop-grpc` CI group (grpcio 1.62.1 in BOTH roles) |
 
 ### gRPC over HTTP/2 -- Message Framing
 
@@ -120,6 +123,7 @@
 | Calls | Server streaming (single request, stream of responses) | ✅ Implemented | `StreamHandler.ServerStreaming`, `GrpcStub.serverStreamingCall()`; `GrpcServerTest`, `GrpcStubTest`, `FileDownloadServiceTest` |
 | Calls | Client streaming (stream of requests, single response) | ✅ Implemented | `StreamHandler.ClientStreaming`, `GrpcStub.clientStreamingCall()`; `GrpcServerTest`, `GrpcStubTest`, `UploadServiceTest` |
 | Calls | Bidi streaming (stream of requests, stream of responses) | ✅ Implemented | `StreamHandler.BidiStreaming`, `GrpcStub.bidiStreamingCall()`; `GrpcServerTest`, `GrpcStubTest`, `ChatServiceTest` |
+| Calls | All four call types over real h2c TCP | ✅ Implemented | `GrpcServiceBranchE2ETest` (loopback TCP); `interop-grpc` group — unary, server streaming, client streaming, and bidi all verified against grpcio in both roles |
 
 ### gRPC -- Timeout
 
@@ -159,7 +163,8 @@
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
 | Client | Loopback channel (in-process) | ✅ Implemented | `GrpcChannel(GrpcServer)`; `GrpcChannelTest` |
-| Client | Remote channel (authority-based) | ⚠️ Partial | `GrpcChannel(String)` exists but throws `UnsupportedOperationException` on call |
+| Client | Remote socket client (service branch) | ✅ Implemented | `GrpcClientService` — persistent multiplexed h2c connection, one stream per call; `GrpcServiceBranchE2ETest`, `interop-grpc` group |
+| Client | Remote channel (authority-based, in-memory) | ⚠️ Simulation | `GrpcChannel(String)` performs the frame exchange in memory (paired `Http2Connection`s) and answers with an `UNAVAILABLE` trailer unless fed a paired in-memory server — it NEVER reaches the network; the real socket client is `GrpcClientService` |
 | Client | Dynamic stub with method resolution | ✅ Implemented | `GrpcStub`; `GrpcStubTest` |
 | Client | Call options (timeout, encoding, metadata) | ✅ Implemented | `CallOptions`; `CallOptionsTest` |
 | Client | Client interceptor chain | ✅ Implemented | `ClientInterceptor`, `GrpcStub.withInterceptor()`; `GrpcStubTest` |
@@ -183,8 +188,8 @@
 | Advanced | Hedging policy | ❌ Not implemented | -- |
 | Advanced | Service config | ❌ Not implemented | -- |
 | Advanced | Per-message compression | ⚠️ Partial | Compression per-call (not per-message within a stream) |
-| Advanced | Flow control (HTTP/2) | ❌ Not implemented | Requires HTTP/2 transport integration |
-| Advanced | TLS/mTLS | ❌ Not implemented | Requires HTTP/2 transport integration |
+| Advanced | Flow control (HTTP/2) | ✅ Inherited via web/http2 (service branch) | The service branch rides the web/http2 `Http2FlowControl` (WINDOW_UPDATE processing, connection/stream receive windows, window restore on RST_STREAM); the in-memory branch has no windowed transport |
+| Advanced | TLS/mTLS | ❌ Not implemented | Cleartext h2c only — the service branch binds a bare TCP `DataChannel` |
 
 ## Known Limitations
 
@@ -194,16 +199,12 @@
 - No health checking protocol (grpc.health.v1)
 - No reflection service (grpc.reflection.v1)
 - No channelz
-- Remote (non-loopback) client calls require HTTP/2 transport integration
+- The service branch is cleartext h2c only (no TLS) and serves one active stream per `GrpcClientService` call (the connection itself is persistent and multiplexed)
+- `GrpcChannel` authority-based mode is a frame-level in-memory simulation, not production I/O — the real socket client is `GrpcClientService`
 - Snappy and zstd compression not supported
 - No retry/hedging policies
 - No per-message compression within streaming calls
 - Group wire types (deprecated) are rejected at decode time
 
-## Test Coverage Summary
 
-- Total compliance tests: 295
-- Key unit test classes: `ProtobufCodecTest`, `WireTypeTest`, `FieldTagTest`, `FieldDescriptorTest`, `MessageDescriptorTest`, `ServiceDescriptorTest`, `GrpcFrameCodecTest`, `GrpcHeadersTest`, `GrpcStatusTest`, `GrpcTimeoutTest`, `GrpcEncodingTest`, `MetadataTest`, `MetadataKeyTest`, `MethodDescriptorTest`, `MethodTypeTest`, `StatusExceptionTest`, `GrpcServerTest`, `GrpcServiceRegistryTest`, `ServerCallTest`, `GrpcChannelTest`, `GrpcStubTest`, `ClientCallTest`, `CallOptionsTest`
-- Key demo test classes (in the `demos` module): `DemoGrpcAllTest`, `CalculatorServiceTest`, `FileDownloadServiceTest`, `UploadServiceTest`, `ChatServiceTest`
-- Sections fully covered: All protobuf wire types, all 18 field types, all 17 status codes, all 4 call types, all 6 timeout units, gRPC framing with compression, metadata (string + binary), server interceptors, client interceptors, runtime descriptors
-- Key areas needing improvement: Remote HTTP/2 transport, gRPC-web, health checking, reflection, retry policies, TLS
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

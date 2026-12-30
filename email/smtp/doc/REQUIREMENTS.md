@@ -218,3 +218,23 @@ A local `mvn -T 1C clean install` (full parallel load) failed `SmtpTransportStre
 
 - `SmtpServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — this module's 30 s teardown latch (comment carried the wrong premise: "the pg E2E observed one under full-suite load at 5 s") was the SAME shape as the pg one that starved both the 30 s scale (run 134701147783, macos: exactly 30.02 s) and the 90 s scale (run 136515663532, macos: 90.09 s): the awaited FIN round-trip (client close → manager EOF dispatch → handler `onDisconnect` → listener) is 3–4 sequential manager-thread hops riding machine load, and no latch budget outlasts the documented 3-min whole-machine stall — this module passed 136515663532 only because its latch window did not overlap the worst storm window (the pg entry in database/postgresql/doc/REQUIREMENTS.md carries the mechanism + the log evidence). Fix: the test now drives the removal through the handler's public `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change); the listener fires on the test thread, the handler's first-caller-wins idempotency (`clients.remove` + the `active` CAS in `teardown` — the QUIT self-close path shares it) makes the real background FIN a no-op, and the 30 s latch degrades to a race fallback (the `sessionCount` unlist poll stays a 30 s single-unpark hop).
 - Verification: the E2E class clean locally (8/8, 0 failures); concurrent 8-suite load (the six family E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green; the mutation arm was verified on the telnet sibling (neutralized `onDisconnect` → red in 34 s).
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `SmtpServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Source-comment audit (task #46) — javadoc rebuild narrative trimmed to invariant + pointer
+
+`SmtpClientService`'s javadoc carried the Phase 12 rebuild narrative inline
+("from the stub shape — a hardcoded default@example.com mail — to the real
+channel datapath"). The history is already in doc/REQUIREMENTS.md (the
+2026-12-08 Phase 12 entry); the javadoc keeps the invariant (real channel
+datapath) plus a pointer. No behavior change.
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the smtp README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: the module's spec set — RFC 5321 core + the extensions it implements (PIPELINING, 8BITMIME, DSN, ESMTP, STARTTLS, AUTH PLAIN/CRAM-MD5, SMTPUTF8, ID, message-size, return-path) local copies; 8 docs added in this pass. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

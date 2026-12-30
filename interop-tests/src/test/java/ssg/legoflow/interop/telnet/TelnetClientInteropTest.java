@@ -13,8 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * @since 0.2.0
  */
-    @Tag("interop-rest")
-@Disabled("Requires external Telnet server: docker compose -f interop-tests/docker-compose.core.yml up -d telnet")
+    @Tag("interop-filetransfer")
 class TelnetClientInteropTest {
 
     private static final int TELNET_PORT = Integer.parseInt(

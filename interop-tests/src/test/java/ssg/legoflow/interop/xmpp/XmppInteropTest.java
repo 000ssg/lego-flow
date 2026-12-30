@@ -27,9 +27,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>To run against Prosody (rest-group reference service — provisioned with
  * the rest group's own compose file when its CI job is enabled):
- *   mvn verify -DskipInteropTests=false -Dinterop.group=interop-rest
+ *   mvn verify -DskipInteropTests=false -Dinterop.group=interop-messaging
  */
-    @Tag("interop-rest")
+    @Tag("interop-messaging")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class XmppInteropTest {
 

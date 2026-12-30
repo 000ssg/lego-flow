@@ -141,11 +141,15 @@ class ListOffsetsCodecTest {
         }
 
         @Test
-        @DisplayName("v2 adds byte IsolationLevel(-1) after the 4-byte ReplicaId")
+        @DisplayName("v2 adds byte IsolationLevel(0=read_uncommitted) after the 4-byte ReplicaId")
         void v2IsolationLevel() {
             byte[] b = ListOffsetsCodec.encodeRequest((short) 2, req("t", 0, -1L));
             assertEquals(28, b.length); // v1 (27) + 1 byte
-            assertEquals((byte) -1, b[4]); // IsolationLevel immediately after the 4-byte ReplicaId
+            // IsolationLevel immediately after the 4-byte ReplicaId. 0 = READ_UNCOMMITTED,
+            // the reference client's offset-lookup default. (The byte was once -1/0xFF —
+            // an undefined value the spec only defines as 0/1 — which a strict broker
+            // would reject; pinned to the valid value now.)
+            assertEquals((byte) 0, b[4]);
             // numTopics now starts at offset 5 (a fixed int32, no varint in pre-flexible):
             assertEquals(1, ByteBuffer.wrap(b, 5, 4).getInt());
         }
@@ -308,7 +312,7 @@ class ListOffsetsCodecTest {
         }
 
         @Test
-        @DisplayName("v6 request = int32 ReplicaId(-1) + byte IsolationLevel(-1) + varint numTopics(1) + compactString name + varint numPartitions(1) + partition(int32,int32,int64) + 3 empty tagged-field varints")
+        @DisplayName("v6 request = int32 ReplicaId(-1) + byte IsolationLevel(0) + varint numTopics(1) + compactString name + varint numPartitions(1) + partition(int32,int32,int64) + 3 empty tagged-field varints")
         void v6Request() {
             byte[] b = ListOffsetsCodec.encodeRequest((short) 6, req("t", 0, -1L));
             int expected =
@@ -320,9 +324,11 @@ class ListOffsetsCodecTest {
                     + 4 + 4 + 8                         // partition: idx+leaderEpoch+ts
                     + 1 + 1 + 1;                        // 3 empty end-of-tagged-fields varints
             assertEquals(28, b.length); // expected is 28
-            // Head: ReplicaId=-1 (int32 = ff ff ff ff), IsolationLevel=-1, numTopics varint=1, compactString varint=2.
+            // Head: ReplicaId=-1 (int32 = ff ff ff ff), IsolationLevel=0 (read_uncommitted;
+            // -1/0xFF was once pinned here — an undefined value, now corrected),
+            // numTopics varint=1, compactString varint=2.
             assertArrayEquals(
-                    new byte[]{-1, -1, -1, -1, -1, 1, 2, 't'},
+                    new byte[]{-1, -1, -1, -1, 0, 1, 2, 't'},
                     java.util.Arrays.copyOfRange(b, 0, 8));
         }
     }

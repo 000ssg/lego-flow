@@ -225,3 +225,25 @@ branch, channel manager, and server all behaved correctly — including that
 `jstack` on JDK 25/macOS does not list virtual threads, which had voided an
 earlier "threads vanished" hypothesis. No protocol or service code was
 changed; the frozen FREEZE-F1..F13 registry is untouched.
+
+## 2026-12-30: Documentation audit (task #27, S1) — host-based + keyboard-interactive lines demoted; Known Limitations section added
+
+- **host-based (§9)**: was ✅ "AuthTest" — but `HostBasedAuth` is message-level
+  only (encoding + sign-data, `HostBasedAuthTest`); the client sends it via the
+  generic `authenticate` dispatch, and the SERVER has no `hostbased` branch
+  (`SshServer` answers USERAUTH_FAILURE). Line → ⚠️ Partial with the mechanism.
+- **keyboard-interactive**: the matrix had NO row. The client
+  `KeyboardInteractiveAuth` request encoding is real
+  (`KeyboardInteractiveAuthTest`), but the INFO_REQUEST (50) → INFO_RESPONSE
+  round trip is NOT implemented (the client maps message 50 to a `Failure`;
+  the server always answers USERAUTH_FAILURE). New ⚠️ Partial row.
+- publickey/password verification refs strengthened to the D-41 wire-contract
+  pins (`PublicKeyAuthTest`, `PasswordAuthTest`) + the interop matrix.
+- Known Limitations section added (kbint + hostbased).
+- Source audit (task #46): `SshClientService.createChannelHandler` javadoc said
+  "returns a placeholder" before connect — the code THROWS
+  IllegalStateException; javadoc corrected to "fails loudly".
+
+## 2026-12-30: doc/specs pin — doc/rfcs → doc/specs converted; spec pin completed (task #48)
+
+doc/rfcs renamed to doc/specs; doc/specs/README.md rewritten to the canonical format; RFC 4251/4462/8268/8332/8709 + SFTP draft-ietf-secsh-filexfer-13 added (the datatracker HTML — the ietf.org .txt 404s); the RFC 8701 not-implemented warning stays. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

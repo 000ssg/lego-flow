@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (default 2222). The AES-GCM nonce construction is frozen in
  * {@code network/ssh/FINDINGS.md} (FREEZE registry).
  */
-@Tag("interop-rest")
+@Tag("interop-local-only")
 class SshAesGcmInteropTest {
 
     private static final String SSHD_HOST = System.getProperty("interop.sshd.host", "localhost");

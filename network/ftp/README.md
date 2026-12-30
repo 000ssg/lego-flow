@@ -1,7 +1,7 @@
 # Lego Flow FTP Module
 
 [![JDK](https://img.shields.io/badge/JDK-25-blue)](https://openjdk.org/)
-[![Tests](https://img.shields.io/badge/Tests-548-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-550-brightgreen.svg)]()
 [![RFC 959](https://img.shields.io/badge/RFC-959-orange)](https://datatracker.ietf.org/doc/html/rfc959)
 [![RFC 4217](https://img.shields.io/badge/RFC-4217-orange)](https://datatracker.ietf.org/doc/html/rfc4217)
 
@@ -133,5 +133,5 @@ Demo applications (`DemoFtpAll`, `FtpServerDemo`, `FileTransferDemo`, `FtpsDemo`
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Root README](../README.md) | [Root Architecture](../../doc/ARCHITECTURE.md)

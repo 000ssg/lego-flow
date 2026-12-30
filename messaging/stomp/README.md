@@ -174,3 +174,4 @@ The suite (current count in the Tests badge) covers:
 - [COMPLIANCE.md](doc/COMPLIANCE.md) -- STOMP 1.2 protocol compliance matrix
 - [REQUIREMENTS.md](doc/REQUIREMENTS.md) -- requirements and design decisions
 - [ARCHITECTURE.md](doc/ARCHITECTURE.md) -- architectural decisions
+- [specs/README.md](doc/specs/README.md) -- pinned reference specification (local copy of the STOMP 1.2 specification)

@@ -363,10 +363,14 @@ public final class DemoRtpAll {
         LOG.info("Collision detected: {}", collisionDetected);
         boolean collisionOk = collisionDetected && session.collisionCount() == 1;
 
-        // Collision resolution
+        // Collision resolution — resolveCollision() returns the new SSRC
+        // AND adopts it immediately (the local participant is replaced,
+        // CNAME preserved, localSsrc updated)
+        long ssrcBeforeResolve = session.localSsrc();
         long newSsrc = session.resolveCollision();
-        boolean resolutionOk = newSsrc != session.localSsrc();
-        LOG.info("New SSRC candidate: 0x{}", Long.toHexString(newSsrc));
+        boolean resolutionOk = newSsrc != ssrcBeforeResolve && newSsrc == session.localSsrc();
+        LOG.info("New SSRC: 0x{} (was 0x{})", Long.toHexString(newSsrc),
+                Long.toHexString(ssrcBeforeResolve));
 
         // Remove participant
         var removed = session.removeParticipant(0x11223344L);

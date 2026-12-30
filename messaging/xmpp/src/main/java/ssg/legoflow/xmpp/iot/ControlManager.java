@@ -56,6 +56,12 @@ public class ControlManager {
     /**
      * Sends multiple control parameters to a remote node.
      *
+     * <p>STUB — what is REAL: applying parameters to a LOCAL registered
+     * controllable (in-process). What is NOT real: the REMOTE path —
+     * no XEP-0325 {@code <iot:value>} IQ is sent; an unregistered node
+     * gets back a fabricated {@code true} (simulated success), not a
+     * failure or an exchange.
+     *
      * @param node   the target node JID
      * @param params the control parameters
      * @return a future indicating success/failure
@@ -76,7 +82,8 @@ public class ControlManager {
             return CompletableFuture.completedFuture(success);
         }
 
-        // For remote nodes, simulate success
+        // STUB: for remote nodes, simulate success — no IQ is sent.
+        LOG.debug("STUB: no remote XEP-0325 IQ sent — simulating success for {}", nodeId);
         return CompletableFuture.completedFuture(true);
     }
 

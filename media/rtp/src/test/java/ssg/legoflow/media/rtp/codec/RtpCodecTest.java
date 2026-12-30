@@ -160,4 +160,79 @@ class RtpCodecTest {
         RtpPacket decoded = RtpCodec.decode(encoded);
         assertThat(decoded.header().sequenceNumber()).isEqualTo(65535);
     }
+
+    // ---- Golden vectors: byte-exact layout, derived from RFC 3550 Section 5.1 ----
+    //
+    // These pin the WIRE bytes, independent of the decoder (a decode->encode
+    // round-trip passes even when the layout is wrong — Protocol Fix
+    // Discipline: round-trips are not proof). Each assertion is hand-computed
+    // from the RFC field layout.
+
+    @Test
+    void testGoldenMinimalHeader() {
+        // V=2 P=0 X=0 CC=0 | M=0 PT=96 | seq=0x1234 | ts=0xDEADBEEF | SSRC=0x12345678
+        var packet = RtpPacket.of(96, 0x1234, 0xDEADBEEFL, 0x12345678L,
+                new byte[]{0x05, 0x64, 0x01, 0x02});
+        byte[] wire = toBytes(RtpCodec.encode(packet));
+        assertThat(wire).containsExactly(
+                0x80,                    // V=2, P=0, X=0, CC=0
+                0x60,                    // M=0, PT=96
+                0x12, 0x34,              // sequence number
+                (byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF, // timestamp
+                0x12, 0x34, 0x56, 0x78,  // SSRC
+                0x05, 0x64, 0x01, 0x02   // payload
+        );
+    }
+
+    @Test
+    void testGoldenMarkerAndVersionBits() {
+        // M=1, PT=8 (PCMA)
+        var packet = RtpPacket.withMarker(8, 1, 0L, 1L, new byte[]{1});
+        byte[] wire = toBytes(RtpCodec.encode(packet));
+        assertThat(wire[0]).isEqualTo((byte) 0x80); // V=2
+        assertThat(wire[1]).isEqualTo((byte) 0x88); // M=1 | PT=8
+    }
+
+    @Test
+    void testGoldenCsrcAndHeaderExtension() {
+        // CC=1, X=1; one CSRC; one 32-bit extension word
+        var header = new RtpHeader(2, false, true, false,
+                96, 100, 160000L, 0xAAAABBBBL,
+                List.of(0x11112222L),
+                Optional.of(new HeaderExtension(0xBEDE, new byte[]{0, 0, 0, 1})));
+        var packet = new RtpPacket(header, new byte[]{0x01});
+        byte[] wire = toBytes(RtpCodec.encode(packet));
+        assertThat(wire).containsExactly(
+                (byte) 0x91,              // V=2, P=0, X=1, CC=1
+                0x60,                     // M=0, PT=96
+                0x00, (byte) 0x64,        // seq 100
+                0x00, 0x02, 0x71, 0x00,   // ts 160000
+                0xAA, 0xAA, (byte) 0xBB, (byte) 0xBB, // SSRC 0xAAAABBBB
+                0x11, 0x11, 0x22, 0x22,   // CSRC
+                (byte) 0xBE, (byte) 0xDE, // extension profile
+                0x00, 0x01,               // extension length in 32-bit words
+                0x00, 0x00, 0x00, 0x01,   // extension data
+                0x01                      // payload
+        );
+    }
+
+    @Test
+    void testGoldenPaddingStripped() {
+        // P=1, 2 bytes of padding (last byte = padding length)
+        var header = new RtpHeader(2, true, false, false,
+                0, 1, 0L, 1L, List.of(), Optional.empty());
+        // 3 payload octets + 2 padding octets (last = 0x02)
+        var packet = new RtpPacket(header, new byte[]{0x01, 0x02, 0x03, 0x00, 0x02});
+        byte[] wire = toBytes(RtpCodec.encode(packet));
+        assertThat(wire[0]).isEqualTo((byte) 0xA0); // V=2, P=1
+        RtpPacket decoded = RtpCodec.decode(ByteBuffer.wrap(wire));
+        assertThat(decoded.payload()).containsExactly(0x01, 0x02, 0x03);
+    }
+
+    private static byte[] toBytes(ByteBuffer buf) {
+        buf.rewind();
+        byte[] out = new byte[buf.remaining()];
+        buf.get(out);
+        return out;
+    }
 }

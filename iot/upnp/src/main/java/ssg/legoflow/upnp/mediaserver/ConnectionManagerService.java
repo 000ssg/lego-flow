@@ -1,5 +1,9 @@
 package ssg.legoflow.upnp.mediaserver;
 
+import ssg.legoflow.upnp.device.ActionDescription;
+import ssg.legoflow.upnp.device.ArgumentDescription;
+import ssg.legoflow.upnp.device.ScpdDocument;
+import ssg.legoflow.upnp.device.StateVariableDescription;
 import ssg.legoflow.upnp.dlna.DlnaProtocolInfo;
 import java.util.Collections;
 import java.util.List;
@@ -198,80 +202,67 @@ public class ConnectionManagerService {
     }
 
     /**
-     * Generates the SCPD XML for this service.
+     * The SCPD model — the single source of truth for the service's SCPD
+     * wire document: the generated XML is its serialization
+     * ({@link ScpdDocument#toXml()}) and the CP side parses the served
+     * document back into this same model ({@link ScpdDocument#parseXml(String)}).
+     *
+     * <p>The argument names are the SPEC's names (ConnectionManager v1.0.1
+     * §2.4, pinned in doc/specs): GetProtocolInfo's OUT arguments are named
+     * {@code Source}/{@code Sink} (§2.4.1.1, Table 4 — the related state
+     * variables are SourceProtocolInfo/SinkProtocolInfo), and the
+     * ConnectionManager handler's response keys must match them.
+     *
+     * @since 0.1.0
+     */
+    public static final ScpdDocument SCPD = new ScpdDocument(List.of(
+            new ActionDescription("GetProtocolInfo", List.of(
+                    new ArgumentDescription("Source", ArgumentDescription.DIRECTION_OUT, "SourceProtocolInfo"),
+                    new ArgumentDescription("Sink", ArgumentDescription.DIRECTION_OUT, "SinkProtocolInfo"))),
+            new ActionDescription("GetCurrentConnectionIDs", List.of(
+                    new ArgumentDescription("ConnectionIDs", ArgumentDescription.DIRECTION_OUT, "CurrentConnectionIDs"))),
+            new ActionDescription("GetCurrentConnectionInfo", List.of(
+                    new ArgumentDescription("ConnectionID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ConnectionID"),
+                    new ArgumentDescription("RcsID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_RcsID"),
+                    new ArgumentDescription("AVTransportID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_AVTransportID"),
+                    new ArgumentDescription("ProtocolInfo", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_ProtocolInfo"),
+                    new ArgumentDescription("PeerConnectionManager", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_ConnectionManager"),
+                    new ArgumentDescription("PeerConnectionID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_ConnectionID"),
+                    new ArgumentDescription("Direction", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_Direction"),
+                    new ArgumentDescription("Status", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_ConnectionStatus"))),
+            new ActionDescription("PrepareForConnection", List.of(
+                    new ArgumentDescription("RemoteProtocolInfo", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ProtocolInfo"),
+                    new ArgumentDescription("PeerConnectionManager", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ConnectionManager"),
+                    new ArgumentDescription("PeerConnectionID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ConnectionID"),
+                    new ArgumentDescription("Direction", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_Direction"),
+                    new ArgumentDescription("ConnectionID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_ConnectionID"),
+                    new ArgumentDescription("AVTransportID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_AVTransportID"),
+                    new ArgumentDescription("RcsID", ArgumentDescription.DIRECTION_OUT, "A_ARG_TYPE_RcsID"))),
+            new ActionDescription("ConnectionComplete", List.of(
+                    new ArgumentDescription("ConnectionID", ArgumentDescription.DIRECTION_IN, "A_ARG_TYPE_ConnectionID")))),
+            List.of(
+                    StateVariableDescription.of("SourceProtocolInfo", "string", true),
+                    StateVariableDescription.of("SinkProtocolInfo", "string", true),
+                    StateVariableDescription.of("CurrentConnectionIDs", "string", true),
+                    new StateVariableDescription("A_ARG_TYPE_ConnectionStatus", "string", false, null,
+                            List.of("OK", "ContentFormatMismatch", "InsufficientBandwidth", "UnreliableChannel", "Unknown"),
+                            null, null, null),
+                    StateVariableDescription.of("A_ARG_TYPE_ConnectionManager", "string", false),
+                    new StateVariableDescription("A_ARG_TYPE_Direction", "string", false, null,
+                            List.of("Input", "Output"), null, null, null),
+                    StateVariableDescription.of("A_ARG_TYPE_ProtocolInfo", "string", false),
+                    StateVariableDescription.of("A_ARG_TYPE_ConnectionID", "i4", false),
+                    StateVariableDescription.of("A_ARG_TYPE_AVTransportID", "i4", false),
+                    StateVariableDescription.of("A_ARG_TYPE_RcsID", "i4", false)));
+
+    /**
+     * Generates the SCPD XML for this service from {@link #SCPD}.
      *
      * @return the SCPD XML string
      * @since 0.1.0
      */
     public String generateScpd() {
-        return """
-                <?xml version="1.0"?>
-                <scpd xmlns="urn:schemas-upnp-org:service-1-0">
-                  <specVersion><major>1</major><minor>0</minor></specVersion>
-                  <actionList>
-                    <action>
-                      <name>GetProtocolInfo</name>
-                      <argumentList>
-                        <argument><name>Source</name><direction>out</direction><relatedStateVariable>SourceProtocolInfo</relatedStateVariable></argument>
-                        <argument><name>Sink</name><direction>out</direction><relatedStateVariable>SinkProtocolInfo</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetCurrentConnectionIDs</name>
-                      <argumentList>
-                        <argument><name>ConnectionIDs</name><direction>out</direction><relatedStateVariable>CurrentConnectionIDs</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>GetCurrentConnectionInfo</name>
-                      <argumentList>
-                        <argument><name>ConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                        <argument><name>RcsID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_RcsID</relatedStateVariable></argument>
-                        <argument><name>AVTransportID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_AVTransportID</relatedStateVariable></argument>
-                        <argument><name>ProtocolInfo</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ProtocolInfo</relatedStateVariable></argument>
-                        <argument><name>PeerConnectionManager</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionManager</relatedStateVariable></argument>
-                        <argument><name>PeerConnectionID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                        <argument><name>Direction</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Direction</relatedStateVariable></argument>
-                        <argument><name>Status</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionStatus</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>PrepareForConnection</name>
-                      <argumentList>
-                        <argument><name>RemoteProtocolInfo</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ProtocolInfo</relatedStateVariable></argument>
-                        <argument><name>PeerConnectionManager</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionManager</relatedStateVariable></argument>
-                        <argument><name>PeerConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                        <argument><name>Direction</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Direction</relatedStateVariable></argument>
-                        <argument><name>ConnectionID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                        <argument><name>AVTransportID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_AVTransportID</relatedStateVariable></argument>
-                        <argument><name>RcsID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_RcsID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                    <action>
-                      <name>ConnectionComplete</name>
-                      <argumentList>
-                        <argument><name>ConnectionID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ConnectionID</relatedStateVariable></argument>
-                      </argumentList>
-                    </action>
-                  </actionList>
-                  <serviceStateTable>
-                    <stateVariable sendEvents="yes"><name>SourceProtocolInfo</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="yes"><name>SinkProtocolInfo</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="yes"><name>CurrentConnectionIDs</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionStatus</name><dataType>string</dataType>
-                      <allowedValueList><allowedValue>OK</allowedValue><allowedValue>ContentFormatMismatch</allowedValue><allowedValue>InsufficientBandwidth</allowedValue><allowedValue>UnreliableChannel</allowedValue><allowedValue>Unknown</allowedValue></allowedValueList>
-                    </stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionManager</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_Direction</name><dataType>string</dataType>
-                      <allowedValueList><allowedValue>Input</allowedValue><allowedValue>Output</allowedValue></allowedValueList>
-                    </stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ProtocolInfo</name><dataType>string</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_ConnectionID</name><dataType>i4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_AVTransportID</name><dataType>i4</dataType></stateVariable>
-                    <stateVariable sendEvents="no"><name>A_ARG_TYPE_RcsID</name><dataType>i4</dataType></stateVariable>
-                  </serviceStateTable>
-                </scpd>
-                """;
+        return SCPD.toXml();
     }
 
     private String formatProtocolInfoList(List<DlnaProtocolInfo> protocols) {

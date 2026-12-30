@@ -21,7 +21,7 @@ graph TD
 | Module | Artifact | Scope |
 |--------|----------|-------|
 | `core` | `lego-flow-cluster-core` | `ClusterNode`, `ClusterEvent`, `ClusterMembership`, `ClusterManager`, `ConsistentHashRing` |
-| `discovery` | `lego-flow-cluster-discovery` | DNS-SD/mDNS (RFC 6762/8305) |
+| `discovery` | `lego-flow-cluster-discovery` | DNS-SD/mDNS (RFC 6762/6763) |
 
 ## See Also
 

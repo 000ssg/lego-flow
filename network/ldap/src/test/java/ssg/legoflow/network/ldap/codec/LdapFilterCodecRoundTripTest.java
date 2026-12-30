@@ -195,4 +195,73 @@ class LdapFilterCodecRoundTripTest {
                 .isInstanceOf(LdapCodecException.class)
                 .hasMessageContaining("Unknown filter tag: 10");
     }
+
+    // ---- wire-form pins: golden vectors from reference evidence ----
+    //
+    // The round-trip tests above are NOT proof of wire correctness:
+    // encode and decode in the same codebase agree with each other even
+    // when the byte layout deviates from what real servers accept (the
+    // wrapped-SEQUENCE filter forms passed every round-trip while
+    // OpenLDAP refused them). These pins hold the exact bytes the
+    // reference client sends / the reference server parses.
+
+    private static byte[] berBytes(Asn1Type type) {
+        var buffer = ssg.legoflow.network.common.ber.BerEncoder.encode(type);
+        byte[] bytes = new byte[buffer.remaining()];
+        buffer.get(bytes);
+        return bytes;
+    }
+
+    @Test
+    void equalityWireFormMatchesReferenceCapture() {
+        // Golden vector: the exact bytes the ldap3 reference client sent
+        // for (objectClass=dcObject) against osixia/openldap (live capture)
+        // — and the form libldap produces (put_simple_filter:
+        // ber_printf "t{soN}" — the [3] tag itself, then the two bare
+        // assertion components, no wrapping SEQUENCE). OpenLDAP's
+        // get_ava (ber_scanf "{mm}") parses exactly that.
+        byte[] wire = berBytes(LdapFilterCodec.encode(
+                SearchFilter.equalityMatch("objectClass", "dcObject")));
+        assertThat(wire).isEqualTo(new byte[] {
+                (byte) 0xA3, 0x17,
+                0x04, 0x0B, 'o', 'b', 'j', 'e', 'c', 't', 'C', 'l', 'a', 's', 's',
+                0x04, 0x08, 'd', 'c', 'O', 'b', 'j', 'e', 'c', 't'
+        });
+    }
+
+    @Test
+    void andWireFormIsFlatSequenceOf() {
+        // (objectClass=*)(dc=*) → [0] with the two present filters DIRECTLY
+        // inside (RFC 4511: and [0] SEQUENCE OF Filter — IMPLICIT tag
+        // replacement). OpenLDAP's get_filter_list skips the [0] header and
+        // iterates filter elements; a wrapping SEQUENCE is an unknown filter
+        // tag, silently skipped as SLAPD_COMPARE_UNDEFINED (zero entries,
+        // no error — the failure mode that hid this deviation).
+        byte[] wire = berBytes(LdapFilterCodec.encode(
+                SearchFilter.and(
+                        new SearchFilter.Present("objectClass"),
+                        new SearchFilter.Present("dc"))));
+        assertThat(wire).isEqualTo(new byte[] {
+                (byte) 0xA0, 0x11,
+                (byte) 0x87, 0x0B, 'o', 'b', 'j', 'e', 'c', 't', 'C', 'l', 'a', 's', 's',
+                (byte) 0x87, 0x02, 'd', 'c'
+        });
+    }
+
+    @Test
+    void extensibleWireFormIsFlat() {
+        // (2.5.13.2:dc=example) → [9] with the [1]/[2]/[3] components
+        // DIRECTLY inside — the libldap layout (ber_printf "t{...N}") and
+        // the OpenLDAP get_mra parse (ber_scanf "{t" then the bare
+        // elements). The RFC 4511 EXTENSIBLE OPTIONAL field list is flat.
+        byte[] wire = berBytes(LdapFilterCodec.encode(
+                new SearchFilter.ExtensibleMatch(
+                        "2.5.13.2", "dc", "example".getBytes(StandardCharsets.UTF_8), false)));
+        assertThat(wire).isEqualTo(new byte[] {
+                (byte) 0xA9, 0x17,
+                (byte) 0x81, 0x08, '2', '.', '5', '.', '1', '3', '.', '2',
+                (byte) 0x82, 0x02, 'd', 'c',
+                (byte) 0x83, 0x07, 'e', 'x', 'a', 'm', 'p', 'l', 'e'
+        });
+    }
 }

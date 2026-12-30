@@ -1,7 +1,7 @@
 package ssg.legoflow.media.rtsp.protocol;
 
 /**
- * RTSP 2.0 request methods as defined in RFC 7826.
+ * RTSP request methods as defined in RFC 7826.
  *
  * @since 0.1.0
  */

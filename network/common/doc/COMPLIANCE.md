@@ -4,6 +4,8 @@
 - ITU-T X.680 (2021) -- Abstract Syntax Notation One (ASN.1): Specification of basic notation
 - ITU-T X.690 (2021) -- ASN.1 encoding rules: BER, CER, DER
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### X.680 -- ASN.1 Universal Types
@@ -137,10 +139,5 @@
 - CER (Canonical Encoding Rules) not implemented -- DER is the canonical encoding used by target protocols
 - Long-form OID arcs limited to `int` range (sufficient for all standard OIDs)
 
-## Test Coverage Summary
 
-- Total tests: 192
-- Key test classes: `BerEncoderDecoderTest` (57), `Asn1TypeTest` (40), `ObjectIdentifierTest` (20), `BerTagTest` (18), `BerLengthTest` (17), `RealWorldProtocolTest` (11), `DerEncoderTest` (11), `BerUtilsTest` (10), `OidRegistryTest` (8)
-- Real-world structures tested: LDAP BindRequest, LDAP SearchRequest, LDAP SearchResultEntry, SNMP GetRequest, SNMP GetResponse, SNMP Trap, X.509 AttributeTypeAndValue, X.509 RDNSequence, AlgorithmIdentifier
-- Sections fully covered: All 14 implemented universal types, all 4 tag classes, short/long-form tags, short/long/indefinite lengths, explicit/implicit context-specific tagging, OID validation and encoding, DER SET sorting
-- Key areas not covered: REAL, UTCTime, constructed BIT/OCTET STRING, CER encoding
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

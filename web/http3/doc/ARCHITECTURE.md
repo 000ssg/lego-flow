@@ -39,7 +39,7 @@ graph TD
         Q1["QuicPacket / QuicPacketCodec<br/>(long/short headers, pkt numbers)"]
         Q2["QuicStream<br/>(bidir, unidir)"]
         Q3["QuicConnection<br/>(handshake, close, migrate)"]
-        Q4["QuicTlsEngine<br/>(TLS 1.3 via SSLEngine)"]
+        Q4["QuicTlsHandshake<br/>(self-contained TLS 1.3)"]
         Q5["QuicLossDetection<br/>(ACK, PTO, RTT)"]
         Q6["QuicCongestionController<br/>(Reno, slow start, recovery)"]
     end
@@ -70,12 +70,132 @@ QUIC defines multiple packet types for different handshake phases:
 - **1-RTT** — application data after handshake, uses Application keys (short header)
 - **Retry** — server-issued token for address validation
 
-`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is not applied (see COMPLIANCE known limitations).
+`QuicPacketCodec` encodes/decodes long and short header packets, variable-length connection IDs, and packet numbers. Per-packet cryptographic protection is implemented in the `Quic*` crypto classes below (golden-vector-pinned) and applied by the live `QuicUdpEndpoint` (below).
+
+#### QUIC Packet Protection (RFC 9001 / RFC 8439)
+
+The packet-protection stack, each layer pinned by the spec's printed golden vectors:
+- **`QuicKeySchedule`** — HKDF-Extract/Expand + HKDF-Expand-Label in the RFC 9001 A.1 printed info form (`uint16(Length) ‖ uint8(label-len) ‖ "tls13 "++label ‖ uint8(context-len)` — NOT the classic RFC 8446 layout); initial salt → initial secret → client/server initial key/iv/hp; `deriveAeadKeys` for 1-RTT-style secrets; `keyUpdate` ("quic ku"); retry constants derived from the fixed retry secret (§5.8)
+- **`QuicAead`** — AEAD_AES_128_GCM (JDK Cipher) and AEAD_CHACHA20_POLY1305 (self-contained over `QuicChaCha20` + `QuicPoly1305`; counter-1 payload stream, one-time key at counter 0, the §2.8.1 MAC buffer)
+- **`QuicPoly1305`** — little-endian BigInteger mod-p tag (p = 2^130 − 5, clamped r, 0x01 partial-block terminator)
+- **`QuicHeaderProtection`** — the 5-byte mask (AES-ECB block / ChaCha20 keystream with counter = sample[0..4) LE, nonce = sample[4..16)), the IV-XOR-pn nonce, and the byte-0 (long 4-bit / short 5-bit) + PN-byte masking
+- **`QuicPacketProtection`** — the protect/unprotect composition: nonce from the FULL packet number (the header carries only the truncated form), AAD = the unprotected header (recovered by the involution mask XOR on unprotect), sample at packet offset `pn_offset + 4`; plus `retryIntegrity` (empty-plaintext GCM over ODCID ‖ Retry-minus-tag)
+
+#### QuicUdpEndpoint
+
+The live UDP endpoint of a single QUIC connection — the branch-agnostic
+composition of every golden-pinned primitive into the live send/receive
+path:
+
+- **The sink seam** — the endpoint owns no channel. Outbound packets
+  leave through `transport/QuicDatagramSink` (`send(ByteBuffer,
+  SocketAddress)` — the `CoapDatagramSink` shape, iot/coaw WIP D-30);
+  inbound datagrams are fed through `onDatagram(ByteBuffer,
+  SocketAddress)`. The loopback/test branch passes a sink over its own
+  `DatagramChannel`; the service branch (C5) passes the
+  channel-manager-driven `UdpDataChannel::sendTo`. One protocol core,
+  no fork per branch.
+- **The protected send path** — assemble → protect (full pn for the
+  nonce, truncated pn in the header, AAD = the unprotected header
+  including the pn) → sink. Small frames are padded with PADDING
+  frames up to the RFC 9001 §5.5 minimum sample length (the 16-byte
+  sample at pn_offset + 4 must fit — payload + 16 ≥ 20 − pnLen).
+- **The receive path** — the Protected pnLen is recovered by the
+  bounded 4→1 candidate search (rfc9000 §17.2: the pnLen bits are
+  protected in both header forms): each candidate unmasks byte 0
+  (self-consistency: the unmasked low two bits read back the
+  candidate with zero reserved bits) and the AEAD tag is the final
+  verifier — a wrong candidate discards, it never closes the
+  connection. The full packet number is reconstructed per RFC 9001
+  §5.3 (largest-received window; out-of-window discards).
+- **The TLS flight wiring** — the CRYPTO stream is one stream per
+  endpoint: the server pulls `serverHelloFlight()` (Initial keys) +
+  `serverPostFlight()` (Handshake keys) after the first `accept()`
+  and sends the post flight at CRYPTO offset len(ServerHello); the
+  client's Finished continues its ClientHello; the server's
+  NewSessionTicket continues after the post flight. The endpoint
+  tracks its own stream end (`myCryptoOffset`).
+- **RFC 9002 live** — ACKs credit the congestion window (10×1200 B
+  initial) and drain queued 1-RTT stream data; lost packets
+  retransmit with their frames; a recovery virtual thread parks on
+  the PTO deadline and fires the probe in the oldest space
+  (exponential backoff). The clock is an injected `LongSupplier` —
+  `tick(nowNs)` is the deterministic pin-test seam (no sleep
+  stimuli).
+- **Close semantics** — local failure sends CONNECTION_CLOSE at the
+  highest key level (CRYPTO_ERROR = 0x0100 + alert, RFC 9001 §4.8);
+  a peer close stops silently (no response).
+
+```mermaid
+graph LR
+    A[Datagram sink<br/>loopback / service branch] -->|QuicDatagramSink.send| B[QuicUdpEndpoint]
+    C[onDatagram] --> B
+    B -->|encodePacketMeta| D[QuicPacketCodec<br/>EncodedPacket meta]
+    B -->|protect: full pn nonce, AAD incl. pn| E[QuicPacketProtection<br/>+ QuicHeaderProtection]
+    B -->|cryptographic feed| F[QuicTlsHandshake<br/>self-contained TLS 1.3]
+    B -->|ACK credit / loss / PTO| G[QuicLossDetection +<br/>QuicCongestionController]
+    G -->|retransmit / probe| B
+    B -->|stream data, fin| H[stream listener]
+```
+
+#### The Service Branch (C5)
+
+The channel-manager-driven socket I/O (the CoAP service-branch
+precedent, D-30) runs the live endpoint through the service layer:
+
+- **`Http3ServerService`** — one bound non-blocking `DatagramChannel`
+  (wildcard, the configured port) wrapped in `UdpDataChannel`,
+  registered with the `SelectableChannelManager`; the service branch
+  has NO self-owned acceptor — a new QUIC connection IS its first
+  Initial packet. `Http3ServerChannelHandler` demultiplexes each
+  inbound datagram by destination CID: long headers are
+  self-describing (RFC 9000 §17.2: the DCID length is byte 5, the
+  DCID starts at byte 6 — the offset the first wiring got wrong,
+  which derived Initial keys from an empty ODCID and AEAD-failed
+  every client Initial), short headers carry the server's fixed
+  8-byte source CID. A client's Initial starts a connection (the
+  `byOdcid` map, first contact) plus the server's own SCID in
+  `byScid` for all later packets; unknown CIDs are dropped
+  (stateless reset out of scope). Each connection is a
+  `QuicUdpEndpoint.server(…, UdpDataChannel::sendTo, …)` + a
+  `Http3UdpConnection` with the request callback bound to the
+  service's `HttpRequestHandler`.
+- **`Http3ClientService`** — one QUIC connection per service (the
+  CoAP client shape): family-matched wildcard channel on an ephemeral
+  port (D-13b: a dual-stack wildcard loses single-stack loopback
+  datagrams on JDK 25 / Darwin), `QuicUdpEndpoint.client(…,
+  udp::sendTo, trust, ["h3"])` + `Http3UdpConnection`,
+  `send(HttpRequest) → CompletableFuture<HttpResponse>` (fails loudly
+  before the handshake completes).
+- **`Http3UdpConnection`** — the branch-agnostic live RFC 9114
+  session both services run: stream-ID allocation per RFC 9000 §2.1
+  (client bidi 4k+0 / server 4k+1, client uni 4k+2 / server 4k+3),
+  `initialize()` opening the control (type ‖ SETTINGS, left open) +
+  QPACK encoder/decoder streams, QPACK header blocks with the
+  instruction-flush-before-referencing order + Section
+  Acknowledgments, bidirectional streams parsed on FIN,
+  unidirectional streams parsed incrementally, the request dispatch
+  callback, and `close()` (CONNECTION_CLOSE + pending-future
+  failure).
+- **Teardown invariant** — `SelectableChannelManager.unregisterChannel`
+  closes the channel, so both services close their connections FIRST
+  (the CONNECTION_CLOSE must leave through the still-open channel),
+  then unregister, then close.
+
+```mermaid
+graph LR
+    M[SelectableChannelManager] -->|selector| U[UdpDataChannel<br/>bound non-blocking UDP]
+    U -->|onDatagram| H[Http3ServerChannelHandler<br/>demux by DCID]
+    H -->|byOdcid / byScid| E1[QuicUdpEndpoint ×N<br/>one per connection]
+    H -->|sendTo sink| U
+    E1 --> S[Http3UdpConnection<br/>RFC 9114 + QPACK]
+    S --> R[HttpRequestHandler]
+```
 
 #### QuicConnection
 
 Owns the lifecycle of a single QUIC connection:
-- TLS 1.3 handshake via `QuicTlsEngine` (JDK SSLEngine) with `HandshakePhase` tracking (INITIAL, HANDSHAKE, ESTABLISHED, CLOSED)
+- TLS 1.3 handshake — the self-contained `QuicTlsHandshake` (QUIC profile; `QuicTlsEngine` is the superseded prototype path) — with `HandshakePhase` tracking (INITIAL, HANDSHAKE, ESTABLISHED, CLOSED)
 - ALPN negotiation ("h3"), cipher suite, and protocol version storage
 - Stream creation and management via `QuicStreamManager`
 - Packet send/receive via `sendFrame`/`receivePacket`, driven by the transport adapters
@@ -94,9 +214,9 @@ In simulated mode (no real UDP peer), the handshake completes via `completeSimul
 
 Individual QUIC stream (bidirectional or unidirectional). Provides ordered, reliable byte delivery within the stream. Streams are independent at the transport level — loss on one stream does not block others.
 
-#### QuicTlsEngine
+#### QuicTlsHandshake
 
-TLS 1.3 integration specific to QUIC: wraps the JDK `SSLEngine` and drives the handshake at the TLS-message level (producing/consuming CRYPTO frame data), with ALPN ("h3") and cipher suite negotiation. Per-packet key derivation is not performed (see COMPLIANCE known limitations).
+The self-contained TLS 1.3 handshake of the QUIC profile (RFC 9001 §8, no PSK in the initial flight): a five-flight client/server state machine (ClientHello → ServerHello → EE‖Certificate‖CertificateVerify‖Finished → Finished → NewSessionTicket) over the CRYPTO byte stream. The `QuicTls13*` classes are its primitives: `QuicTls13Messages` (the RFC 8446 §6/§7.4 wire codec), `QuicTls13Cipher` (the three QUIC-permitted suites), `QuicTls13Ecdhe` (the self-contained RFC 7748 §5 x25519 ladder — public key = `X25519(k, u=9)`, no base-point encoding), `QuicTls13Transcript` (the RFC 8446 §4.4.1 running hash), `QuicTls13Signature` (CertificateVerify: ECDSA + RSA-PSS), `QuicTls13Trust` (pinned/system validation), `QuicTls13CryptoStream` (RFC 9000 §12 CRYPTO reassembly), and the cipher-suite-hash-parameterized key schedule in `QuicKeySchedule` (RFC 8446 §7.1, incl. the two-step master secret). It exports per-phase send/receive keying material for the packet protection, driven live by `QuicUdpEndpoint` (the CRYPTO flight wiring above). The SSLEngine-based `QuicTlsEngine` remains as the superseded prototype path (record-level TLS; retained with its tests).
 
 #### QuicLossDetection
 

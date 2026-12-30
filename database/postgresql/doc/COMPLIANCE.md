@@ -3,6 +3,8 @@
 ## Specifications Covered
 - PostgreSQL v3 Frontend/Backend Protocol (PostgreSQL Documentation, Chapter 55)
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Startup Phase
@@ -62,8 +64,8 @@
 | §55.2.5 | ParseComplete response ('1') | ✅ Implemented | `BackendMessage.ParseComplete`; `PgCodecTest` |
 | §55.2.5 | Bind message ('B') | ✅ Implemented | `FrontendMessage.Bind`; `PgCodecTest`, `PgClientTest` |
 | §55.2.5 | BindComplete response ('2') | ✅ Implemented | `BackendMessage.BindComplete`; `PgCodecTest` |
-| §55.2.5 | Describe message ('D') for statement | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest`, `PgClientTest` |
-| §55.2.5 | Describe message ('D') for portal | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest` |
+| §55.2.5 | Describe message ('D') for statement | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest`, `PgClientTest`, `DescribeProtocolTest` (raw wire: ParameterDescription + RowDescription/NoData, the statement is NOT executed, undescribable statements surface as ErrorResponse) |
+| §55.2.5 | Describe message ('D') for portal | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest`, `DescribeProtocolTest` (raw wire: RowDescription/NoData only, the portal is NOT executed) |
 | §55.2.5 | ParameterDescription response ('t') | ✅ Implemented | `BackendMessage.ParameterDescription`; `PgCodecTest` |
 | §55.2.5 | NoData response ('n') | ✅ Implemented | `BackendMessage.NoData`; `PgCodecTest` |
 | §55.2.5 | Execute message ('E') with row limit | ✅ Implemented | `FrontendMessage.Execute`; `PgCodecTest`, `PgClientTest` |
@@ -196,9 +198,5 @@ with 'N' in BOTH branches — a documented gap, not a branch difference.
 - In-memory database supports basic-to-intermediate SQL (no subqueries, window functions, CTEs; a bare constant SELECT without FROM returns 0 rows)
 - No connection pooling
 
-## Test Coverage Summary
 
-- Total tests: 337
-- Key unit test classes: `PgCodecTest`, `PgTypeTest`, `TransactionStatusTest`, `PgSeverityTest`, `SqlStateTest`, `CleartextAuthTest`, `Md5AuthTest`, `ScramSha256Test`, `ScramSha256AuthTest`, `ScramUtilsTest`, `PgClientTest`, `PgResultTest`, `PgAuthIntegrationTest`, `InMemoryDatabaseTest`, `AggregateQueryTest`, `JoinQueryTest`, `QueryExecutorTest`, `CopyHandlerTest`, `NotificationManagerTest`, `PgTransportStreamAdapterTest`, `PgClientServiceTest`, `PgServerServiceTest`, `PgServiceBranchE2ETest`, `TransportEvaluationTest` (tag `transport-eval`)
-- Sections fully covered: All frontend/backend message types (codec), all 3 authentication methods (including SCRAM-SHA-256 integration tests), simple query protocol, extended query protocol, COPY IN/OUT, LISTEN/NOTIFY, transaction status tracking, error/notice handling, 22 type OIDs, 30 SQLSTATE codes, aggregate functions with GROUP BY/HAVING, INNER/LEFT JOIN
-- Key areas needing improvement: SSL/TLS, binary format transfer, subqueries, window functions, array/composite types
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * @since 0.2.0
  */
-    @Tag("interop-rest")
+    @Tag("interop-local-only")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TN3270TN5250InteropTest {
 

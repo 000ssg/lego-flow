@@ -14,8 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
-import java.security.interfaces.ECPublicKey;
-import java.security.spec.ECPoint;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -115,13 +113,7 @@ class DnssecValidatorCryptoTest {
 
     /** RFC 6605 DNSKEY key encoding: uncompressed X(32) || Y(32). */
     private static byte[] ecDnskeyBytes(KeyPair pair) {
-        ECPoint w = ((ECPublicKey) pair.getPublic()).getW();
-        byte[] x = w.getAffineX().toByteArray();
-        byte[] y = w.getAffineY().toByteArray();
-        byte[] out = new byte[64];
-        System.arraycopy(x, x.length - 32, out, 0, 32);
-        System.arraycopy(y, y.length - 32, out, 32, 32);
-        return out;
+        return DnssecTestKeys.ecDnskeyBytes(pair);
     }
 
     /** DER ECDSA signature -> r||s (64 bytes, zero-padded). */

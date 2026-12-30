@@ -1,5 +1,7 @@
 # Telnet Protocol Compliance
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## RFC 854 — The Telnet Protocol
 
 ### State Machine

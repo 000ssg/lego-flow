@@ -37,10 +37,10 @@ ssg.legoflow.http/
   staticcontent/   — ContentResolver, ClasspathContentResolver, DirectoryContentResolver, StaticContentHandler, StaticContentConfig
   feature/         — HttpFeature, HttpFeatureCategory, HttpFeatureSet, HttpFeatureRegistry
   config/          — ServerConfig, ClientConfig, HttpConfig, StandardProfiles, FeatureConfigurer
-  server/          — HttpServer, HttpRouter, request dispatching
+  server/          — HttpServer, HttpRouter, HttpServerHost, SimpleHttpContext, request dispatching
   client/          — HttpClient, HttpClientBuilder, request sending, response handling
   cluster/         — StickySessionFeature, CacheCoherenceFeature
-  transport/       — HttpTransport, InMemoryHttpTransport, PipelineHttpTransport
+  transport/       — HttpTransport, InMemoryHttpTransport, PipelineHttpTransport, SocketHttpTransport
 ```
 
 Demo applications live in the top-level `demos` module (`ssg.legoflow.http.demo`), not in this module.
@@ -79,6 +79,95 @@ graph TD
     Parse --> FeatIn["Feature pipeline (reverse)"]
     FeatIn --> Resp["HttpResponse"]
 ```
+
+## Transport Wiring — Both Branches, One Core
+
+The protocol core is transport-agnostic: the branch-neutral
+**`HttpExchangeCore`** (`core/`) holds the exchange logic both branches
+drive — `prepareRequest` (the client's `Host` / `Content-Length` /
+`Connection: close` discipline), `readRequest` (headers + the
+Content-Length body, 1 MiB cap), `writeResponse`, `readResponse`
+(the overall-deadline response read, typed on the service module's
+`ByteTransport` SPI), and `serveExchange` (the per-connection
+read → parse → dispatch → write loop). This is the D-14 "both branches,
+one core" decision the DNS module made: only the byte source/sink may
+differ per branch; a protocol-core fork per branch is forbidden.
+
+### Socket branch
+
+- **`SocketHttpTransport`** (`transport/`) — the wire implementation of
+  the `HttpTransport` SPI over a real TCP socket. It honors the
+  requested per-read timeout slice by adjusting `SO_TIMEOUT` before
+  each read (slice-honoring), and distinguishes a quiet read (timed out
+  while open — `isOpen()` stays true) from a peer close
+  (`hasReachedEof()`).
+- **`HttpServerHost`** (`server/`) — the socket-bound server: accept
+  loop on virtual threads driving `HttpExchangeCore.serveExchange` over
+  raw socket streams, dispatch to any `HttpRequestHandler` (an
+  `HttpRouter`, an auth middleware, a lambda), `Connection: close` per
+  connection. The same proven shape as the UPnP device HTTP host and
+  the http-proxy `ForwardProxyServer`.
+- **`HttpClient.send(host, port, request)`** — the real client
+  exchange: the shared `prepareRequest` discipline, then the shared
+  `readResponse` over the socket transport. One request per connection
+  — no pooling in this release. The `ClientConfig` read timeout is the
+  budget for the WHOLE exchange (first byte, body, EOF wait), not a
+  per-read value.
+
+### Service branch (DP/DF/service)
+
+- **`PipelineHttpTransport`** (`transport/`) — the wire implementation
+  of the `HttpTransport` SPI over the channel manager's `DataChannel`
+  (the production ring transport; one per connection/exchange,
+  protocol-sized initial ring for the short-lived connections).
+- **`HttpServerService`** / **`HttpServerChannelHandler`** (`server/`)
+  — the service-bound server: a non-blocking `ServerSocketChannel`
+  registered with the channel manager (driven by its selector); each
+  accepted connection gets a per-connection `PipelineHttpTransport`
+  (created idempotently from BOTH `onConnect` and the first `onRead` —
+  the manager's accept path is not ordered with the first read, D-16)
+  exposed through a stream view to the SAME `serveExchange`. The
+  exchange runs on a virtual thread per connection (the sync-primary
+  design: the blocking stream reads park in the transport's ring while
+  the selector feeds it). Teardown is the D-12 flush-before-close
+  order: drain the response into the wire while the channel→transport
+  map entry still exists, remove the entry, close the transport, and
+  close the accepted socket deterministically (one request per
+  connection ends with the server closing). The per-connection
+  read/flush budget rides the 90 s E2E scale: it must outlast the
+  client's legitimate write-delivery worst case and the writable-event
+  drain starving under the documented whole-JVM stall regime
+  (D-38/D-39, the DNS one-shot + db/mail precedent).
+- **`HttpClientService`** (`client/`) — the service client: each
+  `send` is a per-exchange connection — a fresh non-blocking channel +
+  `PipelineHttpTransport` registered with the manager under its own
+  unique service name (the manager keys channels by name; same-named
+  concurrent services cross-wire their pipelines) — driving the SAME
+  `prepareRequest` / `readResponse`. One request per connection mirrors
+  the socket branch's per-`send` fresh socket; the connection lifecycle
+  is the DNS one-shot TCP fallback shape (the manager's load-tolerance
+  history proved it under the 3000-exchange loop). Unlike the socket
+  branch this method is NOT retryable: a request (e.g. POST) may have
+  been delivered. The connect budget rides the 30 s D-38 scale (the
+  async connect's `onConnect` dispatch rides the selector loop); a
+  refused port fails fast through the manager's EOF path with the
+  cause. The read budget is the whole-response-read deadline (the
+  socket branch's 30 s parity as the API default; the E2E/interop rigs
+  ride the 90 s D-39 scale — the client-side detector must outlast the
+  server's 90 s per-exchange worst case).
+
+### Invariants (both branches)
+
+- A response WITHOUT a `Content-Length` is only complete at EOF — a
+  keep-alive server that answered length-less would be indistinguishable
+  from a slow one; the client's `Connection: close` request removes that
+  ambiguity. On the service branch the EOF is the handler's
+  `markEof` latch (the peer close is a normal exchange terminator).
+- The server-side request reader truncates a body at the header end when
+  no `Content-Length` is present — which is why the client sets it.
+- `SimpleHttpContext` is a self-contained `HttpContext` (no-op
+  attributes/scopes): an exchange has no enclosing service
+  context, and handlers must keep request state in the message itself.
 
 ## SSL as DataFilter Pattern
 

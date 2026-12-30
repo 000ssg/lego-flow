@@ -50,6 +50,21 @@ Three parsers handle the non-standardized LIST output:
 
 Auto-detection tries Unix first, then Windows.
 
+### 8. Passive Data-Connection Ordering
+In passive mode the client opens its data connection BEFORE sending the
+transfer command (LIST/NLST/MLSD/RETR/STOR); in active mode it keeps the
+150-first order (the server initiates the data connection only after
+PORT + command, so an early client-side accept would deadlock instead).
+RFC 959 fixes no order between the passive data connection and the
+transfer command — but the reference server (vsftpd 3.0.5, the newest
+Ubuntu build) waits for the client's passive connection before answering
+150 to ANY data command, so a 150-first passive client deadlocks
+(verified live: preconnected → 150 in 0 ms; 150-first → no 150, then
+425 after the server's data-connection deadline). A 150-first server is
+unaffected by the early connection — it waits in the listen backlog
+until the server accepts. The Python ftplib reference follows the same
+order in `ntransfercmd` (PASV → data connect → command).
+
 ## Transport Branches
 
 The protocol core (`FtpProtocolCodec`, `FtpSession`, `FtpCommandHandler`,

@@ -21,7 +21,7 @@ public final class RtpSession {
 
     private static final Logger LOG = LoggerFactory.getLogger(RtpSession.class);
 
-    private final long localSsrc;
+    private volatile long localSsrc;
     private final String cname;
     private final Map<Long, RtpParticipant> participants = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
@@ -147,14 +147,18 @@ public final class RtpSession {
      * @return the new local SSRC
      */
     public long resolveCollision() {
-        LOG.info("Resolving SSRC collision, generating new SSRC");
-        // Note: in a real implementation this would update localSsrc
-        // but since it's final for thread safety, the caller would
-        // need to create a new session. This method returns a candidate.
+        long oldSsrc = localSsrc;
         long newSsrc;
         do {
             newSsrc = generateSsrc();
         } while (participants.containsKey(newSsrc));
+        var replacement = new RtpParticipant(newSsrc);
+        replacement.setCname(cname);
+        participants.remove(oldSsrc);
+        participants.put(newSsrc, replacement);
+        localSsrc = newSsrc;
+        LOG.info("Resolved SSRC collision: 0x{} -> 0x{}",
+                Long.toHexString(oldSsrc), Long.toHexString(newSsrc));
         return newSsrc;
     }
 

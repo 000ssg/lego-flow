@@ -1,0 +1,68 @@
+# Reference servers for the `interop-http3` group ONLY
+# (HTTP/3: aioquic in the server role, caddy in the client role).
+# Per-group compose files: each interop group owns exactly the services it
+# needs; no service appears in more than one group file.
+# Usage:     docker compose -f docker-compose.http3.yml up -d --build
+# Verify:    docker compose -f docker-compose.http3.yml ps
+# Teardown:  docker compose -f docker-compose.http3.yml down
+
+services:
+  aioquic:
+    # HTTP/3 reference SERVER (aiortc/aioquic, pinned 1.10.0). BUILT like the
+    # Dovecot reference (no runnable h3 server image exists): python slim +
+    # the pinned library + docker/aioquic/server.py (the project's own
+    # verified primitives — QuicConnectionProtocol + serve() + H3Connection).
+    # The lego client-role tests dial this and PIN the localhost fixture
+    # certificate (certs/ — SAN DNS:localhost; the lego trust is
+    # QuicTls13Trust.pinned, so the server must present exactly it).
+    # Routes: GET / (200 "aioquic h3 interop"), GET /probe (200 + X-Echo-Probe
+    # echoing X-Interop-Probe), POST /echo-body (200 + body verbatim).
+    # h3 is UDP: the published port is a UDP mapping.
+    build: ./docker/aioquic
+    image: lego-interop-aioquic:1.10.0
+    container_name: aioquic-test
+    ports:
+      - "8444:8443/udp"
+    volumes:
+      - ./docker/aioquic/certs:/certs:ro
+    healthcheck:
+      # A real h3 round trip: an in-container aioquic client GETs / (insecure
+      # TLS) and the probe exits 0 on the 200.
+      test: ["CMD", "python", "/app/server.py", "--probe"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  caddy-h3:
+    # HTTP/3 reference CLIENT (caddy 2.11.x reverse proxy, upstream transport
+    # HTTP/3). The lego test's Http3ClientService hits the :8445 h3 edge;
+    # caddy forwards to the lego-origin Http3ServerService on the HOST
+    # (host.docker.internal:18443 — the lego origin binds the wildcard, so
+    # it is reachable from this container; the CI ubuntu runner defines
+    # host-gateway for Linux). The edge serves the static localhost fixture
+    # certificate (NO ACME — the pair is explicit) so the lego client pins
+    # it; the client leg skips verification (the origin presents the same
+    # self-signed cert). h3 = UDP.
+    image: caddy:2.11.9
+    container_name: caddy-h3-test
+    ports:
+      - "8445:8445/udp"
+    volumes:
+      - ./docker/caddy-h3/Caddyfile:/config/Caddyfile:ro
+      - ./docker/caddy-h3/localhost.crt:/certs/localhost.crt:ro
+      - ./docker/caddy-h3/localhost.key:/certs/localhost.key:ro
+    command: ["caddy", "run", "--config", "/config/Caddyfile"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      # The h3 edge is UDP and the image ships no h3 client tooling, so the
+      # functional check is the lego test's own readiness poll; this
+      # healthcheck proves caddy started and LOADED the config: the default
+      # admin API (127.0.0.1:2019, never published) answers a TCP connect.
+      # The caddy image is ALPINE (no bash) — busybox `nc -z` does the
+      # zero-I/O connect (a bash /dev/tcp probe fails with
+      # "can't execute 'bash'" and pins the container unhealthy forever).
+      test: ["CMD", "nc", "-z", "127.0.0.1", "2019"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

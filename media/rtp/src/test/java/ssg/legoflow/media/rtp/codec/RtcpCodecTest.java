@@ -211,4 +211,78 @@ class RtcpCodecTest {
         var decoded = (ReceiverReport) RtcpCodec.decode(encoded);
         assertThat(decoded.reports().getFirst().cumulativeLost()).isEqualTo(-1);
     }
+
+    // ---- Golden vectors: byte-exact layout from RFC 3550 Section 6 ----
+    // Pin the WIRE bytes independently of the decoder (round-trips are not
+    // proof — Protocol Fix Discipline).
+
+    @Test
+    void testGoldenSenderReportHeader() {
+        // RFC 3550 6.4.1: SR = common header(4) + SSRC(4) + sender info(20)
+        // length field = (4+20)/4 = 6 words; total 28 bytes
+        var sr = new SenderReport(0x11223344L, 0x1000000000000000L,
+                90000L, 100L, 8000L, List.of());
+        byte[] wire = toBytes(RtcpCodec.encode(sr));
+        assertThat(wire).containsExactly(
+                0x80, (byte) 0xC8, 0x00, 0x06,   // V=2 RC=0 | PT=200 | len=6 words
+                0x11, 0x22, 0x33, 0x44,          // SSRC
+                0x10, 0x00, 0x00, 0x00,          // NTP upper 32
+                0x00, 0x00, 0x00, 0x00,          // NTP lower 32
+                0x00, 0x01, 0x5F, 0x90,          // RTP ts 90000 = 0x15F90
+                0x00, 0x00, 0x00, (byte) 0x64,   // sender packet count 100
+                0x00, 0x00, 0x1F, (byte) 0x40);  // sender octet count 8000
+    }
+
+    @Test
+    void testGoldenReceiverReport() {
+        // RFC 3550 6.4.2: RR = common header(4) + SSRC(4) + report blocks(24 each)
+        // 1 block: (4+24)/4 = 7 words; total 32 bytes
+        var rr = new ReceptionReport(0xAAAABBBBL, 128, 256,
+                0x100L, 42L, 0x20000000L, 0x40L);
+        var report = new ReceiverReport(0x11111111L, List.of(rr));
+        byte[] wire = toBytes(RtcpCodec.encode(report));
+        assertThat(wire).containsExactly(
+                (byte) 0x81, (byte) 0xC9, 0x00, 0x07, // V=2 RC=1 | PT=201 | len=7 words
+                0x11, 0x11, 0x11, 0x11,               // SSRC of packet sender
+                (byte) 0xAA, (byte) 0xAA, (byte) 0xBB, (byte) 0xBB, // report SSRC
+                (byte) 0x80, 0x00, 0x01, 0x00,       // fraction 128 | cum lost 256 = 0x80000100
+                0x00, 0x00, 0x01, 0x00,               // extended highest seq 0x100
+                0x00, 0x00, 0x00, 0x2A,               // interarrival jitter 42
+                0x20, 0x00, 0x00, 0x00,               // LSR 0x20000000
+                0x00, 0x00, 0x00, 0x40);              // DLSR 0x40
+    }
+
+    @Test
+    void testGoldenSdesCname() {
+        // RFC 3550 6.5: chunk = SSRC(4) + items + END(1), padded to 32 bits
+        // CNAME "u": 4 + (1+1+1) + 1 = 8 (no padding); length = 8/4 = 2 words
+        var item = new SdesItem(SdesItem.Type.CNAME, "u");
+        var sdes = new SourceDescription(List.of(new SdesChunk(0x55667788L, List.of(item))));
+        byte[] wire = toBytes(RtcpCodec.encode(sdes));
+        assertThat(wire).containsExactly(
+                (byte) 0x81, (byte) 0xCA, 0x00, 0x02, // V=2 SC=1 | PT=202 | len=2 words
+                0x55, 0x66, 0x77, (byte) 0x88,        // chunk SSRC
+                0x01, 0x01, 0x75,                     // type CNAME=1, len=1, 'u'
+                0x00);                                // END
+    }
+
+    @Test
+    void testGoldenGoodbyeWithReason() {
+        // RFC 3550 6.6: SSRC list + optional length octet + reason, padded to 32 bits
+        // 4 + 1 + 2 + 1(pad) = 8 body; length = 2 words
+        var bye = new Goodbye(List.of(0x99AABBCCL), Optional.of("ab"));
+        byte[] wire = toBytes(RtcpCodec.encode(bye));
+        assertThat(wire).containsExactly(
+                (byte) 0x81, (byte) 0xCB, 0x00, 0x02, // V=2 SC=1 | PT=203 | len=2 words
+                (byte) 0x99, (byte) 0xAA, (byte) 0xBB, (byte) 0xCC, // SSRC
+                0x02, 0x61, 0x62,                     // reason length 2, "ab"
+                0x00);                                // padding
+    }
+
+    private static byte[] toBytes(ByteBuffer buf) {
+        buf.rewind();
+        byte[] out = new byte[buf.remaining()];
+        buf.get(out);
+        return out;
+    }
 }

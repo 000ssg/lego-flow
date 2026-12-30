@@ -48,7 +48,7 @@ import java.util.List;
  *       the response adds LastStableOffset(int64) + AbortedTransactions
  *       ([](ProducerId(int64), FirstOffset(int64))) after HighWatermark per partition —
  *       dedicated {@code encode/decodeResponseV4}. The {@code FetchRequest} model gains
- *       {@code isolationLevel} (v4+; 0=read_committed, 1=read_uncommitted) and the
+ *       {@code isolationLevel} (v4+; 0=read_uncommitted, 1=read_committed) and the
  *       {@code FetchResponse.PartitionResponse} model gains {@code lastStableOffset}
  *       (v4+, -1 default) + {@code abortedTransactions} (v4+, null/empty default);
  *       compatibility constructors cover pre-v4 call sites.</li>
@@ -654,6 +654,7 @@ public final class FetchCodec {
                 long highWatermark = buf.getLong();
                 long lastStableOffset = buf.getLong(); // v4+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();
@@ -788,6 +789,7 @@ public final class FetchCodec {
                 long lastStableOffset = buf.getLong(); // v4+
                 long logStartOffset = buf.getLong(); // v5+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();
@@ -965,6 +967,7 @@ public final class FetchCodec {
                 long lastStableOffset = buf.getLong(); // v4+
                 long logStartOffset = buf.getLong(); // v5+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();
@@ -1240,6 +1243,7 @@ public final class FetchCodec {
                 long lastStableOffset = buf.getLong(); // v4+
                 long logStartOffset = buf.getLong(); // v5+
                 int abortedCount = buf.getInt(); // v4+
+                if (abortedCount < 0) abortedCount = 0;
                 List<FetchResponse.AbortedTransaction> aborted = new ArrayList<>(abortedCount);
                 for (int k = 0; k < abortedCount; k++) {
                     long producerId = buf.getLong();

@@ -150,8 +150,8 @@ public final class SshClientService extends AbstractService<ByteBuffer, ByteBuff
     }
 
     /**
-     * Creates the channel handler. Before {@code connect()} this returns a
-     * placeholder (the wired handler with the pipeline is created during
+     * Creates the channel handler. Before {@code connect()} this fails
+     * loudly (the wired handler with the pipeline is created during
      * {@code doConnect} and registered with the channel manager).
      */
     public ChannelHandler createChannelHandler() {

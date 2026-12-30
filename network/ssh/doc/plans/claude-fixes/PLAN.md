@@ -19,7 +19,7 @@
 
 | Source | Use |
 |--------|-----|
-| `network/ssh/doc/rfcs/*.txt` (RFC 4253, 4252, 4254, 5656, 8731, 4419, 7748, 5647, 8439) | Normative wire formats |
+| `network/ssh/doc/specs/*.txt` (RFC 4253, 4252, 4254, 5656, 8731, 4419, 7748, 5647, 8439) | Normative wire formats |
 | OpenSSH 8.9/10.3 `CHANGES` + source (`kex.c`, `sshconnect.c`) | Non-RFC extensions: strict KEX semantics, chacha20-poly1305, aes-gcm |
 | Empirical captures (tcpdump / scripted hex dumps of real OpenSSH sessions) | Disambiguate behavior the docs leave implicit |
 

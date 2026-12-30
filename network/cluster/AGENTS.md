@@ -15,7 +15,7 @@ This is a Maven POM aggregator module for the cluster protocol suite. It groups 
 | Module | Description |
 |--------|-------------|
 | [core](core/) | Foundational abstractions: membership SPI, events, lifecycle, consistent hashing |
-| [discovery](discovery/) | DNS-SD/mDNS zero-config peer discovery (RFC 6762/8305) |
+| [discovery](discovery/) | DNS-SD/mDNS zero-config peer discovery (RFC 6762/6763) |
 
 ## Notes
 

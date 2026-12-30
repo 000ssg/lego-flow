@@ -2,7 +2,7 @@
 
 ## Module Purpose
 
-Implements RTSP 2.0 (RFC 7826) from scratch, providing protocol codec, server, client, and interleaved binary transport for real-time media streaming control.
+Implements RTSP (RFC 7826) from scratch, providing protocol codec, server, client, and interleaved binary transport for real-time media streaming control.
 
 ## Layer Structure
 

@@ -101,6 +101,50 @@ class UsmKeyUtilsTest {
     }
 
     @Test
+    void testDerivationMatchesRfc3414A2GoldenVectors() {
+        // RFC 3414 A.2 end to end: password -> (cyclic repetition to
+        // 1,048,576 bytes, SHA-1) master key -> SHA-1(master||engineID||
+        // master) localized key. The golden values were computed with an
+        // INDEPENDENT implementation (Python hashlib, the spec's exact
+        // block loop) and PROVEN LIVE against net-snmp 5.9.4: the agent
+        // verified a request HMAC signed with the derived authpass key and
+        // the manager verified the agent's response HMAC with the same
+        // derivation (the live authPriv round trip). A derivation
+        // regression (wrong expansion size, wrong localization order,
+        // wrong hash) cannot survive this pin.
+        byte[] engineId = hex("80001f8880e08ea4772e9f2b6b00000000"); // live capture
+        assertThat(hex(UsmKeyUtils.passwordToKey("authpass", "SHA-1")))
+                .as("master key (1 MB expansion, SHA-1)")
+                .isEqualTo("bb2f2d7f6cc9ede895e13213e49ab2da97c1b86a");
+        assertThat(hex(UsmKeyUtils.passwordToKey("privpass", "SHA-1")))
+                .isEqualTo("d76f7a7893bae9e0bb614a7470dccaa4740bb5f8");
+        assertThat(hex(UsmKeyUtils.deriveLocalizedKey("authpass", engineId,
+                AuthProtocol.HMAC_SHA_96)))
+                .as("localized auth key")
+                .isEqualTo("b013059ef9f4b60943d307b8b341d68e4720fec1");
+        assertThat(hex(UsmKeyUtils.derivePrivLocalizedKey("privpass", engineId,
+                AuthProtocol.HMAC_SHA_96, PrivProtocol.AES_128_CFB)))
+                .as("localized privacy key truncated to the AES-128 key length")
+                .isEqualTo("ad43e816d43ae1f15e0053ae579f6943");
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private static byte[] hex(String s) {
+        byte[] b = new byte[s.length() / 2];
+        for (int i = 0; i < b.length; i++) {
+            b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        }
+        return b;
+    }
+
+    @Test
     void testPasswordToKeyRejectsNull() {
         assertThatThrownBy(() -> UsmKeyUtils.passwordToKey(null, "MD5"))
                 .isInstanceOf(IllegalArgumentException.class);

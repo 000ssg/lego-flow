@@ -3,17 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: June 16, 2026
-- **Total Tests**: 81
 - **Purpose**: Web service components for HTTP (endpoints, routing, content negotiation, JSON/XML codecs)
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Async Wrapper + DemoWebServicesAll](#commit-async-wrapper--demowebservicesall-2026-07-07)
-  - [Initial Commit — Web Service Components](#initial-commit--web-service-components-2026-06-16)
 
 ---
 
@@ -144,3 +134,11 @@
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `doc/ARCHITECTURE.md` — the demo list gained `EchoWebService` (the test-scope demo set is exactly HelloWorldService, TodoApiService, EchoWebService).
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

@@ -1,7 +1,9 @@
 # RTSP Compliance Report
 
 ## Specifications Covered
-- RTSP 2.0 — RFC 7826 (Real-Time Streaming Protocol Version 2.0, December 2016)
+- RTSP — RFC 7826 (Real-Time Streaming Protocol, December 2016); version 1.0 is the only defined version
+
+Local copies with source URLs: [doc/specs](specs/README.md).
 
 ## Compliance Matrix
 
@@ -107,6 +109,7 @@ stateDiagram-v2
 
 ## Known Limitations
 
+- **Socket-branch server is a STUB** — `RtspServer.start()` binds a real socket, but `handleClient` closes each accepted connection WITHOUT servicing any request (the `RtspServer` javadoc marks the stub; the real paths are the in-process `handleRequest` and the service branch)
 - **No client-side SET_PARAMETER** — the server handles the method, but `RtspClient` has no `setParameter()` helper
 - **No REDIRECT** — `REDIRECT` method and 3xx status code handling are not implemented
 - **No RTSP over TLS** — no RTSPS (TLS-encrypted RTSP) support
@@ -118,9 +121,5 @@ stateDiagram-v2
 - **No connection reuse** — each client session uses a dedicated connection
 - **SDP parsing delegated** — session descriptions are parsed by the `media-common` module, not by this module
 
-## Test Coverage Summary
-- Total module tests: 262 (22 files)
-- Key unit test classes: `RtspCodecTest`, `RtspHeadersTest`, `TransportHeaderTest`, `RangeHeaderTest`, `RtspMethodTest`, `RtspStatusTest`, `RtspServerTest`, `RtspSessionTest`, `StreamControllerTest`, `RtspClientTest`, `RtspClientSessionTest`, `InterleavedFrameCodecTest`, `InterleavedTransportTest`
-- Key demo test classes (in the top-level `demos` module, `ssg.legoflow.media.rtsp.demo`): `StreamingServerDemoTest`, `DemoRtspAllTest`
-- Sections fully covered: All core RTSP methods (OPTIONS through TEARDOWN), message codec, transport header, range header, interleaved binary framing, session management, stream state machine
-- Key areas needing improvement: REDIRECT, RTSPS/TLS, authentication, session timeout enforcement
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

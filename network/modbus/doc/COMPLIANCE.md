@@ -4,6 +4,8 @@
 - Modbus Application Protocol Specification V1.1b3 (Modbus Organization, April 2012)
 - Modbus Messaging on TCP/IP Implementation Guide V1.0b (Modbus Organization, October 2006)
 
+Spec references (source URLs + exact versions; no local copies): [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### Modbus TCP — MBAP Header
@@ -129,8 +131,5 @@
 - Device memory is in-memory only (no persistent storage)
 - No broadcast support (unit ID 0)
 
-## Test Coverage Summary
-- Total tests: 131 (15 files)
-- Key test classes: `MbapHeaderTest` (11), `ModbusCodecTest` (17), `FunctionCodeTest` (5+2 parameterized), `ModbusExceptionTest` (6), `ModbusFrameTest` (8), `DataTypesTest` (10), `ModbusFrameAccumulatorTest` (8), `ModbusConnectionStreamTest` (2), `ModbusClientServiceTest` (7), `ModbusServerServiceTest` (8), `ModbusServiceBranchE2ETest` (8), `TransportEvaluationTest` (4)
-- Sections fully covered: MBAP header encode/decode, all 9 function code PDU builders, boolean packing/unpacking, register parsing, exception codes, data type records, frame creation and validation, frame reassembly across chunks, service-branch client ↔ server E2E over all 9 function codes, bounded connect failure, A/B transport evaluation
-- Key areas needing improvement: gateway support, TLS, broadcast
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

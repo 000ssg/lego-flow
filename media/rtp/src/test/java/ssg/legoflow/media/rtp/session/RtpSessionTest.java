@@ -75,8 +75,28 @@ class RtpSessionTest {
     @Test
     void testResolveCollision() {
         var session = new RtpSession(0x12345678L, "cname");
+        long oldSsrc = session.localSsrc();
         long newSsrc = session.resolveCollision();
-        assertThat(newSsrc).isNotEqualTo(0x12345678L);
+
+        // RFC 3550 8.2: the local endpoint re-identifies under the new SSRC
+        assertThat(newSsrc).isNotEqualTo(oldSsrc);
+        assertThat(session.localSsrc()).isEqualTo(newSsrc);
+
+        // The old identity is gone, the new one carries the CNAME
+        assertThat(session.getParticipant(oldSsrc)).isEmpty();
+        assertThat(session.getParticipant(newSsrc)).isPresent()
+                .get().satisfies(p -> {
+                    assertThat(p.cname()).hasValue("cname");
+                    assertThat(p.ssrc()).isEqualTo(newSsrc);
+                });
+
+        // Participant count unchanged: one local entry, re-identified
+        assertThat(session.participantCount()).isEqualTo(1);
+        assertThat(session.localParticipant().ssrc()).isEqualTo(newSsrc);
+
+        // Collision with the OLD ssrc no longer trips — a foreign source may
+        // now hold that SSRC without being dropped
+        assertThat(session.detectCollision(oldSsrc)).isFalse();
     }
 
     @Test

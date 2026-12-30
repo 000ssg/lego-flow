@@ -17,8 +17,11 @@ public enum QuicFrameType {
     /** Ping frame — tests reachability and keeps the connection alive. */
     PING(0x01),
 
-    /** ACK frame — acknowledges received packets. */
+    /** ACK frame — acknowledges received packets (no ECN counts). */
     ACK(0x02),
+
+    /** ACK frame with ECN counts — the ECN flag is the type's least significant bit (RFC 9000 §19.3.2). */
+    ACK_ECN(0x03),
 
     /** Reset Stream frame — abruptly terminates the sending part of a stream. */
     RESET_STREAM(0x04),
@@ -32,7 +35,7 @@ public enum QuicFrameType {
     /** New Token frame — provides a token for future connection attempts. */
     NEW_TOKEN(0x07),
 
-    /** Stream frame — carries stream data. */
+    /** Stream frame — carries stream data. The wire type value is 0x08..0x0f: the low three bits are flags (OFF=0x04, LEN=0x02, FIN=0x01, RFC 9000 §19.8). */
     STREAM(0x08),
 
     /** Max Data frame — indicates the maximum amount of data that can be sent on the connection. */
@@ -71,8 +74,11 @@ public enum QuicFrameType {
     /** Path Response frame — responds to a path challenge. */
     PATH_RESPONSE(0x1b),
 
-    /** Connection Close frame — signals that the connection is being closed. */
+    /** Connection Close frame — QUIC-layer error, includes the triggering frame type. */
     CONNECTION_CLOSE(0x1c),
+
+    /** Connection Close frame — application-layer error, no frame type field (RFC 9000 §19.19). */
+    CONNECTION_CLOSE_APP(0x1d),
 
     /** Handshake Done frame — signals handshake completion (server to client). */
     HANDSHAKE_DONE(0x1e);
@@ -102,6 +108,11 @@ public enum QuicFrameType {
      * @since 0.1.0
      */
     public static QuicFrameType fromCode(int code) {
+        // STREAM frames occupy the 0x08..0x0f type range: the low three bits
+        // are flag bits (OFF/LEN/FIN), not distinct types (RFC 9000 §19.8)
+        if (code >= 0x08 && code <= 0x0F) {
+            return STREAM;
+        }
         for (var type : values()) {
             if (type.code == code) {
                 return type;

@@ -77,53 +77,53 @@ public final class QpackStaticTable {
         new Entry("content-type", "image/jpeg"),                        // 49
         new Entry("content-type", "image/png"),                         // 50
         new Entry("content-type", "text/css"),                          // 51
-        new Entry("content-type", "text/html; charset=utf-8"),          // 52
+        new Entry("content-type", "text/html;charset=utf-8"),           // 52
         new Entry("content-type", "text/plain"),                        // 53
         new Entry("content-type", "text/plain;charset=utf-8"),          // 54
-        new Entry("date", ""),                                          // 55
-        new Entry("etag", ""),                                          // 56
-        new Entry("if-modified-since", ""),                              // 57
-        new Entry("if-none-match", ""),                                  // 58
-        new Entry("if-range", ""),                                      // 59
-        new Entry("last-modified", ""),                                  // 60
-        new Entry("link", ""),                                          // 61
-        new Entry("location", ""),                                      // 62
-        new Entry("referer", ""),                                       // 63
-        new Entry("set-cookie", ""),                                    // 64
-        new Entry(":method", "PATCH"),                                  // 65
-        new Entry("accept-encoding", "gzip"),                           // 66 (HPACK compat, mentioned in RFC)
-        new Entry("accept-encoding", "gzip, deflate"),                  // 67 (HPACK compat)
-        new Entry("accept-language", ""),                                // 68
-        new Entry("access-control-allow-credentials", "FALSE"),         // 69
-        new Entry("access-control-allow-credentials", "TRUE"),          // 70
-        new Entry("access-control-allow-headers", "*"),                 // 71
-        new Entry("access-control-allow-methods", "get"),               // 72
-        new Entry("access-control-allow-methods", "get, post, options"),// 73
-        new Entry("access-control-allow-methods", "options"),           // 74
-        new Entry("access-control-expose-headers", "content-length"),   // 75
-        new Entry("access-control-request-headers", "content-type"),    // 76
-        new Entry("access-control-request-method", "get"),              // 77
-        new Entry("access-control-request-method", "post"),             // 78
-        new Entry("alt-svc", "clear"),                                  // 79
-        new Entry("authorization", ""),                                 // 80
-        new Entry("content-security-policy", "script-src 'none'; object-src 'none'; base-uri 'none'"), // 81
-        new Entry("early-data", "1"),                                   // 82
-        new Entry("expect-ct", ""),                                     // 83
-        new Entry("forwarded", ""),                                     // 84
-        new Entry("if-range", ""),                                      // 85
-        new Entry("origin", ""),                                        // 86
-        new Entry("purpose", "prefetch"),                               // 87
-        new Entry("server", ""),                                        // 88
-        new Entry("timing-allow-origin", "*"),                          // 89
-        new Entry("upgrade-insecure-requests", "1"),                    // 90
-        new Entry("user-agent", ""),                                    // 91
-        new Entry("x-forwarded-for", ""),                               // 92
-        new Entry("x-frame-options", "deny"),                           // 93
-        new Entry("x-frame-options", "sameorigin"),                     // 94
-        new Entry("strict-transport-security", "max-age=31536000"),     // 95
-        new Entry("strict-transport-security", "max-age=31536000; includesubdomains"), // 96
-        new Entry("strict-transport-security", "max-age=31536000; includesubdomains; preload"), // 97
-        new Entry("vary", "accept-encoding"),                           // 98
+        new Entry("range", "bytes=0-"),                                 // 55
+        new Entry("strict-transport-security", "max-age=31536000"),     // 56
+        new Entry("strict-transport-security", "max-age=31536000;includesubdomains"), // 57
+        new Entry("strict-transport-security", "max-age=31536000;includesubdomains;preload"), // 58
+        new Entry("vary", "accept-encoding"),                           // 59
+        new Entry("vary", "origin"),                                    // 60
+        new Entry("x-content-type-options", "nosniff"),                 // 61
+        new Entry("x-xss-protection", "1; mode=block"),                 // 62
+        new Entry(":status", "100"),                                    // 63
+        new Entry(":status", "204"),                                    // 64
+        new Entry(":status", "206"),                                    // 65
+        new Entry(":status", "302"),                                    // 66
+        new Entry(":status", "400"),                                    // 67
+        new Entry(":status", "403"),                                    // 68
+        new Entry(":status", "421"),                                    // 69
+        new Entry(":status", "425"),                                    // 70
+        new Entry(":status", "500"),                                    // 71
+        new Entry("accept-language", ""),                               // 72
+        new Entry("access-control-allow-credentials", "FALSE"),         // 73
+        new Entry("access-control-allow-credentials", "TRUE"),          // 74
+        new Entry("access-control-allow-headers", "*"),                 // 75
+        new Entry("access-control-allow-methods", "get"),               // 76
+        new Entry("access-control-allow-methods", "get, post, options"),// 77
+        new Entry("access-control-allow-methods", "options"),           // 78
+        new Entry("access-control-expose-headers", "content-length"),   // 79
+        new Entry("access-control-request-headers", "content-type"),    // 80
+        new Entry("access-control-request-method", "get"),              // 81
+        new Entry("access-control-request-method", "post"),             // 82
+        new Entry("alt-svc", "clear"),                                  // 83
+        new Entry("authorization", ""),                                 // 84
+        new Entry("content-security-policy", "script-src 'none';object-src 'none';base-uri 'none'"), // 85
+        new Entry("early-data", "1"),                                   // 86
+        new Entry("expect-ct", ""),                                     // 87
+        new Entry("forwarded", ""),                                     // 88
+        new Entry("if-range", ""),                                      // 89
+        new Entry("origin", ""),                                        // 90
+        new Entry("purpose", "prefetch"),                               // 91
+        new Entry("server", ""),                                        // 92
+        new Entry("timing-allow-origin", "*"),                          // 93
+        new Entry("upgrade-insecure-requests", "1"),                    // 94
+        new Entry("user-agent", ""),                                    // 95
+        new Entry("x-forwarded-for", ""),                               // 96
+        new Entry("x-frame-options", "deny"),                           // 97
+        new Entry("x-frame-options", "sameorigin"),                     // 98
     };
 
     /** The number of entries in the static table (99 entries, indices 0-98). */

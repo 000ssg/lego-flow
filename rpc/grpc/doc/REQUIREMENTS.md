@@ -202,3 +202,30 @@
 
 - `AGENTS.md` — the transport row gained `GrpcTransport` (byte-level SPI over the service `ByteTransport`) + `InMemoryGrpcTransport`; `GrpcTimeout` described as value + unit (n/u/m/S/M/H).
 - `README.md` — the timeout line corrected to the real `GrpcTimeout` grammar: value + unit suffix (n, u, m, S, M, H), e.g. `300n`, `30M`, `2H` (the old "nS/nM/nH" forms are unparseable by the pattern).
+
+## 2026-12-25: Docs audit — README Documentation section
+
+- `README.md` — added the missing footer + Documentation section linking `doc/ARCHITECTURE.md`, `doc/REQUIREMENTS.md`, `doc/COMPLIANCE.md` (rule: every README links its own doc trio).
+
+## 2026-12-29: Service branch — real h2c TCP transport (`GrpcClientService` / `GrpcServerService`) + grpcio reference interop in BOTH roles; 389 tests
+
+### Scope
+
+The module had no real socket transport: the in-memory branch (loopback `GrpcChannel` → `GrpcServer.processRequest`) covered all message-level logic, and the authority-based `GrpcChannel` was a frame-level in-memory SIMULATION (paired `Http2Connection`s, answers `UNAVAILABLE` without a paired server) — yet the docs read as if production socket I/O were merely pending. Task #32 (the "implement missing actual interop tests — at least for gRPC" user directive): build the real socket branch, then a reference interop, then the docs.
+
+### Changes
+
+- `client/GrpcClientService.java` (new) — `AbstractService<GrpcCallResult, GrpcCallRequest>`; the D-14 "both branches, one core" split: a persistent multiplexed h2c connection on the manager-driven datapath (non-blocking `SocketChannel` → `TcpDataChannel` → `PipelineHttp2Transport`; the 24-byte client preface + first SETTINGS as the first bytes). Each `send(GrpcCallRequest)` rides a fresh stream: the shared `ClientCall` builds the request headers, the gRPC-framed request messages go out as DATA split at the max frame size (the last carrying END_STREAM), and a read loop consumes frames until END_STREAM on the call's stream (DATA, the trailer HEADERS, or a headers-only stream = trailers-only error). The response headers and the trailers share the stream's single header block (the HTTP/2 layer appends each HEADERS frame to it), so the result metadata is the merged custom view and the status reads through `GrpcHeaders.extractStatus/extractMessage`. D-38 30 s connect / D-39 90 s read budgets.
+- `server/GrpcServerService.java` + `server/GrpcServerChannelHandler.java` (new) — mirrors the HTTP/2 service branch: per-connection vthread frame loop (preface buffer → streaming `Http2FrameCodec` → `Http2Connection.processFrame`), dispatch when the stream reaches HALF_CLOSED_REMOTE (headers + full body received), the call served by the shared `GrpcServer.processRequest`, response written in the gRPC shape — HEADERS (200, `application/grpc`, response metadata) + the gRPC-framed response messages as DATA (the stream is ended by the trailer frame, never by the data) + a trailer HEADERS with `grpc-status`/`grpc-message`, or a trailers-only HEADERS on error; a non-gRPC stream (missing `:path` or non-`application/grpc` content-type) is rejected trailers-only INTERNAL.
+- `common/GrpcCallRequest.java` + `common/GrpcCallResult.java` (new) — the wire-independent call shape the socket branch exchanges (method + request messages + metadata → status + response messages + merged custom metadata view).
+- `src/test/java/.../GrpcServiceBranchE2ETest.java` (new) — 9 tests, self-started server + client over loopback TCP on the manager-driven datapath: all four call types, the trailers-only error, the metadata round trip, UNIMPLEMENTED, the persistent multiplexed connection, the fail-fast refused connect.
+- Docs: `AGENTS.md` (Key Interfaces / Package Breakdown / Key Patterns / Testing Practices — the simulation disclaimer), `README.md` (badge 380 → 389; the Service-branch usage section; the FALSE "real TCP I/O is pending" Known Limitation replaced with the accurate simulation statement + the sequential-calls limitation), `doc/ARCHITECTURE.md` (the L0 service-branch layer + shared-core paragraph, the Client Architecture service-branch path, the Integration table rows `web/http2` + `service`), `doc/COMPLIANCE.md` (the real-socket-transport + all-call-types-over-socket rows, the remote-channel row corrected — it does NOT throw `UnsupportedOperationException`, it simulates and answers `UNAVAILABLE`; flow control now ✅ inherited via web/http2's `Http2FlowControl` — that line had been ❌ since before the socket path existed; the Test Coverage Summary count 295 → 389).
+
+### Verification
+
+- Module: 389 tests / 0 failures (fresh surefire reconciliation; `./gradlew :lego-flow-grpc:test` green).
+- Interop: grpcio 1.62.1 (Python reference) in BOTH roles — forward cell (lego client → grpcio server) 7/7: all four call types + INVALID_ARGUMENT trailers-only + the metadata echo + UNIMPLEMENTED; reverse cell (grpcio client → lego server) 6/6 via the one-shot container client, cross-checked against the lego server's independent record of exactly 6 calls with exact request fields. Details + the python `with_call` tuple bug found live: `interop-tests/doc/plans/WIP.md` §8.39.
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: gRPC PROTOCOL-HTTP2.md (the gRPC-over-HTTP2 specification, sha-pinned) local copy. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

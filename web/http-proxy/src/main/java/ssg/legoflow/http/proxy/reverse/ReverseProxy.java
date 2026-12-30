@@ -1,11 +1,15 @@
 package ssg.legoflow.http.proxy.reverse;
 
+import ssg.legoflow.http.client.HttpClient;
+import ssg.legoflow.http.config.ClientConfig;
+import ssg.legoflow.http.config.StandardProfiles;
 import ssg.legoflow.http.core.*;
 import ssg.legoflow.http.proxy.ProxyErrorHandler;
 import ssg.legoflow.http.proxy.ProxyFilter;
 import ssg.legoflow.http.proxy.ProxyHeaders;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
@@ -19,9 +23,21 @@ import java.util.function.BiFunction;
  *   <li>Health checking of backends</li>
  *   <li>Request/response header rewriting</li>
  *   <li>Configurable path prefix stripping</li>
- *   <li>WebSocket proxy support (upgrade forwarding)</li>
- *   <li>Streaming body forwarding</li>
+ *   <li>Body forwarding (one request per connection)</li>
  * </ul>
+ *
+ * <p>The backend leg is the lego-flow {@link HttpClient} (socket
+ * branch — a real TCP exchange): the proxy is a lego client to the
+ * backends, so the whole chain (client → proxy → backend) runs on the
+ * same exchange core. WebSocket upgrade is a STUB (below) — a handler
+ * cannot relay bytes after answering 101.</p>
+ *
+ * <p>Health checking: the {@link HealthChecker} (real HTTP probes by
+ * default) is INERT until the caller starts it —
+ * {@code proxy.getHealthChecker().start()}. The handler owns no
+ * lifecycle; until it is started, backends keep their initial healthy
+ * state (tests drive {@link BackendServer#setHealthy} or
+ * {@code runChecks} deterministically).</p>
  *
  * @since 0.1.0
  */
@@ -161,12 +177,13 @@ public class ReverseProxy implements AutoCloseable {
             // Apply request filters
             HttpRequest filteredRequest = applyRequestFilters(forwardRequest);
 
-            // Forward to backend
+            // Forward to backend (the real lego-HttpClient leg, or a
+            // test-provided forwarder)
             HttpResponse response;
             if (requestForwarder != null) {
                 response = requestForwarder.apply(filteredRequest, backend);
             } else {
-                response = simulateBackendResponse(filteredRequest, backend);
+                response = performBackendRequest(filteredRequest, backend);
             }
 
             // Add Via to response
@@ -187,16 +204,36 @@ public class ReverseProxy implements AutoCloseable {
     }
 
     /**
-     * Simulates a backend response. Override for real implementations.
+     * Forwards a request to the backend using the lego-flow
+     * {@link HttpClient} (socket branch — a real TCP exchange, one
+     * request per connection).
      *
-     * @param request the forwarded request
+     * <p>The request is already in origin form (the rewritten path)
+     * with the {@code Host} header rewritten to the backend
+     * (unless {@code preserveHostHeader} is set); the shared
+     * {@code HttpExchangeCore.prepareRequest} inside
+     * {@link HttpClient#send} fills the rest. I/O failures propagate
+     * to {@link #forwardRequest}, which maps them through the error
+     * handler (502/504) and records the backend failure.</p>
+     *
+     * <p>Subclasses may override this method to replace the backend
+     * communication (a test that overrides this seam — or the
+     * {@link #setRequestForwarder} slot — exercises the DECISION logic
+     * only, not the real backend path).</p>
+     *
+     * @param request the forwarded request (origin form, Host rewritten)
      * @param backend the target backend
-     * @return a synthetic response
+     * @return the backend response
+     * @throws IOException if the backend exchange fails
      * @since 0.1.0
      */
-    protected HttpResponse simulateBackendResponse(HttpRequest request, BackendServer backend) {
-        String body = "Response from " + backend.getId() + " for " + request.getUri();
-        return HttpResponse.of(HttpStatus.OK, body);
+    protected HttpResponse performBackendRequest(HttpRequest request, BackendServer backend)
+            throws IOException {
+        var clientConfig = new ClientConfig(StandardProfiles.clientMinimal());
+        clientConfig.setConnectTimeout(config.getConnectionTimeout());
+        clientConfig.setReadTimeout(config.getReadTimeout());
+        var client = new HttpClient(clientConfig);
+        return client.send(backend.getHost(), backend.getPort(), request);
     }
 
     /**
@@ -211,6 +248,15 @@ public class ReverseProxy implements AutoCloseable {
 
     /**
      * Handles a WebSocket upgrade request.
+     *
+     * <p><b>STUB</b> — answers 101 Switching Protocols but does NOT
+     * relay bytes: a handler returns a response object and cannot take
+     * over the connection (the same constraint the forward proxy's
+     * CONNECT stub documents). A real WebSocket proxy needs a server-
+     * path relay (a {@code ForwardProxyServer.handleConnect}-shaped
+     * upgrade tunnel). Never treat this 101 as a working WebSocket
+     * proxy; it exists so an upgrade request gets a deterministic
+     * answer instead of falling through to the route lookup.</p>
      *
      * @param request the upgrade request
      * @param path the request path

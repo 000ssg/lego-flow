@@ -113,11 +113,37 @@ graph TD
     G --> H["Normal HTTP/2 frame processing begins"]
 ```
 
+### Service Branch (h2c over the manager datapath)
+
+The service branch (`Http2ServerService` / `Http2ServerChannelHandler` / `Http2ClientService`) runs the SAME protocol core (`Http2Connection`, `Http2FrameCodec`, `Http2RequestAdapter`, `Http2Server.responseFrames`) over the manager-driven `PipelineHttp2Transport` — only the byte source/sink differs (the "both branches, one core" shape). The deliberate HTTP/2 divergence from the HTTP/1.1 service branch: the connection is PERSISTENT and multiplexed.
+
+- **Server**: one `PipelineHttp2Transport` + `Http2Connection` per accepted channel, served by a long-lived per-connection virtual-thread frame loop. The loop runs until EOF/service-stop; a quiet read slice on a live multiplexed connection is normal (continue — the 90 s per-slice budget is a hang detector, not an exchange deadline). The session is created idempotently (`computeIfAbsent`) from BOTH `onConnect` and the first `onRead` (the manager's accept path is not ordered with the first read — a fast client's preface must be buffered, not dropped). A request dispatches when its stream reaches `HALF_CLOSED_REMOTE` (bodyless HEADERS-END_STREAM and body DATA-END_STREAM alike), guarded by a per-session dispatched set. Teardown is flush-before-close: GOAWAY (while the ring/queue is still open) → flush → close.
+- **Client**: ONE persistent connection established in `connect()` (the full client preface — 24-byte magic + first SETTINGS — written there); `send()` writes the request frames and then reads + feeds ALL frames through `Http2Connection.processFrame` (auto SETTINGS-ACK / PING-ACK / WINDOW_UPDATE), returning on the active stream's END_STREAM; RST_STREAM on the active stream fails the exchange.
+
+```mermaid
+graph TD
+    subgraph Server["Http2ServerChannelHandler — one per accepted channel"]
+        A["PipelineHttp2Transport<br/>(8 KB ring, grows on demand)"] --> B["feed: 24-byte preface, then<br/>Http2FrameCodec.decode(streaming)"]
+        B --> C["Http2Connection.processFrame<br/>(auto ACKs / WINDOW_UPDATE)"]
+        C --> D["stream HALF_CLOSED_REMOTE?<br/>→ dispatch (per-session set)"]
+        D --> E["Http2RequestAdapter.adapt → HttpRequest"]
+        E --> F["HttpRequestHandler → HttpResponse"]
+        F --> G["Http2Server.responseFrames<br/>(HEADERS + DATA, shared static)"]
+        G --> A
+    end
+    subgraph Client["Http2ClientService — one persistent connection"]
+        H["connect(): TCP + preface<br/>(magic + first SETTINGS)"] --> I["send(): request frames"]
+        I --> J["read loop: ALL frames →<br/>Http2Connection.processFrame"]
+        J --> K["active stream END_STREAM →<br/>buildResponse"]
+    end
+```
+
 ## Thread Safety Model
 
 - **Frame processing**: `Http2Connection.processFrame` is driven by the transport thread (NIO selector via the transport adapter); one call processes one frame and returns the frames to write
 - **Dynamic table**: `HpackDynamicTable` is per-connection and accessed from the single processing thread
 - **Flow control counters**: `Http2FlowControl` uses `AtomicInteger` for window values, allowing lock-free updates from the processing thread
+- **Service branch single writer**: in the server handler only the per-connection loop vthread calls `transport.send` for that channel (the selector thread only drains the outbound queue in `onWrite`); the loop starts exactly once per session (a CAS guards the double start from the un-ordered `onConnect`/first-`onRead` creation)
 
 ## Extension Points
 

@@ -44,11 +44,8 @@ import java.util.concurrent.TimeUnit;
  * 60 s SO_TIMEOUT from the same config, so both branches bound a
  * silent peer identically).
  *
- * <p>Phase 12 rebuilt this class from the stub shape (the socket
- * {@code SmtpClient} behind a fake {@code Consumer<SmtpSendResult>}
- * callback; {@code processInboundData} sent a hardcoded
- * {@code default@example.com} mail) to the real channel datapath —
- * public API change, PLAN §9 rule 4 (modbus/mysql/pg/redis precedent).
+ * <p>This is the real channel datapath (the pre-Phase-12 stub shape is
+ * gone — the rebuild history is in doc/REQUIREMENTS.md).
  *
  * @since 0.1.0
  */

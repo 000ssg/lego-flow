@@ -15,7 +15,7 @@ The `media` module is a parent POM (packaging=pom) that groups all media and str
 ```
 media/                           <- parent POM (lego-flow-media)
   common/                        <- SDP parser shared utilities
-  rtsp/                          <- RTSP 2.0 streaming protocol
+  rtsp/                          <- RTSP streaming protocol
   rtp/                           <- RTP real-time transport
   sip/                           <- SIP session initiation
 ```

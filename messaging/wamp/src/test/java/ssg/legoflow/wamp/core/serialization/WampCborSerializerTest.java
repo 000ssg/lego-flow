@@ -14,7 +14,7 @@ class WampCborSerializerTest {
 
     @Test
     void testRoundTripHello() {
-        var msg = new WampMessage.Hello("realm1", Map.of("roles", Map.of()));
+        var msg = new WampMessage.Hello("realm1", Map.of(), Map.of("roles", Map.of()));
         var result = (WampMessage.Hello) serializer.deserialize(serializer.serialize(msg));
         assertThat(result.realm()).isEqualTo("realm1");
     }
@@ -70,7 +70,7 @@ class WampCborSerializerTest {
 
     @Test
     void testSerializeProducesCborData() {
-        var msg = new WampMessage.Hello("realm1", Map.of());
+        var msg = new WampMessage.Hello("realm1", Map.of(), Map.of());
         var bytes = serializer.serialize(msg);
         assertThat(bytes.length).isGreaterThan(0);
         // First byte should be a CBOR array header (major type 4)

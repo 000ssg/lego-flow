@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import javax.net.ssl.SSLContext;
 import java.net.SocketAddress;
+import java.nio.ByteBuffer;
 import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -591,28 +592,31 @@ public class QuicConnection {
     }
 
     private void processFrame(QuicFrame frame) {
-        switch (frame.type()) {
-            case STREAM -> processStreamFrame(frame);
-            case MAX_DATA -> flowControl.updateMaxData(frame.offset());
-            case MAX_STREAM_DATA -> flowControl.updateMaxStreamData(frame.streamId(), frame.offset());
-            case PING -> LOG.debug("PING received on connection {}", sourceConnectionId);
-            case CONNECTION_CLOSE -> {
-                LOG.info("CONNECTION_CLOSE received on connection {}", sourceConnectionId);
-                if (state.canTransitionTo(QuicConnectionState.DRAINING)) {
-                    state = QuicConnectionState.DRAINING;
-                }
-            }
+        switch (frame) {
+            case QuicFrame.Stream s -> processStreamFrame(s);
+            case QuicFrame.MaxData m -> flowControl.updateMaxData(m.maximumData());
+            case QuicFrame.MaxStreamData m -> flowControl.updateMaxStreamData(m.streamId(), m.maximumStreamData());
+            case QuicFrame.Ping p -> LOG.debug("PING received on connection {}", sourceConnectionId);
+            case QuicFrame.ConnectionClose c -> onConnectionClose();
+            case QuicFrame.ConnectionCloseApp c -> onConnectionClose();
             default -> LOG.debug("Frame type {} received on connection {}", frame.type(), sourceConnectionId);
         }
     }
 
-    private void processStreamFrame(QuicFrame frame) {
+    private void onConnectionClose() {
+        LOG.info("CONNECTION_CLOSE received on connection {}", sourceConnectionId);
+        if (state.canTransitionTo(QuicConnectionState.DRAINING)) {
+            state = QuicConnectionState.DRAINING;
+        }
+    }
+
+    private void processStreamFrame(QuicFrame.Stream frame) {
         var stream = streamManager.getOrCreateStream(frame.streamId());
         if (stream.state() == QuicStreamState.IDLE) {
             stream.transitionTo(QuicStreamState.OPEN);
         }
-        if (frame.payload() != null && frame.payload().hasRemaining()) {
-            stream.receive(frame.payload());
+        if (frame.data().length > 0) {
+            stream.receive(ByteBuffer.wrap(frame.data()));
         }
         if (frame.fin()) {
             if (stream.state() == QuicStreamState.OPEN) {

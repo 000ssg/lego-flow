@@ -8,27 +8,41 @@ The **interop-tests** module validates Lego Flow protocol implementations agains
 
 ```mermaid
 graph TD
-    subgraph "Interop Test Clients (one package per protocol)"
-        CORE_T["MQTT, STOMP, AMQP<br/>(interop-messaging-core)"]
-        KAFKA_T["Kafka (interop-kafka)"]
-        WAMP_T["WAMP (interop-wamp)"]
+    subgraph "Interop Tests (one package per protocol)"
+        WEB_T["HTTP/1.1+proxy+auth+h2c (interop-web)<br/>HTTP/3+QUIC (interop-http3)"]
+        MSG_T["MQTT, STOMP, AMQP (interop-messaging-core)<br/>Kafka, WAMP, NATS, XMPP"]
+        DATA_T["Redis, PostgreSQL, MySQL (interop-database)<br/>GraphQL (interop-rpc), gRPC (interop-grpc)"]
+        OPS_T["SMTP, IMAP (interop-email)<br/>LDAP (interop-directory)<br/>FTP, Telnet (interop-filetransfer)<br/>Modbus (interop-iot)"]
+        INFRA_T["Syslog, CoAP, RTSP, RTP, SIP,<br/>SNMP, DNS (interop-infra)"]
+        IOT_T["UPnP (interop-upnp — host-net netns)"]
         SSH_T["SSH (interop-ssh — 4 CI cells)"]
-        REST_T["All remaining protocols<br/>(interop-rest — local only)"]
     end
 
-    subgraph "Reference Services"
-        C1[("artemis + rabbitmq + mosquitto<br/>docker-compose.core.yml")]
-        C2[("cp-kafka<br/>docker-compose.kafka.yml")]
-        C3[("crossbar<br/>docker-compose.wamp.yml")]
-        C4[("OpenSSH 8.9p1 :2222<br/>docker/sshd")]
-        REST_S[("local servers via system properties<br/>(e.g. nginx :8080)")]
+    subgraph "Reference Services (one compose file per group)"
+        W1[("nginx + caddy<br/>docker-compose.web.yml")]
+        W2[("aioquic + caddy-h3<br/>docker-compose.http3.yml")]
+        M1[("artemis + rabbitmq + mosquitto<br/>docker-compose.core.yml")]
+        M2[("kafka · crossbar · nats+prosody<br/>-kafka/-wamp/-messaging.yml")]
+        D1[("redis + postgres + mysql<br/>docker-compose.database.yml")]
+        D2[("graphql (yoga+graphql-ws)<br/>docker-compose.rpc.yml")]
+        D3[("grpcio 1.62.1<br/>docker-compose.grpc.yml")]
+        O1[("mailpit + dovecot · openldap<br/>vsftpd + telnetd · pymodbus<br/>-email/-directory/-filetransfer/-iot.yml")]
+        I1[("rsyslog, californium, mediamtx+ffmpeg,<br/>ffmpeg-rtp, asterisk, net-snmp, bind9<br/>docker-compose.infra.yml")]
+        U1[("miniupnpd + upnpclient<br/>docker-compose.upnp.yml")]
+        S1[("OpenSSH 8.9p1 :2222<br/>docker-compose.ssh.yml")]
     end
 
-    CORE_T --> C1
-    KAFKA_T --> C2
-    WAMP_T --> C3
-    SSH_T --> C4
-    REST_T -.-> REST_S
+    WEB_T --> W1
+    WEB_T --> W2
+    MSG_T --> M1
+    MSG_T --> M2
+    DATA_T --> D1
+    DATA_T --> D2
+    DATA_T --> D3
+    OPS_T --> O1
+    INFRA_T --> I1
+    IOT_T --> U1
+    SSH_T --> S1
 ```
 
 ## Docker Compose Infrastructure
@@ -37,20 +51,18 @@ Reference services are split into **per-group compose files** — each file
 contains exactly that group's services, so groups never share containers and
 can run on the same host without port conflicts:
 
-| Compose file | Group | Services |
-|--------------|-------|----------|
-| `docker-compose.core.yml` | `interop-messaging-core` | artemis (AMQP, 5675/8161), rabbitmq (STOMP/AMQP, 5672/61613/15672), mosquitto (MQTT, 1883) |
-| `docker-compose.kafka.yml` | `interop-kafka` | kafka (KRaft, 9092) |
-| `docker-compose.wamp.yml` | `interop-wamp` | crossbar (WAMP router, 8081) |
-| `docker-compose.ssh.yml` | `interop-ssh` (cell 1 + local MINA↔OpenSSH) | OpenSSH sshd 8.9p1 (2222), built from `docker/sshd` |
+The canonical group → compose-file → services table (16 files) is in
+[ci-groups.md, "Service isolation"](ci-groups.md#service-isolation) —
+kept current by the docs sync rule in `AGENTS.md`; this document does
+not carry a second copy.
 
-The `interop-rest` group (nginx, redis, postgres, nats, xmpp, openldap,
-smtp, ftp, telnet, dns, ...) has no compose file — its reference servers
-are provisioned separately for local runs and addressed via system
-properties (`interop.<name>.host`/`.port`, defaults in
-`interop-tests/pom.xml` and the root `build.gradle.kts`). The full group
-strategy, CI job mapping, and the SSH cell table live in
-[ci-groups.md](ci-groups.md).
+Local-only verification tests without a CI group (the assumption-gated
+SSH cells `SshOpenSShInteropTest`/`SshAesGcmInteropTest`, the terminal
+emulator suites, the legacy in-memory gRPC class) carry
+`@Tag("interop-local-only")` and are addressed via system properties
+(`interop.<name>.host`/`.port`, defaults in `interop-tests/pom.xml` and
+the root `build.gradle.kts`). The full group strategy, CI job mapping,
+and the SSH cell table live in [ci-groups.md](ci-groups.md).
 
 ## Data Flow
 
@@ -60,7 +72,7 @@ strategy, CI job mapping, and the SSH cell table live in
 4. **AssertJ assertions** verify responses against expected values
 5. **@AfterAll** closes connections and cleans up test artifacts
 
-### HTTP Test Flow (SocketChannel-based, `HttpNginxInteropTest` — local-only nginx reference)
+### HTTP Test Flow (SocketChannel-based, `HttpNginxInteropTest` — nginx, `interop-web` group)
 ```mermaid
 sequenceDiagram
     participant T as HttpNginxInteropTest
@@ -79,7 +91,7 @@ sequenceDiagram
     T->>T: Assert HttpResponse.status == OK
 ```
 
-### Database Test Flow (PgClient-based, local-only postgres reference)
+### Database Test Flow (PgClient-based, postgres — `interop-database` group)
 ```mermaid
 sequenceDiagram
     participant T as PostgresqlInteropTest
@@ -127,7 +139,7 @@ tasks.withType<Test> {
 2. Create new test class under `ssg/legoflow/interop/<protocol>/`
 3. Include the protocol module as test dependency in both Maven and Gradle configs
 4. Add system properties for configurable host/port
-5. Document the test in interop-tests/README.md
+5. Update `doc/ci-groups.md` AND `doc/COMPATIBILITY.md` in the same commit (docs sync rule, `AGENTS.md`), and the README's service list if a new group was added
 
 ### Configuring Docker Services
 - Ports: Modify port mappings in the group's `docker-compose.<group>.yml`
@@ -138,10 +150,12 @@ tasks.withType<Test> {
 
 In GitHub Actions (`.github/workflows/ci.yml`, enabled by the `run-interop`
 PR label):
-- `interoperability-tests` — matrix over the `interop-messaging-core`,
-  `interop-kafka`, and `interop-wamp` groups; each job starts ONLY its
-  group's per-group compose file, health-checks it, and tears it down after
+- `interoperability-tests` — one job per group for every group EXCEPT
+  `interop-ssh` (15 groups: messaging-core, kafka, wamp, web, http3,
+  database, email, directory, filetransfer, messaging, iot, rpc, grpc,
+  upnp, infra); each job starts ONLY its group's compose file, runs the
+  gate (healthy AND, where declared, the published leg probed from the
+  host), and tears the containers down after
 - `ssh-interop` — the four SSH cells (OpenSSH container for cell 1,
   in-process for cells 2-4)
-- `interop-rest` has no CI job — local-only
 - Details: [ci-groups.md](ci-groups.md)

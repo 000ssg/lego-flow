@@ -6,6 +6,8 @@
 - **RFC 7519** — JSON Web Token (JWT) claims structure
 - **RFC 7515** — JSON Web Signature (JWS) — signing and verification
 
+Local copies with source URLs: [doc/specs](specs/README.md).
+
 ## Compliance Matrix
 
 ### RFC 7235 — HTTP/1.1 Authentication
@@ -52,6 +54,5 @@
 | Sessions | Thread-safe `ConcurrentHashMap` session store | ✅ Implemented | `InMemorySessionStoreTest` |
 | Sessions | `SessionManager` implements `AutoCloseable` for resource cleanup | ✅ Implemented | `SessionManagerTest` |
 
-## Test Coverage Summary
-- Total module tests: 134 (14 files)
-- Key test classes: `AuthFilterTest`, `AuthSchemeRegistryTest`, `AuthMiddlewareTest`, `JwtTokenProviderTest`, `JwtClaimsTest`, `SessionManagerTest`, `HttpSessionTest`, `InMemorySessionStoreTest`, `SessionCookieTest`
+
+Test count: the module README's `Tests` badge (the Documentation Scoping rule — the compliance matrix carries per-requirement test refs in its Verification column, not counts).

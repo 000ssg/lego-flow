@@ -3,6 +3,7 @@ package ssg.legoflow.http.proxy.demo;
 import ssg.legoflow.http.core.HttpMethod;
 import ssg.legoflow.http.core.HttpRequest;
 import ssg.legoflow.http.core.HttpStatus;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -11,8 +12,13 @@ class LoadBalancedProxyDemoTest {
     private LoadBalancedProxyDemo demo;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         demo = new LoadBalancedProxyDemo();
+    }
+
+    @AfterEach
+    void tearDown() {
+        demo.close();
     }
 
     @Test

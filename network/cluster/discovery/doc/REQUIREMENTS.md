@@ -7,7 +7,7 @@
 
 ### Reformulated Requirements
 
-1. **DNS-SD Discovery Protocol** — Implement DNS-based Service Discovery per RFC 6762 (mDNS) and RFC 8305 (DNS-SD) for zero-config local network clustering
+1. **DNS-SD Discovery Protocol** — Implement DNS-based Service Discovery per RFC 6762 (mDNS) and RFC 6763 (DNS-SD) for zero-config local network clustering
 2. **mDNS Packet Codec** — Encode/decode DNS wire format (RFC 1035) with multicast-specific flags
 3. **mDNS Responder** — Announce local services, respond to queries, send goodbye on leave
 4. **mDNS Querier** — Send multicast queries, process responses, cache records with TTL
@@ -21,7 +21,7 @@
 
 - **DNS Codec**: Reuse `network/dns` module's DNS encoder/decoder (RFC 1035 wire format)
 - **Multicast**: `224.0.0.251:5353` (IPv4) for mDNS; virtual threads for listener loops
-- **Record Chain**: PTR → SRV → A + TXT per RFC 8305 three-record chain
+- **Record Chain**: PTR → SRV → A + TXT per RFC 6763 three-record chain
 - **Cache**: TTL-based record caching in querier; half-TTL refresh strategy
 - **Conflict Resolution**: Up to 3 probes with 250ms intervals; random suffix rename on conflict
 - **Interface Detection**: `MdnsInterfaceManager` enumerates network interfaces, filters loopback/appropriate ones
@@ -87,3 +87,7 @@
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` / `README.md` — `MdnsResponder` is the initial RFC 6762 announcement pair (250 ms) + query responses + goodbye; probing is delegated to `MdnsConflictResolver` (probe + random 4-hex suffix); the browser quick start uses the real API (`addListener`, `start()`, `new DnsSdBrowser("_legoflow._tcp", "local", null)`, `services()`).
+
+## 2026-12-30: doc/specs pin — spec pin corrected (RFC 8305 → 6763) (task #48)
+
+The docs cited RFC 8305 for DNS-SD — 8305 is Happy Eyeballs v2; DNS-SD is RFC 6763: doc/specs (rfc6763.txt added, rfc8305.txt removed), README/ARCHITECTURE/COMPLIANCE + the root docs now cite 6763. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

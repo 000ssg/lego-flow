@@ -3,16 +3,16 @@ package ssg.legoflow.media.rtsp.protocol;
 import java.util.Objects;
 
 /**
- * RTSP 2.0 response message.
+ * RTSP response message.
  *
- * <p>Format: {@code RTSP/2.0 status reason\r\n headers\r\n\r\n [body]}
+ * <p>Format: {@code RTSP/1.0 status reason\r\n headers\r\n\r\n [body]}
  *
  * @since 0.1.0
  */
 public final class RtspResponse {
 
     /** RTSP protocol version. */
-    public static final String VERSION = "RTSP/2.0";
+    public static final String VERSION = "RTSP/1.0";
 
     private final RtspStatus status;
     private final RtspHeaders headers;

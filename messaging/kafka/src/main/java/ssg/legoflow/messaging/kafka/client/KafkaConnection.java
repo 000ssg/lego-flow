@@ -48,9 +48,54 @@ final class KafkaConnection implements AutoCloseable {
         return transport.isOpen();
     }
 
-    /** Returns the negotiated version for the given API key (default 0 if not yet negotiated). */
+    /**
+     * Returns the negotiated version for the given API key, capped to avoid
+     * flexible-encoding versions unless the broker requires them (e.g. KRaft
+     * needs OffsetFetch/OffsetCommit >= v5). Flexible encoding (KIP-482) has
+     * known compatibility gaps with some reference brokers, so we stay on the
+     * last non-flexible version whenever possible.
+     */
     short getNegotiatedVersion(short apiKey) {
-        return negotiatedVersions.getOrDefault(apiKey, (short) 0);
+        Short stored = negotiatedVersions.get(apiKey);
+        if (stored == null) {
+            return (short) 0;
+        }
+        ApiKey key = ApiKey.forKey(apiKey);
+        if (key == null) {
+            return stored;
+        }
+        short flexibleAt = key.flexibleVersion();
+        if (flexibleAt <= 0) {
+            return stored;
+        }
+        // Allow flexible versions for APIs that KRaft requires them for.
+        // OffsetFetch/OffsetCommit need >= v5 for KRaft, but flexible encoding
+        // (v6+) has compatibility issues with some brokers — stay at v5.
+        boolean mustBeAtLeast = (apiKey == ApiKey.OFFSET_FETCH.key() && stored >= 5)
+                || (apiKey == ApiKey.OFFSET_COMMIT.key() && stored >= 5);
+        if (mustBeAtLeast) {
+            return (short) Math.min(stored, (short) 5);
+        }
+        // Cap Fetch to v5 to avoid v11+ decoder bugs with aborted transaction counts.
+        if (apiKey == ApiKey.FETCH.key()) {
+            return (short) Math.min(stored, (short) 5);
+        }
+        // Cap to the last non-flexible version.
+        short capped = (short) Math.min(stored, (short) (flexibleAt - 1));
+        return capped;
+    }
+
+    /**
+     * Ensures API versions have been negotiated with the broker.
+     * Safe to call multiple times — subsequent calls are no-ops.
+     *
+     * @throws IOException if the ApiVersions request fails
+     */
+    public void ensureNegotiated() throws IOException {
+        if (!negotiatedVersions.isEmpty()) {
+            return;
+        }
+        negotiateVersions();
     }
 
     /**
@@ -94,7 +139,7 @@ final class KafkaConnection implements AutoCloseable {
      * @return the response body bytes
      * @throws IOException if I/O error occurs or the transport is closed
      */
-    ByteBuffer sendAndReceive(short apiKey, short apiVersion, byte[] payload) throws IOException {
+    synchronized ByteBuffer sendAndReceive(short apiKey, short apiVersion, byte[] payload) throws IOException {
         if (!transport.isOpen()) {
             throw new IOException("Connection closed");
         }

@@ -105,6 +105,8 @@ public final class KafkaProducer implements AutoCloseable {
             throw new IOException("Connection not open");
         }
 
+        connection.ensureNegotiated();
+
         if (idempotent) {
             initProducerId();
         }
@@ -124,23 +126,45 @@ public final class KafkaProducer implements AutoCloseable {
             }
         }
 
-        byte[] payload = KafkaCodec.encodeInitProducerIdRequest((short) 0,
-                new InitProducerIdRequest(transactionalId, 60000));
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.INIT_PRODUCER_ID.key(), (short) 0, payload);
-        InitProducerIdResponse response = KafkaCodec.decodeInitProducerIdResponse((short) 0, resp);
+        // Retry loop: COORDINATOR_LOAD_IN_PROGRESS and NOT_COORDINATOR are transient
+        // during broker startup / rebalance / leader election.
+        IOException lastError = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            short version = connection.getNegotiatedVersion(ApiKey.INIT_PRODUCER_ID.key());
+            byte[] payload = KafkaCodec.encodeInitProducerIdRequest(version,
+                    new InitProducerIdRequest(transactionalId, 60000));
+            ByteBuffer resp = connection.sendAndReceive(ApiKey.INIT_PRODUCER_ID.key(), version, payload);
+            InitProducerIdResponse response = KafkaCodec.decodeInitProducerIdResponse(version, resp);
 
-        if (response.errorCode() != KafkaErrors.NONE.code()) {
-            throw new IOException("InitProducerId failed: " + KafkaErrors.forCode(response.errorCode()));
+            if (response.errorCode() == KafkaErrors.NONE.code()) {
+                this.producerId = response.producerId();
+                this.producerEpoch = response.producerEpoch();
+                LOG.info("Initialized producer: id={}, epoch={}", producerId, producerEpoch);
+                return;
+            }
+
+            KafkaErrors error = KafkaErrors.forCode(response.errorCode());
+            if (error != KafkaErrors.COORDINATOR_LOAD_IN_PROGRESS
+                    && error != KafkaErrors.NOT_COORDINATOR) {
+                throw new IOException("InitProducerId failed: " + error.message());
+            }
+            lastError = new IOException("InitProducerId failed: " + error.message()
+                    + " — retrying (" + (attempt + 1) + "/5)");
+            try {
+                Thread.sleep(500L * (attempt + 1));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw lastError;
+            }
         }
-        this.producerId = response.producerId();
-        this.producerEpoch = response.producerEpoch();
-        LOG.info("Initialized producer: id={}, epoch={}", producerId, producerEpoch);
+        throw lastError;
     }
 
     private FindCoordinatorResponse findCoordinator(String key, byte keyType) throws IOException {
-        byte[] payload = KafkaCodec.encodeFindCoordinatorRequest((short) 0, new FindCoordinatorRequest(key, keyType));
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.FIND_COORDINATOR.key(), (short) 0, payload);
-        return KafkaCodec.decodeFindCoordinatorResponse((short) 0, resp);
+        short version = connection.getNegotiatedVersion(ApiKey.FIND_COORDINATOR.key());
+        byte[] payload = KafkaCodec.encodeFindCoordinatorRequest(version, new FindCoordinatorRequest(key, keyType));
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.FIND_COORDINATOR.key(), version, payload);
+        return KafkaCodec.decodeFindCoordinatorResponse(version, resp);
     }
 
     /**
@@ -205,7 +229,14 @@ public final class KafkaProducer implements AutoCloseable {
                                          List<ssg.legoflow.messaging.kafka.record.Header> headers)
             throws IOException {
 
-        // Build record batch
+        // Build record batch. A batch produced while a transaction is open
+        // MUST carry the IS_TRANSACTION attribute (0x10) with its
+        // producerId/epoch/sequence: without the bit the broker stores it as
+        // a plain (non-transactional) record — EndTxn(ABORT) then writes the
+        // marker but the record was never registered in the transaction's
+        // offset range, so it is served to read_committed consumers too.
+        // (Verified live against cp-kafka KRaft: a batch stored without the
+        // bit bypasses the txnindex/LSO machinery entirely.)
         long now = System.currentTimeMillis();
         RecordBatch batch = new RecordBatch()
                 .baseOffset(0)
@@ -213,7 +244,8 @@ public final class KafkaProducer implements AutoCloseable {
                 .maxTimestamp(now)
                 .compression(compression)
                 .producerId(producerId)
-                .producerEpoch(producerEpoch);
+                .producerEpoch(producerEpoch)
+                .transactional(inTransaction);
 
         if (idempotent) {
             TopicPartition tp = new TopicPartition(topic, partition);
@@ -233,14 +265,15 @@ public final class KafkaProducer implements AutoCloseable {
                 List.of(new ProduceRequest.TopicData(topic,
                         List.of(new ProduceRequest.PartitionData(partition, batchBytes)))));
 
-        byte[] payload = KafkaCodec.encodeProduceRequest((short) 0, request);
+        short produceVersion = connection.getNegotiatedVersion(ApiKey.PRODUCE.key());
+        byte[] payload = KafkaCodec.encodeProduceRequest(produceVersion, request);
 
         // Send with retries
         IOException lastError = null;
         for (int attempt = 0; attempt <= retries; attempt++) {
             try {
-                ByteBuffer resp = connection.sendAndReceive(ApiKey.PRODUCE.key(), (short) 0, payload);
-                ProduceResponse response = KafkaCodec.decodeProduceResponse((short) 0, resp);
+                ByteBuffer resp = connection.sendAndReceive(ApiKey.PRODUCE.key(), produceVersion, payload);
+                ProduceResponse response = KafkaCodec.decodeProduceResponse(produceVersion, resp);
 
                 for (var tr : response.responses()) {
                     for (var pr : tr.partitionResponses()) {
@@ -303,11 +336,12 @@ public final class KafkaProducer implements AutoCloseable {
             topics.add(new AddPartitionsToTxnRequest.TopicPartitions(entry.getKey(), entry.getValue()));
         }
 
-        byte[] payload = KafkaCodec.encodeAddPartitionsToTxnRequest((short) 0, 
+        short version = connection.getNegotiatedVersion(ApiKey.ADD_PARTITIONS_TO_TXN.key());
+        byte[] payload = KafkaCodec.encodeAddPartitionsToTxnRequest(version,
                 new AddPartitionsToTxnRequest(transactionalId, producerId, producerEpoch, topics));
         ByteBuffer resp = connection.sendAndReceive(
-                ApiKey.ADD_PARTITIONS_TO_TXN.key(), (short) 0, payload);
-        AddPartitionsToTxnResponse response = KafkaCodec.decodeAddPartitionsToTxnResponse((short) 0, resp);
+                ApiKey.ADD_PARTITIONS_TO_TXN.key(), version, payload);
+        AddPartitionsToTxnResponse response = KafkaCodec.decodeAddPartitionsToTxnResponse(version, resp);
 
         for (var t : response.topics()) {
             for (var p : t.partitions()) {
@@ -340,10 +374,11 @@ public final class KafkaProducer implements AutoCloseable {
     private void endTransaction(boolean commit) throws IOException {
         if (!inTransaction) throw new IllegalStateException("No active transaction");
 
-        byte[] payload = KafkaCodec.encodeEndTxnRequest((short) 0, 
+        short version = connection.getNegotiatedVersion(ApiKey.END_TXN.key());
+        byte[] payload = KafkaCodec.encodeEndTxnRequest(version,
                 new EndTxnRequest(transactionalId, producerId, producerEpoch, commit));
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.END_TXN.key(), (short) 0, payload);
-        EndTxnResponse response = KafkaCodec.decodeEndTxnResponse((short) 0, resp);
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.END_TXN.key(), version, payload);
+        EndTxnResponse response = KafkaCodec.decodeEndTxnResponse(version, resp);
 
         if (response.errorCode() != KafkaErrors.NONE.code()) {
             throw new IOException("EndTxn failed: " + KafkaErrors.forCode(response.errorCode()).message());
@@ -360,9 +395,10 @@ public final class KafkaProducer implements AutoCloseable {
      * @throws IOException if the request fails
      */
     public void refreshMetadata(String topic) throws IOException {
-        byte[] payload = KafkaCodec.encodeMetadataRequest(MetadataCodec.MIN_VERSION, new MetadataRequest(List.of(topic)));
-        ByteBuffer resp = connection.sendAndReceive(ApiKey.METADATA.key(), (short) 0, payload);
-        MetadataResponse response = KafkaCodec.decodeMetadataResponse(MetadataCodec.MIN_VERSION, resp);
+        short version = connection.getNegotiatedVersion(ApiKey.METADATA.key());
+        byte[] payload = KafkaCodec.encodeMetadataRequest(version, new MetadataRequest(List.of(topic)));
+        ByteBuffer resp = connection.sendAndReceive(ApiKey.METADATA.key(), version, payload);
+        MetadataResponse response = KafkaCodec.decodeMetadataResponse(version, resp);
 
         for (var t : response.topics()) {
             if (t.errorCode() == KafkaErrors.NONE.code()) {

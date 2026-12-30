@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: June 2026
-- **Tests**: 337
+- **Tests**: 347
 - **Transport branches**: direct socket + DP/DF/service (D-26 keep both)
 - **Dependencies**: blocks (DP/DF), service (TCP transport)
 - **Standards**: PostgreSQL v3 Frontend/Backend Protocol
@@ -344,3 +344,29 @@ CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETe
 - `PgServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — the D-39 90 s teardown latch (sized after this same test starved at exactly 30.02 s on macos in run 134701147783) starved AGAIN on macos in 136515663532: 90.09 s elapsed, "Expecting value to be true but was false" at the latch assertion (line 213). The mechanism is structural, not a budget: the awaited chain (client close → manager close/FIN → manager EOF dispatch → handler `onDisconnect` → the listener) is 3–4 sequential manager-thread hops riding machine load — the log demonstrates the regime (the 90 s window holds ~679 lines total with the sibling imap E2Es pacing ~1 test per 30 s: STARTED lines at 17:34:12 and 17:34:43 inside the quiet window) — and no latch budget outlasts the documented 3-min whole-machine stall. The budget ladder (30 → 90) is symptom-patching (Flake-Fix Discipline). Fix: the test now drives the removal through the handler's PUBLIC `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change) — the listener fires on the TEST thread; the handler's first-caller-wins idempotency (the `clients.remove` null guard) makes the real background FIN a no-op — exactly one of the drive or the manager dispatch fires the listener, so the assertion is deterministic in either race outcome; the latch degrades to a RACE FALLBACK (pg keeps 90 s); the unlist poll (session vthread's finally → core) stays a 30 s single-unpark hop; the E2E stays E2E (real connect, real session, real teardown mechanics) — only the load-coupled round trip stops being the assertion's fate.
 - FAMILY: the same test shape (5 of 6 still on the 30 s scale, with the wrong premise in the comment — "observed one at 5 s under full-suite load") lives in mysql, redis, imap, smtp, telnet-gateway; they passed 136515663532 only because their latch windows did not overlap the worst storm window. The same deterministic drive landed in all five (per-module entries below in each module's doc/REQUIREMENTS.md).
 - Verification: all six E2E classes clean locally (8/8 pg, 8/8 mysql, 8/8 redis, 7/7 imap, 8/8 smtp, 8/8 telnet-gateway — 0 failures); mutation arm (telnet: `onDisconnect` neutralized → the teardown test RED in 34 s — the drive has teeth); concurrent 8-suite load (the six E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green in 5m 07s.
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `PgServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the postgresql README's demo entries now link to their source files in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: Describe executes the statement — fixed to the wire contract (metadata-only)
+
+### Background
+The extended query protocol's Describe was implemented by EXECUTING the statement: the statement variant ran the SQL with a dummy `"NULL"` parameter array ("Use a dummy execution to get column info"), the portal variant ran it with the REAL bound parameters, and both variants swallowed any failure as a `NoData`. The protocol-flow spec is the evidence (PostgreSQL "Frontend/Backend Protocol — Message Flow", extended query): the statement variant answers a ParameterDescription, then a RowDescription "describing the rows that **will be returned when the statement is eventually executed**" (or NoData; the RowDescription's format codes are zeroes); the portal variant answers RowDescription/NoData only. Neither variant executes. The old portal branch therefore ran a bound DML portal TWICE (Describe + Execute) and lied `NoData` for a statement that could not be described (the client learned of the error one message too late, having been told the statement returns no rows).
+
+### Changes
+- **`InMemoryDatabase.describeColumns(String sql)`** (new, public) — the metadata-only path: returns the result columns WITHOUT touching rows or parameters. Row-producing statements are SELECTs (single-table, aggregate, and JOIN shapes — the column construction is SHARED with the execution paths: `selectColumns` / `aggregateColumns` / `buildJoinProjections` were extracted from `executeSelect` / `executeAggregateSelect` / `executeJoinSelect`, so the describe and execution column sets cannot drift). Every other command the engine dispatches (INSERT/UPDATE/DELETE/CREATE TABLE/DROP TABLE/BEGIN/COMMIT/ROLLBACK/SET) yields the empty list (→ NoData); an unsupported statement throws `SqlException`.
+- **`ClientSession.handleDescribe`** — both variants now send the ParameterDescription (statement variant only) and then `sendDescribeResult`: `describeColumns` → RowDescription / NoData (empty list) / ErrorResponse (`SqlException` with its SQLSTATE, e.g. 42703 undefined_column) — no execution, no swallowed errors.
+- **Tests** — `DescribeProtocolTest` (NEW, 4 tests): the raw-wire contract on an in-memory transport pair against `PgServer.handleConnection` — the exact backend sequence for Describe 'S' (ParameterDescription + RowDescription with the exact column names/OIDs, format codes zero, then Execute returning the same columns), Describe 'S' of a row-less command (NoData, rowCount unchanged until Execute), the undescribable-statement ErrorResponse (not a lying NoData), and Describe 'P' (NoData only — no ParameterDescription — and the bound INSERT portal runs exactly ONCE: the old code's double-execution pin). `InMemoryDatabaseTest` — 6 engine-level pins added (exact columns/types, aliases + aggregate INT8 columns, join columns, row-less commands empty AND unexecuted — including `DROP TABLE`, unsupported SQL and unknown table/column errors).
+- **Docs** — `doc/COMPLIANCE.md` Describe rows (statement/portal) now cite `DescribeProtocolTest`; `README.md` Tests badge 337 → 347.
+
+### Verification
+- `mvn test -pl database/postgresql` — 347 tests, 0 failures (macOS).
+
+## 2026-12-30: doc/specs pin — reference spec pinned locally (task #48)
+
+doc/specs: RFC 5802 (SCRAM — the SASL mechanism the module implements) local copy; the PostgreSQL wire protocol itself is version-tracked vendor documentation (pointer row in the README). README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

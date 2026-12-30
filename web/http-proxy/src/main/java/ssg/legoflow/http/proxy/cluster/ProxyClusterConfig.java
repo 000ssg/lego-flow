@@ -13,6 +13,7 @@ import java.util.Objects;
  * @param backends          the initial list of backend servers
  * @param healthCheckPath   HTTP path for health probes (default: /health)
  * @param healthInterval    time between health checks
+ * @param probeTimeout      connect AND read budget for one probe (default: 5 s)
  * @param unhealthyThreshold consecutive failures before marking unhealthy
  * @param recoveryThreshold  consecutive successes before marking healthy again
  * @since 0.2.0
@@ -21,12 +22,14 @@ public record ProxyClusterConfig(
         List<BackendServer> backends,
         String healthCheckPath,
         Duration healthInterval,
+        Duration probeTimeout,
         int unhealthyThreshold,
         int recoveryThreshold
 ) {
 
     private static final String DEFAULT_HEALTH_PATH = "/health";
     private static final Duration DEFAULT_HEALTH_INTERVAL = Duration.ofSeconds(10);
+    private static final Duration DEFAULT_PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final int DEFAULT_UNHEALTHY_THRESHOLD = 3;
     private static final int DEFAULT_RECOVERY_THRESHOLD = 2;
 
@@ -44,6 +47,7 @@ public record ProxyClusterConfig(
         private List<BackendServer> backends = List.of();
         private String healthCheckPath = DEFAULT_HEALTH_PATH;
         private Duration healthInterval = DEFAULT_HEALTH_INTERVAL;
+        private Duration probeTimeout = DEFAULT_PROBE_TIMEOUT;
         private int unhealthyThreshold = DEFAULT_UNHEALTHY_THRESHOLD;
         private int recoveryThreshold = DEFAULT_RECOVERY_THRESHOLD;
 
@@ -62,6 +66,11 @@ public record ProxyClusterConfig(
             return this;
         }
 
+        public Builder probeTimeout(Duration timeout) {
+            this.probeTimeout = Objects.requireNonNull(timeout);
+            return this;
+        }
+
         public Builder unhealthyThreshold(int threshold) {
             if (threshold < 1) throw new IllegalArgumentException("threshold must be >= 1");
             this.unhealthyThreshold = threshold;
@@ -76,7 +85,7 @@ public record ProxyClusterConfig(
 
         public ProxyClusterConfig build() {
             return new ProxyClusterConfig(backends, healthCheckPath, healthInterval,
-                    unhealthyThreshold, recoveryThreshold);
+                    probeTimeout, unhealthyThreshold, recoveryThreshold);
         }
     }
 }

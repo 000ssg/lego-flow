@@ -34,7 +34,23 @@ public class UdpMulticastService extends AbstractService<byte[], byte[]> impleme
      * @since 0.1.0
      */
     public UdpMulticastService() {
-        super(byte[].class, byte[].class, new ServiceDescriptor("udp-multicast", "UDP multicast service"));
+        this("udp-multicast");
+    }
+
+    /**
+     * Creates a new {@code UdpMulticastService} with an explicit descriptor name.
+     *
+     * <p>The channel manager keys primary channels by descriptor name (1:1):
+     * two CONCURRENT instances registered under one name are a collision
+     * (the SelectableChannelManager fails fast; same-named services would
+     * cross-wire their event pipelines). Multi-instance demos must pass
+     * a unique name per instance.
+     *
+     * @param name the descriptor name
+     * @since 0.1.0
+     */
+    public UdpMulticastService(String name) {
+        super(byte[].class, byte[].class, new ServiceDescriptor(name, "UDP multicast service"));
     }
 
     /**

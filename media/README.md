@@ -12,19 +12,21 @@ Aggregator module for media and streaming protocol implementations in the Lego F
 | Module | Artifact | Description |
 |--------|----------|-------------|
 | [common](common/) | `lego-flow-media-common` | SDP parser (RFC 4566) |
-| [rtsp](rtsp/) | `lego-flow-rtsp` | RTSP 2.0 (RFC 7826) |
+| [rtsp](rtsp/) | `lego-flow-rtsp` | RTSP (RFC 7826) |
 | [rtp](rtp/) | `lego-flow-rtp` | RTP (RFC 3550) |
 | [sip](sip/) | `lego-flow-sip` | SIP (RFC 3261) |
 
-## Test Coverage
+## Demo Applications
 
-| Module | Test Files |
-|--------|------------|
-| common | 20 |
-| rtsp | 22 |
-| rtp | 10 |
-| sip | 20 |
-| **Total** | **72** |
+Runnable demo applications live in the top-level [demos](../demos/) module
+(each module's README carries the per-demo breakdown):
+
+| Module | Demo applications (source) |
+|--------|----------------------------|
+| [common](common/) | [DemoSdpAll](../demos/src/main/java/ssg/legoflow/media/common/demo/DemoSdpAll.java) |
+| [rtsp](rtsp/) | [DemoRtspAll](../demos/src/main/java/ssg/legoflow/media/rtsp/demo/DemoRtspAll.java) · [all demos](../demos/src/main/java/ssg/legoflow/media/rtsp/demo/) |
+| [rtp](rtp/) | [DemoRtpAll](../demos/src/main/java/ssg/legoflow/media/rtp/demo/DemoRtpAll.java) |
+| [sip](sip/) | [DemoSipAll](../demos/src/main/java/ssg/legoflow/media/sip/demo/DemoSipAll.java) |
 
 ## Build Commands
 

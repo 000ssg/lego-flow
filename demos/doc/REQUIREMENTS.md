@@ -3,16 +3,7 @@
 ## Module Timeline Overview
 
 - **Start Date**: 2026-07-28 (Quick Wins commit moved demos from protocol modules)
-- **Total Tests**: 0 (demo module — excluded from install/deploy lifecycle)
 - **Purpose**: Protocol demonstration and example code, separated from production library sources
-
----
-
-## Table of Contents
-
-- [Module Timeline Overview](#module-timeline-overview)
-- **Commits by date (newest → oldest)**
-  - [Quick Wins Commit — Cleanup ephemeral files, configure Maven parallelism, consolidate AGENTS.md](#commit-quick-wins-2026-07-28)
 
 ---
 
@@ -306,3 +297,36 @@ CI run 134111499609 (the first labelled PR run on the windows/macOS agents) fail
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `AGENTS.md` — the RTSP composite note: `SdpWriter` lives in `media/common` (`ssg.legoflow.media.common.codec`), not `media/rtsp`.
+
+## 2026-12-22: interops-ext — UdpMulticastService name constructor + unique names in UdpMulticastDemoTest (CI 138096960490, part a)
+
+### Background
+CI run 138096960490 failed `:demos:test` on `UdpMulticastDemoTest.testMultipleReceiversInGroup`: the 2026-12-22 SelectableChannelManager collision guard (service/doc/REQUIREMENTS.md, the kafka-txn-hang fix — fail fast instead of silently cross-wiring same-name services' event pipelines) fired, because `UdpMulticastService`'s no-arg constructor hardcodes the descriptor name "udp-multicast" and the test creates two concurrent instances under it. First CI run of the guard — the last local full `./gradlew test` predated the guard commit, so the collision never surfaced locally.
+
+### Changes
+- **`UdpMulticastService`** — new `UdpMulticastService(String name)` constructor (the no-arg form delegates with the default name); the javadoc pins the 1:1 name contract: two CONCURRENT instances under one name are a collision the channel manager rejects (same-named services cross-wire their event pipelines).
+- **`UdpMulticastDemoTest.testMultipleReceiversInGroup`** — the two receivers now use `"udp-multicast-r1"` / `"udp-multicast-r2"` (the other two tests use single instances — unchanged).
+
+### Verification
+- `:demos:test` — UdpMulticastDemoTest 3/3 (result XML), full `./gradlew test` green (249 tasks).
+
+## 2026-12-24: interops-ext — AuthenticatedClientServerDemo (the http add-ons coupled with the http core on real sockets) + the stale RTP collision assertion
+
+### User directive
+The http-related functionality (http-proxy, http-auth) is supposed to extend the http core — where the coupling is missing it must be demoed AND interop-tested. The socket-coupling demo below is the demos-module half of that directive (the interop half: interop-tests/doc/REQUIREMENTS.md, 2026-12-24).
+
+### Changes
+- **`ssg.legoflow.http.demo.multi.AuthenticatedClientServerDemo`** (new) — lego `HttpClient` (real socket transport) ↔ lego `HttpServerHost` + `AuthMiddleware` + `BasicAuthScheme` (401 + `WWW-Authenticate: Basic` challenge, authenticated 200, wrong-password 401, excluded-path 200), then the same authed origin behind a lego `ForwardProxyServer` with Basic proxy auth (407 + `Proxy-Authenticate` challenge, proxy-passed origin 401, full chain 200 with BOTH credential pairs — the proxy forwards the end-to-end `Authorization` header untouched). All 7 scenarios on loopback TCP; `Results` record; `main()` for manual runs.
+- **`AuthenticatedClientServerDemoTest`** (new) — asserts all 7 scenarios.
+- **`DemoRtpAll.demoRtpSession`** (fixed, pre-existing defect) — the collision-resolution assertion `newSsrc != session.localSsrc()` could never hold after the RtpSession contract change (resolveCollision REPLACES the local participant and adopts the new SSRC immediately — media/rtp, 2026-12-24 #26/#39 work). Verified pre-existing on pristine HEAD (be7747c7) in a throwaway git worktree before fixing. The demo now asserts the real contract: the candidate differs from the old local SSRC AND is adopted (`newSsrc == session.localSsrc()`).
+
+### Verification
+- `:demos:test` 784/784 (was 783), all result XMLs reconciled.
+
+## 2026-12-30: Documentation audit (task #27, S2) — dropped the drifted Table of Contents from doc/REQUIREMENTS.md
+
+The TOC blocks had drifted from the actual heading order (the root README's
+carried the same defect and was fixed in the same arc); append-only history
+and all commit entries are unchanged. S2 also removed the stale
+`Total Tests` header lines from the same files' headers (the count lives in
+the module README's Tests badge — the Documentation Scoping rule).

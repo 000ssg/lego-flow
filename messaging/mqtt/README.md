@@ -95,13 +95,13 @@ client.publish("home/thermostat/status", "online".getBytes(), QoS.AT_LEAST_ONCE,
 
 The demo applications live in the top-level `demos` module (`ssg.legoflow.messaging.mqtt.demo`):
 
-1. **DemoMqttAll** — Full feature tour (send/receive, pub/sub, retained, sessions)
-2. **SimplePubSubDemo** — Client publish/subscribe with QoS levels
-3. **WildcardTopicsDemo** — Wildcard matching (+, #) with multiple clients
-4. **QoSLevelsDemo** — QoS 0/1/2 delivery flows
-5. **RetainedMessageDemo** — Demonstrates retained messages and last will behavior
-6. **SessionPersistenceDemo** — Clean vs persistent sessions with offline message queuing
-7. **IoTSensorDemo** — Sensor telemetry over MQTT topics
+1. **[DemoMqttAll](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/DemoMqttAll.java)** — Full feature tour (send/receive, pub/sub, retained, sessions)
+2. **[SimplePubSubDemo](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/SimplePubSubDemo.java)** — Client publish/subscribe with QoS levels
+3. **[WildcardTopicsDemo](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/WildcardTopicsDemo.java)** — Wildcard matching (+, #) with multiple clients
+4. **[QoSLevelsDemo](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/QoSLevelsDemo.java)** — QoS 0/1/2 delivery flows
+5. **[RetainedMessageDemo](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/RetainedMessageDemo.java)** — Demonstrates retained messages and last will behavior
+6. **[SessionPersistenceDemo](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/SessionPersistenceDemo.java)** — Clean vs persistent sessions with offline message queuing
+7. **[IoTSensorDemo](../../demos/src/main/java/ssg/legoflow/messaging/mqtt/demo/IoTSensorDemo.java)** — Sensor telemetry over MQTT topics
 
 ## Dependencies
 
@@ -115,5 +115,5 @@ This module depends on:
 
 ## Documentation
 
-- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md)
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 - [Root README](../README.md) | [Root Architecture](doc/ARCHITECTURE.md)

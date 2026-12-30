@@ -131,7 +131,30 @@ public class SelectableChannelManager extends AbstractServicesManager {
 
     public void registerChannel(Service<?, ?> service, DataChannel channel, ChannelHandler handler) {
         var name = service.getDescriptor().name();
-        channelsByService.put(name, channel);
+        // Fail fast on a concurrent same-name primary registration. The
+        // primary maps are 1:1 by design (multi-channel services use
+        // registerAuxiliaryChannel); if a second service instance still
+        // holds the name, `pipelinesByService.computeIfAbsent` below would
+        // return the FIRST service's pipeline and append this one's handler
+        // to it — every event of the new channel then fires at BOTH
+        // handlers, and the first handler consumes the shared read buffer
+        // into the WRONG service's transport ring (kafka interop txn hang:
+        // the verification consumer's responses were delivered to the still
+        // open producer's ring and the consumer parked in waitForData
+        // forever while the selector loop stayed alive — WIP.md Phase 8).
+        // putIfAbsent (not put): on collision the ORIGINAL holder's entry
+        // stays in the map — a failed registration must not replace the
+        // live holder's channel with a half-registered one (selector
+        // dispatch itself is unaffected — it rides the key attachment —
+        // but map lookups: getChannel/updateChannelOps/getChannelPipeline
+        // would point at the dead registration).
+        var existing = channelsByService.putIfAbsent(name, channel);
+        if (existing != null) {
+            throw new IllegalStateException("Service name '" + name + "' already has a registered "
+                    + "primary channel — a different service instance (or a stale registration) "
+                    + "uses the same descriptor name. Same-named concurrent services cross-wire "
+                    + "their event pipelines; use a unique name per service instance.");
+        }
         var pipeline = pipelinesByService.computeIfAbsent(name, _ -> new ChannelPipeline());
         if (handler != null) {
             pipeline.addLast(handler);
@@ -366,6 +389,11 @@ public class SelectableChannelManager extends AbstractServicesManager {
 
     public void startEventLoop() {
         if (running.compareAndSet(false, true)) {
+            // An uncaught Throwable in the loop vthread kills ONLY the
+            // vthread (JDK 25) — without this handler the death is silent
+            // and every channel of the manager goes inert (D-47 class).
+            Thread.UncaughtExceptionHandler deathHandler = (Thread t, Throwable e) ->
+                    LOG.error("Selector {} vthread died with uncaught {}", t.getName(), e);
             if (noTimeoutSelect) {
                 // No-timeout mode backstop (P0-2 / O2-6): the loop parks in
                 // an unbounded select(); the normal wakeup paths are
@@ -374,10 +402,12 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 // re-checking `running` even if stop()'s wakeup is missed.
                 schedulerThread = Thread.ofVirtual()
                         .name("selector-scheduler")
+                        .uncaughtExceptionHandler(deathHandler)
                         .start(this::schedulerLoop);
             }
             selectorThread = Thread.ofVirtual()
                     .name("selector-loop")
+                    .uncaughtExceptionHandler(deathHandler)
                     .start(this::eventLoop);
             LOG.info("Selector event loop started");
         }
@@ -398,7 +428,12 @@ public class SelectableChannelManager extends AbstractServicesManager {
     }
 
     public void stopEventLoop() {
-        running.set(false);
+        // Idempotent: close() calls this and a caller often calls it too —
+        // the double join + double "stopped" log muddied the mid-suite death
+        // diagnosis (the kafka interop txn hang).
+        if (!running.compareAndSet(true, false)) {
+            return;
+        }
         var scheduler = schedulerThread;
         if (scheduler != null) {
             scheduler.interrupt(); // wake it from the sleep so it exits at once
@@ -420,6 +455,7 @@ public class SelectableChannelManager extends AbstractServicesManager {
             }
         }
         schedulerThread = null;
+        selectorThread = null;
         LOG.info("Selector event loop stopped");
     }
 
@@ -428,6 +464,7 @@ public class SelectableChannelManager extends AbstractServicesManager {
     }
 
     private void eventLoop() {
+        try {
         while (running.get()) {
             try {
                 // No-timeout mode parks until an event (or the backstop
@@ -448,7 +485,11 @@ public class SelectableChannelManager extends AbstractServicesManager {
                     dispatchKey(key);
                 }
             } catch (ClosedSelectorException e) {
-                LOG.debug("Selector closed, exiting event loop");
+                // warn, not debug: a selector closed MID-SUITE (a stray
+                // close() on a manager whose tests are still running) is
+                // exactly the silent-death shape this instrumentation
+                // exists to catch (kafka interop txn hang, WIP.md Phase 8).
+                LOG.warn("Selector closed, exiting event loop");
                 break;
             } catch (RuntimeException e) {
                 // D-47: a non-IOException escaping dispatchKey (handler bug,
@@ -464,6 +505,20 @@ public class SelectableChannelManager extends AbstractServicesManager {
                 if (running.get()) {
                     LOG.error("Error in selector event loop", e);
                 }
+            }
+        }
+        } catch (Throwable t) {
+            // D-47 class, widened: the RuntimeException guard above covers
+            // dispatchKey; an Error (OOM, StackOverflow, a JDK-25 vthread
+            // platform exception) or an escaped IOException would kill the
+            // vthread and take EVERY channel of this manager with it. Log
+            // the exact death — the kafka interop txn hang left only
+            // "the loop thread is gone" without this.
+            LOG.error("Selector event loop terminated abnormally — manager is now inert", t);
+        } finally {
+            if (running.get()) {
+                LOG.error("Selector event loop EXITED while the running flag is still set — "
+                        + "the manager was closed or the loop died mid-run; all its channels are inert");
             }
         }
     }

@@ -7,7 +7,7 @@
 [![Tests](https://img.shields.io/badge/Tests-130-brightgreen.svg)]()
 [![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
 
-Zero-configuration service discovery using DNS Service Discovery (DNS-SD) and Multicast DNS (mDNS) for automatic cluster formation. Implements RFC 6762 (mDNS) and RFC 8305 (DNS-SD).
+Zero-configuration service discovery using DNS Service Discovery (DNS-SD) and Multicast DNS (mDNS) for automatic cluster formation. Implements RFC 6762 (mDNS) and RFC 6763 (DNS-SD).
 
 ## Overview
 
@@ -72,8 +72,12 @@ var services = browser.services(); // List<DnsSdServiceRecord>
 ## Protocol Compliance
 
 - **RFC 6762** (mDNS) — Probing, announcement, cache-flushing, goodbye packets, name conflict resolution
-- **RFC 8305** (DNS-SD) — Service instance naming, PTR/SRV/TXT record structure, browse → resolve flow
+- **RFC 6763** (DNS-SD) — Service instance naming, PTR/SRV/TXT record structure, browse → resolve flow
 - **RFC 1035** (DNS wire format) — Name compression, label encoding, RR format
+
+## Documentation
+
+- [Architecture](doc/ARCHITECTURE.md) | [Requirements](doc/REQUIREMENTS.md) | [Compliance](doc/COMPLIANCE.md) | [Specifications](doc/specs/README.md)
 
 ## Dependencies
 

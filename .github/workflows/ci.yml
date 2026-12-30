@@ -980,14 +980,26 @@ jobs:
           retention-days: 30
 
   # ──────────────────────────────────────────────
-  # 3. Interoperability tests (Gradle + Docker Compose) — 3 active jobs
+  # 3. Interoperability tests (Gradle + Docker Compose) — 10 active jobs
   #    Each active group runs in its own job against the reference brokers its
   #    protocols need (see interop-tests/doc/ci-groups.md):
-  #      interop-messaging-core: MQTT, STOMP, AMQP — mosquitto, rabbitmq, artemis
-  #      interop-kafka:          Kafka composite tests — kafka (KRaft broker)
-  #      interop-wamp:           WAMP composite tests — crossbar (WAMP router)
-  #    interop-rest has existing tests (re-tagged) but its CI job is disabled
-  #    until proper rest interop is implemented (see the plan tracker).
+  #      interop-messaging-core:   MQTT, STOMP, AMQP  — mosquitto, rabbitmq, artemis
+  #      interop-kafka:            Kafka               — kafka (KRaft)
+  #      interop-wamp:             WAMP                — crossbar
+  #      interop-web:              HTTP                — nginx
+  #      interop-http3:            HTTP/3 (QUIC)       — aioquic (built), caddy 2.11 (h3 edge)
+  #      interop-database:         Redis, PG, MySQL    — redis, postgres, mysql
+  #      interop-email:            SMTP, IMAP          — mailpit, dovecot (built)
+  #      interop-directory:        LDAP                — openldap
+  #      interop-filetransfer:     FTP, Telnet         — vsftpd, telnetd
+  #      interop-messaging:        NATS, XMPP          — nats, prosody
+  #      interop-iot:              Modbus TCP          — pymodbus (built)
+  #      interop-rpc:              GraphQL             — graphql-yoga + graphql-ws (built)
+  #      interop-grpc:             gRPC                — grpcio (built, BOTH roles)
+  #      interop-upnp:             UPnP (SSDP/IGD)     — miniupnpd + upnpclient (BOTH roles, host-net netns)
+  #      interop-infra:            Syslog, CoAP, RTSP, SIP, RTP, SNMP, DNS
+  #                                    — rsyslog, californium, mediamtx+ffmpeg,
+  #                                      asterisk, net-snmp (built), bind9 (built)
   #    SSH interop lives in the separate ssh-interop job below (4 cells).
   #    kafka/wamp: failIfNoTests=false until the composite tests land.
   #    Disabled by default — enable with 'run-interop' label on PR.
@@ -1001,15 +1013,37 @@ jobs:
     needs: [build-split, build-once]
     # Enable on PR by adding the 'run-interop' label (disabled by default).
     if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-interop') }}
+    # One compose project PER GROUP: every interop job runs `docker compose`
+    # from the interop-tests/ directory, so without this every group shares
+    # ONE project (named after the directory) on a shared GH-hosted VM —
+    # one group's `down --remove-orphans` (the Stop step) then removes the
+    # OTHER groups' running containers, and a stale container left on a
+    # recycled VM (exited with a frozen `unhealthy` health, or alive holding
+    # the published ports) contaminates the next job's `up`/`inspect`.
+    # Container names are unique per group, so per-group projects cannot
+    # interfere across groups.
+    env:
+      COMPOSE_PROJECT_NAME: lego-${{ matrix.group }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # Per-group compose files — each group owns EXACTLY the reference
           # services it needs; files never share services across groups:
-          #   core  -> artemis + rabbitmq + mosquitto
-          #   kafka -> kafka
-          #   wamp  -> crossbar
+          #   core              -> artemis + rabbitmq + mosquitto
+          #   kafka             -> kafka
+          #   wamp              -> crossbar
+          #   web               -> nginx
+          #   database          -> redis + postgres + mysql
+          #   email             -> mailpit + dovecot (built from the distro package)
+          #   directory         -> openldap
+          #   filetransfer      -> vsftpd + telnetd
+          #   messaging         -> nats + prosody
+          #   iot               -> pymodbus (built)
+          #   rpc               -> graphql-yoga + graphql-ws (built)
+          #   grpc              -> grpcio (built — server + one-shot reverse client)
+          #   upnp              -> miniupnpd + upnpclient (host-net — shared netns)
+          #   infra             -> rsyslog + californium (coap) + ...
           - group: interop-messaging-core
             file: docker-compose.core.yml
             containers: "artemis-test rabbitmq-test mosquitto-test"
@@ -1022,6 +1056,109 @@ jobs:
             file: docker-compose.wamp.yml
             containers: "wamp-router-test"
             failIfNoTests: "false"
+          - group: interop-web
+            file: docker-compose.web.yml
+            containers: "nginx-test"
+            failIfNoTests: "true"
+          - group: interop-http3
+            file: docker-compose.http3.yml
+            containers: "aioquic-test caddy-h3-test"
+            failIfNoTests: "true"
+          - group: interop-database
+            file: docker-compose.database.yml
+            containers: "redis-test postgres-test mysql-test"
+            failIfNoTests: "true"
+          - group: interop-email
+            file: docker-compose.email.yml
+            containers: "mailpit-test dovecot-test"
+            failIfNoTests: "true"
+          - group: interop-directory
+            file: docker-compose.directory.yml
+            containers: "openldap-test"
+            failIfNoTests: "true"
+          - group: interop-filetransfer
+            file: docker-compose.filetransfer.yml
+            containers: "ftp-test telnet-test"
+            # Host-side ports the test connects to. The gate verifies
+            # them FROM THE HOST after in-container healthy (wait_host_legs)
+            # and the diagnostic dump shows the host listeners for them:
+            # 2121 = control leg end-to-end, 30000-30009 = the
+            # identity-mapped passive data ports (their host-side liveness
+            # is the docker-proxy's — vsftpd binds them in the container
+            # on demand per PASV). The 4th/5th FTP CI failures were exactly
+            # this leg dying while the in-container probe stayed healthy.
+            expectHostPorts: "2121 30000 30001 30002 30003 30004 30005 30006 30007 30008 30009"
+            failIfNoTests: "true"
+          - group: interop-messaging
+            file: docker-compose.messaging.yml
+            containers: "nats-test prosody-test"
+            failIfNoTests: "true"
+          - group: interop-iot
+            file: docker-compose.iot.yml
+            containers: "modbus-test"
+            failIfNoTests: "true"
+          - group: interop-rpc
+            file: docker-compose.rpc.yml
+            containers: "graphql-test"
+            failIfNoTests: "true"
+          - group: interop-grpc
+            file: docker-compose.grpc.yml
+            # grpcio-test: the reference SERVER (healthcheck = a real gRPC
+            # round trip) — the health wait list. grpcio-client-test: the
+            # one-shot REVERSE-cell client — it has no healthcheck (it
+            # exits 0/1 after its run), so it is NOT in the wait list, but
+            # it IS in the diagnostic + pre-clean list (diagContainers) so
+            # a reverse-cell failure arrives with its state (ExitCode) +
+            # logs, and a stale exited container cannot contaminate the
+            # next run's up.
+            containers: "grpcio-test"
+            diagContainers: "grpcio-test grpcio-client-test"
+            # The forward cell connects FROM THE HOST to the published
+            # grpcio server leg (D-57: the gate verifies the published leg
+            # from the host, not just the in-container health). 51071 —
+            # the reverse leg — is NOT a gate port: the lego origin binds
+            # it in-process in the test JVM (wildcard) AFTER the gate.
+            expectHostPorts: "51070"
+            failIfNoTests: "true"
+          - group: interop-upnp
+            file: docker-compose.upnp.yml
+            # upnpd-test: the reference IGD (miniupnpd) — the healthcheck
+            # is a real GET /rootDesc.xml from the netns LAN IP (a
+            # host-net container IS the netns, so the in-container probe
+            # reaches the listener the test uses) — the health wait list.
+            # upnpclient-test: the one-shot REVERSE-cell client — it has
+            # no healthcheck (it exits 0/1 after its run), so it is NOT
+            # in the wait list, but it IS in the diagnostic + pre-clean
+            # list (diagContainers) so a reverse-cell failure arrives
+            # with its state (ExitCode) + logs, and a stale exited
+            # container cannot contaminate the next run's up — the same
+            # shape as the grpc one-shot reverse client.
+            containers: "upnpd-test"
+            diagContainers: "upnpd-test upnpclient-test"
+            # miniupnpd's httpd listens on ALL interfaces of the netns
+            # (verified live: ss shows *:5000), so the gate's 127.0.0.1
+            # TCP probe accepts — it verifies the listener liveness the
+            # test's SSDP + HTTP legs ride on. The "is not from a LAN"
+            # refusal is at the HTTP REQUEST level (peer check); the
+            # forward-cell lego CP connects from the netns LAN IP, a
+            # legitimate peer. There are no other published ports:
+            # discovery is L2 multicast inside the shared netns, and the
+            # reverse-cell lego device binds netns loopback:8200 in the
+            # test JVM AFTER the gate (the grpc reverse-leg pattern).
+            expectHostPorts: "5000"
+            failIfNoTests: "true"
+          - group: interop-infra
+            file: docker-compose.infra.yml
+            # mediamtx-test / ffmpeg-publisher have NO healthcheck (the
+            # images ship no shell/tooling) — the RTSP test polls DESCRIBE
+            # with a bounded budget instead, so they are not in the wait
+            # list (a healthless container would read unhealthy forever).
+            # snmpd-test, dns-test and ffmpeg-rtp DO have healthchecks
+            # (a numeric-OID snmpget probe; a dig of the fixture zone; a
+            # PID-1 command-line check on the RTP publisher) — they must be
+            # in the wait list or the group races their build + startup.
+            containers: "rsyslog-test coap-test asterisk-test snmpd-test dns-test ffmpeg-rtp"
+            failIfNoTests: "true"
 
     steps:
       - name: Checkout repository
@@ -1048,44 +1185,233 @@ jobs:
         working-directory: interop-tests
         run: |
           COMPOSE_FILE=${{ matrix.file }}
-          echo "Starting per-group services from ${COMPOSE_FILE}..."
-          docker compose -f "${COMPOSE_FILE}" up -d
-          echo "Waiting for ${{ matrix.containers }} to become healthy..."
-          timeout=180
-          elapsed=0
-          interval=5
-          while [ $elapsed -lt $timeout ]; do
-            all_healthy=true
-            for c in ${{ matrix.containers }}; do
-              status=$(docker inspect --format='{{.State.Health.Status}}' "$c" 2>/dev/null || echo "not_found")
-              if [ "$status" != "healthy" ]; then
-                all_healthy=false
-                echo "  $c: $status"
+          DIAG="$GITHUB_WORKSPACE/interop-diag-${{ matrix.group }}-${{ github.run_attempt }}.log"
+          # diagContainers: optional per-group WIDENED list for the
+          # diagnostic dump + the stale pre-clean below (groups whose
+          # compose project includes containers that are NOT in the
+          # health wait list — e.g. the grpc one-shot reverse-cell
+          # client). Default: the wait list.
+          DIAG_CONTAINERS="${{ matrix.diagContainers || matrix.containers }}"
+          EXPECT_HOST_PORTS="${{ matrix.expectHostPorts }}"
+          echo "Starting per-group services from ${COMPOSE_FILE} (project: ${COMPOSE_PROJECT_NAME})..."
+          # Shared diagnostic dump — one source of truth, written before
+          # the gate and sourced by BOTH this step and the test-failure
+          # dump step below (each step is a fresh shell). It captures the
+          # container state (moby) AND the host-side listener state — the
+          # in-container view alone cannot explain a dead published leg:
+          # CI 140001071652/140286872360 read healthy at the gate, the
+          # test's host->container connects were refused 32-52 s later,
+          # and nothing the old gate recorded could tell why (the runner's
+          # docker environment is the failure surface: shared GH-hosted
+          # VMs, recycled with stale containers, transient OOM/port
+          # events — CI 139875670989: ftp-test read `unhealthy` 10 s after
+          # a fresh start, impossible for a fresh container under moby's
+          # health semantics with retries=15/start_period=10s).
+          cat > "$GITHUB_WORKSPACE/.interop-diagnose.sh" <<'DIAG_EOF'
+          diag() {
+            {
+              echo "=== interop diagnostics: ${COMPOSE_FILE} @ $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+              echo "--- VM: $(nproc 2>/dev/null || echo '?') cores, memory ---"
+              free -m 2>/dev/null || true
+              echo "--- docker ps -a (project ${COMPOSE_PROJECT_NAME}) ---"
+              docker ps -a --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --format 'table {{.Names}}\t{{.Status}}\t{{.State}}' || true
+              for c in $DIAG_CONTAINERS; do
+                echo "--- container: $c ---"
+                # index, not {{.State.X}}: RestartCount/ExitCode/OOMKilled
+                # are omitempty (absent when 0/false) and a bare template
+                # reference errors on a missing map key, killing the whole
+                # format — index prints <no value> instead.
+                docker inspect --format 'state={{.State.Status}} restarts={{index .State "RestartCount"}} exit={{index .State "ExitCode"}} oom={{index .State "OOMKilled"}} startedAt={{.State.StartedAt}} finishedAt={{.State.FinishedAt}}' "$c" 2>&1 || true
+                echo "--- health (last 3 checks) ---"
+                docker inspect --format '{{json .State.Health}}' "$c" 2>&1 | head -c 4000 || true
+                echo ""
+                echo "--- logs (tail 100) ---"
+                docker logs --tail 100 "$c" 2>&1 || true
+              done
+              if [ -n "${EXPECT_HOST_PORTS:-}" ]; then
+                local port_regex
+                port_regex=$(printf '%s' "$EXPECT_HOST_PORTS" | tr ' ' '|')
+                echo "--- host-side listeners (the leg the test connects to): ${EXPECT_HOST_PORTS} ---"
+                # The port must be followed by a non-digit (the column
+                # separator — ss lines END in the remote address, so a
+                # bare $ anchor matches nothing) or EOL (netstat's dot
+                # form `*.2121`), without 2121 matching 300001.
+                { ss -ltn 2>/dev/null || netstat -an 2>/dev/null | grep LISTEN; } | grep -E "[:.](${port_regex})([^0-9]|$)" || echo "(no host listener on any expected port)"
+                for c in $DIAG_CONTAINERS; do
+                  echo "--- docker port: $c ---"
+                  docker port "$c" 2>&1 || true
+                done
               fi
+            } | tee -a "$DIAG"
+          }
+          DIAG_EOF
+          source "$GITHUB_WORKSPACE/.interop-diagnose.sh"
+          wait_healthy() {
+            local timeout=180 elapsed=0 interval=5 c status all_healthy
+            while [ $elapsed -lt $timeout ]; do
+              all_healthy=true
+              for c in ${{ matrix.containers }}; do
+                status=$(docker inspect --format='{{.State.Health.Status}}' "$c" 2>/dev/null || echo "not_found")
+                if [ "$status" != "healthy" ]; then
+                  all_healthy=false
+                  echo "  $c: $status"
+                fi
+              done
+              if [ "$all_healthy" = true ]; then
+                echo "All services healthy!"
+                docker compose -f "${COMPOSE_FILE}" ps
+                return 0
+              fi
+              elapsed=$((elapsed + interval))
+              echo "Waiting... (${elapsed}s / ${timeout}s)"
+              sleep $interval
             done
-            if [ "$all_healthy" = true ]; then
-              echo "All services healthy!"
-              docker compose -f "${COMPOSE_FILE}" ps
-              break
-            fi
-            elapsed=$((elapsed + interval))
-            echo "Waiting... (${elapsed}s / ${timeout}s)"
-            sleep $interval
+            return 1
+          }
+          # wait_host_legs: the in-container healthcheck proves the app
+          # listens on the CONTAINER's loopback — it does NOT prove the
+          # published leg the test connects to (host 127.0.0.1:<port> ->
+          # docker-proxy -> container). CI runs 140001071652/140286872360:
+          # the gate read healthy, 32-52 s later the test's published-leg
+          # connects were refused, and the gate had no host-side view.
+          # Probe each expected port from the host, at the same endpoint
+          # the test uses — 127.0.0.1 explicitly, the same rule as the
+          # in-container healthchecks (localhost can resolve ::1 first).
+          # For 30000-30009 (the identity-mapped passive range) vsftpd
+          # binds in-container only ON DEMAND per PASV — their host-side
+          # liveness is the docker-proxy's, which is what the published
+          # leg is. Groups without expectHostPorts: no-op (unchanged).
+          wait_host_legs() {
+            local timeout=60 elapsed=0 interval=5 port ok tq
+            [ -z "${EXPECT_HOST_PORTS:-}" ] && return 0
+            # A bounded probe when coreutils `timeout` exists; the bare
+            # probe otherwise (a missing binary must read as a slower
+            # probe, never as "leg dead" — on the docker host these
+            # loopback connects are refused, not filtered, so the bare
+            # probe cannot hang the way a filtered public port would).
+            tq="timeout 5"
+            command -v timeout >/dev/null 2>&1 || tq=""
+            echo "Waiting for the published legs ${EXPECT_HOST_PORTS} from the host..."
+            while [ $elapsed -lt $timeout ]; do
+              ok=true
+              for port in $EXPECT_HOST_PORTS; do
+                if ! $tq bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
+                  ok=false
+                  echo "  host leg 127.0.0.1:$port: not accepting"
+                fi
+              done
+              if [ "$ok" = true ]; then
+                echo "All host legs accepting!"
+                return 0
+              fi
+              elapsed=$((elapsed + interval))
+              echo "Waiting for host legs... (${elapsed}s / ${timeout}s)"
+              sleep $interval
+            done
+            return 1
+          }
+          # Ready = in-container healthy AND the published leg accepting
+          # from the host. The first is what the app sees; the second is
+          # what the test connects to — D-56 verified only the first.
+          wait_all_ready() {
+            wait_healthy || return 1
+            wait_host_legs
+          }
+          # Pre-clean: a recycled runner may carry a STALE container from a
+          # prior run — force-killed before its Stop step, left exited with
+          # a frozen `unhealthy` health status, or still alive holding the
+          # published ports. `compose up` cannot use a foreign stale
+          # container (a name collision aborts the whole up, verified
+          # locally) and `down` cannot remove it either (no project label),
+          # so the gate would read the stale container's frozen state, or
+          # die on a port collision, with no recovery. Container names are
+          # unique per group, so removal by name can never touch another
+          # group's services.
+          for c in $DIAG_CONTAINERS; do
+            docker rm -f "$c" >/dev/null 2>&1 || true
           done
-          for c in ${{ matrix.containers }}; do
-            status=$(docker inspect --format='{{.State.Health.Status}}' "$c" 2>/dev/null || echo "not_found")
-            if [ "$status" != "healthy" ]; then
-              echo "ERROR: $c is not healthy (status: $status)"
-              docker logs "$c" 2>&1 | tail -30
+          # results volume: the grpc and upnp compose files bind-mount
+          # ./results into the reference client (the reverse-cell marker
+          # the tests poll). If the directory is ABSENT at `up` time, the
+          # daemon creates it as root:root 0755 and the test (runner user)
+          # cannot unlink the marker inside it — run 142379619428:
+          # AccessDeniedException at UpnpMediaServerInteropTest.setUp on
+          # the FIRST CI run of interop-upnp (locally the directory
+          # pre-exists, user-owned, so the trap is fresh-workspace-only).
+          # Pre-creating it as the job user makes ownership deterministic
+          # on any (possibly recycled) VM.
+          mkdir -p results
+          # --build: the email compose builds dovecot from the distro
+          # package (no official image on Docker Hub), the iot compose
+          # builds the pymodbus device, and the rpc compose builds the
+          # graphql-yoga + graphql-ws reference; for the image-only
+          # services it is a no-op.
+          if ! docker compose -f "${COMPOSE_FILE}" up -d --build; then
+            echo "ERROR: docker compose up failed"
+            diag
+            exit 1
+          fi
+          echo "Waiting for ${{ matrix.containers }} to become ready (healthy + host legs)..."
+          # Self-healing: the failure class of the FTP gate (three
+          # consecutive runs, three shapes: published-port refusal,
+          # host-side refusal, in-container health failure — and runs
+          # 140001071652/140286872360: the container dying AFTER the
+          # healthy pass, killing the published leg the in-container probe
+          # can no longer see) is a transient runner-environment event,
+          # not a budget deficit — the structural answer is ONE bounded
+          # environment reset (down + up + full re-wait) with a diagnostic
+          # dump on both sides, not a longer wait (Flake-Fix Discipline:
+          # classify before fixing). "Ready" means BOTH views now:
+          # in-container healthy AND the host leg accepting (wait_all_ready).
+          if ! wait_all_ready; then
+            echo "First start did not reach ready — dumping diagnostics, then ONE bounded environment reset..."
+            diag
+            docker compose -f "${COMPOSE_FILE}" down --remove-orphans
+            if ! docker compose -f "${COMPOSE_FILE}" up -d --build; then
+              echo "ERROR: docker compose up (reset) failed"
+              diag
               exit 1
             fi
-          done
+            if ! wait_all_ready; then
+              echo "ERROR: services still not ready after the bounded reset"
+              diag
+              exit 1
+            fi
+          fi
 
       - name: Run ${{ matrix.group }} interop tests (Gradle)
         run: ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=${{ matrix.group }} -Pinterop.failIfNoTests=${{ matrix.failIfNoTests }} --no-daemon
         env:
           CI: true
           FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+      - name: Dump interop diagnostics (on test failure)
+        if: failure()
+        working-directory: interop-tests
+        run: |
+          # The gate verifies readiness BEFORE the tests; a failure while
+          # the tests run (the published leg dying mid-run — the 4th/5th
+          # FTP failure class: container death after a healthy gate) left
+          # NO diagnostic at all. Dump the same shared state the gate
+          # dumps, so the next such failure arrives with the container +
+          # host-side evidence (ExitCode, RestartCount, OOMKilled, the
+          # host listeners). Runs in a fresh shell, so it re-sets the
+          # variables the shared script reads and sources the script the
+          # Start step wrote.
+          DIAG="$GITHUB_WORKSPACE/interop-diag-${{ matrix.group }}-${{ github.run_attempt }}.log"
+          COMPOSE_FILE="${{ matrix.file }}"
+          DIAG_CONTAINERS="${{ matrix.diagContainers || matrix.containers }}"
+          EXPECT_HOST_PORTS="${{ matrix.expectHostPorts }}"
+          source "$GITHUB_WORKSPACE/.interop-diagnose.sh" 2>/dev/null || exit 0
+          diag
+
+      - name: Upload interop diagnostics (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: interop-diag-${{ matrix.group }}
+          path: interop-diag-${{ matrix.group }}-*.log
+          if-no-files-found: ignore
 
       - name: Stop Docker services
         if: always()

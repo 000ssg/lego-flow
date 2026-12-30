@@ -2,9 +2,11 @@
 
 ## Specifications Covered
 - RFC 6762 — Multicast DNS (mDNS)
-- RFC 8305 — DNS-Based Service Discovery (DNS-SD)
+- RFC 6763 — DNS-Based Service Discovery (DNS-SD)
 - RFC 1035 — DNS wire format (packet encoding)
 - RFC 2782 — SRV resource records
+
+Local copies with source URLs: [doc/specs](specs/README.md).
 
 ## Compliance Matrix
 
@@ -12,18 +14,18 @@
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|
-| §2.1 | Multicast address 224.0.0.251 | ✅ Implemented | `MulticastSocket` bound to 224.0.0.251; `DnsSdDiscoveryTest` |
+| §2.1 | Multicast address 224.0.0.251 | ✅ Implemented | `MulticastSocket` bound to 224.0.0.251; `DnsSdDiscoveryIntegrationTest` |
 | §2.2 | UDP port 5353 | ✅ Implemented | `DatagramSocket` on port 5353; `MdnsResponderTest` |
 | §3 | Unicast responses to unicast queries | ✅ Implemented | Query source check in responder; `MdnsResponderTest` |
 | §4 | Cache-flushing bit (top bit of TTL) | ✅ Implemented | TTL encoding/decoding in `MdnsPacketCodec`; `MdnsPacketCodecTest` |
-| §5 | Name conflict resolution (ASCII step-down) | ✅ Implemented | `MdnsConflictResolver` with `-local`, `-local-2`, etc.; `MdnsConflictResolverTest` |
+| §5 | Name conflict resolution (ASCII step-down) | ✅ Implemented | `MdnsConflictResolver` with `-local`, `-local-2`, etc.; `DnsSdConflictResolutionTest` |
 | §7 | Unicast DNS query responses | ✅ Implemented | Query response in `MdnsResponder`; `MdnsResponderTest` |
-| §8 | Probing and announcement (3 probes + announcement) | ✅ Implemented | `MdnsResponder` probe sequence with configurable count; `DnsSdDiscoveryTest` |
-| §10 | Goodbye packets | ✅ Implemented | `MdnsResponder` sends TTL=0 on leave; `DnsSdDiscoveryTest` |
+| §8 | Probing and announcement (3 probes + announcement) | ✅ Implemented | `MdnsResponder` probe sequence with configurable count; `DnsSdDiscoveryIntegrationTest` |
+| §10 | Goodbye packets | ✅ Implemented | `MdnsResponder` sends TTL=0 on leave; `DnsSdDiscoveryIntegrationTest` |
 | §11 | Duplicate packet suppression | ✅ Implemented | `DnsSdBrowser` deduplicates by record identity; `DnsSdBrowserTest` |
 | §13 | Record lifetime management | ✅ Implemented | TTL expiry in `DnsSdBrowser` cache; `DnsSdBrowserTest` |
 
-### RFC 8305 — DNS-Based Service Discovery
+### RFC 6763 — DNS-Based Service Discovery
 
 | Section | Requirement | Status | Verification |
 |---------|------------|--------|-------------|

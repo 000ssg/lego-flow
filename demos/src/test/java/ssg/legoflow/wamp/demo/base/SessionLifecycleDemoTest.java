@@ -16,7 +16,7 @@ class SessionLifecycleDemoTest {
         var routerTransport = pair[1];
 
         // Client sends HELLO
-        clientTransport.send(new WampMessage.Hello("realm1", Map.of("roles", Map.of())));
+        clientTransport.send(new WampMessage.Hello("realm1", Map.of(), Map.of()));
 
         // Router receives HELLO and creates session
         var hello = (WampMessage.Hello) routerTransport.receive();
@@ -90,7 +90,7 @@ class SessionLifecycleDemoTest {
         var routerTransport = pair[1];
 
         // Client sends HELLO to non-existent realm
-        clientTransport.send(new WampMessage.Hello("nonexistent", Map.of()));
+        clientTransport.send(new WampMessage.Hello("nonexistent", Map.of(), Map.of()));
 
         var hello = (WampMessage.Hello) routerTransport.receive();
 

@@ -311,3 +311,20 @@ See doc/plans/opt_2/WIP.md (Phase 5, O2-13).
 
 - `ImapServiceBranchE2ETest.testSessionDisconnectRemovesClientState` — this module's 30 s teardown latch (comment carried the wrong premise: "the pg E2E observed one under full-suite load at 5 s") was the SAME shape as the pg one that starved both the 30 s scale (run 134701147783, macos: exactly 30.02 s) and the 90 s scale (run 136515663532, macos: 90.09 s) — and this module's E2E suite was the pacing evidence inside the failed window (test STARTED lines ~30 s apart at 17:34:12 / 17:34:43 while the pg latch starved): the awaited FIN round-trip (client close → manager EOF dispatch → handler `onDisconnect` → listener) is 3–4 sequential manager-thread hops riding machine load, and no latch budget outlasts the documented 3-min whole-machine stall — this module passed 136515663532 only because its teardown latch window did not overlap the worst storm window (the pg entry in database/postgresql/doc/REQUIREMENTS.md carries the mechanism + the log evidence). Fix: the test now drives the removal through the handler's public `onDisconnect` on the rig's own accepted channel (`server.clients()` + `server.createChannelHandler()` — existing public seams, no new API, no test-count change); the listener fires on the test thread, the handler's first-caller-wins idempotency (`clients.remove` + the `active` CAS in `teardown` — the LOGOUT self-close path shares it) makes the real background FIN a no-op, and the 30 s latch degrades to a race fallback (the `sessionCount` unlist poll stays a 30 s single-unpark hop).
 - Verification: the E2E class clean locally (7/7, 0 failures); concurrent 8-suite load (the six family E2E classes + the full service + upnp suites, 4 workers, `--no-build-cache`) all green; the mutation arm was verified on the telnet sibling (neutralized `onDisconnect` → red in 34 s).
+
+## 2026-12-25: Docs audit — AGENTS.md run-ID removal
+
+- `AGENTS.md` — removed the CI run-ID citations (134701147783, 136515663532 — the two loaded-macos starve datapoints behind the deterministic-teardown decision) from the `ImapServiceBranchE2ETest` L3 E2E entry: the invariants (deterministic `onDisconnect` drive, race-fallback latch, class backstop) are unchanged, and the case history stays in this doc/REQUIREMENTS.md (the entry now points here).
+
+## 2026-12-30: Source-comment audit (task #46) — javadoc history parenthetical trimmed to invariant + pointer
+
+`ImapTransportStreamAdapter`'s javadoc carried the Phase 13 rewrite narrative
+("previously mapped ANY non-positive timeout result to -1 after a hardcoded
+5 s") inline. The history is already recorded in doc/REQUIREMENTS.md (the
+2026-12-08 Phase 13 entry); the javadoc keeps the CONTRACT (a timeout is
+never EOF; only a closed-and-drained peer is) plus a pointer. No behavior
+change.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: the module's spec set — RFC 3501-core era RFCs + the extensions it implements (RFC 2177, 2342, 3691, 5256, 5258, 6851, 7162, 7888, 9051) local copies. doc/COMPLIANCE.md: the LITERAL+ row rephrased to name the RFC 7888 feature (non-synchronizing literals). README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -42,3 +42,7 @@
 ## 2026-12-18: docs — volatile-content removal
 
 - `AGENTS.md` — the test-count lines (total + per-suite) removed; the count lives in the `README.md` Tests badge.
+
+## 2026-12-30: doc/specs pin — reference specs pinned locally (task #48)
+
+doc/specs: RFC 2743 (GSS-API v1) + RFC 4121 (SPNEGO) + RFC 4178 (Kerberos V5 CNAME) local copies. doc/specs/README.md documents the content with source URLs. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

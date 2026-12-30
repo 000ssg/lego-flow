@@ -7,7 +7,14 @@ import ssg.legoflow.network.dns.codec.DnsCodec;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 /**
- * Channel handler for processing DNS protocol messages.
+ * Legacy channel handler for the top-level {@link DnsMessage} model.
+ *
+ * <p><b>Unused in the production path</b>: the service branch drives
+ * {@code DnsClientService} / {@code DnsServerService} (the {@code client}
+ * and {@code server} packages) over {@code PipelineByteTransport} with the
+ * {@link ssg.legoflow.network.dns.protocol.DnsCodec}. This handler decodes
+ * and re-encodes the whole buffer back to the channel (an echo) and is
+ * retained only for the legacy message API.
  *
  * @since 0.1.0
  */

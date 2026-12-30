@@ -12,17 +12,25 @@ gRPC is a high-performance RPC framework using HTTP/2 for transport and Protocol
 
 ```mermaid
 graph TD
-    L1["Client (GrpcStub, GrpcChannel)<br/>/ Server (GrpcServer, GrpcServiceRegistry)<br/>(call dispatch, interceptor chains, loopback transport)"]
+    L0["Service branch (socket) — GrpcClientService / GrpcServerService<br/>+ GrpcServerChannelHandler: real h2c TCP on the manager-driven<br/>datapath (PipelineHttp2Transport over DataChannel, vthread frame loop)"]
+    L1["Client (GrpcStub, GrpcChannel)<br/>/ Server (GrpcServer, GrpcServiceRegistry)<br/>(call dispatch, interceptor chains, in-memory transport)"]
     L2["Call Handling<br/>(ClientCall, ServerCall, CallOptions,<br/>UnaryHandler, StreamHandler)"]
     L3["Metadata<br/>(Metadata, MetadataKey,<br/>string + binary keys, case-insensitive)"]
     L4["gRPC Transport<br/>(GrpcFrameCodec, GrpcHeaders, GrpcStatus,<br/>GrpcTimeout, GrpcEncoding, compression)"]
     L5["Protobuf Codec<br/>(ProtobufCodec, ProtoMessage, FieldValue,<br/>varint/zigzag/fixed/length-delimited/packed/map/oneof)"]
     L6["Runtime Descriptors<br/>(MessageDescriptor, FieldDescriptor,<br/>ServiceDescriptor, MethodDescriptor)"]
 
+    L0 --> L1
     L1 --> L2 --> L3
     L2 --> L4
     L4 --> L5 --> L6
 ```
+
+The two branches share the message-level core (D-14 "both branches, one core",
+the HTTP/2 module's shape): `ClientCall` (gRPC framing, header construction,
+response parsing), `GrpcFrameCodec`, `GrpcHeaders`, and `ProtobufCodec` are
+used by BOTH — only the byte source/sink differs (in-memory transport vs the
+real socket through the web/http2 frame layer).
 
 ## Protobuf Wire Format
 
@@ -196,7 +204,20 @@ graph TD
 ```
 
 - **Loopback mode**: `GrpcChannel(server)` dispatches directly to `GrpcServer.processRequest()`, enabling full end-to-end testing without network I/O
-- **Remote mode**: `GrpcChannel(authority)` constructs paired client/server `Http2Connection` instances, exchanges connection preface and SETTINGS, then sends gRPC request as HEADERS + DATA frames and processes the server's response HEADERS, DATA, and trailer frames. The frame exchange uses HPACK header compression, gRPC pseudo-headers (`:method=POST`, `:path=/service/method`, `content-type=application/grpc`, `te=trailers`), and length-prefixed protobuf message framing. Without a loopback server, returns `UNAVAILABLE` status; for production use, the generated frames can be serialized to the wire via `Http2FrameCodec`.
+- **Remote mode**: `GrpcChannel(authority)` constructs paired client/server `Http2Connection` instances, exchanges connection preface and SETTINGS, then sends gRPC request as HEADERS + DATA frames and processes the server's response HEADERS, DATA, and trailer frames. The frame exchange uses HPACK header compression, gRPC pseudo-headers (`:method=POST`, `:path=/service/method`, `content-type=application/grpc`, `te=trailers`), and length-prefixed protobuf message framing. This is a frame-level in-memory SIMULATION — it never reaches the network and answers calls with `UNAVAILABLE` unless a paired in-memory server is fed it. It exists to exercise the frame-construction logic in tests; it is NOT the production socket path.
+- **Service branch (real socket)**: `GrpcClientService` — a persistent multiplexed h2c connection on the manager-driven datapath (one `PipelineHttp2Transport` over the `TcpDataChannel`; the 24-byte client preface + first SETTINGS as the first bytes on the wire). Each `send(GrpcCallRequest)` rides a fresh stream: gRPC request headers (via the shared `ClientCall`/`GrpcHeaders` core) + the gRPC-framed request messages as DATA (split at the max frame size, the last carrying END_STREAM), then a read loop until END_STREAM on the call's stream — a DATA frame, the trailer HEADERS (the gRPC norm), or a headers-only stream (trailers-only error). The response headers and the trailers share the stream's single header block (the HTTP/2 layer appends each HEADERS frame to it), so the result's metadata is the merged custom view and the status fields read through the gRPC extraction helpers.
+
+The server branch (`GrpcServerService` + `GrpcServerChannelHandler`) mirrors
+the HTTP/2 service branch's channel handler: a per-connection vthread frame
+loop (preface buffer → streaming frame codec → `Http2Connection.processFrame`),
+dispatch when the stream reaches HALF_CLOSED_REMOTE (headers + full body
+received), the call served by the shared `GrpcServer.processRequest`, and the
+response written as the gRPC shape — HEADERS (200, `application/grpc`,
+response metadata) + the gRPC-framed response messages as DATA (the stream is
+ended by the trailer frame, never by the data) + a trailer HEADERS with
+`grpc-status`/`grpc-message` — or a trailers-only HEADERS on error. A stream
+that is not a gRPC call (missing `:path` or a non-`application/grpc`
+content-type) is rejected with a trailers-only INTERNAL.
 
 ## Interceptor Architecture
 
@@ -244,8 +265,14 @@ graph TD
 | Lego Flow Module | Usage in gRPC |
 |------------------|---------------|
 | `web/http` | `HttpHeaders` from `ssg.legoflow.http.core` used for gRPC header/trailer construction |
+| `web/http2` | The service branch's HTTP/2 layer: `Http2Connection` (frame processing, stream manager, HPACK encoder/decoder), `Http2FrameCodec` (byte encode/decode), `Http2ConnectionPreface` (the client preface), `PipelineHttp2Transport` (the ring-buffer transport over `DataChannel`) |
+| `service` | The service-branch lifecycle (`AbstractService`, `ServiceContext`), the channel manager (`SelectableChannelManager`, `DataChannel`/`TcpDataChannel`/`ServerDataChannel`, `ChannelHandler`) |
 
-The gRPC module is self-contained for protobuf and gRPC framing. Remote gRPC calls use the `web/http2` module for HTTP/2 connection management, HPACK header compression, and frame construction.
+The gRPC module is self-contained for protobuf and gRPC framing. The service
+branch (real h2c TCP) uses the `web/http2` module for HTTP/2 connection
+management, HPACK header compression, and frame construction, and the
+`service` module for the manager-driven socket datapath. The in-memory branch
+(DP/DF) uses no socket at all.
 
 ---
 

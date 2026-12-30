@@ -20,19 +20,31 @@ Each group is a JUnit `@Tag`. Gradle maps `-Pinterop.group=<group>` onto a
 JUnit tag filter; Maven maps `-Dinterop.group=<group>` onto the surefire
 `<groups>` filter.
 
-| Group | CI job | Reference services | Scope |
-|-------|--------|--------------------|-------|
+| Group | CI job | Reference services | Protocols |
+|-------|--------|--------------------|-----------|
 | `interop-messaging-core` | `interoperability-tests` (active) | artemis, rabbitmq, mosquitto | MQTT, STOMP, AMQP 1.0 |
-| `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | composite tests pending |
-| `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | composite tests pending |
-| `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH — see below |
-| `interop-rest` | **no CI job — local-only** | nginx, redis, postgres, nats, xmpp, openldap, smtp, ftp, sshd, telnet, dns, ... | all remaining existing interop tests |
+| `interop-kafka` | `interoperability-tests` (active, `failIfNoTests=false`) | kafka (KRaft) | Kafka |
+| `interop-wamp` | `interoperability-tests` (active, `failIfNoTests=false`) | crossbar | WAMP |
+| `interop-web` | `interoperability-tests` (active) | nginx, caddy | HTTP (lego `HttpClient` on a real socket; curl-driven nginx checks), HTTP forward proxy BOTH client roles (lego `ForwardProxyServer` driven by curl — `HttpProxyInteropTest`; driven by the lego client — `HttpProxyCombinedInteropTest`, the combined http ↔ http-proxy chain incl. the 407 round trip and the reverse `ProxyHandler` edge), HTTP Basic auth both roles (lego `HttpServerHost` + `AuthMiddleware` driven by curl; lego client → nginx `auth_basic`), HTTP service branch both roles (lego `HttpClientService` → nginx; lego `HttpServerService` ← curl), HTTP/2 h2c (lego `Http2ClientService` → caddy:2 prior-knowledge h2c — `Http2InteropTest`: the full exchange, the HPACK new-name round trip both directions, multi-DATA-frame bodies both directions, persistent-connection reuse) |
+| `interop-http3` | `interoperability-tests` (active) | aioquic 1.10.0 (built), caddy 2.11 (h3 edge) | HTTP/3 over QUIC — BOTH roles (lego `Http3ClientService` → aioquic server — `Http3AioquicInteropTest`: the full h3 exchange, the QPACK new-name round trip both directions, the body round trip, the persistent connection; caddy as h3 CLIENT → lego `Http3ServerService` origin — `Http3CaddyInteropTest`: the DCID demux, the SETTINGS exchange, the QPACK + body round trip through the proxy chain) |
+| `interop-database` | `interoperability-tests` (active) | redis, postgres, mysql | Redis, PostgreSQL, MySQL |
+| `interop-email` | `interoperability-tests` (active) | mailpit, dovecot (built) | SMTP, IMAP |
+| `interop-directory` | `interoperability-tests` (active) | openldap | LDAP |
+| `interop-filetransfer` | `interoperability-tests` (active; the gate also verifies the published leg FROM THE HOST — `expectHostPorts` 2121 + 30000-30009, D-57) | vsftpd, telnetd | FTP, Telnet |
+| `interop-messaging` | `interoperability-tests` (active) | nats, prosody | NATS, XMPP |
+| `interop-iot` | `interoperability-tests` (active) | modbus (pymodbus, built) | Modbus TCP |
+| `interop-rpc` | `interoperability-tests` (active) | graphql (graphql-yoga + graphql-ws, built) | GraphQL over HTTP (lego client → yoga, curl → lego handler) + subscriptions (lego `GraphQLWebSocketClient` → graphql-ws) |
+| `interop-grpc` | `interoperability-tests` (active; `expectHostPorts` 51070 — the gate verifies the published grpcio server leg from the host, D-57) | grpcio 1.62.1 (built, BOTH roles) | gRPC over h2c — BOTH roles (lego `GrpcClientService` → grpcio server: all four call types, the trailers-only error, the metadata echo, UNIMPLEMENTED — `GrpcGrpcioClientInteropTest`; grpcio one-shot client → lego `GrpcServerService` origin: the full contract + the client/result-file/server-record cross-check — `GrpcGrpcioServerInteropTest`) |
+| `interop-upnp` | `interoperability-tests` (active; host-net netns — both services + the test JVM share ONE network namespace, the first group whose discovery leg is L2 multicast; `expectHostPorts` 5000 — the gate's 127.0.0.1 TCP probe rides the all-interfaces miniupnpd httpd listener) | miniupnpd 2.3.1 (Debian package) + upnpclient 2.0.3 (built, BOTH roles) | UPnP (SSDP + IGD + ContentDirectory) — BOTH roles (lego `ControlPoint` → miniupnpd IGD: the SSDP M-SEARCH legs incl. the ssdp:all USN set + the 200 OK ST-echo shape, the description fetch + SCPD validation, the `GetProtocolInfo`-style SOAP round trip — `UpnpUpnpdClientInteropTest`; upnpclient one-shot client → lego `MediaServerDevice`: discovery, the SCPD-validated `Browse` (the spec `BrowseDirectChildren` flag) over the container tree, the content-item fetch byte-exact, `GetProtocolInfo` — `UpnpMediaServerInteropTest`, verdict file on `interop-tests/results/`) |
+| `interop-infra` | `interoperability-tests` (active) | rsyslog, californium, mediamtx + ffmpeg, ffmpeg-rtp, asterisk, net-snmp, bind9 | Syslog, CoAP, RTSP, RTP, SIP, SNMP, DNS |
+| `interop-ssh` | `ssh-interop` (active) | OpenSSH 8.9p1 (Docker) + in-process | SSH |
 
-`interop-kafka` / `interop-wamp` pass
+`interop-kafka` / `interop-wamp` still pass
 `-Pinterop.failIfNoTests=false` (Gradle) / `-Dinterop.failIfNoTests=false`
-(Maven) until the composite tests land. When no group flag is set, the
-default `failIfNoTests=true` makes a tag typo fail the build instead of
-passing silently.
+(Maven) for historical reasons — on Gradle 9 the underlying
+`failOnNoDiscoveredTests` filter no longer fails the task on an empty
+group (see Tag conventions below), so the property is inert there; it
+still guards the Maven/surefire path.
 
 ## SSH interop scope (`interop-ssh`)
 
@@ -77,17 +89,18 @@ The frozen wire-format formulas these cells validate live in
 
 # A single group
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-messaging-core
+./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-web
 ./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-ssh
-./gradlew :interop-tests:test -PskipInteropTests=false -Pinterop.group=interop-kafka -Pinterop.failIfNoTests=false
 ```
 
 Broker services come from the per-group compose files
 (`docker-compose.core.yml`, `docker-compose.kafka.yml`,
-`docker-compose.wamp.yml` — each file contains exactly that group's
-services, so groups never share containers). The `interop-ssh` group needs
-no compose file of its own: cells 2-4 are in-process, and cell 1's OpenSSH
-container is the `interop-tests/docker/sshd` image used by the `ssh-interop`
-CI job (start it manually for local cell 1 runs).
+`docker-compose.wamp.yml`, `docker-compose.*.yml` — each file contains
+exactly that group's services, so groups never share containers). The
+`interop-ssh` group needs no compose file of its own: cells 2-4 are
+in-process, and cell 1's OpenSSH container is the
+`interop-tests/docker/sshd` image used by the `ssh-interop` CI job (start
+it manually for local cell 1 runs).
 
 ## Service isolation
 
@@ -101,7 +114,46 @@ host without port conflicts.
 | interop-messaging-core | docker-compose.core.yml | artemis-test, rabbitmq-test, mosquitto-test |
 | interop-kafka | docker-compose.kafka.yml | kafka-test |
 | interop-wamp | docker-compose.wamp.yml | wamp-router-test |
+| interop-web | docker-compose.web.yml | nginx-test, caddy-test |
+| interop-http3 | docker-compose.http3.yml | aioquic-test, caddy-h3-test |
+| interop-database | docker-compose.database.yml | redis-test, postgres-test, mysql-test |
+| interop-email | docker-compose.email.yml | mailpit-test, dovecot-test (built from `docker/dovecot`) |
+| interop-directory | docker-compose.directory.yml | openldap-test |
+| interop-filetransfer | docker-compose.filetransfer.yml | ftp-test, telnet-test |
+| interop-messaging | docker-compose.messaging.yml | nats-test, prosody-test |
+| interop-iot | docker-compose.iot.yml | modbus-test |
+| interop-rpc | docker-compose.rpc.yml | graphql-test |
+| interop-grpc | docker-compose.grpc.yml | grpcio-test (reference server, healthchecked), grpcio-client-test (one-shot reverse-cell client — NO healthcheck; exits 0/1 after its run, the host-side test polls its result file on `interop-tests/results/`) |
+| interop-upnp | docker-compose.upnp.yml | upnpd-test (reference IGD, healthchecked — a GET /rootDesc.xml from the netns LAN IP), upnpclient-test (one-shot reverse-cell client — NO healthcheck; exits 0/1 after its run, the host-side test polls its verdict file on `interop-tests/results/`; both services `network_mode: host`) |
+| interop-infra | docker-compose.infra.yml | rsyslog-test, coap-test, mediamtx-test, ffmpeg-publisher, ffmpeg-rtp, asterisk-test, snmpd-test, dns-test |
 | interop-ssh | (none for cells 2-4; `docker/sshd` image for cell 1) | lego-flow-sshd (port 2222) |
 
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
 with nginx (8080).
+
+**The `results/` volume** (grpc + upnp bind-mount `./results` for the
+one-shot reference client's verdict file): the gate `mkdir -p results` as
+the job user BEFORE `compose up` — on a fresh/recycled workspace the
+directory is absent, and a missing bind-mount host directory is created by
+the daemon as root:root 0755, which the test user cannot unlink from
+(CI 142379619428: `AccessDeniedException` at
+`UpnpMediaServerInteropTest.setUp` — the first `interop-upnp` CI run).
+
+## Tag conventions
+
+- **Group tags are exact** — `-Pinterop.group=<g>` maps to JUnit
+  `includeTags("<g>")`. A test tagged `interop-local-only`
+  (or any other non-group tag) runs ONLY in unfiltered local full-suite runs.
+- **Local-only tests** with no CI group (terminal×2, ssh×2 — the
+  assumption-gated local-only verifications — plus the legacy
+  in-memory gRPC local-only class `GrpcInteropTest`; the gRPC
+  protocol itself has the `interop-grpc` CI group with real
+  grpcio in both roles) deliberately carry
+  `@Tag("interop-local-only")` as their "not in any CI group" marker.
+- **`failOnNoDiscoveredTests` is DEAD in Gradle 9** — a typo'd or
+  empty group builds GREEN with zero result XMLs (verified
+  2026-12-22: `-Pinterop.group=interop-database` before the tag
+  audit ran 0 tests and passed). Do not rely on it as a tag-typo
+  guard; verify a group run produced result XMLs. The 2026-12-22 tag
+  audit (18 tests sat on the non-group tag, 6 of 11 CI groups ran zero
+  tests) is why.

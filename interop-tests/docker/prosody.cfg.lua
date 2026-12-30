@@ -8,8 +8,6 @@ modules_enabled = {
     "tls";
     "dialback";
     "disco";
-    "http_folders";
-    "http_upload";
     "pep";
     "register";
     "vcard";
@@ -18,7 +16,6 @@ modules_enabled = {
     "time";
     "ping";
     "stats";
-    "tcp_forwarder";
     "inline_attachments";
     "websocket";
 }

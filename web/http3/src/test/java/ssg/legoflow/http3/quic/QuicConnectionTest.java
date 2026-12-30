@@ -127,7 +127,7 @@ class QuicConnectionTest {
     @Test
     void testSendFrameWhenNotConnected() {
         var conn = new QuicConnection(1L, false);
-        var frame = QuicFrame.connectionFrame(QuicFrameType.PING, null);
+        var frame = new QuicFrame.Ping();
 
         assertThatThrownBy(() -> conn.sendFrame(frame))
                 .isInstanceOf(IllegalStateException.class);
@@ -137,7 +137,7 @@ class QuicConnectionTest {
     void testSendFrameWhenConnected() {
         var conn = new QuicConnection(1L, false);
         conn.connect(new InetSocketAddress("localhost", 443));
-        var frame = QuicFrame.connectionFrame(QuicFrameType.PING, null);
+        var frame = new QuicFrame.Ping();
 
         // Should not throw
         conn.sendFrame(frame);
@@ -210,7 +210,7 @@ class QuicConnectionTest {
         var received = new java.util.ArrayList<QuicFrame>();
         conn.addFrameListener(received::add);
 
-        var frame = QuicFrame.connectionFrame(QuicFrameType.PING, null);
+        var frame = new QuicFrame.Ping();
         conn.sendFrame(frame);
 
         assertThat(received).hasSize(1);

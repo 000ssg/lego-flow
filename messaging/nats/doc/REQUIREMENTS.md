@@ -186,3 +186,11 @@
 ## 2026-12-18: docs — code-vs-doc verification sweep
 
 - `doc/ARCHITECTURE.md` — writes go through the `ByteTransport` SPI (`transport.send`), not a "synchronized block on BufferedWriter".
+
+## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
+
+the nats README's demo list now links each demo to its source file in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: doc/specs pin — spec reference pinned (pointer-only) (task #48)
+
+doc/specs/README.md is pointer-only: NATS has no formal spec — the README states the official protocol source URLs + versions and the reason no local copy exists. README.md Documentation section + doc/COMPLIANCE.md now reference doc/specs (project-wide doc/specs rule, root AGENTS.md).

@@ -10,7 +10,7 @@ import ssg.legoflow.service.util.BufferPool;
 import java.nio.charset.StandardCharsets;
 
 /**
- * RTSP 2.0 message codec for encoding and decoding requests and responses.
+ * RTSP message codec for encoding and decoding requests and responses.
  *
  * <p>Handles the text-based RTSP protocol format with HTTP-like syntax.
  * Also detects interleaved binary frames ($ prefix) in the TCP stream.
@@ -98,7 +98,7 @@ public final class RtspCodec {
 
         RtspMethod method = RtspMethod.fromName(parts[0]);
         URI uri = URI.create(parts[1]);
-        // parts[2] is RTSP/2.0
+        // parts[2] is RTSP/1.0
 
         RtspHeaders headers = readHeaders(reader);
         byte[] body = readBody(data, headers.contentLength());
@@ -127,7 +127,7 @@ public final class RtspCodec {
             throw new IOException("Invalid status line: " + statusLine);
         }
 
-        // parts[0] is RTSP/2.0
+        // parts[0] is RTSP/1.0
         int statusCode = Integer.parseInt(parts[1]);
         RtspStatus status = RtspStatus.fromCode(statusCode);
 

@@ -8,10 +8,16 @@ import java.util.HashMap;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 /**
- * Codec for encoding and decoding STOMP (Simple Text Oriented Messaging Protocol) messages.
- * 
- * STOMP is a simple text-oriented protocol for message brokers.
- * 
+ * Legacy message-level codec for the {@link StompMessage} record, with a
+ * pooled encode buffer (exercised by the buffer-pooling benchmark).
+ *
+ * <p><b>NOT the production transport path</b>: the transports
+ * ({@code StompFrameCodec}, {@code WebSocketStompTransport}) use
+ * {@link ssg.legoflow.messaging.stomp.core.StompCodec} — frame-level
+ * {@code StompFrame} parsing with STOMP 1.2 header escaping and
+ * frame-boundary reassembly. This class encodes/decodes ONE frame's
+ * bytes as a whole; boundary handling is out of its scope by design.
+ *
  * @since 0.1.0
  */
 public final class StompCodec {
@@ -84,8 +90,9 @@ public final class StompCodec {
      * @since 0.1.0
      */
     public static StompMessage decode(byte[] data) {
-        // This is a simplified implementation - in practice would need to handle
-        // frame boundaries and proper parsing
+        // Single-frame parse: the input is expected to be exactly one
+        // frame's bytes (no stream/boundary handling here — that is
+        // core.StompCodec + StompFrameCodec's job)
         String text = new String(data, StandardCharsets.UTF_8);
         
         // Find first empty line to separate headers from body
