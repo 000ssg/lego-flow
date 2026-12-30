@@ -3,7 +3,7 @@
 ## Timeline Overview
 
 - **Module Added**: June 2026
-- **Tests**: 337
+- **Tests**: 347
 - **Transport branches**: direct socket + DP/DF/service (D-26 keep both)
 - **Dependencies**: blocks (DP/DF), service (TCP transport)
 - **Standards**: PostgreSQL v3 Frontend/Backend Protocol
@@ -352,3 +352,17 @@ CI run 134701147783 failed the macos full-suite job 1/333: `PgServiceBranchE2ETe
 ## 2026-12-30: Task #28 (follow-up) — README demo names converted to source-file links
 
 the postgresql README's demo entries now link to their source files in the demos module (the category-parent README tables from the documentation-arc commit carry the same link format; the count/rot surface is zero — no test counts, no demo-count prose).
+
+## 2026-12-30: Describe executes the statement — fixed to the wire contract (metadata-only)
+
+### Background
+The extended query protocol's Describe was implemented by EXECUTING the statement: the statement variant ran the SQL with a dummy `"NULL"` parameter array ("Use a dummy execution to get column info"), the portal variant ran it with the REAL bound parameters, and both variants swallowed any failure as a `NoData`. The protocol-flow spec is the evidence (PostgreSQL "Frontend/Backend Protocol — Message Flow", extended query): the statement variant answers a ParameterDescription, then a RowDescription "describing the rows that **will be returned when the statement is eventually executed**" (or NoData; the RowDescription's format codes are zeroes); the portal variant answers RowDescription/NoData only. Neither variant executes. The old portal branch therefore ran a bound DML portal TWICE (Describe + Execute) and lied `NoData` for a statement that could not be described (the client learned of the error one message too late, having been told the statement returns no rows).
+
+### Changes
+- **`InMemoryDatabase.describeColumns(String sql)`** (new, public) — the metadata-only path: returns the result columns WITHOUT touching rows or parameters. Row-producing statements are SELECTs (single-table, aggregate, and JOIN shapes — the column construction is SHARED with the execution paths: `selectColumns` / `aggregateColumns` / `buildJoinProjections` were extracted from `executeSelect` / `executeAggregateSelect` / `executeJoinSelect`, so the describe and execution column sets cannot drift). Every other command the engine dispatches (INSERT/UPDATE/DELETE/CREATE TABLE/DROP TABLE/BEGIN/COMMIT/ROLLBACK/SET) yields the empty list (→ NoData); an unsupported statement throws `SqlException`.
+- **`ClientSession.handleDescribe`** — both variants now send the ParameterDescription (statement variant only) and then `sendDescribeResult`: `describeColumns` → RowDescription / NoData (empty list) / ErrorResponse (`SqlException` with its SQLSTATE, e.g. 42703 undefined_column) — no execution, no swallowed errors.
+- **Tests** — `DescribeProtocolTest` (NEW, 4 tests): the raw-wire contract on an in-memory transport pair against `PgServer.handleConnection` — the exact backend sequence for Describe 'S' (ParameterDescription + RowDescription with the exact column names/OIDs, format codes zero, then Execute returning the same columns), Describe 'S' of a row-less command (NoData, rowCount unchanged until Execute), the undescribable-statement ErrorResponse (not a lying NoData), and Describe 'P' (NoData only — no ParameterDescription — and the bound INSERT portal runs exactly ONCE: the old code's double-execution pin). `InMemoryDatabaseTest` — 6 engine-level pins added (exact columns/types, aliases + aggregate INT8 columns, join columns, row-less commands empty AND unexecuted — including `DROP TABLE`, unsupported SQL and unknown table/column errors).
+- **Docs** — `doc/COMPLIANCE.md` Describe rows (statement/portal) now cite `DescribeProtocolTest`; `README.md` Tests badge 337 → 347.
+
+### Verification
+- `mvn test -pl database/postgresql` — 347 tests, 0 failures (macOS).

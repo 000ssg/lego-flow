@@ -62,8 +62,8 @@
 | §55.2.5 | ParseComplete response ('1') | ✅ Implemented | `BackendMessage.ParseComplete`; `PgCodecTest` |
 | §55.2.5 | Bind message ('B') | ✅ Implemented | `FrontendMessage.Bind`; `PgCodecTest`, `PgClientTest` |
 | §55.2.5 | BindComplete response ('2') | ✅ Implemented | `BackendMessage.BindComplete`; `PgCodecTest` |
-| §55.2.5 | Describe message ('D') for statement | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest`, `PgClientTest` |
-| §55.2.5 | Describe message ('D') for portal | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest` |
+| §55.2.5 | Describe message ('D') for statement | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest`, `PgClientTest`, `DescribeProtocolTest` (raw wire: ParameterDescription + RowDescription/NoData, the statement is NOT executed, undescribable statements surface as ErrorResponse) |
+| §55.2.5 | Describe message ('D') for portal | ✅ Implemented | `FrontendMessage.Describe`; `PgCodecTest`, `DescribeProtocolTest` (raw wire: RowDescription/NoData only, the portal is NOT executed) |
 | §55.2.5 | ParameterDescription response ('t') | ✅ Implemented | `BackendMessage.ParameterDescription`; `PgCodecTest` |
 | §55.2.5 | NoData response ('n') | ✅ Implemented | `BackendMessage.NoData`; `PgCodecTest` |
 | §55.2.5 | Execute message ('E') with row limit | ✅ Implemented | `FrontendMessage.Execute`; `PgCodecTest`, `PgClientTest` |

@@ -8125,3 +8125,59 @@ web/http3 / demos / messaging/wamp (S2), auth/http-auth/basic-digest + spnego
 media/rtsp (stub limitation), messaging/stomp + network/dns + database/redis
 (#46 legacy markings), network/ssh (S1 rows + #46 javadoc), email/imap +
 email/smtp (#46 javadoc trims).
+
+## 2026-12-30: UPnP interop CI failure (run 142379619428) — the results volume's missing host directory, fixed in two layers (commit 9ba3f07c)
+
+**GLOBAL** — CI pipeline change (`.github/workflows/ci.yml`) + the interop
+test that hits it; the entry was appended with the follow-up commit (the
+original commit carried the module docs but not this summary).
+
+The first `interop-upnp` CI run failed in
+`UpnpMediaServerInteropTest.setUp` with an `AccessDeniedException`
+(`Files.deleteIfExists` on the verdict marker). Root cause: the grpc and
+upnp compose files bind-mount `./results` for the one-shot reference
+client, and on a FRESH/recycled CI workspace the directory is ABSENT at
+`docker compose up` time — the daemon creates the missing bind-mount host
+directory as **root:root 0755**, and the runner user cannot UNLINK inside
+it (unlink needs write permission on the containing directory). Classification
+(Flake-Fix Discipline): environmental coupling (the test depends on a
+property of the workspace the daemon mutates), not a protocol defect or a
+budget — fixed structurally in two layers: (1) the `interoperability-tests`
+gate `mkdir -p results` as the job user BEFORE `compose up` (the daemon no
+longer creates it); (2) the test fails LOUDLY with a specific message if the
+directory turns out unwritable (a marker that cannot be cleared cannot be
+trusted as "rewritten in this run" — the alive-check would be unsound),
+instead of the opaque `AccessDeniedException`. Verified locally: the EACCES
+reproduced with a 0555 directory; the local group run's fresh XML matches the
+intended 11-test profile (the reverse cell SKIPs on the netns gate on a
+non-CI host, by design). The next `interop-upnp` CI run confirms it.
+
+**REFERENCES** —
+- interop-tests/doc/REQUIREMENTS.md — the full entry (mechanism,
+  classification, the two-layer fix, verification).
+- interop-tests/doc/plans/WIP.md — the §8.42 ledger entry.
+- interop-tests/doc/ci-groups.md — the `results/` volume rule in
+  Service isolation.
+- `.github/workflows/ci.yml` — the gate `mkdir -p results` step.
+
+## 2026-12-30: PostgreSQL — the extended query Describe executed the statement; now metadata-only per the wire contract (task #47)
+
+**Summary** — the `handleDescribe` defect logged by the source-comment
+audit (task #46): the statement variant ran the prepared SQL with a dummy
+`"NULL"` parameter array to obtain column info, the portal variant ran it
+with the real bound parameters (a bound DML portal executed TWICE: Describe
++ Execute), and both swallowed any failure as a lying `NoData`. The
+protocol-flow spec is the evidence: Describe answers with the rows "that
+WILL be returned" — it must not execute. Fix: `InMemoryDatabase
+.describeColumns(sql)` (metadata-only; the column construction is shared
+with the execution paths so the two cannot drift) + `handleDescribe` sends
+ParameterDescription (statement variant) / RowDescription / NoData /
+ErrorResponse with no execution. Raw-wire pins in the new
+`DescribeProtocolTest` (4 tests, in-memory pair against
+`PgServer.handleConnection`) + 6 engine-level pins in `InMemoryDatabaseTest`.
+
+**REFERENCES** —
+- database/postgresql/doc/REQUIREMENTS.md — the full entry (spec evidence,
+  the changes, verification: 347 tests, 0 failures).
+- database/postgresql/doc/COMPLIANCE.md — the Describe rows now cite
+  `DescribeProtocolTest`.
