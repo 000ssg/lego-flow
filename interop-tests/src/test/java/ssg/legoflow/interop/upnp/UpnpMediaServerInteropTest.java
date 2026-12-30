@@ -156,7 +156,20 @@ class UpnpMediaServerInteropTest {
         // wait for the client to REWRITE its marker (proof it is alive in
         // this run — the one-shot client rewrites on every discovery
         // retry, so the rewrite arrives within its retry cadence).
-        Files.deleteIfExists(RESULTS_FILE);
+        try {
+            Files.deleteIfExists(RESULTS_FILE);
+        } catch (java.nio.file.AccessDeniedException e) {
+            // A missing ./results at `docker compose up` time is created
+            // by the DAEMON as root:root 0755 — this user cannot unlink
+            // the marker inside it, and a marker that cannot be cleared
+            // cannot be trusted as "rewritten in this run" either.
+            throw new IllegalStateException(
+                    "the results directory is not writable by this user ("
+                            + e + ") — pre-create interop-tests/results "
+                            + "BEFORE docker compose up (the CI gate does; "
+                            + "a stale marker cannot be cleared, so the "
+                            + "alive-check below would be unsound)", e);
+        }
         var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MARKER_BUDGET_MS);
         while (System.nanoTime() < deadline) {
             this.clientHostname = markerHostname();

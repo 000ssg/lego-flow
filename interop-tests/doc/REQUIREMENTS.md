@@ -828,3 +828,26 @@ The fix rides the next push (the UPnP commits' push is pending; run 141947879704
 - **S5** — doc/COMPATIBILITY.md REWRITTEN: the old version drifted into false "not implemented" claims (it was a per-feature checklist, which is each module's doc/COMPATIBILITY.md job). The new version is the scoped reference/role/group matrix — 29 "References verified in CI" rows (pinned reference, roles, CI group) + the local-only/assumption-gated section + the evidence discipline (the reference parser is the oracle). The MANDATORY maintenance rule (every interop change updates doc/ci-groups.md AND doc/COMPATIBILITY.md in the same commit) is wired into interop-tests/AGENTS.md as the "Docs sync rule".
 - **S3** — README.md de-duplicated: the 12-row group table + SSH class table (duplicates of doc/ci-groups.md) and the stale "Test Coverage" section replaced with pointers; doc/ARCHITECTURE.md's mermaid rebuilt (7 test-side nodes → 11 reference-service nodes covering all 16 groups) and its 10-row compose table replaced with a pointer to the canonical table (the 4th copy).
 - **S2** — the drifted TOC dropped from doc/REQUIREMENTS.md.
+
+## 2026-12-30: CI 142379619428 (first interop-upnp CI run) — the `results/` bind-mount directory was daemon-created as root: `UpnpMediaServerInteropTest.setUp` could not clear the stale marker (AccessDeniedException), fixed structurally
+
+The first `interop-upnp` CI run: `UpnpMediaServerInteropTest` died in
+@BeforeAll — `Files.deleteIfExists("results/upnp-client-result.txt")` threw
+`AccessDeniedException`. Mechanism (demonstrated): the compose
+bind-mounts `./results:/results`; on a fresh CI workspace the directory is
+absent, so the docker daemon creates it as root:root 0755 when the client
+container first writes — the test user cannot unlink inside it. Locally the
+directory pre-exists (user-owned) so the trap is fresh-workspace-only; grpc
+(the sibling mounter) passed in the same run because its one-shot client
+writes only after the test's setUp, so its deleteIfExists hit a nonexistent
+file (no-op). EACCES reproduced locally (0555 directory → identical
+exception). Classification: environmental coupling (workspace ownership) —
+structural fix, not a budget: (1) the gate now `mkdir -p results` as the job
+user before `compose up` (ci.yml `interoperability-tests` — covers both
+mounters); (2) the test's guard fails LOUDLY on AccessDeniedException with
+the exact remediation (a marker that cannot be cleared cannot be trusted as
+"rewritten in this run", so the alive-check would be unsound). ci-groups.md
+"Service isolation" documents the volume + rule. Verification: fresh local
+XML — 11 tests / 11 skips / 0 failures (the intended local profile; the
+cross-stack leg is CI-verified — the next interop-upnp run confirms the
+marker is now clearable). WIP §8.42.

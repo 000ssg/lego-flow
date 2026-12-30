@@ -1330,6 +1330,17 @@ jobs:
           for c in $DIAG_CONTAINERS; do
             docker rm -f "$c" >/dev/null 2>&1 || true
           done
+          # results volume: the grpc and upnp compose files bind-mount
+          # ./results into the reference client (the reverse-cell marker
+          # the tests poll). If the directory is ABSENT at `up` time, the
+          # daemon creates it as root:root 0755 and the test (runner user)
+          # cannot unlink the marker inside it — run 142379619428:
+          # AccessDeniedException at UpnpMediaServerInteropTest.setUp on
+          # the FIRST CI run of interop-upnp (locally the directory
+          # pre-exists, user-owned, so the trap is fresh-workspace-only).
+          # Pre-creating it as the job user makes ownership deterministic
+          # on any (possibly recycled) VM.
+          mkdir -p results
           # --build: the email compose builds dovecot from the distro
           # package (no official image on Docker Hub), the iot compose
           # builds the pymodbus device, and the rpc compose builds the

@@ -131,6 +131,14 @@ host without port conflicts.
 Crossbar maps container 8080 → host 8081 so the wamp group can share a host
 with nginx (8080).
 
+**The `results/` volume** (grpc + upnp bind-mount `./results` for the
+one-shot reference client's verdict file): the gate `mkdir -p results` as
+the job user BEFORE `compose up` — on a fresh/recycled workspace the
+directory is absent, and a missing bind-mount host directory is created by
+the daemon as root:root 0755, which the test user cannot unlink from
+(CI 142379619428: `AccessDeniedException` at
+`UpnpMediaServerInteropTest.setUp` — the first `interop-upnp` CI run).
+
 ## Tag conventions
 
 - **Group tags are exact** — `-Pinterop.group=<g>` maps to JUnit
