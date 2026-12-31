@@ -3,8 +3,8 @@
     "redis": {
       "bandPct": 8,
       "serviceClientP50Ms": 0.10,
-      "serviceServerP50Ms": 0.07,
-      "updatedAt": "2026-12-30"
+      "serviceServerP50Ms": 0.06,
+      "updatedAt": "2026-12-31"
     }
   }
 }
