@@ -89,12 +89,6 @@
         </dependency>
         <dependency>
             <groupId>ssg</groupId>
-            <artifactId>lego-flow-redis</artifactId>
-            <version>${project.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>ssg</groupId>
             <artifactId>lego-flow-ssh</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
@@ -223,12 +217,6 @@
         </dependency>
         <dependency>
             <groupId>ssg</groupId>
-            <artifactId>lego-flow-ftp</artifactId>
-            <version>${project.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>ssg</groupId>
             <artifactId>lego-flow-telnet-base</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
@@ -312,12 +300,6 @@
         <dependency>
             <groupId>ssg</groupId>
             <artifactId>lego-flow-stomp</artifactId>
-            <version>${project.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>ssg</groupId>
-            <artifactId>lego-flow-ldap</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>

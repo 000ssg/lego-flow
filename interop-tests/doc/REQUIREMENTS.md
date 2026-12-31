@@ -851,3 +851,30 @@ the exact remediation (a marker that cannot be cleared cannot be trusted as
 XML — 11 tests / 11 skips / 0 failures (the intended local profile; the
 cross-stack leg is CI-verified — the next interop-upnp run confirms the
 marker is now clearable). WIP §8.42.
+
+---
+
+## Commit: interop-tests pom — remove duplicate dependency declarations (2026-12-31)
+
+### Original Request
+> "RWAMP pipeline failed. fix it." — the RWAMP CI `Install lego-flow to local
+> Maven` step (run 143207927914) died loading this reactor: ubuntu + macOS
+> jobs `##[error]exit code 1`, Windows green.
+
+### Findings
+- `pom.xml` carried THREE duplicate dependency declarations introduced by
+  `03c967fa` (Cleanup protocols, 2026-12-14): `lego-flow-redis` (×2),
+  `lego-flow-ftp` (×2), `lego-flow-ldap` (×2) — identical GAV + `test` scope.
+- Model validation severity is Maven-version-dependent within 3.9.x: the
+  ubuntu-24.04 runner image's Maven treats the duplicates as a FATAL error
+  ("The build could not read 1 project") — ANY Maven command that loads the
+  full reactor (incl. `-pl messaging/wamp -am`, which sibling projects' CI
+  install steps use) fails. Newer 3.9.x (Windows image, local 3.9.16)
+  downgrades the same condition to a WARNING, which is why Windows CI and
+  local macOS builds passed while ubuntu/macos CI jobs failed.
+- The POM was invalid on strict Maven regardless of the warning — fixed by
+  removing one of each duplicate pair (no declaration changes otherwise).
+
+### Verification
+- `mvn -q validate -DskipTests` (full reactor load — the exact phase that
+  failed in CI): clean, exit 0, no duplicate warnings.
