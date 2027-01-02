@@ -1,2 +1,0 @@
-Legacy sessions/ moved to:
-/Users/sergey.sidorov/work/projects/github/lego-flow/.agentbridge/sessions
