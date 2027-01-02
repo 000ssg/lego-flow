@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-168-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.3.0-SNAPSHOT-blue.svg)]()
 
 Distributed coordination primitives built on etcd and Raft consensus. Provides shared state management, leader election, distributed locking, leases, and key-value storage across cluster nodes.
 

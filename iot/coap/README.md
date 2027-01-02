@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-242-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.3.0-SNAPSHOT-blue.svg)]()
 
 CoAP protocol module for the Lego Flow framework, providing constrained RESTful communication (RFC 7252) for IoT devices. The protocol core (`CoapClient` on the client side, `CoapServer` — resource registry, deduplication, observe — on the server side) is branch-agnostic at the MESSAGE level: only where the datagrams come from and go differs, so both the direct-socket branch and the DP/DF/service branch share one core:
 
