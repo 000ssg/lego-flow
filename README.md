@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-16121-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 A composable data processing framework for Java built on JDK 25, providing layered abstractions from low-level data blocks to high-level protocol implementations.
 
@@ -438,10 +438,10 @@ The `benchmarks/` module contains JMH-based microbenchmarks for protocol through
 mvn package -pl benchmarks -am -DskipTests
 
 # Run all benchmarks
-java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar
+java -jar benchmarks/target/lego-flow-benchmarks-0.2.0.jar
 
 # Run specific category
-java -jar benchmarks/target/lego-flow-benchmarks-0.2.0-SNAPSHOT.jar ".*HttpThroughputBenchmark.*"
+java -jar benchmarks/target/lego-flow-benchmarks-0.2.0.jar ".*HttpThroughputBenchmark.*"
 ```
 
 ### Gradle
@@ -692,28 +692,28 @@ All published artifacts use the `lego-flow-*` prefix (groupId: `ssg`). Choose th
 
 | Artifact | Description |
 |---|---|
-| `ssg:lego-flow-blocks:0.2.0-SNAPSHOT` | Core abstractions: DataProcessor, DataFilter, Context, pipelines |
-| `ssg:lego-flow-service:0.2.0-SNAPSHOT` | Service lifecycle, channel management, scoped contexts, NIO channels |
+| `ssg:lego-flow-blocks:0.2.0` | Core abstractions: DataProcessor, DataFilter, Context, pipelines |
+| `ssg:lego-flow-service:0.2.0` | Service lifecycle, channel management, scoped contexts, NIO channels |
 
 **Maven:**
 ```xml
 <dependency>
     <groupId>ssg</groupId>
     <artifactId>lego-flow-blocks</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.2.0</version>
 </dependency>
 <dependency>
     <groupId>ssg</groupId>
     <artifactId>lego-flow-service</artifactId>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
 **Gradle (Kotlin DSL):**
 ```kotlin
 dependencies {
-    implementation("ssg:lego-flow-blocks:0.2.0-SNAPSHOT")
-    implementation("ssg:lego-flow-service:0.2.0-SNAPSHOT")
+    implementation("ssg:lego-flow-blocks:0.2.0")
+    implementation("ssg:lego-flow-service:0.2.0")
 }
 ```
 

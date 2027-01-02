@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-130-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 Zero-configuration service discovery using DNS Service Discovery (DNS-SD) and Multicast DNS (mDNS) for automatic cluster formation. Implements RFC 6762 (mDNS) and RFC 6763 (DNS-SD).
 

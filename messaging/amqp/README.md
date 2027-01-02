@@ -5,7 +5,7 @@
 [![Maven](https://img.shields.io/badge/Maven-3.9+-blue.svg)](https://maven.apache.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]
 [![Tests](https://img.shields.io/badge/Tests-446-brightgreen.svg)]()
-[![Version](https://img.shields.io/badge/Version-0.2.0-SNAPSHOT-blue.svg)]()
+[![Version](https://img.shields.io/badge/Version-0.2.0-blue.svg)]()
 
 AMQP 1.0 protocol module for the Lego Flow framework, providing container (server) and client implementations for advanced message queuing.
 
